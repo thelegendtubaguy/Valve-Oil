@@ -11,7 +11,7 @@ The tab isn't there while a print runs or is paused, or during a calibration. A 
 ## Set it up
 
 1. On the server, make a user for the printers that can only read the folder. The printer never writes to it.
-2. In Valve Oil UI, open **Settings → Network share** and pick the type.
+2. In Valve Oil UI, open **Settings → Network**, press **Set up** under **Network share**, and pick the type.
 3. Fill in the server and folder as below, with that user's name and password, and press **Save**. The printer opens the folder before it saves, and says why when it can't.
 
 | Type | Server | Folder | User name and password |
@@ -52,4 +52,4 @@ The printer connects only while you use the tab or save the settings. It gives u
 
 ## Where the password is kept
 
-The password stays on the printer, in a file only the printer's own user can read, and Valve Oil UI never shows it again. It isn't in the support bundle. Changing the server or the type asks for it again. Uninstalling leaves the file and the copies. To delete the password, press **Remove** in **Settings → Network share** first.
+The password stays on the printer, in a file only the printer's own user can read, and Valve Oil UI never shows it again. It isn't in the support bundle. Changing the server or the type asks for it again. Uninstalling leaves the file and the copies. To delete the password, open the share with **Edit** in **Settings → Network** and press **Remove** first.

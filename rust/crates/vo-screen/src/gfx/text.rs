@@ -666,21 +666,22 @@ mod tests {
             let font = fonts.font_for_char(ch);
             fonts.face(font, 400).glyph_index(ch).is_some_and(|id| id.0 != 0)
         }
+        fn check(path: &std::path::Path, missing: &mut Vec<String>, fonts: &Fonts, japanese: &Fonts) {
+            let text = std::fs::read_to_string(path).expect("source file");
+            for ch in text.chars().filter(|&c| matches!(c as u32, 0x2E80..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF))
+            {
+                if !has(fonts, ch) && !has(japanese, ch) {
+                    missing.push(format!("{ch} U+{:04X} in {}", ch as u32, path.display()));
+                }
+            }
+        }
         fn walk(dir: &std::path::Path, missing: &mut Vec<String>, fonts: &Fonts, japanese: &Fonts) {
             for entry in std::fs::read_dir(dir).expect("source folder").flatten() {
                 let path = entry.path();
                 if path.is_dir() {
                     walk(&path, missing, fonts, japanese);
                 } else if path.extension().is_some_and(|e| e == "rs") {
-                    let text = std::fs::read_to_string(&path).expect("source file");
-                    for ch in text
-                        .chars()
-                        .filter(|&c| matches!(c as u32, 0x2E80..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF))
-                    {
-                        if !has(fonts, ch) && !has(japanese, ch) {
-                            missing.push(format!("{ch} U+{:04X} in {}", ch as u32, path.display()));
-                        }
-                    }
+                    check(&path, missing, fonts, japanese);
                 }
             }
         }
@@ -688,7 +689,15 @@ mod tests {
         let japanese = Fonts::new();
         japanese.prefer_japanese(true);
         let mut missing = Vec::new();
-        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut missing, &fonts, &japanese);
+        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        walk(&crate_dir.join("src"), &mut missing, &fonts, &japanese);
+        // VO UI's messages this screen shows.
+        for language in ["ja", "zh"] {
+            for name in ["queue", "history", "lubricate"] {
+                let path = crate_dir.join(format!("../../../ui/src/i18n/locales/{language}/{name}.json"));
+                check(&path, &mut missing, &fonts, &japanese);
+            }
+        }
         missing.dedup();
         // Make scripts/fonts/NotoSansSC-VF.ttf or scripts/fonts/MPLUS1-VF.ttf again as THIRD_PARTY_NOTICES.md says, and
         // it takes these in.

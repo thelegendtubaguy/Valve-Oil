@@ -81,7 +81,7 @@ it('reads the status once for Settings and About, and polls only screens that sh
   expect(p.count('GET /status')).toBe(3)
 })
 
-it('polls Settings → Touchscreen every 30 s and when a print starts or ends, the Updates screen every 10 s', async () => {
+it('polls Settings → Touchscreen every 30 s and when a print starts or ends, System → Updates every 10 s', async () => {
   const p = await page()
   p.vo.startValveOilStatus()
   await vi.advanceTimersByTimeAsync(0)
@@ -141,7 +141,7 @@ it('takes the clock from status answers, and reads it alone only when it is a mi
   // The status answer at start carried the clock, so it isn't read alone.
   expect(p.count('GET /clock')).toBe(0)
 
-  // While the Updates screen polls, the clock comes with each answer.
+  // While System → Updates polls, the clock comes with each answer.
   const stop = p.vo.watchValveOil()
   await vi.advanceTimersByTimeAsync(300_000)
   expect(p.count('GET /clock')).toBe(0)

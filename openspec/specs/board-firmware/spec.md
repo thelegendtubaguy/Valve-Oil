@@ -46,7 +46,7 @@ The tools SHALL program only the stock or patched application pinned for that bo
 - **THEN** no reset or erase command is sent
 
 #### Scenario: Bootloader differing from a validated build only in inert bytes
-- **WHEN** a bootloader's SHA-256 matches no validated build, but it matches one once the bytes the manifest declares inert for that build (bytes the build never reads or runs) are put back to the build's values
+- **WHEN** a bootloader's SHA-256 matches no validated build, but it matches one once the bytes the manifest declares inert for that build (bytes the build never reads or runs, as the vectors of interrupts it never enables and the blank flash after its code; never the stack pointer or a reset or fault vector) are put back to the build's values
 - **THEN** the board is admitted, flashed, and rescued as that build, its report names the build it matched, and a bootloader with any other byte changed is not admitted
 
 ### Requirement: Earlier Box and mainboard builds are updated from QIDI's stock image
@@ -358,7 +358,7 @@ When the install's Box flow stops before any Box write, the install SHALL still 
 - **THEN** no Box is touched, the install succeeds, and the output says the Box firmware was not updated and why
 
 #### Scenario: Install finds a Box it doesn't support yet
-- **WHEN** an update of an existing installation leaves a USB Box unchanged because its bootloader or firmware is not admitted, or an automatic update skips it for an earlier such capture
+- **WHEN** an update, or a new install the operator let go on without that Box, leaves a USB Box unchanged because its bootloader or firmware is not admitted, or an automatic update skips it for an earlier such capture
 - **THEN** the capture's shareable summary is copied to Klipper's log folder as `vo_box_firmware_box<N>.json`, and from Klipper's next start `vo_printer_warnings.warnings` lists a `warning` entry for that Box that names the file and where to open a support issue
 - **AND** the copy, and with it the warning, is removed once an install finds that Box on the bundled firmware or the Box is no longer in `box.cfg`
 

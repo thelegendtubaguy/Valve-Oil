@@ -18,6 +18,7 @@ import system from './locales/en/system.json'
 import printers from './locales/en/printers.json'
 import updates from './locales/en/updates.json'
 import queue from './locales/en/queue.json'
+import lubricate from './locales/en/lubricate.json'
 import flows from './locales/en/flows.json'
 
-export const en = { common, app, home, control, files, preview, editor, history, console: consoleMessages, box, spoolman, tune, motion, settings, system, printers, updates, queue, flows }
+export const en = { common, app, home, control, files, preview, editor, history, console: consoleMessages, box, spoolman, tune, motion, settings, system, printers, updates, queue, flows, lubricate }

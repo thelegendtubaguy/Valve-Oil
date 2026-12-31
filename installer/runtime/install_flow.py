@@ -78,6 +78,7 @@ class Overview:
     box_firmware_managed: bool = True  # this release brings the printer's USB Boxes to its Box firmware (board_images)
     community_supported: bool = False  # releases may ship untested on this printer (PrinterSpec.support)
     replaces_qidi_app: bool = False  # an earlier release kept QIDI's app on the touchscreen (touchscreen.retire_choice)
+    unused_boxes: tuple[str, ...] = ()  # Boxes a new install goes on without, since this release doesn't support them
     qidi_firmware: str = ""  # `firmware` as QIDI numbers it, for a firmware update's wording
 
     @property
@@ -157,7 +158,39 @@ def plan_install(paths, manifest, *, environ, admission=None, kind: str = INSTAL
         box_firmware_managed="box" in managed_boards(paths.bundle_root, printer),
         community_supported=printer.community_supported,
         replaces_qidi_app=touchscreen.qidi_app_recorded(paths.printer_data_root),
+        unused_boxes=unsupported_boxes(admission) if admission is not None and admission.new_install else (),
     )
+
+
+def unsupported_boxes(admission) -> tuple[str, ...]:
+    return tuple(status.label for status in admission.unadmitted if status.kind == "box")
+
+
+def _listed(boxes, joined: str = "and") -> str:
+    return f" {joined} ".join(filter(None, (", ".join(boxes[:-1]), boxes[-1])))
+
+
+def without_boxes_text(admission) -> tuple[str, list[str]]:
+    """What a new install asks before it goes on without the Boxes this release doesn't support: a heading, and what
+    it means. The touchscreen and the terminal say the same."""
+    boxes = unsupported_boxes(admission)
+    names = _listed(boxes)
+    others = sum(status.kind == "box" for status in admission.boards) > len(boxes)
+    several = len(boxes) > 1
+    return (f"{names} {'aren' if several else 'isn'}'t supported yet",
+            [f"Valve Oil can't use {names} until a release supports {'them' if several else 'it'}. Until then, the "
+             f"printer prints from {'your other Boxes or ' if others else ''}the external spool.",
+             f"If filament from {_listed(boxes, 'or')} is in the toolhead, unload it before you install."])
+
+
+def confirm_without_boxes(admission, *, reporter, input_stream) -> bool:
+    """Ask in the terminal whether to install without the Boxes this release doesn't support."""
+    _, text = without_boxes_text(admission)
+    for paragraph in text:
+        reporter.line(paragraph)
+    return prompt_yes(reporter=reporter, input_stream=input_stream,
+                      question=messages.WITHOUT_BOXES_PROMPT.format(boxes=_listed(unsupported_boxes(admission))),
+                      instruction=messages.WITHOUT_BOXES_PROMPT_INSTRUCTION)
 
 
 def _box_state(paths, *, urlopen) -> tuple[int | None, bool | None]:
@@ -196,6 +229,8 @@ def summary_rows(overview: Overview, answers: Answers) -> list[tuple[str, str]]:
         support = ("Box support turned on" if overview.turns_box_support_on else
                    "Box support on" if overview.box_support_on else "Box support off")
         rows.append(("QIDI Box", f"{overview.box_count} found, {support}"))
+    if overview.unused_boxes:
+        rows.append(("Not supported yet", ", ".join(overview.unused_boxes) + ", not used until a release supports it"))
     if overview.boards:
         rows.append(("Board firmware", ", ".join(overview.boards)))
     if overview.legacy_manual_install:

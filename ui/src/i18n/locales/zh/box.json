@@ -49,6 +49,8 @@
     "cut_failed": "切割耗材失败",
     "purge": "正在排料",
     "purge_failed": "排料失败",
+    "purge_rest": "正在排出余料，已排出 {{mm}} mm",
+    "purge_rest_failed": "排出余料失败",
     "wipe": "正在擦拭喷嘴",
     "wipe_failed": "擦拭喷嘴失败",
     "bite": "正在夹住外部料盘的耗材",
@@ -190,6 +192,7 @@
     "ends": "{{time}} 结束"
   },
   "slot": {
+    "purge_to_read": "排出 {{slot}} 的余料以读取标签。",
     "unload_to_read": "卸载耗材以读取标签。",
     "unload_to_read_slot": "卸载 {{slot}} 以读取标签。",
     "read_rfid": "读取 RFID",
@@ -380,6 +383,12 @@
     "written_toast": "{{slot}} 的料盘标签现已写入 {{filament}}。",
     "written_no_match_toast": "{{slot}} 的料盘标签已写入，但库中没有耗材与之匹配。",
     "failed_toast": "{{slot}} 的料盘标签未写入。"
+  },
+  "run_out": {
+    "title": "{{slot}} 的耗材已用完",
+    "text": "剩余的耗材仍在工具头中，Box 无法将其拉回。排料会将其从废料槽挤出，可能需要 15 分钟。",
+    "purge": "排出余料",
+    "leave": "保留"
   },
   "blank_tag": {
     "title": "{{slot}} 的料盘标签是空白的",

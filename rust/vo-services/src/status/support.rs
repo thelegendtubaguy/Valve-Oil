@@ -354,6 +354,9 @@ fn files() -> Vec<(String, PathBuf)> {
     for name in ["vo_homes.log", "vo_homes.log.1"] {
         files.push((format!("logs/{name}"), logs.join(name)));
     }
+    // Each board that dropped off USB, with the kernel's messages and USB devices then, which a power cycle erases
+    // (installer/klipper/extras/klipper_health.py).
+    files.push(("logs/vo_lost_boards.log".into(), logs.join("vo_lost_boards.log")));
     files.push(("logs/vo_box_link.log".into(), logs.join("vo_box_link.log")));
     files.push(("logs/vo_memory.log".into(), host(super::memory::LOG)));
     files.extend(newest_log(&logs, "vo_memory.log.", ""));
@@ -527,11 +530,20 @@ fn kernel_records() -> io::Result<Option<(String, f64)>> {
             Err(error) => return Err(error),
         }
     }
-    let since_boot = super::timer::monotonic_now();
+    let since_boot = kernel_now();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |elapsed| elapsed.as_secs_f64());
     Ok(Some((String::from_utf8_lossy(&records).into_owned(), now - since_boot)))
+}
+
+/// The time in seconds by the clock the kernel stamps its messages with. The network time service steers
+/// CLOCK_MONOTONIC, which was 12.5 s ahead of it on a Max 4 up for 5 days.
+fn kernel_now() -> f64 {
+    let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: clock_gettime(2) fills the timespec it is given.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC_RAW, &mut now) };
+    now.tv_sec as f64 + now.tv_nsec as f64 / 1e9
 }
 
 /// The USB, hub, and drive records of /dev/kmsg's `<priority>,<sequence>,<microseconds since boot>,<flags>;<message>`

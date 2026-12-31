@@ -1,8 +1,10 @@
 //! A finished, cancelled, or failed print (mockup `finished`, approved 2026-12-06): how it ended, the slicer's
-//! picture, the print time against the slicer's estimate, the filament used, Print again and Done, and the heaters
+//! picture, the print time against the slicer's estimate, the filament used, a lubrication job that's due
+//! (`screens::lubricate`) unless a failed print's message has its place, Print again and Done, and the heaters
 //! with what each is doing as they cool.
 
 use super::super::frame::content;
+use super::super::lubricate;
 use super::super::printing;
 use super::super::Action;
 use super::{PrintAction, SlipPage};
@@ -127,6 +129,9 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, job: &Job) {
         let top = pic.bottom() + GAP;
         let h = (row.y - GAP - top).min(8.0 + 2.0 * lh(15.0) + 8.0);
         printing::message_box(ui, Rect::new(inner.x, top, inner.w, h), &message, true);
+    } else if let Some(due) = lubricate::home_due(s) {
+        let top = pic.bottom() + 2.0;
+        lubricate::home_line(ui, Rect::new(inner.x, top, inner.w, row.y - 2.0 - top), s, due);
     }
     let repeat = Label::new(ui.tr("Print again"), 17.0).icon(Icon::RotateCcw, 20.0);
     let first = ((row.w - GAP) / 2.0).max(repeat.width(ui));

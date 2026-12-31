@@ -11,7 +11,6 @@
     "history": "历史记录",
     "system": "系统",
     "settings": "设置",
-    "updates": "更新",
     "more": "更多",
     "open_fluidd": "打开 Fluidd",
     "updating": "正在更新"
@@ -60,7 +59,7 @@
   "topbar": {
     "switch_theme": "切换主题",
     "estop": "急停",
-    "estop_short": "停止",
+    "estop_short": "急停",
     "estop_title": "急停：立即停止打印机。之后必须重启 Klipper。",
     "estop_confirm_title": "急停？",
     "estop_confirm_body": "Klipper 会立即停止打印机，之后必须重启。",

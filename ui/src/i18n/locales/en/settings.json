@@ -1,4 +1,18 @@
 {
+  "search": {
+    "label": "Search settings",
+    "no_match": "No matching settings",
+    "alias": {
+      "box_runout": "out of filament empty spool filament runout",
+      "quiet_hours": "night mode silent schedule",
+      "probe_count": "bed leveling mesh points probe grid",
+      "network": "wifi wireless ethernet IP address SSH NAS SMB",
+      "updates": "automatic updates auto update firmware version about uninstall",
+      "filament": "AMS multi color material preheat spoolman runout",
+      "alerts": "notify ntfy discord telegram beeper sound",
+      "addons": "plugins tailscale zerotier octoeverywhere obico VPN AI failure detection"
+    }
+  },
   "general": {
     "printer_name": "Printer name",
     "printer_name_sub": "Shown in the top bar and on this printer's browser tabs, to tell printers apart.",
@@ -38,60 +52,28 @@
     "theme_dark": "Dark",
     "theme_light": "Light",
     "confirm_estop": "Require confirm on Emergency Stop",
-    "warn_cpu": "Warn if CPU throttling is detected",
-    "warn_cpu_sub": "CPU throttling can cause prints to fail.",
-    "warn_drivers": "Warn if stepper driver is over-heating",
     "reset": "Reset Valve Oil UI preferences",
-    "reset_confirm": "Put Valve Oil UI's preferences back to their defaults, in this browser and on the printer?"
+    "reset_confirm": "Put Valve Oil UI's preferences back to their defaults, in this browser and on the printer?",
+    "this_printer": "This printer",
+    "this_browser": "This browser"
   },
   "sections": {
     "general": {
       "label": "General",
-      "sub": "Name, time zone, theme, warnings"
-    },
-    "printer": {
-      "label": "Printer",
-      "sub": "Print start, safety checks, QIDI Box"
+      "sub": "Name, color, language, time"
     },
     "toolhead": {
-      "label": "Toolhead",
-      "sub": "Jog distances, speeds, axes"
-    },
-    "cameras": {
-      "label": "Cameras",
-      "sub": "Add, edit, and remove cameras"
-    },
-    "presets": {
-      "label": "Temperature presets",
-      "sub": "Targets for each material"
-    },
-    "files": {
-      "label": "Files and editor",
-      "sub": "Sorting, drag-and-drop, editor"
+      "label": "Toolhead"
     },
     "share": {
-      "label": "Network share",
-      "sub": "Print files on a server"
-    },
-    "gcode_preview": {
-      "label": "G-code preview",
-      "sub": "Line widths, flip, auto load"
+      "label": "Network share"
     },
     "timelapse": {
-      "label": "Timelapse",
-      "sub": "Camera, parking, render"
-    },
-    "notifications": {
-      "label": "Notifications",
-      "sub": "Messages about prints"
-    },
-    "addons": {
-      "label": "Add-ons",
-      "sub": "Remote access and networking"
+      "label": "Timelapse"
     },
     "network": {
       "label": "Network",
-      "sub": "Wi-Fi and Ethernet"
+      "sub": "Wi-Fi, network share, password"
     },
     "printers": {
       "label": "Paired printers",
@@ -102,25 +84,44 @@
       "sub": "Brightness, sleep, and screensaver"
     },
     "password": {
-      "label": "Password",
       "sub": "The printer's qidi password"
     },
-    "about": {
-      "label": "About",
-      "sub": "Versions"
+    "cameras": {
+      "label": "Cameras"
+    },
+    "presets": {
+      "label": "Temperature presets"
+    },
+    "printing": {
+      "label": "Printing",
+      "sub": "Print start, bed mesh, pauses"
+    },
+    "filament": {
+      "label": "Filament and Box",
+      "sub": "Runout, humidity, presets, spools"
+    },
+    "hardware": {
+      "label": "Hardware",
+      "sub": "Hotend, motors, fans"
+    },
+    "camera": {
+      "label": "Camera and timelapse",
+      "sub": "Streams and videos"
+    },
+    "alerts": {
+      "label": "Alerts",
+      "sub": "Messages, sounds, lights, quiet hours"
+    },
+    "addons": {
+      "label": "Add-ons",
+      "sub": "Remote access and monitoring"
     }
   },
   "screen": {
     "back": "Back to Settings",
     "sections": "Settings sections",
     "waiting": "Waiting for Moonraker…",
-    "valve_oil_sub": "Updates and automatic updates",
-    "summary_release": "Valve Oil {{release}}",
-    "summary_release_auto_on": "Valve Oil {{release}}, automatic updates on",
-    "summary_release_auto_off": "Valve Oil {{release}}, automatic updates off",
-    "summary_auto_on": "automatic updates on",
-    "summary_auto_off": "automatic updates off",
-    "update_waiting": "Update waiting"
+    "valve_oil_sub": "Updates and automatic updates"
   },
   "common": {
     "managed_by_config": "Managed by your Moonraker configuration",
@@ -128,44 +129,15 @@
     "add_to": "Add to {{label}}"
   },
   "toolhead": {
-    "moves": "Moves",
-    "distances": "Toolhead distance values",
-    "distances_sub": "The jog steps to pick from, in mm. Up to six.",
-    "distances_label": "toolhead distance values",
-    "move_length": "Default toolhead move length",
-    "xy_speed": "Default toolhead XY speed",
-    "z_speed": "Default toolhead Z speed",
-    "gcode_coords": "Use G-code coordinates",
-    "gcode_coords_sub": "Show the G-code position instead of the toolhead's position.",
-    "invert_x": "Invert X control",
-    "invert_y": "Invert Y control",
     "invert_z": "Invert Z control",
-    "extrude_length": "Default extrude length",
-    "extrude_speed": "Default extrude speed",
     "z_adjust": "Z adjust values",
     "z_adjust_sub": "The steps for adjusting the Z offset, in mm. Up to six.",
-    "confirmations": "Confirmations and helpers",
     "force_move": "Require confirm when activating FORCE_MOVE",
     "manual_probe": "Show Manual Probe dialog automatically",
     "manual_probe_sub": "Shows the helper while a manual probe runs.",
     "bed_screws": "Show Bed Screws Adjust dialog automatically",
     "bed_screws_sub": "Shows the helper while BED_SCREWS_ADJUST runs.",
-    "screws_tilt": "Show Screws Tilt Adjust dialog automatically",
-    "screws_tilt_sub": "Shows the helper after SCREWS_TILT_CALCULATE."
-  },
-  "files": {
-    "browser": "File browser",
-    "sort_order": "Text sort order",
-    "sort_order_sub": "How file names sort: as text, by a leading number, or as version numbers.",
-    "sort_default": "Default",
-    "sort_numeric": "Numeric prefix",
-    "sort_version": "Version",
-    "drag_drop": "Drag-and-drop for files and folders",
-    "drag_drop_sub": "Move files by dragging them onto a folder.",
-    "editor": "File editor",
-    "confirm_close": "Require confirm when closing the editor with unsaved changes",
-    "auto_edit": "Extensions to automatically open in edit mode",
-    "add_extension": "Add an extension"
+    "options": "Toolhead options"
   },
   "gcode_preview": {
     "extrusion_width": "Extrusion line width",
@@ -176,11 +148,9 @@
     "flip_v": "Vertical flip",
     "draw_origin": "Draw origin",
     "draw_background": "Draw background",
-    "show_animations": "Show animations",
-    "auto_load": "Automatically load file on print start",
-    "auto_load_mobile": "Automatically load file on mobile devices",
     "auto_follow": "Automatically follow progress on file load",
-    "hide_bounding_box": "Hide part bounding box when printing a single part"
+    "hide_bounding_box": "Hide part bounding box when printing a single part",
+    "options": "Preview options"
   },
   "cameras": {
     "add": "Add camera",
@@ -218,6 +188,43 @@
       "hls": "HLS Stream",
       "ip": "IP Camera",
       "iframe": "HTTP page"
+    },
+    "picture": {
+      "open": "Picture",
+      "title": "Camera picture",
+      "zoom": "Zoom",
+      "drag": "Drag the picture to choose what it shows.",
+      "zoom_locked": "You can change it after this print, whose timelapse is recording.",
+      "brightness": "Brightness",
+      "contrast": "Contrast",
+      "saturation": "Saturation",
+      "sharpness": "Sharpness",
+      "hue": "Hue",
+      "white_balance_auto": "Automatic white balance",
+      "white_balance": "White balance",
+      "exposure_auto": "Automatic exposure",
+      "exposure": "Exposure",
+      "gain": "Gain",
+      "gamma": "Gamma",
+      "backlight": "Backlight compensation",
+      "power_line": "Flicker reduction",
+      "automatic": "Automatic",
+      "resolution": "Resolution",
+      "rate": "Frame rate",
+      "between_prints": "You can change it between prints.",
+      "restarting": "Restarting the camera…",
+      "advanced": "Advanced",
+      "reset": "Reset picture",
+      "error": {
+        "camera": "The printer's camera isn't connected.",
+        "value": "The camera doesn't take this value.",
+        "save": "The camera's settings weren't saved.",
+        "refused": "The camera didn't take this setting.",
+        "busy": "The resolution and frame rate can be changed only between prints.",
+        "timelapse": "The zoom stays as it is while a print with a timelapse runs.",
+        "restart": "The camera didn't start with the new settings, so the earlier ones were put back.",
+        "service": "The printer's camera service didn't answer."
+      }
     }
   },
   "presets": {
@@ -294,12 +301,7 @@
     }
   },
   "about": {
-    "title": "Version information",
-    "dev_build": "Dev build",
-    "dev_build_n": "Dev build {{n}}",
     "qidi_klipper": "QIDI's Klipper",
-    "host_name": "Host name",
-    "updates": "Valve Oil updates",
     "github": "Valve Oil on GitHub"
   },
   "notifications": {
@@ -556,7 +558,6 @@
     "scanning": "Looking for networks…",
     "not_scanned": "Scan to see the networks the printer can reach.",
     "none_found": "The printer didn't find any Wi-Fi networks.",
-    "wifi_off": "Wi-Fi is off.",
     "scan_failed": "The scan didn't finish: {{error}}",
     "moved": "Wi-Fi is off. Valve Oil UI is at {{address}} on Ethernet.",
     "current": "Connected",
@@ -622,16 +623,20 @@
     }
   },
   "printer": {
-    "intro": "Valve Oil's settings, saved on the printer. They apply to every browser and to the touchscreen, and take effect at once unless they say otherwise.",
     "groups": {
-      "print": "Print start and end",
+      "print": "Print start",
+      "idle": "Pauses and idle",
+      "filament": "Filament",
+      "humidity": "Box humidity",
+      "box_advanced": "Advanced",
+      "parts": "Fitted parts",
       "motion": "Motors",
       "fans": "Fans",
-      "box": "QIDI Box",
-      "alerts": "Alerts",
+      "hardware_advanced": "Advanced",
+      "alerts": "Sounds and lights",
       "quiet": "Quiet hours",
       "calibration": "Calibration",
-      "diagnostics": "Diagnostics"
+      "diagnostics": "Box connection"
     },
     "more": "What this does",
     "reset": "Reset to {{value}}",
@@ -680,6 +685,7 @@
     "vo_step_loss_monitor_sub": "Pauses the print when an X or Y motor slips, and cancels it during print start.",
     "vo_step_loss_recovery": "Correct the position after a slip",
     "vo_step_loss_recovery_sub": "Instead of pausing, moves Klipper's position by the slip and keeps printing, once per print.",
+    "vo_quiet_z_motors": "Quiet Z motors while printing",
     "vo_hotend_fan_pin": "Hotend fan pin",
     "vo_hotend_fan_pin_thr:pa15": "THR:PA15",
     "vo_hotend_fan_pin_thr:pb10": "THR:PB10",
@@ -743,6 +749,8 @@
     "password": "Password",
     "saved": "The network share is set up",
     "remove_title": "Remove the network share?",
-    "remove_body": "The files copied from it stay on the printer."
+    "remove_body": "The files copied from it stay on the printer.",
+    "about": "Print files from a folder on your network.",
+    "set_up": "Set up"
   }
 }

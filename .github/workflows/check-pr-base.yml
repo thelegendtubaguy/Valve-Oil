@@ -2,6 +2,9 @@ name: check-pr-base
 
 # Pull requests target dev. Only a release from this repository targets main: dev, or a release-<version> branch with a
 # fix for the current release.
+#
+# vo-services and vo_klippy.so were removed from the repository's history. A branch from before that still has them, and
+# merging it would bring them all back.
 
 on:
   pull_request:
@@ -32,3 +35,16 @@ jobs:
               echo "::error::Pull requests target dev, not $BASE. Change the base branch to dev."
               exit 1 ;;
           esac
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+      # HEAD is the pull request merged into its base, HEAD^1.
+      - name: Check no commit brings back the built programs
+        run: |
+          found=$(git rev-list --full-history HEAD^1..HEAD -- \
+            installer/system/vo_services/vo-services installer/system/klipper_tree/vo_klippy.so)
+          if [ -n "$found" ]; then
+            echo "::error::This branch has commits with vo-services or vo_klippy.so, which are no longer in the repository's history. Fetch dev and move only your own commits onto it, for example with: git rebase --onto origin/dev <the commit before your first one>"
+            echo "$found" | head -20
+            exit 1
+          fi

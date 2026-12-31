@@ -114,9 +114,10 @@ function thumbSvg(name) {
 </svg>`
 }
 
-function camSvg() {
+/** What the camera sees, through its zoom and picture settings (fake/camera.mjs) when given. */
+function camSvg(view = { box: '0 0 1280 720', filter: 'none' }) {
   const p = state.status.virtual_sdcard.progress
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="${view.box}" style="filter: ${view.filter}">
   <defs><radialGradient id="r" cx=".5" cy=".1" r=".9"><stop offset="0" stop-color="#4a505c"/><stop offset=".7" stop-color="#15171c"/></radialGradient></defs>
   <rect width="1280" height="720" fill="url(#r)"/>
   <path d="M140 680 L1140 680 L980 470 L300 470Z" fill="#2a2e36"/>
@@ -249,6 +250,10 @@ function applyScenario(name) {
   } else if (name === 'stranded') {
     vars().slot_sync = 'slot-1'
     st['filament_switch_sensor filament_switch_sensor'].filament_detected = false
+  } else if (name === 'ran-out') {
+    // A print that ended after 1B ran out, its tail past the slot and the rest still in the toolhead.
+    Object.assign(st.print_stats, { filename: 'planter_ribbed.gcode.3mf', state: 'complete', print_duration: 7200, total_duration: 7300, info: { current_layer: 240, total_layer: 240 } })
+    st.vo_box_motion.run_out = { slot: 1, ask: true }
   } else if (name === 'external-box') {
     // The external spool fed by hand after 1B's load: filament at the toolhead, the hub clear, QIDI still naming 1B.
     vars().slot_sync = 'slot-1'
@@ -407,7 +412,13 @@ async function gcode(script) {
     } else if (C === 'LOAD_FILAMENT_CONTROL' && state.status.vo_box_runout_continue?.tangled?.includes(Number(p.SLOT))) {
       // Valve Oil's vo_box_runout_continue refuses to load a slot marked Tangled.
       throw rpcError(`${Math.floor(p.SLOT / 4) + 1}${'ABCD'[p.SLOT % 4]} is marked Tangled. Free its filament and clear Tangled before loading it.`)
-    } else if (C === 'LOAD_FILAMENT_CONTROL') startFlow(Number(p.SLOT), Number(p.SLOT) === EXTERNAL ? ['EXT_HEAT', 'EXT_BITE', 'EXT_LOAD', 'EXT_WIPE'] : ['BOX_HEAT', 'BOX_CUT', 'BOX_UNLOAD', 'BOX_LOAD', 'BOX_WIPE'])
+    } else if (C === 'VO_BOX_PURGE_REST') {
+      const rest = state.status.vo_box_motion.run_out
+      if (!rest) throw rpcError('No slot that ran out has filament at the toolhead.')
+      if (p.LEAVE === '1') set('vo_box_motion', { run_out: { ...rest, ask: false } })
+      else startFlow(rest.slot, ['BOX_HEAT', 'BOX_PURGE'], 'unload')
+    } else if (C === 'LOAD_FILAMENT_CONTROL' && state.status.vo_box_motion.run_out) startFlow(Number(p.SLOT), Number(p.SLOT) === EXTERNAL ? ['BOX_HEAT', 'BOX_PURGE', 'EXT_HEAT', 'EXT_BITE', 'EXT_LOAD', 'EXT_WIPE'] : ['BOX_HEAT', 'BOX_PURGE', 'BOX_LOAD', 'BOX_WIPE'])
+    else if (C === 'LOAD_FILAMENT_CONTROL') startFlow(Number(p.SLOT), Number(p.SLOT) === EXTERNAL ? ['EXT_HEAT', 'EXT_BITE', 'EXT_LOAD', 'EXT_WIPE'] : ['BOX_HEAT', 'BOX_CUT', 'BOX_UNLOAD', 'BOX_LOAD', 'BOX_WIPE'])
     else if (C === 'UNLOAD_FILAMENT_CONTROL') startFlow(Number(p.SLOT), Number(p.SLOT) === EXTERNAL ? ['EXT_HEAT', 'EXT_CUT', 'EXT_UNLOAD'] : ['BOX_CUT', 'BOX_UNLOAD'], 'unload')
     else if (C === 'EJECT_FILAMENT_CONTROL') startFlow(Number(p.SLOT), ['BOX_CUT', 'BOX_UNLOAD', 'BOX_EJECT'], 'unload')
     else if (C === 'FLOW_RETRY') {
@@ -786,6 +797,13 @@ setInterval(() => {
       const pause = (is_paused) => setTask({ is_paused })
       pause(true)
       setTimeout(() => state.flow === f && pause(false), 1500)
+    }
+  } else if (f && !task().is_paused && task().current_step === 'BOX_PURGE' && (f.purged = (f.purged ?? 0) + 100) <= 1000) {
+    setTask({ purged: f.purged })
+    // The toolhead sensor clears once the rest is out.
+    if (f.purged === 1000) {
+      set(sensor, { filament_detected: false })
+      set('vo_box_motion', { run_out: null })
     }
   } else if (f && !task().is_paused) {
     f.t++
@@ -1476,7 +1494,7 @@ const server = createServer(async (req, res) => {
     }
     if (path.startsWith('/webcam/') || path.startsWith('/webcam2/')) {
       res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' })
-      return res.end(camSvg())
+      return res.end(camSvg(path.startsWith('/webcam/') ? fake.cameraView() : undefined))
     }
     if (path.startsWith('/server/files/gcodes/') && path.includes('/.thumbs/')) {
       const name = path.split('/').pop().replace(/-\d+x\d+\.png$/, '')

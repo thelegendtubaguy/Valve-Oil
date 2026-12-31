@@ -13,20 +13,18 @@ import {
   Moon,
   Move,
   Printer3d,
-  RefreshCw,
   SlidersHorizontal,
   SquareTerminal,
   Sun,
   TriangleAlert,
-  X,
 } from 'lucide-react'
-import { href, useRoute, useSubPath, type Route } from './lib/router'
+import { href, useOnUpdates, useRoute, useSubPath, type Route } from './lib/router'
 import { homeEditing } from './lib/home-interaction'
 import type { DashboardRoutes } from './dashboard/model'
 import { client, usePrinter } from './state/printer'
 import { overviewHref, useAwayPrinter, useHasOverview, useMenu, usePrinterOrigin } from './state/peers'
 import { useJobActive, useResuming, jobProgress } from './state/job'
-import { blankTagKey, useBlankTagQuestion, useBoxBusy } from './state/box'
+import { blankTagKey, useBlankTagQuestion, useBoxBusy, useRunOutQuestion } from './state/box'
 import { dismissReinstall, useWarnings } from './state/warnings'
 import type { VoPrinterWarning } from './qidi/vo-printer-warnings'
 import { shaperWarning, supportsCalibration } from './components/tune/full-calibration'
@@ -46,7 +44,7 @@ import { CaseLightButton } from './components/CaseLightButton'
 import { HealthButton } from './components/Panels'
 import { useUiSetting } from './components/settings/fluidd'
 
-import { useUpdateRunning, valveOil } from './state/valve-oil'
+import { useUpdateRunning, useValveOilView, valveOil } from './state/valve-oil'
 import { useUninstallShown } from './state/uninstall'
 import { UninstallScreen } from './components/updates/Uninstall'
 import { useMedia } from './lib/browser'
@@ -61,12 +59,12 @@ import { t, type MessageKey } from './i18n'
 import { confirmAndSaveConfig } from './components/save-config'
 import { launcher, togglePopOut } from './components/ssh-console/launcher'
 import { screenWindow, toggleScreenWindow } from './components/system/screen-window'
+import { openJob } from './components/lubricate/open'
 import { LoadBoundary } from './lib/load-recovery'
 
 // Every route loads its own screen when first opened.
 const HomeScreen = lazy(() => import('./screens/Home').then((m) => ({ default: m.HomeScreen })))
 const PrintersScreen = lazy(() => import('./screens/Printers').then((m) => ({ default: m.PrintersScreen })))
-const UpdatesScreen = lazy(() => import('./screens/Updates').then((m) => ({ default: m.UpdatesScreen })))
 const FilesScreen = lazy(() => import('./screens/Files').then((m) => ({ default: m.FilesScreen })))
 const ControlScreen = lazy(() => import('./screens/Control').then((m) => ({ default: m.ControlScreen })))
 const ConsoleScreen = lazy(() => import('./screens/Console').then((m) => ({ default: m.ConsoleScreen })))
@@ -78,7 +76,10 @@ const SettingsScreen = lazy(() => import('./screens/Settings').then((m) => ({ de
 // The SSH console's pop-out window and questions, once the console has opened on this page.
 const ConsoleHost = lazy(() => import('./components/ssh-console/Host'))
 const ScreenWindowHost = lazy(() => import('./components/system/ScreenWindow'))
+// The dialog of a lubrication job, once one is opened.
+const LubricateHost = lazy(() => import('./components/lubricate/Lubricate').then((m) => ({ default: m.LubricateHost })))
 // The question about a QIDI Box spool with a blank tag, once there is one.
+const RunOutDialog = lazy(() => import('./components/box/RunOutDialog').then((m) => ({ default: m.RunOutDialog })))
 const BlankTagDialog = lazy(() => import('./components/box/BlankTagDialog').then((m) => ({ default: m.BlankTagDialog })))
 
 // Labels are message keys, looked up while rendering.
@@ -97,13 +98,12 @@ const NAV: NavItem[] = [
 ]
 const NAV_END: NavItem[] = [
   { route: 'settings', labelKey: 'app.nav.settings', icon: <SlidersHorizontal size={I} /> },
-  { route: 'updates', labelKey: 'app.nav.updates', icon: <RefreshCw size={I} /> },
 ]
 
 const SCREENS: DashboardRoutes = {
   home: HomeScreen, printers: PrintersScreen, files: FilesScreen, filaments: FilamentsScreen,
   control: ControlScreen, console: ConsoleScreen, tune: TuneScreen,
-  history: HistoryScreen, system: SystemScreen, settings: SettingsScreen, updates: UpdatesScreen,
+  history: HistoryScreen, system: SystemScreen, settings: SettingsScreen,
 }
 
 /** Where an entry leads. Printers is the first printer's page, whichever printer is shown. */
@@ -132,7 +132,6 @@ export function App() {
   // Uninstalling removes Valve Oil UI itself, so nothing else on the page is used until it ends.
   const uninstalling = useUninstallShown()
   useApplyIdentity()
-  const origin = usePrinterOrigin()
   const railRef = useMoreBelow<HTMLElement>()
   const nav = useNav()
   const stripsRef = useMoreBelow<HTMLDivElement>()
@@ -141,7 +140,8 @@ export function App() {
   let body: ReactNode
   // Updates talks to Valve Oil's status service, not Moonraker, so it stays up while an update restarts Moonraker.
   // Printers is about all the paired printers, so it stays up whatever the shown one does.
-  const waits = route !== 'updates' && route !== 'printers'
+  const onUpdates = useOnUpdates()
+  const waits = !onUpdates && route !== 'printers'
   if (waits && conn !== 'open' && !keepScreens) body = <NotReady connecting={conn === 'connecting'} />
   // On a fresh page, wait for Klipper's first answer, so the screen doesn't draw empty and then rearrange itself.
   else if (waits && klippy === 'unknown' && !hadKlipper) body = <Loading className="py-16" size={24} />
@@ -162,12 +162,6 @@ export function App() {
         {NAV_END.map((n) => (
           <RailItem key={n.route} item={n} on={route === n.route} />
         ))}
-        {origin && (
-          <a href={fluiddUrl(origin)} className="rail-item" title={t('app.nav.open_fluidd')}>
-            <ExternalLink size={18} />
-            Fluidd
-          </a>
-        )}
       </aside>
       <main className="flex min-w-0 flex-1 flex-col">
         <TopBar />
@@ -176,8 +170,8 @@ export function App() {
           <div>
             <UpdateBanner />
             <Warnings />
-            {klippy !== 'ready' && klippy !== 'unknown' && conn === 'open' && route !== 'updates' && <KlippyStrip />}
-            {conn !== 'open' && connLost && (keepScreens || route === 'printers') && route !== 'updates' && <ConnStrip />}
+            {klippy !== 'ready' && klippy !== 'unknown' && conn === 'open' && !onUpdates && <KlippyStrip />}
+            {conn !== 'open' && connLost && (keepScreens || route === 'printers') && !onUpdates && <ConnStrip />}
             <OfferStrip />
             <SameItemsStrip />
           </div>
@@ -206,7 +200,9 @@ export function App() {
       {/* A probe Z offset reset holds prints until someone acknowledges it, so it covers every screen. */}
       <ProbeOffsetNoticeDialog />
       {/* A spool with a blank tag asks which filament it is wherever the operator is. */}
+      <LubricateJobHost />
       <BlankTagHost />
+      <RunOutHost />
       {/* So does another printer that wants to pair. */}
       <PairingHost />
       <AskHost />
@@ -278,6 +274,16 @@ function SshConsoleHost() {
   )
 }
 
+/** The open lubrication job, on whichever page opened it. */
+function LubricateJobHost() {
+  if (!useStore(openJob, (job) => job)) return null
+  return (
+    <Quiet>
+      <LubricateHost />
+    </Quiet>
+  )
+}
+
 /** The question about a Box spool with a blank tag, one slot at a time; each spool's starts fresh. */
 function BlankTagHost() {
   const question = useBlankTagQuestion()
@@ -285,6 +291,17 @@ function BlankTagHost() {
   return (
     <Quiet>
       <BlankTagDialog key={blankTagKey(question)} question={question} />
+    </Quiet>
+  )
+}
+
+/** The question about a Box slot that ran out, its rest still in the toolhead once the print has ended. */
+function RunOutHost() {
+  const slot = useRunOutQuestion()
+  if (slot == null) return null
+  return (
+    <Quiet>
+      <RunOutDialog slot={slot} />
     </Quiet>
   )
 }
@@ -316,7 +333,7 @@ export function RailItem({ item, on }: { item: NavItem; on: boolean }) {
     <a href={navHref(item)} className={`rail-item ${on ? 'on' : ''}`} aria-current={on ? 'page' : undefined}>
       {item.icon}
       {t(item.labelKey)}
-      {item.route === 'updates' && <UpdatingBadge />}
+      {item.route === 'system' && <UpdatingBadge />}
     </a>
   )
 }
@@ -351,6 +368,7 @@ function MobileNav({ nav, route }: { nav: NavItem[]; route: Route }) {
               <a key={n.route} href={navHref(n)} className={`rail-item ${route === n.route ? 'on' : ''}`} onClick={() => setMore(false)}>
                 {n.icon}
                 {t(n.labelKey)}
+                {n.route === 'system' && <UpdatingBadge />}
               </a>
             ))}
             <button className={`rail-item ${screenOpen ? 'on' : ''}`} aria-pressed={screenOpen} onClick={() => (setMore(false), toggleScreenWindow())}>
@@ -393,23 +411,25 @@ function MobileNav({ nav, route }: { nav: NavItem[]; route: Route }) {
 }
 
 function UpdatingBadge() {
-  return useUpdateRunning() ? <span className="badge" title={t('app.nav.updating')} /> : null
+  const running = useUpdateRunning()
+  const waiting = (useValveOilView()?.waiting.length ?? 0) > 0
+  return running || waiting ? <span className="badge" title={t(running ? 'app.nav.updating' : 'updates.card.waiting')} /> : null
 }
 
 /** While Valve Oil updates the printer, on every screen, and through Moonraker and Klipper restarting for it. */
 function UpdateBanner() {
   const running = useUpdateRunning()
-  const route = useRoute()
+  const onUpdates = useOnUpdates()
   const install = useStore(valveOil, (s) => (s.status?.progress?.state === 'running' ? s.status.progress : null))
-  // The Updates screen says the same in its own card.
-  if (!running || route === 'updates') return null
+  // System → Updates says the same in its own card.
+  if (!running || onUpdates) return null
   return (
     <Strip>
       <Notice
         tone="warn"
         icon={<LoaderCircle size={16} className="spin" />}
         action={
-          <a href={href('updates')} className="flex-none font-semibold text-accent-ink">
+          <a href={href('system', 'updates')} className="flex-none font-semibold text-accent-ink">
             {t('app.details')}
           </a>
         }
@@ -583,7 +603,7 @@ function TopBar() {
           {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
         </button>
         <button
-          className="estop flex-none"
+          className="estop flex-none max-[374px]:gap-1! max-[374px]:px-2!"
           disabled={conn !== 'open'}
           onClick={async () => {
             // Fluidd's "Confirm emergency stop" setting, shared with it.
@@ -592,7 +612,7 @@ function TopBar() {
           }}
           title={t('app.topbar.estop_title')}
         >
-          <X size={14} /> <span className="hidden xl:inline">{t('app.topbar.estop')}</span>
+          <TriangleAlert size={14} /> <span className="hidden xl:inline">{t('app.topbar.estop')}</span>
           <span className="xl:hidden">{t('app.topbar.estop_short')}</span>
         </button>
       </div>
@@ -674,7 +694,7 @@ function WarningLinks({ warning: w }: { warning: VoPrinterWarning }) {
       {w.url && more(w.url, t('app.warnings.support_issue'), true)}
       {canCalibrate && shaperWarning(w.id) && (route !== 'tune' || (sub && sub !== 'full')) && more(href('tune', 'full'), t('app.warnings.calibrate'))}
       {/* Valve Oil's update warnings, and a board it can't support yet, whose Boards entry says what to report. */}
-      {(w.id.startsWith('valve_oil_') || w.id.includes('_firmware_unsupported')) && route !== 'updates' && more(href('updates'), t('app.details'))}
+      {(w.id.startsWith('valve_oil_') || w.id.includes('_firmware_unsupported')) && !(route === 'system' && sub === 'updates') && more(href('system', 'updates'), t('app.details'))}
     </>
   )
 }

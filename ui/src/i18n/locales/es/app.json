@@ -11,7 +11,6 @@
     "history": "Historial",
     "system": "Sistema",
     "settings": "Ajustes",
-    "updates": "Actualizar",
     "more": "Más",
     "open_fluidd": "Abrir Fluidd",
     "updating": "Actualizando"
@@ -60,7 +59,7 @@
   "topbar": {
     "switch_theme": "Cambiar tema",
     "estop": "Parada de emergencia",
-    "estop_short": "Parar",
+    "estop_short": "Emerg.",
     "estop_title": "Parada de emergencia: detiene la impresora al instante. Después hay que reiniciar Klipper.",
     "estop_confirm_title": "¿Parada de emergencia?",
     "estop_confirm_body": "Klipper detiene la impresora al instante y después hay que reiniciarlo.",

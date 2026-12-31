@@ -66,7 +66,7 @@ Units of measure stay as symbols in every language: `mm`, `mm/s`, `mm³/s`, `m`,
 | settings | ajustes | настройки | beállítások | 设置 | 設定 | paramètres |
 | calibration / calibrate | calibración / calibrar | калибровка / откалибровать | kalibrálás / kalibrál | 校准 | キャリブレーション / キャリブレーションする | calibration / calibrer |
 | tag (RFID) | etiqueta RFID | RFID-метка | RFID-címke | RFID 标签 | RFID タグ | étiquette |
-| emergency stop | parada de emergencia | аварийная остановка | vészleállítás; Vészstop on the stop button | 急停 | 緊急停止 | arrêt d’urgence |
+| emergency stop (E-stop on the stop button) | parada de emergencia; Emerg. on the stop button | аварийная остановка; Аварстоп on the stop button | vészleállítás; Vészstop on the stop button | 急停 | 緊急停止 | arrêt d’urgence; Urgence on the stop button |
 | pause / resume / cancel (a print) | pausar / reanudar / cancelar | пауза / продолжить / отменить | szünet / folytatás / megszakítás; Megszakít on the VO screen's print card | 暂停 / 继续 / 取消 | 一時停止 / 再開 / キャンセル | pause / reprendre / annuler |
 | bed soak | estabilización térmica de la cama | прогрев стола | asztal átmelegítése | 热床稳定测试 | ベッドの熱安定化 | préchauffage du plateau |
 | warning | aviso | предупреждение | figyelmeztetés | 警告 | 警告 | avertissement |

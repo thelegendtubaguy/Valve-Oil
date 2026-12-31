@@ -2,7 +2,7 @@
 
 [← Back to the README](../README.md)
 
-Every setting this project adds, in one place. Run these from Fluidd's console. Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings) sets the saved settings too.
+Every setting this project adds, in one place. Run these from Fluidd's console. Valve Oil UI's [Settings](valve-oil-ui.md#printer-settings) sets the saved settings too.
 
 ## Saved settings
 
@@ -29,6 +29,7 @@ Set with `SAVE_VARIABLE VARIABLE=<name> VALUE=<value>`. They survive restarts an
 | [`vo_homing_guard`](fixes.md#xy-homing-grinding-into-the-frame) | `1` | `0` stops the guard that checks each X and Y touch is armed before it moves and ends one grinding into the frame. Max 4 only. |
 | [`vo_step_loss_monitor`](tools.md#xy-step-loss-monitor) | `1` | Pauses the print and warns when an X or Y motor slips, and cancels it during print start. `0` turns it off. On the Smart 5 it's `0` unless you set it, and slips are then only written to `klippy.log`. Max 4 and Smart 5 only. |
 | [`vo_step_loss_recovery`](tools.md#correcting-the-position-after-a-slip) | `0` | `1` corrects the toolhead position after a print's first slip and keeps printing instead of pausing. It keeps the step-loss monitor on, whatever `vo_step_loss_monitor` says. Max 4 and Smart 5 only. |
+| [`vo_quiet_z_motors`](tools.md#max-4-z-motors) | `1` | `0` switches the Z motors to QIDI's louder mode while printing. Takes effect at the next print start or resume. Max 4 only. |
 | [`vo_hotend_fan_pin`](tools.md#max-4-fans) | `"thr:pa15"` | The toolhead board pin the hotend fan is on: `thr:pa15`, QIDI's, or `thr:pb10`. Unset, the pin in `printer.cfg` is used, and saved here when it's `THR:PB10`. Quote it: `VALUE='"thr:pb10"'`. Takes effect when Klipper next restarts. Max 4 only. |
 | [`vo_board_fan_speed`](tools.md#max-4-fans) | `60` | The mainboard fan's speed in %, from `60`, QIDI's, to `100`. Unset, the speed in `printer.cfg` is used. Max 4 only. |
 | [`vo_exhaust_fan_frequency`](tools.md#fan-pwm-frequency) | `100` | How often the exhaust fan switches on and off below full speed, in Hz, from `30` to `1000`. Takes effect when Klipper next restarts. |
@@ -72,6 +73,7 @@ Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of
 | [`VO_RETRACT LENGTH= SPEED=`](qidi-box.md#extruding-and-retracting-by-hand) | Retracts the filament at the toolhead by `LENGTH` mm at `SPEED` mm/s, and pulls a loaded QIDI Box slot back with it. |
 | [`VO_BOX_FEED_RETRY`](qidi-box.md#extruding-and-retracting-by-hand) | Has the QIDI Box feed the loaded slot again after it stopped with no print running. |
 | [`VO_BOX_SLOT_JOG SLOT= DISTANCE=`](qidi-box.md#moving-a-slot-by-hand) | Moves a QIDI Box slot's filament toward the toolhead or back toward the spool by a set distance. |
+| [`VO_BOX_PURGE_REST`](qidi-box.md#a-print-that-ends-after-a-slot-ran-out) | Purges the rest of a QIDI Box slot that ran out from the toolhead at the waste chute. Not during a print. |
 | [`VO_BOX_SLOT_EJECT SLOT=`](qidi-box.md#ejecting-during-a-print) | Ejects a QIDI Box slot the running print doesn't use, while it prints. |
 | [`VO_BOX_HUMIDITY`](qidi-box.md#box-humidity) | Shows each QIDI Box's humidity and temperature, how long it has been at or above the warning level, and the humidity warning settings. |
 | [`M300 [S<Hz>] [P<ms>]`](tools.md#beeper-songs) | Plays a note on the beeper, as Marlin's `M300` does. `S0` rests. |
@@ -101,6 +103,8 @@ Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of
 | [`VO_BED_SOAK_STOP`](tools.md#bed-soak-test) | Stops the bed soak test. |
 | [`VO_BED_DRY TEMP= HOURS=`](tools.md#drying-filament-on-the-bed) | Dries filament on the bed between prints, 40 to 100 °C for 1 to 24 hours. Homing and print starts are refused while it runs. |
 | [`VO_BED_DRY_STOP`](tools.md#drying-filament-on-the-bed) | Stops drying filament on the bed and turns the bed and chamber off. |
+| [`VO_LUBRICATE JOB= [MOVE=]`](tools.md#oiling-the-rods-and-greasing-the-screws) | Gets the printer ready to oil its rods (`JOB=rods`) or grease its Z screws (`JOB=screws`), then with `MOVE=spread`, `MOVE=down`, or `MOVE=up` makes the job's next move. Between prints only. **The toolhead and bed move**, so clear the build plate first. |
+| [`VO_LUBRICATE_RECORD JOB= [UNDO=1] [SKIP=1] [EVERY=]`](tools.md#oiling-the-rods-and-greasing-the-screws) | Records a job as done now. `UNDO=1` takes that back, `SKIP=1` skips it this time, and `EVERY=` sets the days between reminders, 0 for never. |
 | [`VO_PROBE_ACCURACY_CENTER`](tools.md) | Probe accuracy at the bed center. |
 | [`VO_CORNER_BED_SCREW_CHECK`](tools.md#bed-screws) | Levels, then shows bed screw adjustments. |
 | [`COMPARE_BELTS_RESPONSES`, `AXES_SHAPER_CALIBRATION`, `CREATE_VIBRATIONS_PROFILE`, `AXES_MAP_CALIBRATION`, `EXCITATE_AXIS_AT_FREQ`](tools.md#shaketune) | Shake&Tune's tools. Results are in `config/vo_shaketune/`. |
@@ -129,7 +133,7 @@ Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of
 
 ## Updates
 
-Fluidd's Settings page has a **Valve Oil** section, and Valve Oil UI an [Updates](valve-oil-ui.md#updates) screen, with the **Automatic updates** switch, the **Update window**, and **Update now**. Valve Oil UI and the VO screen also have **Check for updates**, how often the printer asks GitHub for a new release, every 6 hours unless you change it. Valve Oil UI also has **Receive experimental updates**, off by default, which installs development builds instead of releases. See [Experimental updates](install.md#experimental-updates). Over SSH:
+Fluidd's Settings page has a **Valve Oil** section, and Valve Oil UI has [System → Updates](valve-oil-ui.md#updates), with the **Automatic updates** switch, the **Update window**, and **Update now**. Valve Oil UI and the VO screen also have **Check for updates**, how often the printer asks GitHub for a new release, every 6 hours unless you change it. Valve Oil UI also has **Receive experimental updates**, off by default, which installs development builds instead of releases. See [Experimental updates](install.md#experimental-updates). Over SSH:
 
 | Command | What it does |
 |---|---|
@@ -147,7 +151,7 @@ See [Installing, updating, and uninstalling](install.md) for the dry run and the
 
 ## Quiet hours
 
-Quiet hours make the printer quieter every night between two hours, for a long print you leave running while people sleep nearby. Turn them on and set them in Valve Oil UI's **Settings → Printer** or on the VO screen's **Settings → Printer**. They start at `vo_quiet_hours_start` and end at `vo_quiet_hours_end` on the printer's clock, in its [time zone](#time-zone), so 22 to 8 runs from 22:00 to 08:00 the next morning. During them:
+Quiet hours make the printer quieter every night between two hours, for a long print you leave running while people sleep nearby. Turn them on and set them in Valve Oil UI's **Settings → Alerts** or on the VO screen's **Settings → Printer**. They start at `vo_quiet_hours_start` and end at `vo_quiet_hours_end` on the printer's clock, in its [time zone](#time-zone), so 22 to 8 runs from 22:00 to 08:00 the next morning. During them:
 
 - A running print moves at the share of its speed and acceleration set in **Print speed**, from 50% to 100%. Retracts, purges, and QIDI Box loads keep their speed. The print's own speed and acceleration commands can't raise it, and **Speed** in the print's Tune panel stays yours to change on top of it. A paused print, calibrations, and moves you make between prints aren't slowed.
 - The exhaust fan runs no faster than **Exhaust fan limit**, whatever the print or you ask for. The part cooling, auxiliary, hotend, and board fans aren't changed, since a print needs them.

@@ -53,6 +53,11 @@ THR_LOSS = [
     "2026-11-22 13:31:00 - vo_klipper_health: Klipper had to resend commands to THR 13 times in the last 10 "
     "minutes, and 124 times since Klipper started. A healthy board needs no resends.",
 ]
+# The line it writes when the mainboard and a Box drop off USB together, as in issue #669.
+LOST_BOARDS = [
+    "2026-12-31 07:41:19 - vo_klipper_health: Lost the connection to the mainboard (mcu) and Box 1 (mcu_box1). Klipper "
+    "will stop, and its error can name something else, such as \"Heater heater_bed not heating at expected rate\".",
+]
 HEALTH_ONLY = [
     "2026-11-22 12:30:00 - vo_klipper_health: timers=53 main_thread_load=0.17 peak=0.26 max_delay=0.017",
     "2026-11-22 12:30:06 - vo_klipper_health: 33 endstop syncs from 12:29:01 passed; THR spare 26.7 ms from mcu, "
@@ -106,6 +111,7 @@ class SignatureTest(unittest.TestCase):
              {"load_cell_reply_lost", "qidi_error"}),
             ("the THR stopped taking commands while probing", _log(THR_STALL), {"board_command_stall"}),
             ("Klipper kept resending the THR its commands", _log(THR_LOSS), {"board_link_losing_commands"}),
+            ("the mainboard and a Box dropped off USB", _log(LOST_BOARDS), {"board_connection_lost"}),
             ("a closed-loop driver didn't answer", _log(CLOSED_LOOP_SILENT), {"closed_loop_driver_not_answering"}),
             ("the toolhead board's supply read high", _log(SUPPLY_HIGH), {"toolhead_supply_high"}),
         ):
@@ -122,6 +128,10 @@ class SignatureTest(unittest.TestCase):
         ):
             with self.subTest(name):
                 self.assertEqual(_found(path), {})
+
+    def test_a_lost_connection_names_the_boards(self) -> None:
+        finding = _found(_log(LOST_BOARDS))["board_connection_lost"]
+        self.assertEqual(finding["details"], ["the mainboard (mcu) and Box 1 (mcu_box1)"])
 
     def test_step_clock_offset_names_how_far_off(self) -> None:
         finding = _found(LOGS / "step-clock-offset.log")["box_step_clock_offset"]

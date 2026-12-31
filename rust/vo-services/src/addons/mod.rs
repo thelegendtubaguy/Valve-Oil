@@ -5,7 +5,7 @@
 //!   installed remote-access add-on ([`remote`]), and installs, updates, relinks, or removes one by running the
 //!   bundled `addons.sh` as root, one change at a time ([`jobs`]). A change runs in its own session and records its
 //!   result in files, so it finishes and is reported even if this service restarts.
-//! - It sets where spools are kept: on the printer, on a Spoolman server, or nowhere ([`spoolman`]).
+//! - It sets where spools are kept: on the printer or on a Spoolman server ([`spoolman`]).
 //! - It answers the add-ons' own actions: an OctoEverywhere link code, Tailscale's login and logout, and joining and
 //!   leaving ZeroTier networks.
 //!

@@ -257,7 +257,7 @@ On printers with QIDI's RGB light, while the alert's wait lasts, the light SHALL
 - **THEN** the light breathes amber during the wait, shows green for 2 s, and turns off
 
 ### Requirement: External spool load alert settings and test
-Valve Oil UI SHALL show `vo_load_alert_tune` and, on printers with the RGB light, `vo_load_alert_light` in Settings → Printer, with a Play button that runs `VO_LOAD_ALERT_TEST` for the chosen tune. `VO_LOAD_ALERT_TEST [TUNE=] [PART=call|answer|both]` SHALL play a tune's call, answer, or both on the beeper, defaulting to the saved tune and both. It SHALL refuse an unknown tune or part, and a printer without a beeper.
+Valve Oil UI SHALL show `vo_load_alert_tune` and, on printers with the RGB light, `vo_load_alert_light` in Settings, with a Play button that runs `VO_LOAD_ALERT_TEST` for the chosen tune. `VO_LOAD_ALERT_TEST [TUNE=] [PART=call|answer|both]` SHALL play a tune's call, answer, or both on the beeper, defaulting to the saved tune and both. It SHALL refuse an unknown tune or part, and a printer without a beeper.
 
 #### Scenario: Previewing a tune
 - **WHEN** the operator chooses Robot and presses Play
@@ -488,7 +488,7 @@ Valve Oil's cancel of a paused print SHALL restore the G-code state named by the
 - **AND** a lone X or Z home on another printer is unchanged
 
 ### Requirement: Continue a Box runout without the operator
-Without a saved order, `vo_box_runout` SHALL decide a Box slot runout: `pause` pauses, `type` continues from the first offered slot of the same type in any color, and `type_color` from the first of the same type and color, a slot with the same filament, vendor, and color first, and among equals one that no queued print uses. It SHALL skip the empty slot and the external spool and suppress the pause alert on success. Valve Oil UI and the VO screen SHALL offer it in Settings → Printer with a Box.
+Without a saved order, `vo_box_runout` SHALL decide a Box slot runout: `pause` pauses, `type` continues from the first offered slot of the same type in any color, and `type_color` from the first of the same type and color, a slot with the same filament, vendor, and color first, and among equals one that no queued print uses. It SHALL skip the empty slot and the external spool and suppress the pause alert on success. Valve Oil UI and the VO screen SHALL offer it in Settings with a Box.
 
 #### Scenario: Same type in another color
 - **WHEN** slot 1A with black PLA Matte runs out with `type`, 1B holds white PLA Silk, and 1C holds PLA-CF
@@ -604,7 +604,7 @@ On printers with QIDI's RGB light, when a print completes while `VO_LIGHT_EFFECT
 - **THEN** the light shows QIDI's status light and doesn't breathe again
 
 ### Requirement: Finished print light ends
-The finished print light SHALL go back to the status light, with the colors `VO_LIGHT_EFFECT` had before, when the next print starts or `vo_finish_light` is turned off. An effect or color set meanwhile SHALL be left as set, and turning the light on after turning it off SHALL bring back the status light. Valve Oil UI SHALL offer `vo_finish_light` in Settings → Printer on printers with the RGB light.
+The finished print light SHALL go back to the status light, with the colors `VO_LIGHT_EFFECT` had before, when the next print starts or `vo_finish_light` is turned off. An effect or color set meanwhile SHALL be left as set, and turning the light on after turning it off SHALL bring back the status light. Valve Oil UI SHALL offer `vo_finish_light` in Settings on printers with the RGB light.
 
 #### Scenario: The next print starts
 - **WHEN** the next print starts while the light breathes for the last one

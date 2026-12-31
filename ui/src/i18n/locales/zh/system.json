@@ -1,6 +1,7 @@
 {
   "tabs": {
     "overview": "概览",
+    "updates": "更新",
     "services": "服务",
     "logs": "日志",
     "ssh": "SSH 控制台",
@@ -26,7 +27,6 @@
       "os": "操作系统",
       "distribution": "发行版",
       "distribution_like": "类似发行版",
-      "codename": "代号",
       "kernel": "内核",
       "virtualization": "虚拟化"
     },
@@ -66,13 +66,8 @@
     "title": "{{name}} MCU",
     "info_title": "{{name}} MCU 信息",
     "details": "详情",
-    "klipper_name": "Klipper 名称",
-    "micro_controller": "微控制器",
     "version": "版本",
-    "application": "应用",
-    "non_critical": "非关键连接",
     "disconnected": "已断开",
-    "connected": "已连接",
     "awake": "唤醒",
     "constants": "常量",
     "last_stats": "最近统计",
@@ -239,7 +234,7 @@
       "running": "正在检查打印机的日志。这可能需要一分钟。",
       "failed": "检查未能完成。",
       "unreadable": "此页面无法读取打印机的响应。",
-      "needs_newer": "故障检查需要更新版本的 Valve Oil。请在更新页面更新 Valve Oil 后再使用。",
+      "needs_newer": "故障检查需要更新版本的 Valve Oil。请在“系统 → 更新”更新 Valve Oil 后再使用。",
       "not_run": "尚未运行检查。",
       "none_found": "未发现已知故障。",
       "found_other": "发现 {{count}} 个已知问题。",

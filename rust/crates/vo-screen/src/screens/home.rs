@@ -4,11 +4,12 @@
 //! start later, or the notice of one that didn't start, or the next print in the queue, or with none queued the last
 //! print over one queued on a paired printer (`screens::other_queues`); the loaded filament with
 //! what's left on or used from the spool when spools are kept, and Unload and Eject; and the fans, with a Box's heat at the end
-//! while one heats. The Box's slots are on the Box tab, not here, so any number of Boxes fits.
+//! while one heats, or in their place a lubrication job that's due (`screens::lubricate`). The Box's slots are on the Box tab, not here, so any number of Boxes fits.
 
 use super::control::{self, Sub};
 use super::dry;
 use super::frame::content;
+use super::lubricate;
 use super::other_queues;
 use super::plate::{self, PlateView};
 use super::preheat;
@@ -51,7 +52,14 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PlateView) {
     let (heaters_row, rest) = c.split_top(HEATER_ROW - 12.0 * short, GAP);
     let fans = crate::data::control::fans(&s.printer);
     let box_heat = b.climates.iter().any(|c| c.target.is_some_and(|t| t > 0.0));
-    let middle = if !fans.is_empty() || box_heat {
+    // A lubrication job that's due takes the fans' place, so the last print keeps its own.
+    let due = lubricate::home_due(s);
+    let middle = if let Some(due) = due {
+        let (middle, strip) = rest.split_bottom(STRIP_ROW - 8.0 * short, GAP);
+        widgets::card(ui, strip);
+        lubricate::home_line(ui, strip.inset4(0.0, 6.0, 0.0, 16.0), s, due);
+        middle
+    } else if !fans.is_empty() || box_heat {
         let (middle, strip) = rest.split_bottom(STRIP_ROW - 8.0 * short, GAP);
         fans_strip(ui, strip, s, b, &fans);
         middle
@@ -631,6 +639,9 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, model: &crate::data::box
         }
         if shown.eject {
             buttons.push(("Eject", Icon::Eject, BoxAction::Eject(sl.index), a.eject));
+        }
+        if shown.purge {
+            buttons.push(("Purge the rest", Icon::Droplets, BoxAction::PurgeRest(sl.index), a.purge));
         }
     }
     if buttons.is_empty() {

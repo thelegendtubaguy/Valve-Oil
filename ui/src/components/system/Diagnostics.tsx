@@ -9,6 +9,8 @@ import { DiagnosticsEditor } from './DiagnosticsEditor'
 import { StateExplorer } from './StateExplorer'
 import { FaultCheckCard } from './FaultCheck'
 import { StoredFaultsCard } from './StoredFaults'
+import { VoSettingCards } from '../settings/PrinterSettings'
+import { VO_SETTING_PAGES } from '../../state/vo-settings'
 import { t } from '../../i18n'
 import { tr } from '../../i18n/rich'
 
@@ -26,6 +28,7 @@ export function Diagnostics() {
       <div className="grid min-w-0 grid-cols-1 gap-3.5">
         <FaultCheckCard />
         <StoredFaultsCard />
+        <VoSettingCards groups={VO_SETTING_PAGES.diagnostics} />
         <Card
           title={t('system.tabs.diagnostics')}
           icon={<ChartLine size={15} />}

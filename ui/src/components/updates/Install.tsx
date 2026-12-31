@@ -1,12 +1,10 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Circle, CircleCheck, CircleX, Eye, LoaderCircle, ScrollText } from 'lucide-react'
-import { Card, Empty, Notice } from '../ui'
-import { LogButtons, RefreshButton, useLogFiles, type LogFile } from '../system/bits'
-import { fmtClock, fmtDateTime, fmtSize } from '../../lib/format'
-import { useConnected } from '../../state/printer'
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { Circle, CircleCheck, CircleX, Eye, LoaderCircle } from 'lucide-react'
+import { Card, Notice } from '../ui'
+import { fmtClock, fmtDateTime } from '../../lib/format'
 import { readLocal, saveLocal } from '../../lib/browser'
-import { VO_RUN_LOG_NAME, type VoProgressOrigin, type VoStatusProgress } from '../../qidi/vo-status'
-import { t, type MessageKey } from '../../i18n'
+import { type VoProgressOrigin, type VoStatusProgress } from '../../qidi/vo-status'
+import { t } from '../../i18n'
 import { usePageVisible } from '../visibility'
 
 // The System screen's log viewer, loaded when a log is opened.
@@ -17,7 +15,7 @@ const origin = (o: VoProgressOrigin) => t(`updates.install.origin.${o}`)
 /** The same, to follow "Last install": "over SSH". */
 const originShort = (o: VoProgressOrigin) => t(`updates.install.origin_short.${o}`)
 
-// A finished install that didn't succeed stays on the Updates screen this long, until it's closed.
+// A finished install that didn't succeed stays on System → Updates this long, until it's closed.
 const SHOW_STOPPED_MS = 24 * 60 * 60 * 1000
 const DISMISSED_KEY = 'vo-install-dismissed'
 export const dismissedInstall = () => readLocal(DISMISSED_KEY)
@@ -151,67 +149,8 @@ export function InstallStepsCard({ progress, reconnect, onDismiss }: { progress:
   )
 }
 
-// The run kinds the installer names its logs by (valve-oil-<mode>-...); another mode is shown as its name.
-const KINDS = ['install', 'usb', 'uninstall', 'restore-backup']
-
-const runKind = (name: string) => {
-  const mode = name.replace(/^valve-oil-/, '').replace(/-\d{8}-\d{6}(-\d+)?\.log$/, '')
-  return KINDS.includes(mode) ? t(`updates.logs.kind.${mode.replace(/-/g, '_')}` as MessageKey) : mode.replace(/-/g, ' ')
-}
-
-/**
- * The log of each install, update, uninstall, and backup restore, from Moonraker's logs folder where the installer
- * keeps its newest ten, with how the last install was started and how it ended.
- */
-export function InstallerLogsCard({ progress }: { progress: VoStatusProgress | null }) {
-  const { files, error, loading, load } = useLogFiles()
-  const [viewing, setViewing] = useState<LogFile | null>(null)
-  const open = useConnected()
-  // Again when Moonraker comes back, and when an install starts or ends, which writes a log.
-  useEffect(() => {
-    if (open) load()
-  }, [open, load, progress?.state, progress?.started_at])
-  const logs = useMemo(() => (files ?? []).filter((f) => VO_RUN_LOG_NAME.test(f.filename)).sort((a, b) => b.modified - a.modified), [files])
-
-  return (
-    <Card
-      title={t('updates.logs.title')}
-      icon={<ScrollText size={15} />}
-      aside={<RefreshButton onClick={load} loading={loading} disabled={!open} />}
-    >
-      <LastInstall progress={progress} />
-      {error || logs.length === 0 ? (
-        <Empty>{error || t(files ? 'updates.logs.none' : 'common.loading')}</Empty>
-      ) : (
-        <div className="grid">
-          {logs.map((f) => (
-            <div key={f.filename} className="flex items-center gap-3 border-t border-line py-2 first:border-t-0">
-              <div className="min-w-0 flex-1">
-                <div className="font-medium">
-                  {runKind(f.filename)}
-                  {progress?.state === 'running' && progress.log === f.filename && <span className="ml-2 text-[12px] font-semibold text-accent-ink">{t('updates.logs.running')}</span>}
-                </div>
-                <div className="num text-[12.5px] text-ink-3">
-                  {fmtDateTime(f.modified * 1000)} · {fmtSize(f.size)}
-                </div>
-              </div>
-              <LogButtons file={f} onView={() => setViewing(f)} className="iconbtn" />
-            </div>
-          ))}
-        </div>
-      )}
-      <div className="mt-2 text-[12px] text-ink-3">{t('updates.logs.kept')}</div>
-      {viewing && (
-        <Suspense>
-          <LogViewer file={viewing} onClose={() => setViewing(null)} />
-        </Suspense>
-      )}
-    </Card>
-  )
-}
-
 /** How the last install was started and how it ended, or nothing while one runs or none was recorded. */
-function LastInstall({ progress }: { progress: VoStatusProgress | null }) {
+export function LastInstall({ progress }: { progress: VoStatusProgress | null }) {
   if (!progress || progress.state === 'running') return null
   const when = parseTime(progress.finished_at ?? progress.started_at)
   // How it was started, then when, follow "Last install" in each message: " over SSH", ", Nov 20, 2026, 3:04 PM".
@@ -225,7 +164,7 @@ function LastInstall({ progress }: { progress: VoStatusProgress | null }) {
         ? (['info', t('updates.logs.last_handed_off', { how, at })] as const)
         : (['warn', step ? t('updates.logs.last_stopped_at', { how, at, step }) : t('updates.logs.last_stopped', { how, at })] as const)
   return (
-    <Notice tone={tone} className="mb-2">
+    <Notice tone={tone}>
       {text}
     </Notice>
   )

@@ -43,15 +43,27 @@ SUPERSEDED = [{"patch_id": "max4-box-valve-oil-v5", "version": "02.03.01.21-valv
                "sha256": "564bee0576a7f11830507994cb3e0be3c7d2a919028f9d6ca3a8d8bb6b0f4f93"},
               {"patch_id": "max4-box-shutdown-fix-v1", "version": "02.03.01.21-tltg-shutdownfix1",
                "sha256": "bbd5c025ba98956cd7c5ed83d52601d55db50e1f96be4fcf597376510c863a5d"}]
+# The interrupts without a vector on the Box's STM32F401.
+RESERVED_IRQS = {19, 20, 21, 22, 39, 43, 44, 45, 46, 48, 52, 53, 54, 55, 61, 62, 63, 64, 65, 66, 74, 75, 76, 77, 78, 79, 80, 82, 83}
+
+
+def unused_bytes(handler: int) -> list[dict]:
+    """The bytes a Box bootloader never reads or runs: the vectors of the interrupts it never enables, all but IRQ 67
+    (USB), which point at its default `handler`, and the blank flash after its code. It moves the vector table only to
+    start the application."""
+    vectors = [struct.pack("<I", 0 if irq in RESERVED_IRQS else handler) for irq in range(85)]
+    return [{"offset": "0x40", "value": b"".join(vectors[:67]).hex(), "description": "Vectors of IRQ 0-66, never enabled."},
+            {"offset": "0x150", "value": b"".join(vectors[68:]).hex(), "description": "Vectors of IRQ 68-84, never enabled."},
+            {"offset": "0x5000", "value": "ff", "length": 0x3000, "description": "Blank flash after the code."}]
+
+
 BOOTLOADERS = [
-    {"sha256": "64962da860449bd3af7ead7cc194ec01192493b0b3e7eedc70e384f61bf7b1e4", "identity_reply": "0112"},
+    {"sha256": "64962da860449bd3af7ead7cc194ec01192493b0b3e7eedc70e384f61bf7b1e4", "identity_reply": "0112",
+     "inert_bytes": unused_bytes(0x08004a2d)},
     {"sha256": "1e00811df777a8cf21098b1386319a440c90e04aa2a9ab0aeef11dc810891b1e", "identity_reply": "01120103",
-     "inert_bytes": [{"offset": "0x43", "value": "08",
-                      "description": "Top byte of the IRQ 0 (WWDG) vector, which points at the default handler; the "
-                                     "bootloader enables only IRQ 67 and moves the vector table only to start the "
-                                     "application."}]},
+     "inert_bytes": unused_bytes(0x08004b05)},
     {"sha256": "78a40301e48ba57c781a78c487ada67bce264aa34450c89c06daf4c972e3a51f", "identity_reply": "01120103",
-     "description": "1e00811d with 0x20 at its inert byte 0x43 (issue #1047)."},
+     "description": "1e00811d with 0x20 at 0x43, in an unused vector (issue #1047)."},
 ]
 # The image a Box must end on for each printer's target QIDI firmware (installer/package.yaml).
 TARGETS = {"01.01.07.02": "patched", "01.01.02.02": "patched", "smart5-01.01.02.01": "patched",

@@ -1,14 +1,17 @@
-//! Settings → Printer: Valve Oil's printer settings VO UI shows in its Settings → Printer, saved on the printer with
-//! `SAVE_VARIABLE` as VO UI saves them, and a way to the timelapse's settings (VO UI's Settings → Timelapse). Motors off
-//! when idle, and the auxiliary fan's speed while the chamber heats, are rows of choices, drawn as Screen's Sleep when
-//! idle, as is what a Box slot runout does, with a Box. The load alert's tune opens a list, as VO UI's `<select>`, with
-//! Play beside it, and its light is a switch, as is the light when a print finishes. Skew correction opens a list of Off
-//! and the skew profiles, which VO UI's Tune → Skew adds, once there is one. The bed mesh's area and probe
-//! points (`vo_bed_mesh_grid`) are a card of their own, each X and Y a value that opens the number keypad. Polar cooler
-//! attached is a switch on printers with the cooler's pin, the filament cutter's cuts are counted with Blade replaced
-//! beside them, and the fitted hotend and measuring new filaments during prints on those that measure. Quiet hours are a card of their own: the switch, the start
-//! and end hours each opening a grid of the day's hours, the print speed and exhaust fan limit as − value +, and the
-//! lights and beeper switches, the rows under the switch dimmed while it's off, as VO UI dims them.
+//! Settings → Printer: Valve Oil's printer settings VO UI shows in its Settings, saved on the printer with `SAVE_VARIABLE`
+//! as VO UI saves them, under the names of VO UI's pages: Alerts, Camera and timelapse, Filament and Box, Hardware, and
+//! Printing. VO UI gives each a page of its own, and here they are headings on one tab, as the tabs fill the top bar. The
+//! camera's only card is a way to the timelapse's settings. Motors off when idle, and the auxiliary fan's speed while the
+//! chamber heats, are rows of choices, drawn as Screen's Sleep when idle, as is what a Box slot runout does, with a Box.
+//! The load alert's tune opens a list, as VO UI's `<select>`, with Play beside it, and its light is a switch, as is the
+//! light when a print finishes. Skew correction opens a list of Off and the skew profiles, which VO UI's Tune → Skew adds,
+//! once there is one. The bed mesh's area and probe points (`vo_bed_mesh_grid`) are a card of their own, each X and Y a
+//! value that opens the number keypad. Polar cooler attached is a switch on printers with the cooler's pin, as is
+//! Quiet Z motors while printing on the Max 4, the filament cutter's cuts are counted with Blade replaced beside them,
+//! and the fitted hotend and measuring new filaments during prints show on those that measure. Quiet hours are a card
+//! of their own: the switch and, while it's on, the start and end hours each opening a grid of the day's hours, the
+//! print speed and exhaust fan limit as − value +, and the lights and beeper switches. As in VO UI, a row that does
+//! nothing while a switch is off shows once that switch is on.
 
 use super::super::{filament_measure, hotend};
 use super::{open_button, row, row_height, stepper, Act, Choose, MeshKeypad};
@@ -218,11 +221,14 @@ enum QuietRow {
     Beeper,
 }
 
-/// The rows Quiet hours shows (VO UI's `when`): none without the module, the exhaust fan's with it, the lights' with
-/// the chamber light or the RGB light, and the beeper's with `vo_beeper`.
+/// The rows Quiet hours shows (VO UI's `when` and `needs`): none without the module, only the switch while it's off, the
+/// exhaust fan's with it, the lights' with the chamber light or the RGB light, and the beeper's with `vo_beeper`.
 fn quiet_rows(p: &Printer) -> Vec<QuietRow> {
     if !p.has(QUIET_HOURS) {
         return Vec::new();
+    }
+    if !quiet_hours_on(p) {
+        return vec![QuietRow::Switch];
     }
     let mut rows = vec![QuietRow::Switch, QuietRow::Hours, QuietRow::Speed];
     if p.has("fan_generic chamber_circulation_fan") {
@@ -316,8 +322,8 @@ fn quiet_card_height(ui: &Ui<Action>, s: &State, draft: Option<[u32; 2]>) -> f32
     quiet_rows(&s.printer).into_iter().map(|row| quiet_row_height(ui, s, row, hours)).sum()
 }
 
-/// The Quiet hours card at `y`. Returns its bottom.
-fn quiet_card(ui: &mut Ui<Action>, s: &State, draft: Option<[u32; 2]>, y: f32) -> f32 {
+/// The Quiet hours card at `y`.
+fn quiet_card(ui: &mut Ui<Action>, s: &State, draft: Option<[u32; 2]>, y: f32) {
     let c = viewport();
     let p = &s.printer;
     let ready = p.ready();
@@ -326,7 +332,6 @@ fn quiet_card(ui: &mut Ui<Action>, s: &State, draft: Option<[u32; 2]>, y: f32) -
     let card = Rect::new(c.x, y, c.w, quiet_card_height(ui, s, draft));
     widgets::card(ui, card);
     let mut top = y;
-    let mut dim_from = None;
     for (i, kind) in quiet_rows(p).into_iter().enumerate() {
         let at = Rect::new(c.x, top, c.w, quiet_row_height(ui, s, kind, hours));
         let (title, sub) = quiet_title(kind);
@@ -350,15 +355,8 @@ fn quiet_card(ui: &mut Ui<Action>, s: &State, draft: Option<[u32; 2]>, y: f32) -
             QuietRow::Lights => switch_row(ui, QUIET_LIGHTS, switch(p, QUIET_LIGHTS, true)),
             QuietRow::Beeper => switch_row(ui, QUIET_BEEPER, switch(p, QUIET_BEEPER, true)),
         }
-        if kind == QuietRow::Switch {
-            dim_from = Some(at.bottom());
-        }
         top = at.bottom();
     }
-    if let Some(from) = dim_from.filter(|_| !on) {
-        dim_rows(ui, card, from);
-    }
-    card.bottom()
 }
 
 /// The Hours row: its title, why the hours aren't saved when they're equal, and the start and end hours, each opening
@@ -386,23 +384,24 @@ fn hours_row(ui: &mut Ui<Action>, s: &State, at: Rect, hours: [u32; 2], ready: b
     open_button(ui, to_x - 10.0, cy, &hour_label(s, hours[0]), pick(0), ready);
 }
 
-/// Rows from `from` to the card's bottom shown at VO UI's `opacity-55`: the card's color over them at 45%, kept inside
-/// the card's rounded bottom corners. They stay tappable, as in VO UI.
-fn dim_rows(ui: &mut Ui<Action>, card: Rect, from: f32) {
-    const RADIUS: f32 = 14.0;
-    let fill = ui.theme.surface.with_alpha(0.45);
-    let upper = Rect::new(card.x, from, card.w, card.bottom() - RADIUS - from);
-    ui.push(Step::Box { r: upper, radius: 0.0, fill, ring: None });
-    let lower = Rect::new(card.x + RADIUS, card.bottom() - RADIUS, card.w - 2.0 * RADIUS, RADIUS);
-    ui.push(Step::Box { r: lower, radius: 0.0, fill, ring: None });
-}
-
 /// Polar cooler attached shows on printers with the cooler's pin (VO UI's `when`).
 fn polar_cooler_row(p: &Printer) -> bool {
     p.has(crate::data::control::POLAR_COOLER)
 }
 
 const POLAR_COOLER_TITLE: &str = "Polar cooler attached";
+
+/// Whether the Max 4's Z motors stay in their quiet mode while it prints: on unless saved off.
+pub fn quiet_z_motors(p: &Printer) -> bool {
+    switch(p, "vo_quiet_z_motors", true)
+}
+
+/// The Z motors' row shows with QIDI's closed-loop X/Y drivers, which only the Max 4 has (VO UI's `when`).
+fn quiet_z_motors_row(p: &Printer) -> bool {
+    p.has("closed_loop x")
+}
+
+const QUIET_Z_MOTORS_TITLE: &str = "Quiet Z motors while printing";
 
 const CUTTER_TITLE: &str = "Filament cutter";
 const BLADE_REPLACED: &str = "Blade replaced";
@@ -535,8 +534,8 @@ fn mesh_card_height(ui: &Ui<Action>, grid: &Grid) -> f32 {
 }
 
 /// The bed mesh card at `y`, its rows' values opening the keypad and Reset where a value isn't printer.cfg's, then
-/// when the values take effect. Returns its bottom.
-fn mesh_card(ui: &mut Ui<Action>, grid: &Grid, y: f32, enabled: bool) -> f32 {
+/// when the values take effect.
+fn mesh_card(ui: &mut Ui<Action>, grid: &Grid, y: f32, enabled: bool) {
     let c = viewport();
     let card = Rect::new(c.x, y, c.w, mesh_card_height(ui, grid));
     widgets::card(ui, card);
@@ -575,7 +574,6 @@ fn mesh_card(ui: &mut Ui<Action>, grid: &Grid, y: f32, enabled: bool) -> f32 {
     ui.push(Step::Box { r: Rect::new(c.x, top, c.w, 1.0), radius: 0.0, fill: line, ring: None });
     let note = ui.tr(MESH_RESTART);
     widgets::text_fit(ui, c.x + 16.0, top + 12.0, lh(14.0), note, TextStyle::new(14.0, 400), ink_3, c.w - 32.0);
-    card.bottom()
 }
 
 /// The bed mesh keypad, over the pane.
@@ -632,7 +630,7 @@ fn choice_row_height<T>(ui: &Ui<Action>, title: &'static str, choices: &[(T, Str
     control_row_height(ui, viewport().w, title, choice_widths(ui, choices).1)
 }
 
-/// A card titled `title` with a button for each choice at its right, the chosen one on. Returns the card's bottom.
+/// A card titled `title` with a button for each choice at its right, the chosen one on.
 fn choice_row<T: Copy + PartialEq>(
     ui: &mut Ui<Action>,
     y: f32,
@@ -641,7 +639,7 @@ fn choice_row<T: Copy + PartialEq>(
     chosen: T,
     act: fn(T) -> Act,
     enabled: bool,
-) -> f32 {
+) {
     let c = viewport();
     let (widths, controls_w) = choice_widths(ui, choices);
     let card = Rect::new(c.x, y, c.w, control_row_height(ui, c.w, title, controls_w));
@@ -654,7 +652,6 @@ fn choice_row<T: Copy + PartialEq>(
         widgets::button(ui, b, kind, Label::new(label, 17.0), Action::Settings(act(*value)), enabled);
         x += w + 6.0;
     }
-    card.bottom()
 }
 
 const MOTORS_OFF_TITLE: &str = "Motors off when idle";
@@ -714,47 +711,138 @@ fn tune_row_height(ui: &Ui<Action>, s: &State) -> f32 {
     control_row_height(ui, viewport().w, TUNE_TITLE, play_w + 8.0 + tune_w)
 }
 
-/// The cards' heights, top to bottom, for the rows this printer shows. `quiet` is Quiet hours' unsaved pair.
-fn card_heights(ui: &Ui<Action>, s: &State, quiet: Option<[u32; 2]>) -> Vec<f32> {
-    let mut cards = vec![choice_row_height(ui, MOTORS_OFF_TITLE, &motors_off_choices(ui, s))];
-    if chamber_aux_fan_row(&s.printer) {
-        cards.push(choice_row_height(ui, CHAMBER_AUX_FAN_TITLE, &chamber_aux_fan_choices(ui)));
+/// VO UI's Settings pages the cards are from, in the order they are here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Section {
+    Alerts,
+    Camera,
+    Filament,
+    Hardware,
+    Printing,
+}
+
+impl Section {
+    const ALL: [Section; 5] =
+        [Section::Alerts, Section::Camera, Section::Filament, Section::Hardware, Section::Printing];
+
+    fn title(self, ui: &Ui<Action>) -> &'static str {
+        match self {
+            Section::Alerts => ui.tr("Alerts"),
+            Section::Camera => ui.tr("Camera and timelapse"),
+            Section::Filament => ui.tr("Filament and Box"),
+            Section::Hardware => ui.tr("Hardware"),
+            // The act of printing, apart from Home's "Printing", which says a print runs.
+            Section::Printing => match ui.locale() {
+                Language::English => "Printing",
+                Language::French => "Impression",
+                Language::Hungarian => "Nyomtatás",
+                Language::Russian => "Печать",
+                Language::Chinese => "打印",
+                Language::Japanese => "印刷",
+            },
+        }
     }
-    if !skew::profiles(&s.printer).is_empty() {
-        cards.push(skew_row_height(ui, s));
+
+    fn cards(self) -> &'static [Card] {
+        match self {
+            Section::Alerts => &[Card::LoadAlert, Card::FinishLight, Card::QuietHours],
+            Section::Camera => &[Card::Timelapse],
+            Section::Filament => &[Card::Runout, Card::MeasureNewFilaments],
+            Section::Hardware => {
+                &[Card::Hotend, Card::PolarCooler, Card::QuietZMotors, Card::Cutter, Card::Skew, Card::BedMesh]
+            }
+            Section::Printing => &[Card::MeasureZOffset, Card::ChamberAuxFan, Card::MotorsOff],
+        }
     }
-    if let Some(grid) = mesh_grid::read(&s.printer) {
-        cards.push(mesh_card_height(ui, &grid));
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Card {
+    LoadAlert,
+    FinishLight,
+    QuietHours,
+    Timelapse,
+    Runout,
+    MeasureNewFilaments,
+    Hotend,
+    PolarCooler,
+    QuietZMotors,
+    Cutter,
+    Skew,
+    BedMesh,
+    MeasureZOffset,
+    ChamberAuxFan,
+    MotorsOff,
+}
+
+/// Whether this printer has what the card sets (VO UI's `when`).
+fn shows(s: &State, card: Card) -> bool {
+    let p = &s.printer;
+    match card {
+        Card::LoadAlert => alert_rows(p).0,
+        Card::FinishLight => finish_light_row(p),
+        Card::QuietHours => p.has(QUIET_HOURS),
+        Card::Timelapse => s.timelapse.present,
+        Card::Runout => runout_row(p),
+        Card::MeasureNewFilaments => measured::known(p) && filament_measure::supported(s),
+        Card::Hotend => measured::known(p),
+        Card::PolarCooler => polar_cooler_row(p),
+        Card::QuietZMotors => quiet_z_motors_row(p),
+        Card::Cutter => control::cut_count(p).is_some(),
+        Card::Skew => !skew::profiles(p).is_empty(),
+        Card::BedMesh => mesh_grid::read(p).is_some(),
+        Card::MeasureZOffset => p.has(MEASURE_Z_OFFSET),
+        Card::ChamberAuxFan => chamber_aux_fan_row(p),
+        Card::MotorsOff => p.has("vo_motors_off"),
     }
-    if s.printer.has(MEASURE_Z_OFFSET) {
-        cards.push(2.0 * ROW);
+}
+
+/// The height of `card`, which this printer shows. `quiet` is Quiet hours' unsaved pair.
+fn card_height(ui: &Ui<Action>, s: &State, card: Card, quiet: Option<[u32; 2]>) -> f32 {
+    let p = &s.printer;
+    match card {
+        Card::LoadAlert => tune_row_height(ui, s) + if alert_rows(p).1 { ROW } else { 0.0 },
+        Card::QuietHours => quiet_card_height(ui, s, quiet),
+        Card::Runout => choice_row_height(ui, RUNOUT_TITLE, &runout_choices(ui)),
+        Card::Cutter => cutter_text(s).map_or(ROW, |text| cutter_row_height(ui, &text)),
+        Card::Skew => skew_row_height(ui, s),
+        Card::BedMesh => mesh_grid::read(p).map_or(0.0, |grid| mesh_card_height(ui, &grid)),
+        Card::MeasureZOffset => ROW * if measure_z_offset(p) { 2.0 } else { 1.0 },
+        Card::ChamberAuxFan => choice_row_height(ui, CHAMBER_AUX_FAN_TITLE, &chamber_aux_fan_choices(ui)),
+        Card::MotorsOff => choice_row_height(ui, MOTORS_OFF_TITLE, &motors_off_choices(ui, s)),
+        Card::FinishLight
+        | Card::Timelapse
+        | Card::MeasureNewFilaments
+        | Card::Hotend
+        | Card::PolarCooler
+        | Card::QuietZMotors => ROW,
     }
-    if measured::known(&s.printer) {
-        cards.push(if filament_measure::supported(s) { 2.0 * ROW } else { ROW });
+}
+
+/// A heading's line with the space under it, and the space above one that follows a card, besides the gap.
+const HEADING: f32 = 26.0;
+const HEADING_ABOVE: f32 = 8.0;
+
+/// What scrolls, each with its top from the first's: the headings of the sections with a card, and the cards. Then the
+/// height of it all.
+fn layout(ui: &Ui<Action>, s: &State, quiet: Option<[u32; 2]>) -> (Vec<(Section, f32)>, Vec<(Card, f32)>, f32) {
+    let (mut headings, mut cards, mut y) = (Vec::new(), Vec::new(), 0.0);
+    for section in Section::ALL {
+        let shown: Vec<Card> = section.cards().iter().copied().filter(|card| shows(s, *card)).collect();
+        if shown.is_empty() {
+            continue;
+        }
+        if !headings.is_empty() {
+            y += HEADING_ABOVE;
+        }
+        headings.push((section, y));
+        y += HEADING;
+        for card in shown {
+            cards.push((card, y));
+            y += card_height(ui, s, card, quiet) + GAP;
+        }
     }
-    if polar_cooler_row(&s.printer) {
-        cards.push(ROW);
-    }
-    if runout_row(&s.printer) {
-        cards.push(choice_row_height(ui, RUNOUT_TITLE, &runout_choices(ui)));
-    }
-    if let Some(text) = cutter_text(s) {
-        cards.push(cutter_row_height(ui, &text));
-    }
-    let (has_tune, has_light) = alert_rows(&s.printer);
-    if has_tune {
-        cards.push(tune_row_height(ui, s) + if has_light { ROW } else { 0.0 });
-    }
-    if finish_light_row(&s.printer) {
-        cards.push(ROW);
-    }
-    if s.printer.has(QUIET_HOURS) {
-        cards.push(quiet_card_height(ui, s, quiet));
-    }
-    if s.timelapse.present {
-        cards.push(ROW);
-    }
-    cards
+    (headings, cards, (y - GAP).max(0.0))
 }
 
 /// The part of Settings → Printer that scrolls.
@@ -764,8 +852,7 @@ pub fn viewport() -> Rect {
 
 /// How far Settings → Printer's rows overflow its viewport.
 pub fn max_scroll(ui: &Ui<Action>, s: &State, quiet: Option<[u32; 2]>) -> f32 {
-    let cards = card_heights(ui, s, quiet);
-    let content = cards.iter().sum::<f32>() + GAP * (cards.len() - 1) as f32;
+    let (_, _, content) = layout(ui, s, quiet);
     scroll::overflow(content, viewport().h)
 }
 
@@ -779,155 +866,132 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, scroll: f32, quiet: Option<[u32; 2]>
 }
 
 fn draw_rows(ui: &mut Ui<Action>, s: &State, top: f32, quiet: Option<[u32; 2]>) {
+    let (headings, cards, _) = layout(ui, s, quiet);
+    for (section, y) in headings {
+        let title = section.title(ui);
+        widgets::section_label(ui, viewport().x + 4.0, top + y, title);
+    }
+    for (card, y) in cards {
+        draw_card(ui, s, card, top + y, quiet);
+    }
+}
+
+/// A row in a card with a switch at its right, all of it the switch's touch target.
+fn switch_row(ui: &mut Ui<Action>, s: &State, at: Rect, title: &'static str, sub: Option<&str>, on: bool, act: Act) {
+    // These two are the second row of their card.
+    let first = !matches!(act, Act::MeasureZOffsetPause(_) | Act::AlertLight(_));
+    let r = row(ui, at, title, sub, first);
+    let (tx, ty) = (r.right() - toggle::WIDTH, r.center_y() - toggle::HEIGHT / 2.0);
+    toggle::toggle(ui, tx, ty, on, at, Action::Settings(act), s.printer.ready());
+}
+
+fn draw_card(ui: &mut Ui<Action>, s: &State, card: Card, y: f32, quiet: Option<[u32; 2]>) {
     let c = viewport();
-    let ready = s.printer.ready();
-    let minutes = motors_off_choices(ui, s);
-    let chosen = motors_off_minutes(&s.printer);
-    let enabled = ready && s.printer.has("vo_motors_off");
-    let mut y = choice_row(ui, top, MOTORS_OFF_TITLE, &minutes, chosen, Act::MotorsOff, enabled) + GAP;
-
-    if chamber_aux_fan_row(&s.printer) {
-        let speeds = chamber_aux_fan_choices(ui);
-        let chosen = chamber_aux_fan(&s.printer);
-        y = choice_row(ui, y, CHAMBER_AUX_FAN_TITLE, &speeds, chosen, Act::ChamberAuxFan, ready) + GAP;
-    }
-
-    if !skew::profiles(&s.printer).is_empty() {
-        let card = Rect::new(c.x, y, c.w, skew_row_height(ui, s));
-        widgets::card(ui, card);
-        let note = skew::print_note(&s.printer, s.language());
-        let r = row(ui, card, SKEW_TITLE, note.as_deref(), true);
-        let shown = match skew::chosen(&s.printer) {
-            "" => ui.tr("Off"),
-            name => name,
-        };
-        let open = Action::Settings(Act::Choose(Some(Choose::Skew)));
-        open_button(ui, r.right(), r.center_y(), shown, open, ready);
-        y = card.bottom() + GAP;
-    }
-
-    if let Some(grid) = mesh_grid::read(&s.printer) {
-        y = mesh_card(ui, &grid, y, ready) + GAP;
-    }
-
-    if s.printer.has(MEASURE_Z_OFFSET) {
-        let on = measure_z_offset(&s.printer);
-        let card = Rect::new(c.x, y, c.w, 2.0 * ROW);
-        widgets::card(ui, card);
-        let at = Rect::new(c.x, y, c.w, ROW);
-        let r = row(ui, at, MEASURE_Z_OFFSET_TITLE, Some(ui.tr(MEASURE_Z_OFFSET_SUB)), true);
-        let (tx, ty) = (r.right() - toggle::WIDTH, r.center_y() - toggle::HEIGHT / 2.0);
-        toggle::toggle(ui, tx, ty, on, at, Action::Settings(Act::MeasureZOffset(!on)), ready);
-        let at = Rect::new(c.x, y + ROW, c.w, ROW);
-        let r = row(ui, at, MEASURE_Z_OFFSET_PAUSE_TITLE, None, false);
-        let pause = measure_z_offset_pause(&s.printer);
-        let (tx, ty) = (r.right() - toggle::WIDTH, r.center_y() - toggle::HEIGHT / 2.0);
-        toggle::toggle(ui, tx, ty, pause, at, Action::Settings(Act::MeasureZOffsetPause(!pause)), ready);
-        if !on {
-            dim_rows(ui, card, at.y);
+    let p = &s.printer;
+    let ready = p.ready();
+    let at = Rect::new(c.x, y, c.w, card_height(ui, s, card, quiet));
+    match card {
+        Card::QuietHours => return quiet_card(ui, s, quiet, y),
+        Card::Runout => {
+            let modes = runout_choices(ui);
+            return choice_row(ui, y, RUNOUT_TITLE, &modes, runout_mode(p), Act::BoxRunout, ready);
         }
-        y = card.bottom() + GAP;
-    }
-
-    if measured::known(&s.printer) {
-        let supported = filament_measure::supported(s);
-        let card = Rect::new(c.x, y, c.w, if supported { 2.0 * ROW } else { ROW });
-        widgets::card(ui, card);
-        let r = row(ui, Rect::new(c.x, y, c.w, ROW), HOTEND_TITLE, None, true);
-        hotend::entry(ui, s, r.right(), r.center_y());
-        if supported {
-            let at = Rect::new(c.x, y + ROW, c.w, ROW);
-            let r = row(ui, at, MEASURE_NEW_FILAMENTS_TITLE, Some(ui.tr(MEASURE_NEW_FILAMENTS_SUB)), false);
-            let on = measure_new_filaments(&s.printer);
-            let (tx, ty) = (r.right() - toggle::WIDTH, r.center_y() - toggle::HEIGHT / 2.0);
-            toggle::toggle(ui, tx, ty, on, at, Action::Settings(Act::MeasureNewFilaments(!on)), ready);
+        Card::ChamberAuxFan => {
+            let speeds = chamber_aux_fan_choices(ui);
+            return choice_row(ui, y, CHAMBER_AUX_FAN_TITLE, &speeds, chamber_aux_fan(p), Act::ChamberAuxFan, ready);
         }
-        y = card.bottom() + GAP;
-    }
-
-    if polar_cooler_row(&s.printer) {
-        let card = Rect::new(c.x, y, c.w, ROW);
-        widgets::card(ui, card);
-        let r = row(ui, card, POLAR_COOLER_TITLE, None, true);
-        let on = files::polar_cooler_attached(&s.printer);
-        let (tx, ty) = (r.right() - toggle::WIDTH, r.center_y() - toggle::HEIGHT / 2.0);
-        toggle::toggle(ui, tx, ty, on, card, Action::Settings(Act::PolarCoolerAttached(!on)), ready);
-        y = card.bottom() + GAP;
-    }
-
-    if runout_row(&s.printer) {
-        let modes = runout_choices(ui);
-        y = choice_row(ui, y, RUNOUT_TITLE, &modes, runout_mode(&s.printer), Act::BoxRunout, ready) + GAP;
-    }
-
-    if let Some(text) = cutter_text(s) {
-        let card = Rect::new(c.x, y, c.w, cutter_row_height(ui, &text));
-        widgets::card(ui, card);
-        let r = row(ui, card, CUTTER_TITLE, Some(&text), true);
-        // A blade that hasn't cut has nothing to start again.
-        if control::cut_count(&s.printer).is_some_and(|cuts| cuts.blade > 0) {
-            let label = Label::new(ui.tr(BLADE_REPLACED), 17.0);
-            let w = label.width(ui) + 32.0;
-            let b = Rect::new(r.right() - w, r.center_y() - 22.0, w, 44.0);
-            widgets::button(ui, b, ButtonKind::Plain, label, Action::Settings(Act::BladeReplaced), ready);
+        Card::MotorsOff => {
+            let minutes = motors_off_choices(ui, s);
+            return choice_row(ui, y, MOTORS_OFF_TITLE, &minutes, motors_off_minutes(p), Act::MotorsOff, ready);
         }
-        y = card.bottom() + GAP;
-    }
-
-    let (has_tune, has_light) = alert_rows(&s.printer);
-    if has_tune {
-        let chosen = tune(&s.printer);
-        let (name, play_w, _) = tune_widths(ui, s);
-        let play_label = Label::new(ui.tr("Play"), 17.0).icon(Icon::Play, 16.0);
-        let height = tune_row_height(ui, s);
-        let card = Rect::new(c.x, y, c.w, height + if has_light { ROW } else { 0.0 });
-        widgets::card(ui, card);
-        let r = control_row(ui, Rect::new(c.x, y, c.w, height), TUNE_TITLE);
-        let play = Rect::new(r.right() - play_w, r.center_y() - 22.0, play_w, 44.0);
-        let can_play = ready && chosen != "off";
-        widgets::button(ui, play, ButtonKind::Plain, play_label, Action::Settings(Act::PlayTune), can_play);
-        open_button(
-            ui,
-            play.x - 8.0,
-            r.center_y(),
-            ui.tr(name),
-            Action::Settings(Act::Choose(Some(Choose::Tune))),
-            ready,
-        );
-        if has_light {
-            let at = Rect::new(c.x, y + height, c.w, ROW);
-            let r = row(ui, at, "Light the RGB light while a load waits", None, false);
-            let on = alert_light(&s.printer);
-            let (tx, ty) = (r.right() - toggle::WIDTH, r.center_y() - toggle::HEIGHT / 2.0);
-            toggle::toggle(ui, tx, ty, on, at, Action::Settings(Act::AlertLight(!on)), ready);
+        Card::BedMesh => {
+            if let Some(grid) = mesh_grid::read(p) {
+                mesh_card(ui, &grid, y, ready);
+            }
+            return;
         }
-        y = card.bottom() + GAP;
+        _ => widgets::card(ui, at),
     }
-
-    if finish_light_row(&s.printer) {
-        let card = Rect::new(c.x, y, c.w, ROW);
-        widgets::card(ui, card);
-        let r = row(ui, card, FINISH_LIGHT_TITLE, None, true);
-        let on = finish_light(&s.printer);
-        let (tx, ty) = (r.right() - toggle::WIDTH, r.center_y() - toggle::HEIGHT / 2.0);
-        toggle::toggle(ui, tx, ty, on, card, Action::Settings(Act::FinishLight(!on)), ready);
-        y = card.bottom() + GAP;
-    }
-
-    if s.printer.has(QUIET_HOURS) {
-        y = quiet_card(ui, s, quiet, y) + GAP;
-    }
-
-    if s.timelapse.present {
-        let card = Rect::new(c.x, y, c.w, ROW);
-        widgets::card(ui, card);
-        let r = row(ui, card, "Timelapse", None, true);
-        let shown = match &s.timelapse.settings {
-            Some(_) if s.timelapse.enabled() => ui.tr("On"),
-            Some(_) => ui.tr("Off"),
-            None => ui.tr("Settings"),
-        };
-        open_button(ui, r.right(), r.center_y(), shown, Action::Settings(Act::Timelapse), s.connected);
+    match card {
+        Card::LoadAlert => {
+            let chosen = tune(p);
+            let (name, play_w, _) = tune_widths(ui, s);
+            let play_label = Label::new(ui.tr("Play"), 17.0).icon(Icon::Play, 16.0);
+            let height = tune_row_height(ui, s);
+            let r = control_row(ui, Rect::new(c.x, y, c.w, height), TUNE_TITLE);
+            let play = Rect::new(r.right() - play_w, r.center_y() - 22.0, play_w, 44.0);
+            let can_play = ready && chosen != "off";
+            widgets::button(ui, play, ButtonKind::Plain, play_label, Action::Settings(Act::PlayTune), can_play);
+            let open = Action::Settings(Act::Choose(Some(Choose::Tune)));
+            open_button(ui, play.x - 8.0, r.center_y(), ui.tr(name), open, ready);
+            if alert_rows(p).1 {
+                let at = Rect::new(c.x, y + height, c.w, ROW);
+                let on = alert_light(p);
+                switch_row(ui, s, at, "Light the RGB light while a load waits", None, on, Act::AlertLight(!on));
+            }
+        }
+        Card::FinishLight => {
+            let on = finish_light(p);
+            switch_row(ui, s, at, FINISH_LIGHT_TITLE, None, on, Act::FinishLight(!on));
+        }
+        Card::Timelapse => {
+            let r = row(ui, at, "Timelapse", None, true);
+            let shown = match &s.timelapse.settings {
+                Some(_) if s.timelapse.enabled() => ui.tr("On"),
+                Some(_) => ui.tr("Off"),
+                None => ui.tr("Settings"),
+            };
+            open_button(ui, r.right(), r.center_y(), shown, Action::Settings(Act::Timelapse), s.connected);
+        }
+        Card::MeasureNewFilaments => {
+            let on = measure_new_filaments(p);
+            let sub = ui.tr(MEASURE_NEW_FILAMENTS_SUB);
+            switch_row(ui, s, at, MEASURE_NEW_FILAMENTS_TITLE, Some(sub), on, Act::MeasureNewFilaments(!on));
+        }
+        Card::Hotend => {
+            let r = row(ui, at, HOTEND_TITLE, None, true);
+            hotend::entry(ui, s, r.right(), r.center_y());
+        }
+        Card::PolarCooler => {
+            let on = files::polar_cooler_attached(p);
+            switch_row(ui, s, at, POLAR_COOLER_TITLE, None, on, Act::PolarCoolerAttached(!on));
+        }
+        Card::QuietZMotors => {
+            let on = quiet_z_motors(p);
+            switch_row(ui, s, at, QUIET_Z_MOTORS_TITLE, None, on, Act::QuietZMotors(!on));
+        }
+        Card::Cutter => {
+            let r = row(ui, at, CUTTER_TITLE, cutter_text(s).as_deref(), true);
+            // A blade that hasn't cut has nothing to start again.
+            if control::cut_count(p).is_some_and(|cuts| cuts.blade > 0) {
+                let label = Label::new(ui.tr(BLADE_REPLACED), 17.0);
+                let w = label.width(ui) + 32.0;
+                let b = Rect::new(r.right() - w, r.center_y() - 22.0, w, 44.0);
+                widgets::button(ui, b, ButtonKind::Plain, label, Action::Settings(Act::BladeReplaced), ready);
+            }
+        }
+        Card::Skew => {
+            let note = skew::print_note(p, s.language());
+            let r = row(ui, at, SKEW_TITLE, note.as_deref(), true);
+            let shown = match skew::chosen(p) {
+                "" => ui.tr("Off"),
+                name => name,
+            };
+            let open = Action::Settings(Act::Choose(Some(Choose::Skew)));
+            open_button(ui, r.right(), r.center_y(), shown, open, ready);
+        }
+        Card::MeasureZOffset => {
+            let on = measure_z_offset(p);
+            let sub = ui.tr(MEASURE_Z_OFFSET_SUB);
+            let first = Rect::new(c.x, y, c.w, ROW);
+            switch_row(ui, s, first, MEASURE_Z_OFFSET_TITLE, Some(sub), on, Act::MeasureZOffset(!on));
+            if on {
+                let at = Rect::new(c.x, y + ROW, c.w, ROW);
+                let pause = measure_z_offset_pause(p);
+                switch_row(ui, s, at, MEASURE_Z_OFFSET_PAUSE_TITLE, None, pause, Act::MeasureZOffsetPause(!pause));
+            }
+        }
+        _ => {}
     }
 }
 
@@ -1064,18 +1128,21 @@ mod tests {
         let mut p = Printer::default();
         p.set_objects(&json!({"objects": ["save_variables", "fan_generic chamber_circulation_fan", "vo_beeper"]}));
         assert!(quiet_rows(&p).is_empty(), "no module");
-        p.set_objects(&json!({"objects": [QUIET_HOURS]}));
+        p.set_objects(&json!({"objects": ["save_variables", QUIET_HOURS, "neopixel RGB", "vo_beeper"]}));
+        assert_eq!(quiet_rows(&p), [Switch], "off");
+        p.merge(&json!({"save_variables": {"variables": {"vo_quiet_hours": 1}}}));
+        p.set_objects(&json!({"objects": ["save_variables", QUIET_HOURS]}));
         assert_eq!(quiet_rows(&p), [Switch, Hours, Speed]);
-        p.set_objects(&json!({"objects": [QUIET_HOURS, "neopixel RGB", "vo_beeper"]}));
+        p.set_objects(&json!({"objects": ["save_variables", QUIET_HOURS, "neopixel RGB", "vo_beeper"]}));
         assert_eq!(quiet_rows(&p), [Switch, Hours, Speed, Lights, Beeper]);
         p.set_objects(
-            &json!({"objects": [QUIET_HOURS, "output_pin caselight", "fan_generic chamber_circulation_fan"]}),
+            &json!({"objects": ["save_variables", QUIET_HOURS, "output_pin caselight", "fan_generic chamber_circulation_fan"]}),
         );
         assert_eq!(quiet_rows(&p), [Switch, Hours, Speed, Exhaust, Lights]);
     }
 
     #[test]
-    fn quiet_hours_controls_are_reachable_and_stay_tappable_while_off() {
+    fn quiet_hours_controls_are_reachable_and_only_the_switch_shows_while_off() {
         for name in ["settings-printer-quiet-hours.json", "settings-printer-quiet-hours-off-12-hour.json"] {
             for language in [
                 Language::English,
@@ -1088,18 +1155,19 @@ mod tests {
                 let (top, bottom) = (frame_of(name, language, 0.0), frame_of(name, language, f32::MAX));
                 let hits: Vec<&Action> = top.hits.iter().chain(&bottom.hits).map(|(_, a)| a).collect();
                 let on = name == "settings-printer-quiet-hours.json";
+                let switch = Action::Settings(Act::QuietSwitch(QUIET_HOURS, !on));
+                assert!(hits.contains(&&switch), "{name} {language:?}: the switch is unreachable");
                 for action in [
-                    Act::QuietSwitch(QUIET_HOURS, !on),
                     Act::Choose(Some(Choose::QuietHour(0))),
                     Act::Choose(Some(Choose::QuietHour(1))),
                     Act::QuietStep(QuietNumber::Speed, false),
                     Act::QuietStep(QuietNumber::Speed, true),
                     Act::QuietStep(QuietNumber::Exhaust, true),
-                    Act::QuietSwitch(QUIET_LIGHTS, on),
+                    Act::QuietSwitch(QUIET_LIGHTS, true),
                     Act::QuietSwitch(QUIET_BEEPER, false),
                 ] {
                     let action = Action::Settings(action);
-                    assert!(hits.contains(&&action), "{name} {language:?}: {action:?} is unreachable");
+                    assert_eq!(hits.contains(&&action), on, "{name} {language:?}: {action:?}");
                 }
             }
         }
@@ -1173,9 +1241,9 @@ mod tests {
             }
             expected.push(Action::Settings(Act::MeshReset(Field::Count)));
             expected.push(Action::Settings(Act::MeasureZOffset(true)));
-            expected.push(Action::Settings(Act::MeasureZOffsetPause(false)));
             expected.push(Action::Settings(Act::MeasureNewFilaments(true)));
             expected.push(Action::Settings(Act::PolarCoolerAttached(false)));
+            expected.push(Action::Settings(Act::QuietZMotors(false)));
             expected.push(Action::Settings(Act::BladeReplaced));
             expected.extend(RunoutMode::ALL.map(|m| Action::Settings(Act::BoxRunout(m))));
             expected.extend([
@@ -1200,6 +1268,35 @@ mod tests {
                 }));
             }
         }
+    }
+
+    #[test]
+    fn pausing_without_a_z_offset_shows_only_while_it_is_measured() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/settings-printer.json");
+        let (mut s, _) = crate::fixture::load(&path).unwrap();
+        let look = crate::screens::Look::new(&s.identity);
+        let fonts = crate::gfx::text::Fonts::new();
+        for on in [false, true] {
+            s.printer.merge(&json!({"save_variables": {"variables": {"vo_measure_z_offset": on as u8}}}));
+            let mut ui = Ui::new(&fonts, &look.theme, None);
+            draw(&mut ui, &s, f32::MAX, None);
+            let pause = Action::Settings(Act::MeasureZOffsetPause(false));
+            assert_eq!(ui.finish().hits.iter().any(|(_, a)| *a == pause), on, "{on}");
+        }
+    }
+
+    #[test]
+    fn a_heading_shows_only_over_a_card() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/settings-printer.json");
+        let (mut s, _) = crate::fixture::load(&path).unwrap();
+        let look = crate::screens::Look::new(&s.identity);
+        let fonts = crate::gfx::text::Fonts::new();
+        let ui = Ui::new(&fonts, &look.theme, None);
+        let headings = |s: &State| layout(&ui, s, None).0.into_iter().map(|(section, _)| section).collect::<Vec<_>>();
+        assert_eq!(headings(&s), Section::ALL);
+        s.printer.set_objects(&json!({"objects": ["save_variables", "vo_motors_off"]}));
+        s.timelapse.present = false;
+        assert_eq!(headings(&s), [Section::Printing]);
     }
 
     #[test]
@@ -1296,6 +1393,20 @@ mod tests {
         assert!(finish_light_row(&p));
         p.set_objects(&json!({"objects": ["neopixel RGB"]}));
         assert!(!finish_light_row(&p), "no module");
+    }
+
+    #[test]
+    fn reads_the_quiet_z_motors_as_vo_ui_does() {
+        let mut p = Printer::default();
+        p.set_objects(&json!({"objects": ["save_variables"]}));
+        assert!(!quiet_z_motors_row(&p), "not a Max 4");
+        p.set_objects(&json!({"objects": ["save_variables", "closed_loop x"]}));
+        assert!(quiet_z_motors_row(&p));
+        assert!(quiet_z_motors(&p), "unsaved");
+        for (saved, on) in [(json!(0), false), (json!(1), true)] {
+            p.merge(&json!({"save_variables": {"variables": {"vo_quiet_z_motors": saved}}}));
+            assert_eq!(quiet_z_motors(&p), on, "{saved}");
+        }
     }
 
     #[test]

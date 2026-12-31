@@ -28,6 +28,8 @@ from .reporter import create_reporter
 STOPPED = "The update stopped before it finished."
 CHANGED = "Another installer run changed Valve Oil while this update waited for a paired printer or copied from it."
 DOWNLOADING = "Downloading the latest Valve Oil release"
+# The VO screen translates it by its start (progress_step in vo_status.rs).
+COPYING = "Copying the latest Valve Oil release from {printer}"
 CHECK_ENDS_SECONDS = 60
 # The vo-status service's id for this run's job; the status file's run carries it, so the job names its run.
 JOB_ENV = "VO_STATUS_JOB"
@@ -86,7 +88,8 @@ def run_update_now(*, paths: RuntimePaths, reporter, environ: dict[str, str], ur
                 channel = selected_update_channel(paths)
                 checksum, _version = fetch_latest_release(release_checksum_url(environ, channel), urlopen=urlopen)
                 copy = auto_update.copy_from_paired_printer(
-                    paths, checksum, urlopen=urlopen, held=lambda: auto_update.printer_held(paths, urlopen=urlopen))
+                    paths, checksum, urlopen=urlopen, held=lambda: auto_update.printer_held(paths, urlopen=urlopen),
+                    copying=lambda name: _report_download(paths, record, reporter, COPYING.format(printer=name)))
                 _ensure_same(paths, before)
                 with ExitStack() as held:
                     _enter_after_check(held, paths.lock_path)
@@ -114,6 +117,11 @@ def _ensure_free(paths: RuntimePaths, urlopen) -> None:
     safety.ensure_klipper_ready(paths.moonraker_url, urlopen=urlopen)
 
 
+def _report_download(paths: RuntimePaths, record, reporter, label: str) -> None:
+    valve_oil_status.set_run_step(paths, record.id, step="download", step_label=label)
+    reporter.line(f"{label}...")
+
+
 def _ensure_same(paths: RuntimePaths, before) -> None:
     if auto_update.installation(paths) != before:
         raise InstallerError(CHANGED)
@@ -134,8 +142,8 @@ def _enter_after_check(held: ExitStack, lock_path: Path) -> None:
 
 def _install_latest(paths: RuntimePaths, record, *, reporter, environ: dict[str, str], urlopen, run, copy=None) -> None:
     """Under the installer lock, on an idle printer."""
-    valve_oil_status.set_run_step(paths, record.id, step="download", step_label=DOWNLOADING)
-    reporter.line(f"{DOWNLOADING}...")
+    if copy is None or copy.file is None:
+        _report_download(paths, record, reporter, DOWNLOADING)
     channel = selected_update_channel(paths)
     checksum, version = fetch_latest_release(release_checksum_url(environ, channel), urlopen=urlopen)
     record_fetched_release(paths, channel, checksum, version)

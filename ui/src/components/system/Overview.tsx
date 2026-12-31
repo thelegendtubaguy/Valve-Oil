@@ -29,7 +29,7 @@ export function Overview() {
           <DatabaseCard />
         </div>
         <div className="grid min-w-0 grid-cols-1 gap-3.5">
-          <McuCards />
+          <BoardsCard />
         </div>
       </div>
     </div>
@@ -74,7 +74,7 @@ function distributionName(d: SystemInfo['distribution']) {
 }
 
 function HostCard() {
-  const { system, server, printer, loading } = useSystemInfo()
+  const { system, printer, loading } = useSystemInfo()
   const [devices, setDevices] = useState(false)
   const cpu = system?.cpu_info
   const dist = system?.distribution
@@ -105,8 +105,6 @@ function HostCard() {
       ) : (
         <div>
           <Row k={t('system.overview.host.hostname')}>{printer?.hostname}</Row>
-          <Row k="Klipper">{printer?.software_version}</Row>
-          <Row k="Moonraker">{server?.moonraker_version && server.moonraker_version !== '?' ? server.moonraker_version : server?.api_version_string ? `API ${server.api_version_string}` : undefined}</Row>
           <Row k={t('system.overview.host.cpu_model')}>{cpu?.model}</Row>
           <Row k={t('system.overview.host.cpu_desc')}>{cpu?.cpu_desc}</Row>
           <Row k={t('system.overview.host.hardware')}>{cpu?.hardware_desc}</Row>
@@ -115,7 +113,6 @@ function HostCard() {
           <Row k={t('system.overview.host.os')}>{dist?.name}</Row>
           {distName !== dist?.name && <Row k={t('system.overview.host.distribution')}>{distName}</Row>}
           <Row k={t('system.overview.host.distribution_like')}>{dist?.like}</Row>
-          <Row k={t('system.overview.host.codename')}>{dist?.codename}</Row>
           <Row k={t('system.overview.host.kernel')}>{dist?.kernel_version}</Row>
           <Row k="Python">{system?.python?.version_string?.split(' ')[0]}</Row>
           <Row k={t('settings.sections.network.label')}>{network}</Row>
@@ -265,46 +262,40 @@ function DatabaseCard() {
   )
 }
 
-function McuCards() {
+/** Klipper's boards, a row each, with what each reports about itself behind Details. Their firmware is on Updates. */
+function BoardsCard() {
   const mcus = usePrinter((s) => s.objects.filter((o) => o === 'mcu' || o.startsWith('mcu ')))
+  if (!mcus.length) return null
   return (
-    <>
-      {mcus.map((m) => (
-        <McuCard key={m} name={m} />
-      ))}
-    </>
+    <Card title={t('updates.boards.title')} icon={<Cpu size={15} />}>
+      <div className="grid grid-cols-1 divide-y divide-line">
+        {mcus.map((m) => (
+          <BoardRow key={m} name={m} />
+        ))}
+      </div>
+    </Card>
   )
 }
 
-function McuCard({ name }: { name: string }) {
+function BoardRow({ name }: { name: string }) {
   const mcu = usePrinter((s) => s.status[name]) as McuStatus | undefined
   const [open, setOpen] = useState(false)
   if (!mcu) return null
   const c = mcu.mcu_constants ?? {}
-  const st = mcu.last_stats ?? {}
+  const awake = mcu.last_stats?.mcu_awake
+  const about = [c.MCU, c.CLOCK_FREQ ? fmtFreq(+c.CLOCK_FREQ) : null, typeof awake === 'number' ? `${t('system.mcu.awake')} ${((awake / 5) * 100).toFixed(2)} %` : null].filter(Boolean).join(' · ')
   return (
-    <Card
-      title={t('system.mcu.title', { name: mcuLabel(name) })}
-      icon={<Cpu size={15} />}
-      aside={
-        <button className="btn btn-ghost btn-sm" onClick={() => setOpen(true)}>
-          {t('system.mcu.details')}
-        </button>
-      }
-    >
-      <Row k={t('system.mcu.klipper_name')} mono>
-        {name}
-      </Row>
-      <Row k={t('system.mcu.micro_controller')}>{c.MCU}</Row>
-      <Row k={t('common.frequency')}>{c.CLOCK_FREQ ? fmtFreq(+c.CLOCK_FREQ) : undefined}</Row>
-      <Row k={t('system.mcu.version')} mono>
-        {mcu.mcu_version}
-      </Row>
-      <Row k={t('system.mcu.application')}>{mcu.app}</Row>
-      {mcu.non_critical_disconnected != null && <Row k={t('system.mcu.non_critical')}>{mcu.non_critical_disconnected ? <span className="pill tone-bad">{t('system.mcu.disconnected')}</span> : <span className="pill tone-good">{t('system.mcu.connected')}</span>}</Row>}
-      <Row k={t('system.mcu.awake')}>{typeof st.mcu_awake === 'number' ? `${((st.mcu_awake / 5) * 100).toFixed(2)} %` : undefined}</Row>
+    <div className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+      <div className="min-w-0 flex-1">
+        <div className="font-medium">{mcuLabel(name)}</div>
+        <div className="text-[12.5px] text-ink-3">{about}</div>
+      </div>
+      {mcu.non_critical_disconnected && <span className="pill tone-bad">{t('system.mcu.disconnected')}</span>}
+      <button className="btn btn-ghost btn-sm" onClick={() => setOpen(true)}>
+        {t('system.mcu.details')}
+      </button>
       <McuDialog name={name} mcu={mcu} open={open} onClose={() => setOpen(false)} />
-    </Card>
+    </div>
   )
 }
 

@@ -49,6 +49,8 @@
     "cut_failed": "Échec de la coupe du filament",
     "purge": "Purge",
     "purge_failed": "Échec de la purge",
+    "purge_rest": "Purge du reste, {{mm}} mm pour l’instant",
+    "purge_rest_failed": "Échec de la purge du reste",
     "wipe": "Essuyage de la buse",
     "wipe_failed": "Échec de l’essuyage de la buse",
     "bite": "Prise du filament de la bobine externe",
@@ -191,6 +193,7 @@
     "ends": "fin {{time}}"
   },
   "slot": {
+    "purge_to_read": "Purgez le reste de {{slot}} pour lire l’étiquette.",
     "unload_to_read": "Déchargez le filament pour lire l’étiquette.",
     "unload_to_read_slot": "Déchargez {{slot}} pour lire l’étiquette.",
     "read_rfid": "Lire le RFID",
@@ -387,6 +390,12 @@
     "written_toast": "L’étiquette de la bobine de {{slot}} contient maintenant {{filament}}.",
     "written_no_match_toast": "L’étiquette de la bobine de {{slot}} a été écrite, mais aucun filament de la bibliothèque ne lui correspond.",
     "failed_toast": "L’étiquette de la bobine de {{slot}} n’a pas été écrite."
+  },
+  "run_out": {
+    "title": "{{slot}} est épuisé",
+    "text": "Le reste de son filament est encore dans la tête, et la Box ne peut pas le retirer. La purge l’évacue par la goulotte. Cela peut prendre 15 minutes.",
+    "purge": "Purger le reste",
+    "leave": "Le laisser"
   },
   "blank_tag": {
     "title": "L’étiquette de la bobine {{slot}} est vierge",

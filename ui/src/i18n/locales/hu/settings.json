@@ -1,4 +1,18 @@
 {
+  "search": {
+    "label": "Keresés a beállításokban",
+    "no_match": "Nincs találat",
+    "alias": {
+      "box_runout": "elfogyott a filament üres tekercs szálkifogyás",
+      "quiet_hours": "éjszakai mód halk mód",
+      "probe_count": "asztalszintezés mérési pontok mérőrács",
+      "network": "wifi vezeték nélküli ethernet IP-cím SSH NAS SMB",
+      "updates": "automatikus frissítés firmware verzió névjegy eltávolítás",
+      "filament": "AMS többszínű anyag előmelegítés spoolman szálkifogyás",
+      "alerts": "értesítés ntfy discord telegram csipogó hang",
+      "addons": "plugin tailscale zerotier octoeverywhere obico VPN AI hibafelismerés"
+    }
+  },
   "general": {
     "printer_name": "Nyomtató neve",
     "printer_name_sub": "A felső sávban és a böngészőlapokon segít megkülönböztetni a nyomtatókat.",
@@ -38,60 +52,28 @@
     "theme_dark": "Sötét",
     "theme_light": "Világos",
     "confirm_estop": "Megerősítés kérése vészleállítás előtt",
-    "warn_cpu": "Figyelmeztetés a CPU teljesítményének korlátozásakor",
-    "warn_cpu_sub": "A CPU lassulása nyomtatási hibát okozhat.",
-    "warn_drivers": "Figyelmeztetés motorvezérlő túlmelegedésekor",
     "reset": "Valve Oil UI alaphelyzetbe állítása",
-    "reset_confirm": "Visszaállítod a Valve Oil felület alapértékeit a böngészőben és a nyomtatón?"
+    "reset_confirm": "Visszaállítod a Valve Oil felület alapértékeit a böngészőben és a nyomtatón?",
+    "this_printer": "Ez a nyomtató",
+    "this_browser": "Ez a böngésző"
   },
   "sections": {
     "general": {
       "label": "Általános",
-      "sub": "Név, időzóna, téma, figyelmeztetések"
-    },
-    "printer": {
-      "label": "Nyomtató",
-      "sub": "Nyomtatás indítása, biztonsági ellenőrzések, QIDI Box"
+      "sub": "Név, szín, nyelv, idő"
     },
     "toolhead": {
-      "label": "Nyomtatófej",
-      "sub": "Lépések, sebességek, tengelyek"
-    },
-    "cameras": {
-      "label": "Kamerák",
-      "sub": "Kamerák felvétele, módosítása, törlése"
-    },
-    "presets": {
-      "label": "Hőmérsékletprofilok",
-      "sub": "Célértékek anyagonként"
-    },
-    "files": {
-      "label": "Fájlok és szerkesztő",
-      "sub": "Rendezés, húzás, szerkesztő"
+      "label": "Nyomtatófej"
     },
     "share": {
-      "label": "Hálózati megosztás",
-      "sub": "Nyomtatási fájlok egy szerveren"
-    },
-    "gcode_preview": {
-      "label": "G-kód előnézet",
-      "sub": "Vonalszélesség, tükrözés, betöltés"
+      "label": "Hálózati megosztás"
     },
     "timelapse": {
-      "label": "Timelapse",
-      "sub": "Kamera, parkolás, videókészítés"
-    },
-    "notifications": {
-      "label": "Értesítések",
-      "sub": "Üzenetek a nyomtatásokról"
-    },
-    "addons": {
-      "label": "Bővítmények",
-      "sub": "Távoli elérés és hálózat"
+      "label": "Timelapse"
     },
     "network": {
       "label": "Hálózat",
-      "sub": "Wi-Fi és Ethernet"
+      "sub": "Wi-Fi, hálózati megosztás, jelszó"
     },
     "printers": {
       "label": "Párosított nyomtatók",
@@ -102,25 +84,44 @@
       "sub": "Fényerő, alvás, képernyővédő"
     },
     "password": {
-      "label": "Jelszó",
       "sub": "A nyomtató qidi jelszava"
     },
-    "about": {
-      "label": "Névjegy",
-      "sub": "Verziók"
+    "cameras": {
+      "label": "Kamerák"
+    },
+    "presets": {
+      "label": "Hőmérsékletprofilok"
+    },
+    "printing": {
+      "label": "Nyomtatás",
+      "sub": "Nyomtatás indítása, asztaltérkép, szünetek"
+    },
+    "filament": {
+      "label": "Filament és Box",
+      "sub": "Szálkifogyás, páratartalom, profilok, tekercsek"
+    },
+    "hardware": {
+      "label": "Hardver",
+      "sub": "Hotend, motorok, ventilátorok"
+    },
+    "camera": {
+      "label": "Kamera és timelapse",
+      "sub": "Kameraképek és videók"
+    },
+    "alerts": {
+      "label": "Riasztások",
+      "sub": "Üzenetek, hangok, fények, csendes órák"
+    },
+    "addons": {
+      "label": "Bővítmények",
+      "sub": "Távoli elérés és felügyelet"
     }
   },
   "screen": {
     "back": "Vissza a beállításokhoz",
     "sections": "Beállítási csoportok",
     "waiting": "Várakozás a Moonrakerre…",
-    "valve_oil_sub": "Frissítések és automatizálás",
-    "summary_release": "Valve Oil {{release}}",
-    "summary_release_auto_on": "Valve Oil {{release}}, automatikus frissítés be",
-    "summary_release_auto_off": "Valve Oil {{release}}, automatikus frissítés ki",
-    "summary_auto_on": "automatikus frissítés be",
-    "summary_auto_off": "automatikus frissítés ki",
-    "update_waiting": "Frissítés vár"
+    "valve_oil_sub": "Frissítések és automatizálás"
   },
   "common": {
     "managed_by_config": "A Moonraker beállításai vezérlik",
@@ -128,44 +129,15 @@
     "add_to": "Hozzáadás · {{label}}"
   },
   "toolhead": {
-    "moves": "Mozgások",
-    "distances": "Fejmozgatás lépésközei",
-    "distances_sub": "Választható lépésközök mm-ben. Legfeljebb hat.",
-    "distances_label": "fejmozgatás lépésközei",
-    "move_length": "Alapértelmezett lépéshossz",
-    "xy_speed": "Alap XY-sebesség",
-    "z_speed": "Alap Z-sebesség",
-    "gcode_coords": "G-kód koordinátái",
-    "gcode_coords_sub": "A G-kód szerinti helyzet mutatása a fej helyzete helyett.",
-    "invert_x": "X vezérlés megfordítása",
-    "invert_y": "Y vezérlés megfordítása",
     "invert_z": "Z vezérlés megfordítása",
-    "extrude_length": "Alap adagolási hossz",
-    "extrude_speed": "Alap adagolási sebesség",
     "z_adjust": "Z-állítás lépései",
     "z_adjust_sub": "Z-eltolás lépésközei mm-ben. Legfeljebb hat.",
-    "confirmations": "Megerősítések és súgók",
     "force_move": "Megerősítés kérése a FORCE_MOVE aktiválásakor",
     "manual_probe": "Kézi mérés ablakának automatikus megnyitása",
     "manual_probe_sub": "Segédablak kézi mérés közben.",
     "bed_screws": "Asztalcsavar-beállító ablak automatikus megnyitása",
     "bed_screws_sub": "Segédablak a BED_SCREWS_ADJUST futása alatt.",
-    "screws_tilt": "Dőlésbeállító ablak automatikus megnyitása",
-    "screws_tilt_sub": "Segédablak a SCREWS_TILT_CALCULATE után."
-  },
-  "files": {
-    "browser": "Fájlböngésző",
-    "sort_order": "Szöveges rendezés",
-    "sort_order_sub": "Fájlnevek rendezése szövegként, kezdőszám vagy verziószám szerint.",
-    "sort_default": "Alapértelmezett",
-    "sort_numeric": "Számelőtag",
-    "sort_version": "Verzió",
-    "drag_drop": "Fájlok és mappák húzása",
-    "drag_drop_sub": "Fájlok áthelyezése mappára húzással.",
-    "editor": "Fájlszerkesztő",
-    "confirm_close": "Megerősítés kérése mentetlen módosítások bezárásakor",
-    "auto_edit": "Szerkesztésre megnyíló fájlkiterjesztések",
-    "add_extension": "Kiterjesztés hozzáadása"
+    "options": "Nyomtatófej beállításai"
   },
   "gcode_preview": {
     "extrusion_width": "Adagolási vonal szélessége",
@@ -176,11 +148,9 @@
     "flip_v": "Függőleges tükrözés",
     "draw_origin": "Origó megjelenítése",
     "draw_background": "Háttér megjelenítése",
-    "show_animations": "Animációk megjelenítése",
-    "auto_load": "Fájl automatikus betöltése nyomtatás kezdetén",
-    "auto_load_mobile": "Fájl automatikus betöltése mobilon",
     "auto_follow": "Haladás automatikus követése betöltéskor",
-    "hide_bounding_box": "Határolókeret elrejtése egyetlen tárgy nyomtatásakor"
+    "hide_bounding_box": "Határolókeret elrejtése egyetlen tárgy nyomtatásakor",
+    "options": "Előnézet beállításai"
   },
   "cameras": {
     "add": "Kamera hozzáadása",
@@ -218,6 +188,43 @@
       "hls": "HLS élőkép",
       "ip": "IP-kamera",
       "iframe": "HTTP-oldal"
+    },
+    "picture": {
+      "open": "Kép",
+      "title": "Kamerakép",
+      "zoom": "Nagyítás",
+      "drag": "Húzd a képet oda, amit látni szeretnél.",
+      "zoom_locked": "A nyomtatás után módosíthatod, mert most timelapse készül.",
+      "brightness": "Fényerő",
+      "contrast": "Kontraszt",
+      "saturation": "Telítettség",
+      "sharpness": "Élesség",
+      "hue": "Színárnyalat",
+      "white_balance_auto": "Automatikus fehéregyensúly",
+      "white_balance": "Fehéregyensúly",
+      "exposure_auto": "Automatikus expozíció",
+      "exposure": "Expozíció",
+      "gain": "Erősítés",
+      "gamma": "Gamma",
+      "backlight": "Ellenfény-kompenzáció",
+      "power_line": "Villódzáscsökkentés",
+      "automatic": "Automatikus",
+      "resolution": "Felbontás",
+      "rate": "Képkockasebesség",
+      "between_prints": "Két nyomtatás között módosíthatod.",
+      "restarting": "A kamera újraindul…",
+      "advanced": "Speciális",
+      "reset": "Kép visszaállítása",
+      "error": {
+        "camera": "A nyomtató kamerája nincs csatlakoztatva.",
+        "value": "A kamera nem fogadja el ezt az értéket.",
+        "save": "A kamera beállításai nem lettek elmentve.",
+        "refused": "A kamera nem fogadta el ezt a beállítást.",
+        "busy": "A felbontás és a képkockasebesség csak két nyomtatás között módosítható.",
+        "timelapse": "A nagyítás nem módosítható, amíg timelapse-szel futó nyomtatás tart.",
+        "restart": "A kamera nem indult el az új beállításokkal, ezért a korábbiak kerültek vissza.",
+        "service": "A nyomtató kameraszolgáltatása nem válaszolt."
+      }
     }
   },
   "presets": {
@@ -294,12 +301,7 @@
     }
   },
   "about": {
-    "title": "Verzióadatok",
-    "dev_build": "Fejlesztői verzió",
-    "dev_build_n": "Fejlesztői kiadás {{n}}",
     "qidi_klipper": "QIDI Klipper",
-    "host_name": "Gépnév",
-    "updates": "Valve Oil-frissítések",
     "github": "Valve Oil a GitHubon"
   },
   "notifications": {
@@ -556,7 +558,6 @@
     "scanning": "Hálózatok keresése…",
     "not_scanned": "Indíts keresést az elérhető hálózatokhoz.",
     "none_found": "A gép nem talált Wi-Fi-hálózatot.",
-    "wifi_off": "A Wi-Fi ki van kapcsolva.",
     "scan_failed": "A keresés félbeszakadt: {{error}}",
     "moved": "A Wi-Fi ki van kapcsolva. A Valve Oil UI Etherneten a(z) {{address}} címen érhető el.",
     "current": "Csatlakozva",
@@ -622,16 +623,20 @@
     }
   },
   "printer": {
-    "intro": "A Valve Oil beállításait a nyomtató tárolja. Minden böngészőre és a kijelzőre érvényesek. Eltérő jelzés hiányában azonnal életbe lépnek.",
     "groups": {
-      "print": "Nyomtatás eleje és vége",
+      "print": "Nyomtatás indítása",
+      "idle": "Szünetek és tétlenség",
+      "filament": "Filament",
+      "humidity": "Box páratartalma",
+      "box_advanced": "Speciális",
+      "parts": "Felszerelt alkatrészek",
       "motion": "Motorok",
       "fans": "Ventilátorok",
-      "box": "QIDI Box",
-      "alerts": "Riasztások",
+      "hardware_advanced": "Speciális",
+      "alerts": "Hangok és fények",
       "quiet": "Csendes órák",
       "calibration": "Kalibrálás",
-      "diagnostics": "Diagnosztika"
+      "diagnostics": "Box kapcsolata"
     },
     "more": "Mire való?",
     "reset": "Visszaállítás · {{value}}",
@@ -680,6 +685,7 @@
     "vo_step_loss_monitor_sub": "X vagy Y motor lépésvesztésekor szünetelteti a nyomtatást, indítás közben megszakítja.",
     "vo_step_loss_recovery": "Helyzet korrekciója lépésvesztés után",
     "vo_step_loss_recovery_sub": "Nyomtatásonként egyszer szünet helyett az eltéréssel korrigálja a Klipper helyzetét és folytatja a nyomtatást.",
+    "vo_quiet_z_motors": "Halk Z-motorok nyomtatás közben",
     "vo_hotend_fan_pin": "Hotendventilátor kivezetése",
     "vo_hotend_fan_pin_thr:pa15": "THR:PA15",
     "vo_hotend_fan_pin_thr:pb10": "THR:PB10",
@@ -743,6 +749,8 @@
     "password": "Jelszó",
     "saved": "A hálózati megosztás beállítva",
     "remove_title": "Eltávolítod a hálózati megosztást?",
-    "remove_body": "A róla másolt fájlok a nyomtatón maradnak."
+    "remove_body": "A róla másolt fájlok a nyomtatón maradnak.",
+    "about": "Nyomtass fájlokat a hálózatod egyik mappájából.",
+    "set_up": "Beállítás"
   }
 }

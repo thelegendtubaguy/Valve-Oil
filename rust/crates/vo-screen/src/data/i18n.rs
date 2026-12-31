@@ -58,13 +58,16 @@ impl Language {
     }
 }
 
-/// The emergency stop button and its confirmation, as VO UI's `app.topbar.estop_short`. Hungarian names it apart
-/// from the Stop that ends a Box action.
+/// The emergency stop button and its confirmation, as VO UI's `app.topbar.estop_short`. It's named apart
+/// from Cancel, which ends the print, and from the Stop that ends a Box action.
 pub fn estop(language: Language) -> &'static str {
     match language {
         Language::Hungarian => "Vészstop",
-        Language::French => "Arrêt",
-        _ => text(language, "Stop"),
+        Language::French => "Urgence",
+        Language::Russian => "Аварстоп",
+        Language::Chinese => "急停",
+        Language::Japanese => "緊急停止",
+        Language::English => "E-stop",
     }
 }
 
@@ -373,6 +376,7 @@ pub fn text(language: Language, source: &str) -> &str {
         "End hour" => "Час окончания",
         "Pick a different start and end hour." => "Выберите разные часы начала и окончания.",
         "Polar cooler attached" => "Полярный охладитель подключён",
+        "Quiet Z motors while printing" => "Тихие двигатели Z во время печати",
         "When a spool runs out" => "Когда катушка закончилась",
         "Bed mesh minimum" => "Минимум сетки стола",
         "Bed mesh maximum" => "Максимум сетки стола",
@@ -469,6 +473,9 @@ pub fn text(language: Language, source: &str) -> &str {
         "Write tag" => "Записать метку",
         "Which filament is it? The slot is set to it now, and the tag is written the next time it comes past the reader." => "Какой это филамент? Слот будет задан сейчас, а метка запишется, когда в следующий раз пройдёт мимо считывателя.",
         "Choose filament" => "Выбрать филамент",
+        "The rest of its filament is still in the toolhead, and the Box can’t pull it back. Purging pushes it out at the waste chute. That can take 15 minutes." => "Остаток филамента ещё в печатающей головке, и Box не может втянуть его. Прочистка выдавит его в лоток для отходов. Это может занять 15 минут.",
+        "Purge the rest" => "Прочистить остаток",
+        "Leave it" => "Оставить",
         "Not now" => "Не сейчас",
         "Don't ask for this spool" => "Не спрашивать об этой катушке",
         "Set and write tag" => "Задать и записать метку",
@@ -841,8 +848,8 @@ pub fn text(language: Language, source: &str) -> &str {
         "Don't turn the printer off. Klipper and Moonraker restart during the uninstall, and QIDI's touchscreen app takes this screen back when it's done." => {
             "Не выключайте принтер. Во время удаления Klipper и Moonraker перезапустятся, а после завершения приложение QIDI вернёт себе сенсорный экран."
         }
-        "Its log, under Installer logs on Valve Oil UI's Updates screen, says what went wrong and what state the printer was left in." => {
-            "Причина ошибки и итоговое состояние принтера указаны в журнале установщика на экране обновлений Valve Oil UI."
+        "Its log, under Installer logs in Valve Oil UI's System → Logs, says what went wrong and what state the printer was left in." => {
+            "Причина ошибки и итоговое состояние принтера указаны в журнале установщика в Valve Oil UI, на вкладке «Система → Журналы»."
         }
         "The check for updates didn't finish." => "Проверка обновлений не завершена.",
         "The last check for updates failed." => "Последняя проверка обновлений завершилась ошибкой.",
@@ -994,6 +1001,9 @@ pub fn text(language: Language, source: &str) -> &str {
         "Notification services" => "Сервисы уведомлений",
         "Notification service" => "Служба уведомлений",
         "Alerts" => "Оповещения",
+        "Camera and timelapse" => "Камера и таймлапс",
+        "Filament and Box" => "Филамент и Box",
+        "Hardware" => "Оборудование",
         "Update downloads" => "Скачанные обновления",
         "Print queue" => "Очередь печати",
         "Not answering" => "Не отвечает",
@@ -1374,6 +1384,9 @@ fn hungarian(source: &str) -> &str {
         "Write tag" => "Címkeírás",
         "Which filament is it? The slot is set to it now, and the tag is written the next time it comes past the reader." => "Melyik filament van a tekercsen? A hely most beállítódik rá, a címke pedig akkor íródik meg, amikor legközelebb az olvasó elé kerül.",
         "Choose filament" => "Filament kiválasztása",
+        "The rest of its filament is still in the toolhead, and the Box can’t pull it back. Purging pushes it out at the waste chute. That can take 15 minutes." => "A szál vége még a fejben van, és a Box nem tudja visszahúzni. Az öblítés a hulladékcsúszdán át nyomja ki. Ez 15 percig is tarthat.",
+        "Purge the rest" => "Maradék kiöblítése",
+        "Leave it" => "Bent hagyom",
         "Not now" => "Most nem",
         "Don't ask for this spool" => "Ne kérdezz rá erre a tekercsre",
         "Set and write tag" => "Beállítás és címkeírás",
@@ -1707,7 +1720,7 @@ fn hungarian(source: &str) -> &str {
         "Uninstalling Valve Oil" => "Valve Oil eltávolítása",
         "Don't turn the printer off until it finishes." => "A befejezésig ne kapcsold ki a gépet!",
         "Don't turn the printer off. Klipper and Moonraker restart during the uninstall, and QIDI's touchscreen app takes this screen back when it's done." => "Ne kapcsold ki a gépet! Eltávolításkor a Klipper és a Moonraker újraindul. A végén a QIDI alkalmazása veszi át a kijelzőt.",
-        "Its log, under Installer logs on Valve Oil UI's Updates screen, says what went wrong and what state the printer was left in." => "A hiba oka és a gép állapota a Valve Oil UI Frissítések oldalán, a telepítő naplóiban látható.",
+        "Its log, under Installer logs in Valve Oil UI's System → Logs, says what went wrong and what state the printer was left in." => "A hiba oka és a gép állapota a Valve Oil UI Rendszer → Naplók lapján, a telepítő naplóiban látható.",
         "The check for updates didn't finish." => "A frissítéskeresés félbeszakadt.",
         "The last check for updates failed." => "A legutóbbi frissítéskeresés sikertelen.",
         " Continue it with Update now or by running the Valve Oil installer." => " Folytasd a Frissítés most gombbal vagy a Valve Oil telepítőjével.",
@@ -1917,6 +1930,7 @@ fn hungarian(source: &str) -> &str {
         "Adjusted" => "Beállítva",
         "Abort" => "Megszakítás",
         "Polar cooler attached" => "Polárhűtő csatlakoztatva",
+        "Quiet Z motors while printing" => "Halk Z-motorok nyomtatás közben",
         "Max deviation" => "Max. eltérés",
         "fine adjustment" => "finomállítás",
         "of" => "/",
@@ -1934,6 +1948,9 @@ fn hungarian(source: &str) -> &str {
         "Notification services" => "Értesítési szolgáltatások",
         "Notification service" => "Értesítési szolgáltatás",
         "Alerts" => "Riasztások",
+        "Camera and timelapse" => "Kamera és timelapse",
+        "Filament and Box" => "Filament és Box",
+        "Hardware" => "Hardver",
         "Update downloads" => "Letöltött frissítések",
         "Print queue" => "Nyomtatási sor",
         "Not answering" => "Nem válaszol",

@@ -91,7 +91,7 @@ pub struct Printer {
     /// Objects (and their fields, or null for all) a screen on show needs besides [`SUBSCRIBE`], such as the
     /// toolhead's position while Objects shows it.
     pub extra: Map<String, Value>,
-    /// Control's Move tab is showing, so the toolhead's position and steppers are subscribed.
+    /// Control's Move tab or a lubrication job is showing, so the toolhead's position and steppers are subscribed.
     pub watch_moves: bool,
     /// Calibration is showing, so `idle_timeout` says whether another G-code operation runs.
     pub watch_calibration: bool,
@@ -128,6 +128,8 @@ const SUBSCRIBE: &[&str] = &[
     // Settings → Printer's bed mesh area and probe points; it changes only when Klipper starts.
     super::mesh_grid::OBJECT,
     super::bed_dry::OBJECT,
+    // Oiling the rods and greasing the screws, which changes with each move, a job done, and once one is due.
+    super::lubricate::OBJECT,
     super::lights::CASELIGHT_PIN,
     super::control::POLAR_COOLER,
     super::lights::LIGHT_MACRO,
@@ -173,8 +175,8 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     // The Box's slots' filament (flattened in `box`) and its warnings, not the controller's settings.
     ("multi_color_controller", &["box", "extra", "box_warning_info"]),
     // The running or paused Box flow (its steps, slot, purge or wipe, last error, and why it paused the print), a slot
-    // move outside a flow, and a tool change, not the motion settings.
-    (crate::data::box_model::MOTION, &["task", "busy", "tool_change", "feed_stopped"]),
+    // move outside a flow, a tool change, and a slot that ran out, not the motion settings.
+    (crate::data::box_model::MOTION, &["task", "busy", "tool_change", "feed_stopped", "run_out"]),
     // The tag write under way, the slots read from a tag, and the blank spool tags to ask about, not each reader's
     // last poll.
     ("vo_box_rfid", &["job", "slot_tags", "blank_tags"]),
@@ -229,7 +231,7 @@ const SETTINGS: &[&str] = &[
     "screws_tilt_adjust",
     "bed_screws",
 ];
-/// Objects subscribed only while Control's Move tab shows them, since the toolhead's position changes with every move.
+/// Objects subscribed only while Control's Move tab or a lubrication job shows them, since the toolhead's position changes with every move.
 /// `idle_timeout` says whether Klipper is busy, which a move without homing waits out.
 const SUBSCRIBE_MOVES: &[(&str, &[&str])] = &[
     ("toolhead", &["position", "homed_axes", "axis_minimum", "axis_maximum"]),
@@ -833,7 +835,7 @@ mod tests {
             &json!({"objects": ["vo_box_motion", "multi_color_controller", "box_extras", "fan", "vo_box_rfid"]}),
         );
         let sub = p.subscription();
-        assert_eq!(sub["objects"]["vo_box_motion"], json!(["task", "busy", "tool_change", "feed_stopped"]));
+        assert_eq!(sub["objects"]["vo_box_motion"], json!(["task", "busy", "tool_change", "feed_stopped", "run_out"]));
         assert_eq!(sub["objects"]["multi_color_controller"], json!(["box", "extra", "box_warning_info"]));
         assert_eq!(sub["objects"]["box_extras"], json!(["b_endstop_state"]));
         assert_eq!(sub["objects"]["fan"], json!(["speed"]));

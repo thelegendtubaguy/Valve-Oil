@@ -6,8 +6,11 @@ import importlib.util
 import json
 import random
 import re
+import socket
 import sys
 import tempfile
+import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -220,6 +223,7 @@ class LoadCellProbeSyncFailureTest(unittest.TestCase):
         health.samples = collections.deque([(10., 1., 0.002), (15., 2.5, 0.040)])
         health.sync_summary = None
         health.command_stalls = []
+        health.lost_boards = klipper_health.LostBoards(None)
         self.health = health
         self.messages = []
         health.gcode = types.SimpleNamespace(respond_info=self.messages.append)
@@ -648,7 +652,8 @@ class CommandStallTest(unittest.TestCase):
         self.handlers = {}
         health = object.__new__(klipper_health.KlipperHealth)
         health.printer = types.SimpleNamespace(
-            lookup_objects=lambda module=None: mcus if module == "mcu" else [])
+            lookup_objects=lambda module=None: mcus if module == "mcu" else [],
+            get_start_args=lambda: {})
         health.reactor = Reactor()
         health.reactor.monotonic = lambda: test.now[0]
         health.samples = collections.deque(maxlen=klipper_health.HISTORY)
@@ -868,6 +873,180 @@ class CommandStallTest(unittest.TestCase):
         self.health._ready()
         self.assertEqual(self.health.lossy_links(), [])
         self.assertEqual(self.lossy_warnings(self.printer_warnings("standby")), [])
+
+
+class LostBoardTest(unittest.TestCase):
+    """A Max 4's mainboard and Box dropping off USB together during a print, as in issue #669: Klipper only logged two
+    lines naming no board, then stopped for the bed."""
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.log = self.root / "vo_lost_boards.log"
+        self.usb = self.root / "devices"
+        self.port = self.root / "usb-Klipper_QIDI_MAIN"
+        self.port.touch()
+        self.device("2-1", "1a40", "0801", "USB 2.0 Hub", 480, 2)
+        self.device("2-1.3", "1d50", "614e", "QIDI_MAIN_V2_1.0.12", 12, 4, "ttyACM0")
+        for port, count in (("2-1-port3", 0), ("2-1-port4", 2)):
+            (self.usb / "2-1:1.0" / port).mkdir(parents=True)
+            (self.usb / "2-1:1.0" / port / "over_current_count").write_text(f"{count}\n")
+        self.kernel = []
+        self.ended = {name: threading.Event() for name in ("mcu", "mcu_box1", "THR")}
+        self.sleeps = []
+        self.boards = {name: self.board(name) for name in self.ended}
+        for event in self.ended.values():
+            self.addCleanup(event.set)
+        for patch in (mock.patch.object(klipper_health, "USB_DEVICES", str(self.usb)),
+                      mock.patch.object(klipper_health.os, "open", self.open_kernel_log)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.messages = []
+        health = object.__new__(klipper_health.KlipperHealth)
+        objects = {"print_stats": types.SimpleNamespace(get_status=lambda eventtime: {
+            "state": "printing", "filename": "tape.gcode", "print_duration": 7200.5})}
+        health.printer = types.SimpleNamespace(
+            lookup_objects=lambda module=None: [(name, self.boards[name]) for name in self.boards],
+            lookup_object=lambda name, default=None: objects.get(name, default),
+            get_start_args=lambda: {"log_file": str(self.root / "klippy.log")})
+        health.reactor = Reactor()
+        health.reactor.monotonic = lambda: 1000.
+        health.samples = collections.deque(maxlen=klipper_health.HISTORY)
+        health.sync_summary = None
+        health.gcode = types.SimpleNamespace(respond_info=self.messages.append)
+        health._ready()
+        health._next_report = float("inf")
+        health.lost_boards.sleep = self.follow_up
+        self.health = health
+
+    def device(self, name, vendor, product, title, speed, number, tty=None):
+        folder = self.usb / name
+        folder.mkdir(parents=True)
+        for key, value in (("idVendor", vendor), ("idProduct", product), ("product", title), ("speed", speed),
+                           ("devnum", number)):
+            (folder / key).write_text(f"{value}\n")
+        if tty:
+            (folder / f"{name}:1.0" / "tty" / tty).mkdir(parents=True)
+
+    def board(self, name):
+        thread = threading.Thread(target=self.ended[name].wait, daemon=True)
+        thread.start()
+        serial = types.SimpleNamespace(
+            background_thread=thread, serial_dev=types.SimpleNamespace(port=str(self.port)),
+            stats=lambda eventtime: "bytes_write=11 bytes_read=22 send_seq=5 receive_seq=5",
+            register_response=lambda handler, message: None)
+        return types.SimpleNamespace(_serial=serial, get_name=lambda: name, is_fileoutput=lambda: False)
+
+    def open_kernel_log(self, path, flags, *args, _open=klipper_health.os.open, **kwargs):
+        """/dev/kmsg gives one record for each read and then fails with EAGAIN, as a datagram socket does."""
+        if path != "/dev/kmsg":
+            return _open(path, flags, *args, **kwargs)
+        reader, writer = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+        for sequence, age, message in self.kernel:
+            micros = int((time.clock_gettime(time.CLOCK_MONOTONIC_RAW) - age) * 1e6)
+            writer.send(f"6,{sequence},{micros},-;{message}\n SUBSYSTEM=usb\n".encode())
+        self.addCleanup(writer.close)
+        reader.setblocking(False)
+        return reader.detach()
+
+    def follow_up(self, seconds):
+        self.sleeps.append(seconds)
+        if len(self.sleeps) == 1:
+            self.port.touch()
+            self.kernel.append((13, 0, "usb 2-1.3: new full-speed USB device number 9 using ehci-platform"))
+
+    def lose(self, *names):
+        for name in names:
+            self.ended[name].set()
+            self.boards[name]._serial.background_thread.join()
+
+    def recorded(self):
+        for thread in threading.enumerate():
+            if thread.name == "vo_lost_boards":
+                thread.join(10)
+        return self.log.read_text()
+
+    def test_connected_boards_and_klippers_own_disconnect_are_not_reported(self) -> None:
+        self.health._sample(1001.)
+        self.boards["mcu"]._serial.background_thread = None
+        self.health._sample(1002.)
+        self.health._shutdown()
+        self.assertEqual(self.messages, [])
+        self.assertFalse(self.log.exists())
+
+    def test_boards_lost_together_are_named_once(self) -> None:
+        self.lose("mcu", "mcu_box1")
+        self.port.unlink()
+        self.health._sample(1001.)
+        self.health._sample(1002.)
+        self.health._shutdown()
+        self.recorded()
+        self.assertEqual(len(self.messages), 1)
+        self.assertTrue(self.messages[0].startswith(
+            "Lost the connection to the mainboard (mcu) and Box 1 (mcu_box1). Klipper will stop, "), self.messages[0])
+        # They take no commands either, which isn't a second fault.
+        self.assertEqual([stall.name for stall in self.health.command_stalls], ["THR"])
+
+    def test_the_log_keeps_what_a_power_cycle_erases_and_whether_the_board_came_back(self) -> None:
+        self.kernel = [(10, 500, "an old message"), (11, 1, "usb 2-1-port3: disabled by hub (EMI?), re-enabling..."),
+                       (12, 1, "usb 2-1.3: USB disconnect, device number 4")]
+        self.lose("mcu")
+        self.port.unlink()
+        with self.assertLogs(level="INFO") as logs:
+            self.health._sample(1001.)
+            text = self.recorded()
+        first, second, third = re.split(r"(?m)^(?=\d{4}-)", text)[1:]
+        self.assertRegex(first, r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d lost mcu\n")
+        for line in (f"  mcu on {self.port}: bytes_write=11 bytes_read=22 send_seq=5 receive_seq=5\n",
+                     "  Still connected: mcu_box1 and THR\n",
+                     "  print_stats: state printing, filename tape.gcode, print_duration 7200.5\n",
+                     f"  mcu's device {self.port} is gone\n",
+                     "    2-1.3 1d50:614e QIDI_MAIN_V2_1.0.12, 12 Mbit/s, device 4, ttyACM0\n",
+                     "    Over-current counts: 2-1-port4 2\n",
+                     "] usb 2-1-port3: disabled by hub (EMI?), re-enabling...\n",
+                     "] usb 2-1.3: USB disconnect, device number 4\n"):
+            self.assertIn(line, first)
+        self.assertNotIn("an old message", text)
+        # Each at its time by the printer's clock, a second before the loss here.
+        stamp = re.search(r"(\d\d:\d\d:\d\d) \[[\d.]+\] usb 2-1\.3: USB disconnect", first).group(1)
+        late = (time.time() - time.mktime(time.strptime(time.strftime("%Y-%m-%d ") + stamp, "%Y-%m-%d %H:%M:%S")))
+        self.assertLess(abs(late % 86400 - 1), 10)
+        # Read again after 5 s and 30 s, with the kernel's new messages only.
+        self.assertEqual(self.sleeps, [5., 25.])
+        self.assertIn(" 5 s after it lost mcu\n", second)
+        self.assertIn(f"  mcu's device {self.port} is there\n", second)
+        self.assertIn("new full-speed USB device number 9", second)
+        self.assertNotIn("disabled by hub", second)
+        self.assertIn("  Kernel messages since the last reading: none\n", third)
+        self.assertIn("disabled by hub", "\n".join(logs.output))
+
+    def test_a_klipper_that_stops_first_still_records_the_loss(self) -> None:
+        self.lose("THR")
+        self.health._shutdown()
+        self.assertIn(" lost THR\n", self.recorded())
+        self.assertIn("the toolhead board (THR)", self.messages[0])
+
+    def test_unreadable_kernel_and_usb_details_leave_the_rest(self) -> None:
+        self.lose("mcu")
+        with mock.patch.object(klipper_health, "USB_DEVICES", str(self.root / "gone")), \
+                mock.patch.object(klipper_health, "KMSG", str(self.root / "gone")):
+            self.health._sample(1001.)
+            text = self.recorded()
+        self.assertIn("  USB devices not read: ", text)
+        self.assertIn("  Kernel messages not read: ", text)
+        self.assertIn("  Still connected: mcu_box1 and THR\n", text)
+
+    def test_the_log_stays_within_its_size_and_keeps_the_newest_losses(self) -> None:
+        self.log.write_text("".join(f"line {index}\n" for index in range(60_000)))
+        self.lose("mcu")
+        self.health._sample(1001.)
+        text = self.recorded()
+        self.assertLess(len(text), klipper_health.LOST_LOG_BYTES)
+        self.assertTrue(text.startswith("line "))
+        self.assertIn("line 59999\n", text)
+        self.assertIn(" lost mcu\n", text)
+        self.assertFalse(Path(str(self.log) + ".tmp").exists())
 
 
 class CommandStallFromKlippersStatsTest(CommandStallTest):

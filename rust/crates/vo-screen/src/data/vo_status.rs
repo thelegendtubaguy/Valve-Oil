@@ -1096,6 +1096,16 @@ pub fn error_text(status: u16, body: &Value) -> String {
 
 /// A known installer progress step in the selected language. Unknown service text stays untouched.
 pub fn progress_step(step: &str, language: Language) -> String {
+    if let Some(printer) = step.strip_prefix("Copying the latest Valve Oil release from ") {
+        return match language {
+            Language::English => step.into(),
+            Language::Russian => format!("Копирование последней версии Valve Oil с принтера {printer}"),
+            Language::Hungarian => format!("Legújabb Valve Oil másolása innen: {printer}"),
+            Language::Chinese => format!("从 {printer} 复制最新的 Valve Oil 版本"),
+            Language::Japanese => format!("{printer} から最新の Valve Oil リリースをコピー"),
+            Language::French => format!("Copie de la dernière version de Valve Oil depuis {printer}"),
+        };
+    }
     if language == Language::Hungarian {
         for (prefix, label) in [
             ("QIDI firmware ", "QIDI firmware"),
@@ -1570,6 +1580,9 @@ mod tests {
             "安装 QIDI 固件 01.01.07.02"
         );
         assert_eq!(progress_step("Unknown status", Language::Chinese), "Unknown status");
+        let copying = "Copying the latest Valve Oil release from Max 4";
+        assert_eq!(progress_step(copying, Language::English), copying);
+        assert_eq!(progress_step(copying, Language::French), "Copie de la dernière version de Valve Oil depuis Max 4");
     }
 
     #[test]

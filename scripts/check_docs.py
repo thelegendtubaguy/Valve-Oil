@@ -32,11 +32,12 @@ HISTORY = re.compile(r"\b(?:before|since|until|from) (?:v?26\.\d+\.\d+\.\d+|26\.
 
 # vo_ saved variables Valve Oil writes from Python and reads back: state, not settings.
 STATE_VARIABLES = {
-    "vo_box_measured": "how far each Box slot's last loads and unloads went, which its lengths are tuned from",
+    "vo_box_measured": "how far each Box slot's last loads, unloads, and runs to the hub went, which its lengths and tag reads go by",
     "vo_box_hub_slot": "the slot whose filament is in the Box hub",
     "vo_cuts": "how many cuts the filament cutter has made, in all and since VO_BLADE_REPLACED",
     "vo_hotend": "the hotend VO_HOTEND chose",
     "vo_hotends": "the hotends VO_HOTEND added",
+    "vo_lubrication": "when the rods were last oiled and the screws last greased, and how often to remind of each",
     "vo_max_flows": "each filament's measured max flow and the temperature it was measured at",
     "vo_pressure_curves": "each filament's measured pressure advance and the temperature it was measured at",
     "vo_print_queue": "the prints waiting for the build plate, with their choices and filaments",
@@ -161,7 +162,7 @@ def check_settings(settings_md: str, klipper: str) -> None:
                         "\"Saved settings\". Add one with its default and what it does, linking its page")
     for name in sorted(documented - offered):
         problems.append(f"ui/src/state/vo-settings.ts: docs/settings.md lists the setting {name}, which Valve Oil "
-                        "UI's Settings → Printer doesn't offer. Add it to VO_SETTINGS")
+                        "UI's settings don't offer. Add it to VO_SETTINGS")
     read = (set(re.findall(r"save_variables\.variables\.(vo_\w+)", klipper))
             | set(re.findall(r"variables\.get\(\s*[\"'](vo_\w+)", klipper))
             | set(re.findall(r"_VARIABLE\s*=\s*[\"'](vo_\w+)[\"']", klipper)))

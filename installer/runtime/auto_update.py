@@ -775,10 +775,11 @@ def older_release(latest: str | None, installed: str | None) -> bool:
 # ---- installing a release ---------------------------------------------------------------------------------------------
 
 
-# A paired printer's copy of a release, which vo-peers passes on, and the header that asks this printer to keep the
-# archive for the others.
+# A paired printer's copy of a release, which vo-peers passes on, with the header that asks this printer to keep the
+# archive for the others and the one that names the printer it comes from, as JSON.
 PEER_RELEASE_URL = f"http://127.0.0.1:{peers_service.LISTEN_PORT}/release/"
 KEEP_HEADER = "X-VO-Keep"
+FROM_HEADER = "X-VO-From"
 PEER_ANSWER_SECONDS = 30
 # While a paired printer is still downloading the release, it is asked for again this often, for this long.
 PEER_RETRY_SECONDS = 10
@@ -866,10 +867,12 @@ def _remove_file(path: Path) -> None:
 
 
 def copy_from_paired_printer(paths: RuntimePaths, checksum: str, *, held: Callable[[], str | None],
+                             copying: Callable[[str], None] = lambda _name: None,
                              urlopen: UrlOpenFn = urllib.request.urlopen) -> PairedCopy:
     """Copy the release from a paired printer, after waiting up to 10 minutes while one is downloading it. Call it with
     release_wait and without the installer lock. `held` says why the update can't go on now, which ends either within
-    seconds. Whatever else goes wrong leaves GitHub's archive."""
+    seconds. `copying` is told the name of the printer when a copy starts. Whatever else goes wrong leaves GitHub's
+    archive."""
     before = installation(paths)
 
     def stopped() -> str | None:
@@ -884,6 +887,8 @@ def copy_from_paired_printer(paths: RuntimePaths, checksum: str, *, held: Callab
                 keep = response.headers.get(KEEP_HEADER) == "1"
                 if response.status == 200:
                     waited = True
+                    if name := json.loads(response.headers.get(FROM_HEADER) or '""'):
+                        copying(name)
                     if _receive_copy(response, target, stopped) == checksum:
                         return PairedCopy(checksum, file=target, keep=keep, waited=True, left=stopped())
                     _remove_file(target)
@@ -1430,7 +1435,7 @@ def record_available_build(paths: RuntimePaths, checksum: str, channel: str) -> 
     try:
         _write_state_fields(paths, {"available_checksum": checksum, "available_channel": str(UpdateChannel(channel).value)})
     except OSError:
-        pass  # only shown on the Updates screen; the next check records it again
+        pass  # only shown in System → Updates; the next check records it again
 
 
 def _record_refused_build(paths: RuntimePaths, checksum: str, version: str | None) -> None:

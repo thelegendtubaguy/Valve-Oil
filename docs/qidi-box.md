@@ -28,7 +28,7 @@ If you load the external spool while a print is paused, the print can't resume u
 
 When an external spool load is ready for filament, the printer plays a tune on its beeper, with or without a Box. The RGB light breathes amber on the Max 4, Plus 5, and Smart 5. When the filament reaches the toolhead, the printer answers with the tune's second half, the light shows green for a moment, and then the light goes back to how you had it. If you haven't pushed the filament in, the tune plays again after 20 seconds, then every 45 seconds for 5 minutes. The light keeps breathing until the load ends.
 
-Choose the tune, or turn it off, under **Alerts** in Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings) or on the VO screen's [Settings → Printer](vo-screen.md#printer-settings). **Play** lets you hear it first. Each tune plays its own notes:
+Choose the tune, or turn it off, in Valve Oil UI's [Settings → Alerts](valve-oil-ui.md#printer-settings) or on the VO screen's [Settings → Printer](vo-screen.md#printer-settings). **Play** lets you hear it first. Each tune plays its own notes:
 
 | Tune | While waiting | When the filament goes in |
 |---|---|---|
@@ -104,7 +104,7 @@ Each Box's processor temperature shows in Fluidd's temperature card as **Box1 MC
 
 ### Box heater switching speed
 
-The Box heater switches on and off 10 times a second. If that makes lights on the same circuit flicker, make it switch faster, as `pwm_cycle_time` does for the bed and chamber heaters. Lower **Heater switching cycle** in **Settings → Printer** in Valve Oil UI and restart Klipper, or use the console. The value is in seconds and applies to every USB Box:
+The Box heater switches on and off 10 times a second. If that makes lights on the same circuit flicker, make it switch faster, as `pwm_cycle_time` does for the bed and chamber heaters. Lower **Heater switching cycle** in **Settings → Filament and Box → Advanced** in Valve Oil UI and restart Klipper, or use the console. The value is in seconds and applies to every USB Box:
 
 ```text
 SAVE_VARIABLE VARIABLE=vo_box_heater_pwm_cycle_time VALUE=0.02
@@ -122,7 +122,7 @@ While a Box's heater has a target, each of its empty slots turns its spool back 
 
 ### Box fan speed
 
-A USB Box's two circulation fans run at full speed. If they're loud, or make the Box hum or rattle, slow each one down on its own. In Valve Oil UI, open **Settings → Printer → QIDI Box** and drag **Box 1 left fan** or **Box 1 right fan**. The left fan is over the left two spools. The fan runs for about 20 seconds after each change, so you can listen for the quietest speed.
+A USB Box's two circulation fans run at full speed. If they're loud, or make the Box hum or rattle, slow each one down on its own. In Valve Oil UI, open **Settings → Filament and Box → Advanced** and drag **Box 1 left fan** or **Box 1 right fan**. The left fan is over the left two spools. The fan runs for about 20 seconds after each change, so you can listen for the quietest speed.
 
 A slower fan gets faster on its own as its side of the heating plate gets hot, from your speed at 80 °C to full speed at 100 °C. While the Box holds its temperature, the heater comes and goes, so you may hear the fans rise and fall every several minutes. Once a fan is set below 100%, **Fans speed up from** and **Full fan speed at** change those two temperatures for every Box.
 
@@ -136,7 +136,7 @@ From the console, `SAVE_VARIABLE VARIABLE=vo_box1_left_fan_speed VALUE=60` sets 
 
 QIDI runs a USB Box's two fans while the Box heats or a slot motor is on, and while the Box air is above 35 °C. A Box sitting near 35 °C, as on top of a printer with a hot chamber, kept switching its fans on and off. The fans now keep running until the air is 0.5 °C lower.
 
-On a printer whose chamber keeps the Box warm, or in a warm room, a higher temperature stops the fans running all the time. In Valve Oil UI, raise **Circulation fans start above** in **Settings → Printer → QIDI Box**, or use the console. Both settings apply to every USB Box without a restart:
+On a printer whose chamber keeps the Box warm, or in a warm room, a higher temperature stops the fans running all the time. In Valve Oil UI, raise **Circulation fans start above** in **Settings → Filament and Box → Advanced**, or use the console. Both settings apply to every USB Box without a restart:
 
 - `SAVE_VARIABLE VARIABLE=vo_box_fan_threshold VALUE=40` starts the fans above 40 °C. From `35` to `45`. Some filaments soften in a warmer Box with no air moving.
 - `SAVE_VARIABLE VARIABLE=vo_box_fan_hysteresis VALUE=1` keeps them running until the air is 1 °C below that. From `0`, QIDI's behaviour, to `2`.
@@ -158,7 +158,7 @@ Box 1 is at 52 % humidity with Generic PETG (PETG) in 1C, at or above the 40 % w
 Fluidd and Valve Oil UI show **Box 1 is too humid for its filament.** until that Box's humidity falls below the warning level or the next print starts. It only warns. The print never waits or stops for it, and Valve Oil never starts drying by itself. To dry the filament, [heat the Box with a time](#drying).
 
 - Filaments that warn by default: nylon (PA, PA6, PA12, PAHT, PPA, UltraPA), PET and PETG, TPU, TPE, TPEE, PEBA, PVA, BVOH, PC, and PPS, with their `-CF`, `-GF`, and other kinds. PLA, ABS, and ASA don't warn by default.
-- Turn on **Warn for all filament types** in Valve Oil UI under **Settings → Printer** or run `SAVE_VARIABLE VARIABLE=vo_box_humidity_all_types VALUE=1` to include every slot with a known filament type. For the extra types, the warning reports the slot and Box humidity. The sensor measures the air in the Box and can't tell you whether the spool is wet. Use `VALUE=0` to restore the default.
+- Turn on **Warn for all filament types** in Valve Oil UI under **Settings → Filament and Box** or run `SAVE_VARIABLE VARIABLE=vo_box_humidity_all_types VALUE=1` to include every slot with a known filament type. For the extra types, the warning reports the slot and Box humidity. The sensor measures the air in the Box and can't tell you whether the spool is wet. Use `VALUE=0` to restore the default.
 - The external spool and tool changes outside a print aren't checked.
 - `SAVE_VARIABLE VARIABLE=vo_box_humidity_threshold VALUE=50` warns at 50 % instead. From `10` to `90`.
 - `SAVE_VARIABLE VARIABLE=vo_box_humidity_warning VALUE=0` turns the check off, and `VALUE=1` back on.
@@ -427,14 +427,14 @@ With the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), which the inst
 - Creality, Snapmaker, TigerTag, OpenTag3D, and OpenSpool support follows their published formats. The Box and the USB tag reader haven't been tried on real spools of theirs yet. If one doesn't read, [send a report](#spools-that-dont-read).
 - Tags the Box can't read, such as OpenPrintTag, leave the slot's filament as it was.
 - A slot whose spool was read from its tag shows a gold chip in Valve Oil UI and on the VO screen, and the slot's details name the tag's format. The chip goes when the slot's filament comes out, or a read of the slot finds no tag it can use. A spool read on an empty slot's rollers keeps it until filament you feed into the slot comes out again. If you change a spool with the printer off and the Box setting **Detection on startup** is off, the chip stays until the slot is read again or its filament comes out.
-- Each reader serves two slots, 1A with 1B and 1C with 1D. A slot takes only a tag that turns with its own spool. When the other slot is parked with its tag at the reader, the Box first pulls it back 120 mm, out of the way. When the only tag at the reader is the other slot's, the slot keeps its filament and spool, and the console says its tag wasn't read. A spool may need a full turn before it reads.
+- Each reader serves two slots, 1A with 1B and 1C with 1D. A slot takes only a tag that turns with its own spool. When the other slot is parked with its tag at the reader, the Box first pulls it back 120 mm, out of the way. When the only tag at the reader is the other slot's, the slot keeps its filament and spool, and the console says its tag wasn't read. The Box turns the spool up to a full turn to find its tag, and stops once it's read. With less than about 700 mm of tube from the slot to the hub, it turns only as far as the slot still holds the filament.
 - At each Klipper start the Box reads every slot with filament. A slot whose last two reads found no tag is left out while its filament stays in, and the console names it. Pulling the filament out, or a read of the slot that finds a tag, puts it back. If you change that spool with the printer off, read the slot with **Read RFID**.
 - A tag also brings its spool to the slot, from the [spool library](#the-spool-library) or from [Spoolman](spoolman.md#spools-with-tags).
 - The external spool's tag can be read on a [USB tag reader](usb-tag-reader.md).
 
 ### Finding a spool's tag
 
-A slot reads a tag only while it passes the reader, and when you insert filament the spool turns only as far as the filament feeds. To find the tag of a spool that didn't read, take its filament out of the slot, leave the spool on the rollers, and run:
+If a spool's tag didn't read, it may be on the side away from the reader, or the tube to the hub may be too short for a full turn. To check, take its filament out of the slot, leave the spool on the rollers, and run:
 
 ```gcode
 VO_BOX_RFID_SCAN SLOT=6
@@ -573,6 +573,15 @@ The empty slot's tools move to the slot its [backups](#choosing-backups) or [Whe
 
 If the toolhead sensor still detects the filament after 4 m, the print pauses with `QDE_004_017`. Pull the filament out of the toolhead, then **Resume**.
 
+### A print that ends after a slot ran out
+
+If a slot runs out near the end of a print, the print can finish or be cancelled with the rest of that filament still in the toolhead. The Box can't pull it back, since its end is past the slot. Valve Oil UI and the VO screen then ask what to do:
+
+- **Purge the rest** heats the nozzle and pushes the filament out at the waste chute, wiping the nozzle and dropping the waste after every 100 mm. With the whole tube to empty it can take a quarter of an hour. **Stop** ends it.
+- **Leave it** keeps the filament where it is. **Purge the rest** stays on the slot until the filament is out.
+
+Loading another slot purges the rest first, and so does the next print that uses another slot. From the console, use `VO_BOX_PURGE_REST`.
+
 ### Filament stopped between the hub and the toolhead
 
 A load that gets filament to the Box hub but not to the toolhead, for example because the tube is longer than `FAST_LENGTH` allows for, leaves it in the tube. QIDI's Unload then did nothing but report success, and its Eject heated the nozzle first.
@@ -622,7 +631,7 @@ The printer keeps the order for that slot across prints. It comes before [When a
 
 ### When a spool runs out
 
-**When a spool runs out**, in Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings) and the VO screen's [Settings → Printer](vo-screen.md#printer-settings), decides what a print does when a Box slot with no [backups](#choosing-backups) runs out:
+**When a spool runs out**, in Valve Oil UI's [Settings → Filament and Box](valve-oil-ui.md#printer-settings) and the VO screen's [Settings → Printer](vo-screen.md#printer-settings), decides what a print does when a Box slot with no [backups](#choosing-backups) runs out:
 
 - **Pause** pauses the print for you to pick a slot.
 - **Same type** carries on from another loaded slot of the same filament type, in any color. Fill the Box with spools of one type in whatever colors you have, and the print uses them one after another.

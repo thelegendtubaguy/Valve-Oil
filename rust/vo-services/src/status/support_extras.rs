@@ -72,6 +72,7 @@ const SERVICES: [&str; 6] = [
 const SERVICE_PROPERTIES: &str =
     "Id,ActiveState,SubState,Result,NRestarts,ExecMainStartTimestamp,ExecMainExitTimestamp,ExecMainStatus";
 const SYSTEMCTL_TIME: Duration = Duration::from_secs(5);
+const USB_DEVICES: &str = "/sys/bus/usb/devices";
 
 pub fn add(archive: &mut ZipWriter) -> io::Result<()> {
     board_runs(archive);
@@ -427,6 +428,9 @@ fn system() -> String {
         });
     }
     lines.push(String::new());
+    lines.push("USB devices:".into());
+    lines.extend(usb_devices(&host(USB_DEVICES)));
+    lines.push(String::new());
     lines.push("Services:".into());
     let mut args = vec!["show", "--no-pager", "-p", SERVICE_PROPERTIES];
     args.extend(SERVICES);
@@ -435,6 +439,56 @@ fn system() -> String {
         _ => lines.push("unknown".into()),
     }
     lines.join("\n") + "\n"
+}
+
+/// The USB devices connected now, each with its port path, IDs, name, speed, and device number, which goes up each time
+/// it reconnects, then the hub ports that counted an over-current. Klipper's `vo_lost_boards.log` lists them the same
+/// way at a loss (installer/klipper/extras/klipper_health.py).
+fn usb_devices(root: &Path) -> Vec<String> {
+    let names = |folder: &Path| -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    let field = |path: PathBuf| {
+        fs::read_to_string(path)
+            .map(|text| text.trim().to_string())
+            .unwrap_or_default()
+    };
+    let mut lines = Vec::new();
+    let mut over = Vec::new();
+    for name in names(root) {
+        let folder = root.join(&name);
+        for port in names(&folder).into_iter().filter(|port| port.contains("-port")) {
+            let count = field(folder.join(&port).join("over_current_count"));
+            if !count.is_empty() && count != "0" {
+                over.push(format!("{port} {count}"));
+            }
+        }
+        let vendor = field(folder.join("idVendor"));
+        if vendor.is_empty() {
+            continue;
+        }
+        lines.push(format!(
+            "{name} {vendor}:{} {}, {} Mbit/s, device {}",
+            field(folder.join("idProduct")),
+            field(folder.join("product")),
+            field(folder.join("speed")),
+            field(folder.join("devnum"))
+        ));
+    }
+    if lines.is_empty() {
+        lines.push("none found".into());
+    }
+    if !over.is_empty() {
+        lines.push(format!("Over-current counts: {}", over.join(", ")));
+    }
+    lines
 }
 
 /// Bytes free to a user and in all, on the filesystem that holds `path`.

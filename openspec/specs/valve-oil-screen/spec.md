@@ -103,6 +103,10 @@ The VO screen SHALL list print files with their time and filaments, start a chos
 - **WHEN** no print is running or paused
 - **THEN** the top bar offers no emergency stop, so a stray touch between prints can't shut Klipper down
 
+#### Scenario: Emergency stop told apart from Cancel
+- **WHEN** a print runs or is paused, on the VO screen or in VO UI
+- **THEN** the emergency stop shows a warning triangle and a label that names an emergency stop in the operator's language, and Cancel keeps its X
+
 #### Scenario: The active file clears after a slip
 - **WHEN** a motor loses steps during preparation and the printer cancels the job and clears the file
 - **THEN** the operator sees the filename, motor, loss of position, why the print cannot resume and how to check the path and home X and Y before moving
@@ -158,11 +162,11 @@ Before starting a file, the VO screen SHALL offer the same one-print choices as 
 - **THEN** neither Tune nor Control → Fans shows a polar cooler switch
 
 ### Requirement: Polar cooler attached on the touchscreen
-Settings → Printer on the VO screen SHALL offer Polar cooler attached on the printers where VO UI's Settings → Printer offers it, saved with VO UI's command while Klipper is ready.
+Settings → Printer on the VO screen SHALL offer Polar cooler attached on the printers where VO UI's Settings offers it, saved with VO UI's command while Klipper is ready.
 
 #### Scenario: Polar cooler attached set on the touchscreen
 - **WHEN** an operator turns Polar cooler attached off or on in the VO screen's Settings → Printer
-- **THEN** VO UI's Settings → Printer shows the same, and the polar cooler's switches and print choice hide or show on both
+- **THEN** VO UI's Settings shows the same, and the polar cooler's switches and print choice hide or show on both
 
 ### Requirement: Leaving out objects from the touchscreen
 When a print's file defines objects, the VO screen SHALL offer Objects on the print card, by the print's title, and in Tune, as VO UI offers it on its print card. Objects SHALL show the plate with each object and leave one out only after the operator confirms, with VO UI's command.
@@ -493,22 +497,33 @@ While the mounted USB drive holds a Valve Oil USB image for the printer, the VO 
 - **WHEN** no drive is in, or the drive has no Valve Oil USB image for this printer
 - **THEN** Settings → Updates shows no USB install offer
 
+### Requirement: Printer settings follow VO UI's pages
+Settings → Printer on the VO screen SHALL group its settings under the names of VO UI's Settings pages that have them: Alerts, Camera and timelapse, Filament and Box, Hardware, and Printing. A heading SHALL show only over a setting this printer has. A setting that does nothing while another is off SHALL show once that one is on.
+
+#### Scenario: Finding a setting on both
+- **WHEN** an operator who set the runout choice under Filament and Box in VO UI opens Settings → Printer on the VO screen
+- **THEN** it is under Filament and Box there too
+
+#### Scenario: Z offset measurement turned off
+- **WHEN** Measure Z offset before each print is off
+- **THEN** Pause if the Z offset can't be measured isn't shown, and turning the measurement on shows it
+
 ### Requirement: Load alert settings on the touchscreen
-Settings → Printer on the VO screen SHALL offer the load alert's tune, with Play, its RGB light, and the finished print light on the printers where VO UI's Settings → Printer offers them, saved and played with VO UI's commands.
+Settings → Printer on the VO screen SHALL offer the load alert's tune, with Play, its RGB light, and the finished print light on the printers where VO UI's Settings offers them, saved and played with VO UI's commands.
 
 #### Scenario: Choosing a tune
 - **WHEN** an operator picks Robot for the load alert on the VO screen
 - **THEN** the printer saves the same variable as from VO UI, and VO UI shows Robot
 
 ### Requirement: Runout setting on the touchscreen
-Settings → Printer on the VO screen SHALL offer `vo_box_runout` as a choice of Pause, Same type, and Same type and color on the printers where VO UI's Settings → Printer offers it, saved with VO UI's command, showing the mode Klipper reports in use until one is saved.
+Settings → Printer on the VO screen SHALL offer `vo_box_runout` as a choice of Pause, Same type, and Same type and color on the printers where VO UI's Settings offers it, saved with VO UI's command, showing the mode Klipper reports in use until one is saved.
 
 #### Scenario: Choosing Same type
 - **WHEN** an operator picks Same type under When a spool runs out on the VO screen
 - **THEN** the printer saves the same variable as from VO UI, and VO UI shows Same type
 
 ### Requirement: Timelapse settings on the touchscreen
-While Moonraker has its timelapse component, Settings → Printer on the VO screen SHALL offer the timelapse settings VO UI's Settings → Timelapse offers, with the same rows under the same conditions and VO UI's steps and limits, each change saved at once. A setting the Moonraker configuration sets SHALL be shown and SHALL NOT be changeable.
+While Moonraker has its timelapse component, Settings → Printer on the VO screen SHALL offer the timelapse settings VO UI's Settings offers, with the same rows under the same conditions and VO UI's steps and limits, each change saved at once. A setting the Moonraker configuration sets SHALL be shown and SHALL NOT be changeable.
 
 #### Scenario: Timelapse turned on at the printer
 - **WHEN** an operator turns the timelapse on in Settings → Printer → Timelapse on the VO screen
@@ -677,7 +692,7 @@ While a print is printing, the VO screen's Box tab SHALL offer editing the filam
 - **THEN** the VO screen offers editing its filament and Eject as VO UI does, and Eject sends VO UI's command
 
 ### Requirement: Chamber auxiliary fan setting on the touchscreen
-Settings → Printer on the VO screen SHALL offer `vo_chamber_heat_aux_fan` as a row of choices, Off, 25, 50, 75, and 100%, on the printers where VO UI's Settings → Printer offers it, saved with VO UI's command while Klipper is ready.
+Settings → Printer on the VO screen SHALL offer `vo_chamber_heat_aux_fan` as a row of choices, Off, 25, 50, 75, and 100%, on the printers where VO UI's Settings offers it, saved with VO UI's command while Klipper is ready.
 
 #### Scenario: Choosing a speed
 - **WHEN** an operator picks 75% for the auxiliary fan while the chamber heats on the VO screen
@@ -757,7 +772,7 @@ While Valve Oil is installed, the VO screen SHALL be the touchscreen app, and QI
 - **THEN** QIDI's app takes the touchscreen once the uninstall has finished its other work, and no VO screen service or fallback screen remains
 
 ### Requirement: Quiet hours on the touchscreen
-Settings → Printer on the VO screen SHALL offer the quiet hours settings VO UI's Settings → Printer offers on the printer, with the hours in the printer's clock format, saved with VO UI's commands. It SHALL refuse a start hour the same as the end hour, as VO UI does. While quiet hours slow a running print, the VO screen's in-print Tune SHALL say so as VO UI does.
+Settings → Printer on the VO screen SHALL offer the quiet hours settings VO UI's Settings offers on the printer, with the hours in the printer's clock format, saved with VO UI's commands. While quiet hours are off, only their switch SHALL show. It SHALL refuse a start hour the same as the end hour, as VO UI does. While quiet hours slow a running print, the VO screen's in-print Tune SHALL say so as VO UI does.
 
 #### Scenario: Setting the hours
 - **WHEN** an operator sets quiet hours from 23 to 7 on the VO screen

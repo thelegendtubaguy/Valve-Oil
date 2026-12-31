@@ -14,7 +14,7 @@ Everything else is the same on both kinds of printer. The installer checks the p
 ## What community support means for you
 
 - A release can reach your printer with a problem that the officially supported printers don't have. Automatic updates install releases as they come, so you may prefer to leave them off and update by hand once a release has been out for a while.
-- Report problems as [issues](https://github.com/thelegendtubaguy/valve-oil/issues). Name your printer and its QIDI firmware, and attach the support bundle from Valve Oil UI's **Report a problem**. The maintainer can't reproduce a problem on a printer they don't have, so a fix may need you to try it on your printer first.
+- Report problems as [issues](https://github.com/thelegendtubaguy/valve-oil/issues). Name your printer and its QIDI firmware, and attach the support bundle from Valve Oil UI's **System → Diagnostics**. The maintainer can't reproduce a problem on a printer they don't have, so a fix may need you to try it on your printer first.
 - A printer whose owners stop testing it, or whose problems can't be fixed without one, may be dropped from a later release. Later releases then refuse to install on it, as they refuse any printer they don't list, and the printer keeps the release it has.
 
 ## Adding a printer

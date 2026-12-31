@@ -92,6 +92,7 @@
       "pull_out": "El extrusor lo saca",
       "back_to_hub": "Retroceso al hub",
       "park": "Aparcado",
+      "read_tag": "Lectura de la etiqueta",
       "eject": "Expulsión",
       "push": "Empuje",
       "pull": "El extrusor retrae"

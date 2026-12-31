@@ -20,6 +20,8 @@ const { NetworkShareSettings } = await import('./NetworkShare')
 const open = async () => {
   const { container } = render(createElement(NetworkShareSettings))
   await act(async () => void (await new Promise((r) => setTimeout(r, 0))))
+  expect(field(container, 'Server')).toBeNull()
+  await click((button(container, 'Set up') ?? button(container, 'Edit'))!)
   return container
 }
 const field = (el: Element, label: string) => el.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)
@@ -40,9 +42,26 @@ describe('Network share settings', () => {
     await click(button(el, 'Save')!)
     await settle()
     expect(service.saved).toEqual([{ kind: 'smb', server: 'nas', folder: 'prints', user: 'printer', password: 'secret' }])
+    // Saved, it closes and names the share.
+    expect(field(el, 'Server')).toBeNull()
+    expect(el.textContent).toContain('SMB · nas')
+    await click(button(el, 'Edit')!)
     expect(field(el, 'Password')!.value).toBe('')
     expect(field(el, 'Password')!.placeholder).not.toBe('')
     expect(button(el, 'Remove')).toBeDefined()
+  })
+
+  it('closes after saving the share it had, and forgets what was typed on Cancel', async () => {
+    service.state = { share: { kind: 'smb', server: 'nas', folder: 'prints', user: 'printer', password: true }, copy: null }
+    const el = await open()
+    await click(button(el, 'Save')!)
+    await settle()
+    expect(field(el, 'Server')).toBeNull()
+    await click(button(el, 'Edit')!)
+    type(el, 'Server', 'other')
+    await click(button(el, 'Cancel')!)
+    await click(button(el, 'Edit')!)
+    expect(field(el, 'Server')!.value).toBe('nas')
   })
 
   it('asks for no user or password for NFS', async () => {

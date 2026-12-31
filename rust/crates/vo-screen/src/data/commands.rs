@@ -349,7 +349,7 @@ pub fn mesh_grid(field: crate::data::mesh_grid::Field, value: Option<[f64; 2]>) 
     })
 }
 
-/// What a Box slot runout does (`vo_box_runout`, a choice in VO UI's Settings → Printer).
+/// What a Box slot runout does (`vo_box_runout`, a choice in VO UI's Settings).
 pub fn box_runout(mode: crate::data::box_model::RunoutMode) -> Call {
     vo_choice("vo_box_runout", mode.id())
 }

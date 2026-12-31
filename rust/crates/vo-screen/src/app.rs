@@ -12,6 +12,7 @@ mod dry;
 mod filament_measure;
 mod history;
 mod hotend;
+mod lubricate;
 mod other_queues;
 mod pace;
 mod peers;
@@ -135,6 +136,8 @@ enum Req {
     Action,
     /// Dry's `VO_BED_DRY`, which answers once heating has started.
     BedDry,
+    /// A lubrication job's move, which answers once it has ended.
+    Lubricate,
     /// One full-calibration command, whose reply alone confirms the saved step.
     Calibration(u64),
     /// One of Bed screws' commands, by the page's command generation.
@@ -529,6 +532,7 @@ impl App {
             && !self.state.printer.job_active()
             && self.view.settings.calibration.running().is_some();
         self.dirty |= self.view.settings.motion.tick(now, visible);
+        self.lubricate_tick(now);
         if self.light_animating() {
             if self.light_preview_at.is_none_or(|at| now >= at) {
                 self.state.now = format::now();
@@ -591,6 +595,7 @@ impl App {
     fn wake_at(&self) -> Instant {
         [
             self.view.settings.motion.due(),
+            self.lubricate_due(),
             self.gestures.hold_due(),
             self.view.print.due(),
             self.queue_due(),
@@ -984,6 +989,7 @@ impl App {
                     self.box_effects(effects);
                 }
                 self.view.control.close();
+                self.view.control.lubricate = None;
             }
             Action::Stop if self.state.confirm_estop => self.view.dialog = Some(Dialog::Estop),
             Action::Stop | Action::StopNow => {
@@ -1003,7 +1009,9 @@ impl App {
             // any failure are.
             Action::Slot(a) => {
                 let slot = match a {
-                    BoxAction::Load(i) | BoxAction::Unload(i) | BoxAction::Eject(i) => Some(i),
+                    BoxAction::Load(i) | BoxAction::Unload(i) | BoxAction::Eject(i) | BoxAction::PurgeRest(i) => {
+                        Some(i)
+                    }
                     _ => None,
                 };
                 let mut effects = qbox::act(&mut self.view, &mut self.state, a);
@@ -1026,6 +1034,7 @@ impl App {
                 }
             }
             Action::Dry(a) => self.dry_act(a),
+            Action::Lubricate(a) => self.lubricate_act(a),
             Action::Box(a) => {
                 let effects = qbox::act(&mut self.view, &mut self.state, a);
                 self.box_effects(effects);
@@ -1098,6 +1107,7 @@ impl App {
             Action::Settings(a) => self.settings_act(a),
             Action::ProbeNotice(a) => self.probe_notice_act(a),
             Action::BlankTag(a) => self.blank_tag_act(a),
+            Action::RunOut(a) => self.run_out_act(a),
             Action::Peers(a) => self.peers_act(a),
             Action::PowerLoss(a) => self.power_loss_act(a),
             // As VO UI's `attempt`: a refusal shows as a toast.
@@ -1115,9 +1125,9 @@ impl App {
         self.spool_page_left();
     }
 
-    /// Keeps Klipper's subscription to what shows: the toolhead while Control's Move tab or the print's Objects page
-    /// shows it, and while the screen sleeps, only what the sleeping screen reads. More is subscribed at once; less
-    /// after [`NARROW_AFTER`], and twice ([`data_printer::narrows`]).
+    /// Keeps Klipper's subscription to what shows: the toolhead while Control's Move tab, a lubrication job, or the
+    /// print's Objects page shows it, and while the screen sleeps, only what the sleeping screen reads. More is
+    /// subscribed at once; less after [`NARROW_AFTER`], and twice ([`data_printer::narrows`]).
     pub(super) fn subscription_tick(&mut self, now: Instant) {
         let standby = self.view.standby;
         let printer = &mut self.state.printer;
@@ -1359,6 +1369,7 @@ impl App {
                 self.job_files_stale(|_| true);
                 self.spools_lost();
                 self.dry_lost();
+                self.lubricate_answered();
                 self.dirty = true;
             }
             Incoming::Notify { method, params } => self.notify(&method, params),
@@ -1684,6 +1695,7 @@ impl App {
             Req::Library(why) => self.library_reply(why, &v),
             Req::Action => {}
             Req::BedDry => self.dry_started(),
+            Req::Lubricate => self.lubricate_answered(),
             Req::Calibration(id) if id == self.view.settings.calibration.command_id => {
                 // After the page's own G28, the step's command follows under the same id.
                 if let Some(call) = calibration::completed(&self.state, &mut self.view.settings.calibration) {
@@ -1818,9 +1830,11 @@ impl App {
                 self.toast(Toast::error(message, Instant::now()));
             }
             Req::BedDry => self.dry_refused(message),
-            Req::Action | Req::Move => {
-                if matches!(why, Req::Move) {
-                    self.move_done();
+            Req::Action | Req::Move | Req::Lubricate => {
+                match why {
+                    Req::Move => self.move_done(),
+                    Req::Lubricate => self.lubricate_answered(),
+                    _ => {}
                 }
                 // As VO UI's `attempt` reports a command that failed.
                 self.note(format_args!("refused: {message}"));
@@ -2002,6 +2016,7 @@ impl App {
     /// Reads what a status change makes necessary: the printing file's metadata, unless Moonraker refused it lately.
     fn after_status(&mut self) {
         self.dry_status();
+        self.lubricate_status();
         self.bed_screws_status();
         self.plate_status(Instant::now());
         self.take_status();

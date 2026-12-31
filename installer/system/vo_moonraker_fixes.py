@@ -81,9 +81,9 @@
 # Moonraker loads the printer's own spool library (vo_spool_library.py, beside
 # this module) after its core components, without a section for it in
 # moonraker.conf. It isn't loaded when moonraker.conf has a [spoolman] section,
-# when the operator turned it off (SPOOL_LIBRARY_CHOICE), or when Moonraker's
-# Spoolman component, which it builds on, isn't the one Valve Oil's patch
-# writes (SPOOLMAN_SHA256). Moonraker starts the same without it.
+# or when Moonraker's Spoolman component, which it builds on, isn't the one
+# Valve Oil's patch writes (SPOOLMAN_SHA256). Moonraker starts the same without
+# it.
 #
 # The .pth file imports this module in every Python started from Moonraker's
 # virtualenv, so importing it only registers import hooks for Moonraker's
@@ -149,8 +149,6 @@ FILE_LIST_THREAD_METHODS = ("get_file_list", "get_path_info",
 MQTT_FILE_NAME = "vo_moonraker_mqtt.py"
 # The spool library's module, and its name among Moonraker's components.
 SPOOL_LIBRARY = "vo_spool_library"
-# Where the operator keeps spools, under printer_data. Without it, here.
-SPOOL_LIBRARY_CHOICE = ("valve_oil", "spool_library.json")
 # spoolman.py as Valve Oil's patch writes it over QIDI's, by sha256 with LF
 # line endings. QIDI ships the same file on every printer, some with CRLF.
 SPOOLMAN_SHA256 = (
@@ -1176,19 +1174,6 @@ def apply_timelapse(module):
 
 # ---- Spool library ----------------------------------------------------------
 
-def _spool_library_on(server):
-    """Whether the operator keeps spools on the printer: unless they chose
-    not to."""
-    import json
-    path = os.path.join(server.get_app_args()["data_path"],
-                        *SPOOL_LIBRARY_CHOICE)
-    try:
-        with open(path, encoding="utf-8") as choice:
-            return json.load(choice).get("enabled") is not False
-    except Exception:
-        return True
-
-
 def _spoolman_reviewed():
     import hashlib
     import importlib.util
@@ -1198,7 +1183,7 @@ def _spoolman_reviewed():
 
 
 def _load_spool_library(server, config):
-    if config.has_section("spoolman") or not _spool_library_on(server):
+    if config.has_section("spoolman"):
         return
     if not _spoolman_reviewed():
         logging.info("vo_moonraker_fixes: the printer's spool library isn't "

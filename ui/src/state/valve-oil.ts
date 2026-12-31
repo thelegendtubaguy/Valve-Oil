@@ -2,10 +2,10 @@
 // request handling follow the Fluidd fork's VoValveOilSettings.vue, kept outside React here so the app shell can
 // keep saying an update is running while Moonraker and Klipper are down for it.
 //
-// The service is asked once when the page opens and whenever Moonraker or Klipper goes away, then polled while the
-// Updates screen is open (every 10 s), while Settings → Touchscreen is open (every 30 s, and when a print starts or
+// The service is asked once when the page opens and whenever Moonraker or Klipper goes away, then polled while
+// System → Updates is open (every 10 s), while Settings → Touchscreen is open (every 30 s, and when a print starts or
 // ends, which is what most often allows or blocks Try again), or while an update is running (every 2 s).
-// Settings' Valve Oil row and About read it once when they open.
+// Settings reads it once when it opens.
 //
 // While an update runs, a service that doesn't answer is taken to be restarting for it. Klipper's vo_printer_warnings
 // reads the same run record as the service and says while a run is going, so once Klipper has been ready for a while
@@ -37,7 +37,7 @@ import {
 
 export type ValveOilState = {
   status: VoStatus | null
-  /** The status was asked for since the Updates screen opened. Until then it may be hours old, from when the page loaded. */
+  /** The status was asked for since System → Updates opened. Until then it may be hours old, from when the page loaded. */
   fresh: boolean
   /** The service answered that it isn't there, or with something this page doesn't understand. */
   unavailable: boolean
@@ -159,7 +159,7 @@ export const READ_ONCE_FRESH_MS = 10_000
 /** How long a status poll waits for its answer. */
 export const POLL_TIMEOUT_MS = 10_000
 
-/** Screens that keep the status polled: the Updates screen, and Settings → Touchscreen. */
+/** Screens that keep the status polled: System → Updates, and Settings → Touchscreen. */
 const watchers = { live: 0, switches: 0 }
 let timer: ReturnType<typeof setTimeout> | undefined
 let abortController: AbortController | null = null
@@ -172,7 +172,7 @@ function wanted() {
   return !document.hidden && (watchers.live + watchers.switches > 0 || updating(valveOil.get()))
 }
 
-/** How long until the next poll: the Updates screen's pace, or Settings → Touchscreen's slower one while nothing runs. */
+/** How long until the next poll: System → Updates' pace, or Settings → Touchscreen's slower one while nothing runs. */
 function interval(s: ValveOilState) {
   const base = voStatusPollInterval(s.status, s.reconnectingSince != null)
   return watchers.live > 0 || updating(s) || s.reconnectingSince != null || s.status?.check.running ? base : Math.max(base, SWITCH_POLL_MS)
@@ -335,7 +335,7 @@ function valveOilWarningIds(warnings: unknown): string[] {
 }
 
 /**
- * Keeps the status polled while the calling screen is shown: every 10 s for the Updates screen (`live`), every 30 s
+ * Keeps the status polled while the calling screen is shown: every 10 s for System → Updates (`live`), every 30 s
  * and when a print starts or ends for Settings → Touchscreen (`switches`).
  */
 export function watchValveOil(pace: 'live' | 'switches' = 'live') {

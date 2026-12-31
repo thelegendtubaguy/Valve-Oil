@@ -352,6 +352,20 @@ Valve Oil's configuration SHALL report an MCU that leaves Klipper's commands una
 - **AND** when it acknowledges commands again, or Klipper shuts down first, the console and `klippy.log` give how long it took none, from when, and how many bytes Klipper resent to it
 - **AND** Diagnostics reports each such stall with its length
 
+### Requirement: Lost MCU connections are recorded
+Valve Oil's configuration SHALL name each MCU whose connection ends while Klipper runs, and SHALL record what a power cycle erases about it in `klippy.log` and in a log that outlives `klippy.log`'s rotation and that the support bundle holds. It SHALL NOT change when or how Klipper stops, and SHALL NOT stop Klipper when a detail can't be read.
+
+#### Scenario: The mainboard and a Box drop off USB during a print
+- **WHEN** the connections of `mcu` and `mcu_box1` end while the bed is heated
+- **THEN** within about a second the console and `klippy.log` name both boards, say that Klipper's error can name something else, and ask for the support bundle before the printer is turned off
+- **AND** both logs get each lost board's device and serial counters, the boards still connected, what the printer was doing, the USB devices, the hub ports' over-current counts, and the kernel's messages from 2 minutes before the loss on
+- **AND** they get the USB devices, the kernel's new messages, and whether each lost board's device is back again 5 and 30 seconds later
+- **AND** Diagnostics reports the loss with the boards' names
+
+#### Scenario: Klipper restarts or disconnects
+- **WHEN** Klipper closes its connections itself, as for a restart
+- **THEN** no board is reported lost
+
 ### Requirement: Lossy MCU links are reported
 Valve Oil's configuration SHALL report an MCU whose commands Klipper keeps resending after Klipper is ready, before the losses grow into a stall that stops a print, and SHALL keep a printer warning naming it until its link has gone an hour without a resend or Klipper restarts. It SHALL NOT pause or stop a print for it.
 

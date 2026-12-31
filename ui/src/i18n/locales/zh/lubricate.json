@@ -1,0 +1,40 @@
+{
+  "tab": "润滑",
+  "rods": {
+    "title": "给光轴上油",
+    "before": "打印机会回零，将工具头停到废料槽，并把热床降到一半高度。",
+    "how": "盖住或取下打印板。用布擦净光轴，沿整根光轴涂一薄层轻质机油，然后让打印机把油抹匀。",
+    "last": "上次上油：{{age}}",
+    "home": "光轴上次上油：{{age}}",
+    "due": "光轴可能需要上油",
+    "already": "已经上过油",
+    "spread": "抹匀机油"
+  },
+  "screws": {
+    "title": "给丝杆上润滑脂",
+    "before": "打印机会回零，将工具头停到废料槽，并把热床升到最高。",
+    "how": "擦掉 Z 丝杆上的旧润滑脂，在够得到的地方涂一薄层新的。降下热床，涂好其余部分，再升起热床。",
+    "last": "上次上脂：{{age}}",
+    "home": "Z 丝杆上次上脂：{{age}}",
+    "due": "Z 丝杆可能需要润滑脂",
+    "already": "已经上过脂",
+    "down": "降下热床",
+    "up": "升起热床"
+  },
+  "no_date": "没有记录日期",
+  "get_ready": "准备",
+  "plate_yes": "是，准备",
+  "hands": "移动时请勿把手伸进去。",
+  "reminder": "提醒",
+  "every_weeks_other": "每 {{count}} 周",
+  "every_months_other": "每 {{count}} 个月",
+  "skip": "这次跳过",
+  "undo": "撤销",
+  "hot_nozzle": "喷嘴温度 {{temp}} °C。",
+  "hot_bed": "热床温度 {{temp}} °C。",
+  "age": {
+    "today": "今天",
+    "days_other": "{{count}} 天前",
+    "weeks_other": "{{count}} 周前"
+  }
+}

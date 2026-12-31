@@ -1,4 +1,4 @@
-// Stills from a camera's snapshot address, for Settings → Cameras' tiles and the camera form's adaptive preview.
+// Stills from a camera's snapshot address, for Settings' tiles and the camera form's adaptive preview.
 // Kept free of React and the printer store, so its tests don't load them.
 
 /** How long after a snapshot that didn't load the next is asked for, at the least. */

@@ -76,7 +76,7 @@ On the Max 4, X and Y are driven by QIDI's closed-loop motors. When one slips, f
 
 On the Smart 5, [Valve Oil's mainboard firmware](firmware.md#mainboard-firmware) notices the slip instead. It can miss one in moves slower than about 45 mm/s. The Plus 5 and Q2 don't have the monitor.
 
-It's **on by default** on the Max 4 and **off by default** on the Smart 5. While it's off on the Smart 5, a slip is only written to `klippy.log`, and the print carries on. To turn it on or off, use **Settings → Printer** in Valve Oil UI, or run this in Fluidd's console with `1` for on or `0` for off. It doesn't need a restart. [Recovery](#correcting-the-position-after-a-slip) keeps it on.
+It's **on by default** on the Max 4 and **off by default** on the Smart 5. While it's off on the Smart 5, a slip is only written to `klippy.log`, and the print carries on. To turn it on or off, use **Settings → Hardware** in Valve Oil UI, or run this in Fluidd's console with `1` for on or `0` for off. It doesn't need a restart. [Recovery](#correcting-the-position-after-a-slip) keeps it on.
 
 ```gcode
 SAVE_VARIABLE VARIABLE=vo_step_loss_monitor VALUE=0
@@ -129,7 +129,7 @@ Input shaper calibration, from `SHAPER_CALIBRATE` in the console or the printer'
 - On the Plus 5 and Smart 5 the newer test shakes a little less hard, to stay within what the printer's motors can do. The console says `ACCEL_PER_HZ lowered from 150 to 147` on the Plus 5 or `ACCEL_PER_HZ lowered from 150 to 94` on the Smart 5.
 - On the Q2, `SHAPER_CALIBRATE` keeps QIDI's 20 to 150 Hz range and shakes at 130 mm/s² per Hz instead of QIDI's 150, with either test, so the newer test stays within the Q2's `max_accel` of 20000: at 150 it would need 22900 mm/s². A `FREQ_END=` or `ACCEL_PER_HZ=` you add applies instead, and a newer test it takes above `max_accel` stops before the toolhead moves, as on the other printers. `TEST_RESONANCES` lowers it to 147, as on the Plus 5.
 
-To run QIDI's test instead, for example to compare the two, turn off **Sweeping resonance test** in **Settings → Printer** in Valve Oil UI, or use the console:
+To run QIDI's test instead, for example to compare the two, turn off **Sweeping resonance test** in **Tune → Motion** in Valve Oil UI, or use the console:
 
 ```gcode
 SAVE_VARIABLE VARIABLE=vo_resonance_sweep VALUE=0
@@ -336,7 +336,7 @@ SET_PRESSURE_CURVE ENABLE=0
 
 Pressure advance and max flow change with the nozzle size and the kind of hotend, so the printer keeps what it measured of a filament for each hotend. It can't tell which one is fitted, so choose it after you swap hotends.
 
-1. Open **Tune → Filament** in Valve Oil UI, or **Settings → Calibration → Filament** on the VO screen, and choose the button with the hotend's name. **Hotend** under **Settings → Printer** opens the same list.
+1. Open **Tune → Filament** in Valve Oil UI, or **Settings → Calibration → Filament** on the VO screen, and choose the button with the hotend's name. **Hotend** opens the same list in Valve Oil UI's **Settings → Hardware** and the VO screen's **Settings → Printer**.
 2. Choose the nozzle size beside **Bimetal** or **Tungsten carbide**, the ones QIDI sells.
 
 For any other hotend, choose **Add hotend** and give it a name and a nozzle size. Add it again under the same name for another size. The trash button beside a hotend you added removes it with everything measured with it. Choose another hotend first if it's the chosen one.
@@ -370,7 +370,7 @@ It takes about 5 minutes and 2 g of filament, and needs the same [toolhead firmw
 
 ## Measure new filaments during prints
 
-The printer can measure a filament by itself the first time a print uses it. Turn on **Measure new filaments during prints** under **Settings → Printer** in Valve Oil UI or on the VO screen. It's off by default, and needs Valve Oil's start G-code in your slicer. Files you already sliced with it work.
+The printer can measure a filament by itself the first time a print uses it. Turn on **Measure new filaments during prints** under **Settings → Filament and Box** in Valve Oil UI or **Settings → Printer** on the VO screen. It's off by default, and needs Valve Oil's start G-code in your slicer. Files you already sliced with it work.
 
 The print's first filament is measured at print start, after it loads and before the nozzle is cleaned. Every other filament is measured at the print's first change to it. The printer measures [pressure advance](#pressure-advance) and [max flow](#max-flow) at the temperature the print file has for that filament, leaves out what it already knows for the chosen [hotend](#hotends), and uses the results from there on.
 
@@ -388,13 +388,23 @@ From the console:
 VO_MAX_FLOW_CALIBRATE TEMP=245
 ```
 
+## Max 4 Z motors
+
+The Max 4's Z motors run quietly while it prints, as they do on the other printers. QIDI switches them to a louder mode for every print, which has more force to spare. If the bed loses height during your prints, try that mode. Turn off **Quiet Z motors while printing** in Valve Oil UI's [Settings → Hardware](valve-oil-ui.md#printer-settings) or on the VO screen's **Settings → Printer**, or run this in the console:
+
+```gcode
+SAVE_VARIABLE VARIABLE=vo_quiet_z_motors VALUE=0
+```
+
+It takes effect when the next print starts or a paused one resumes.
+
 ## Max 4 fans
 
-On the Max 4, the **Fans** card in Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings) has two settings that QIDI firmware updates and Valve Oil updates keep.
+On the Max 4, Valve Oil UI's [Settings → Hardware](valve-oil-ui.md#printer-settings) has two settings that QIDI firmware updates and Valve Oil updates keep.
 
-**Hotend fan pin.** Some Max 4s have the hotend fan wired to the toolhead board's `PB10` instead of `PA15`, the pin in QIDI's `printer.cfg`. With the fan on the other pin it never spins, and once the nozzle passes 50 °C Klipper shuts down with `Code:QDE_002_002` for the hotend fan's speed check. Each QIDI firmware update puts `printer.cfg` back to `PA15`. Choose **THR:PB10** if your fan is wired there, then restart Klipper. The fan's speed is still checked as before. With the setting left alone, the pin in `printer.cfg` is used. A `PB10` you edited into `printer.cfg` by hand is saved as the setting when Klipper next starts, so the next QIDI update doesn't undo it.
+**Hotend fan pin**, under **Advanced**. Some Max 4s have the hotend fan wired to the toolhead board's `PB10` instead of `PA15`, the pin in QIDI's `printer.cfg`. With the fan on the other pin it never spins, and once the nozzle passes 50 °C Klipper shuts down with `Code:QDE_002_002` for the hotend fan's speed check. Each QIDI firmware update puts `printer.cfg` back to `PA15`. Choose **THR:PB10** if your fan is wired there, then restart Klipper. The fan's speed is still checked as before. With the setting left alone, the pin in `printer.cfg` is used. A `PB10` you edited into `printer.cfg` by hand is saved as the setting when Klipper next starts, so the next QIDI update doesn't undo it.
 
-**Mainboard fan speed.** The mainboard fan runs while the Z motors are on or the nozzle is heating, and for 30 seconds after, at 60% in QIDI's configuration. Set it from 60 to 100%. A change applies within a second, with no restart.
+**Mainboard fan speed**, under **Fans**. The mainboard fan runs while the Z motors are on or the nozzle is heating, and for 30 seconds after, at 60% in QIDI's configuration. Set it from 60 to 100%. A change applies within a second, with no restart.
 
 To set them from the console:
 
@@ -407,7 +417,7 @@ Any other value is ignored and `klippy.log` says so.
 
 ## Fan PWM frequency
 
-Below full speed, the exhaust fan and a USB QIDI Box's circulation fans are switched on and off 100 times a second, and some fans whine or buzz with it. If a fan is noisy at part speed and quiet at 100%, try another frequency from 30 to 1000 Hz. In Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings), set **Exhaust fan PWM frequency** under **Fans** or **Circulation fan PWM frequency** under **QIDI Box**, then restart Klipper.
+Below full speed, the exhaust fan and a USB QIDI Box's circulation fans are switched on and off 100 times a second, and some fans whine or buzz with it. If a fan is noisy at part speed and quiet at 100%, try another frequency from 30 to 1000 Hz. In Valve Oil UI's [Settings](valve-oil-ui.md#printer-settings), set **Exhaust fan PWM frequency** under **Hardware → Advanced** or **Circulation fan PWM frequency** under **Filament and Box → Advanced**, then restart Klipper.
 
 A higher frequency can be quieter but rougher at low speeds, or keep a fan from turning at all. If a fan you set no longer turns, go back to 100 Hz. The fans of an RS-485 Box aren't changed.
 
@@ -460,6 +470,28 @@ M300 S466 P150
 - Notes play from 20 Hz to 5000 Hz. A note outside that range plays at the nearest end, and one shorter than 100 ms plays for 100 ms.
 - The same note twice in a row plays as two notes, with a short gap between them.
 - On a Max 4 with firmware `01.01.06.03` or `01.01.06.04`, the beeper stays on QIDI's on/off setup, and every note plays at the beeper's own pitch. So does a beeper whose `[output_pin beeper]` section you changed in `printer.cfg`. If you set it up as `[pwm_cycle_time beeper]` yourself, Valve Oil uses yours.
+
+## Oiling the rods and greasing the screws
+
+The printer can help you oil the X and Y rods and grease the Z screws. Open **Control → Lubricate** in Valve Oil UI or on the VO screen, or send the commands from the console. It only moves between prints.
+
+1. Take everything off the build plate and choose **Get ready**. The printer homes and parks the toolhead at the waste chute. For the rods the bed then goes halfway down, and for the screws it goes all the way up.
+2. Do the work by hand, with your hands out of the printer whenever it moves.
+   - **Rods:** cover the build plate or take it out, so no oil drips on it. Wipe the rods with a cloth, put a thin film of oil along all of them, and choose **Spread the oil**. The toolhead slides back and forth for up to 2 minutes. It doesn't reach the last few centimeters of the rods.
+   - **Screws:** wipe off the old grease and put a thin coat on what you can reach. **Lower the bed**, grease the rest, and **Raise the bed**.
+
+**Stop** ends a move within a second, or once the printer has finished homing or parking. The motors stay on for 30 minutes after the last move so that nothing shifts while you work.
+
+QIDI suggests light machine oil of about 68 cSt without additives for the rods, and NLGI 2 grease for the screws. Sewing machine oil works too, but lasts less long.
+
+The printer remembers when each was last done. Once it's time, Home shows a line about it between prints. **✕** skips it until the whole time has passed again. An idle printer isn't reminded, because a job is due only after another print has started. Choose how often under **Reminder**. It starts at 4 weeks for the rods and 3 months for the screws, the long end of what QIDI suggests for most of its printers.
+
+| Command | What it does |
+|---|---|
+| `VO_LUBRICATE JOB=rods` or `JOB=screws` | Gets the printer ready. It doesn't ask about the build plate. |
+| `VO_LUBRICATE JOB=rods MOVE=spread` | Spreads the oil. |
+| `VO_LUBRICATE JOB=screws MOVE=down` or `MOVE=up` | Lowers or raises the bed. |
+| `VO_LUBRICATE_RECORD JOB=<rods or screws>` | Records it as done today. Add `UNDO=1` to take that back, `SKIP=1` to skip it this time, or `EVERY=<days>` to set the reminder: 14, 28, or 60 for the rods, 30, 60, or 90 for the screws, or 0 for never. |
 
 ## Drying filament on the bed
 

@@ -221,23 +221,52 @@
   "bootloaders": [
     {
       "sha256": "64962da860449bd3af7ead7cc194ec01192493b0b3e7eedc70e384f61bf7b1e4",
-      "identity_reply": "0112"
+      "identity_reply": "0112",
+      "inert_bytes": [
+        {
+          "offset": "0x40",
+          "value": "2d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a0008000000000000000000000000000000002d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a00082d4a0008000000002d4a00082d4a00082d4a0008000000000000000000000000000000002d4a0008000000002d4a00082d4a00082d4a0008000000000000000000000000000000002d4a00082d4a00082d4a00082d4a00082d4a0008000000000000000000000000000000000000000000000000",
+          "description": "Vectors of IRQ 0-66, never enabled."
+        },
+        {
+          "offset": "0x150",
+          "value": "2d4a00082d4a00082d4a00082d4a00082d4a00082d4a0008000000000000000000000000000000000000000000000000000000002d4a000800000000000000002d4a0008",
+          "description": "Vectors of IRQ 68-84, never enabled."
+        },
+        {
+          "offset": "0x5000",
+          "value": "ff",
+          "length": 12288,
+          "description": "Blank flash after the code."
+        }
+      ]
     },
     {
       "sha256": "1e00811df777a8cf21098b1386319a440c90e04aa2a9ab0aeef11dc810891b1e",
       "identity_reply": "01120103",
       "inert_bytes": [
         {
-          "offset": "0x43",
-          "value": "08",
-          "description": "Top byte of the IRQ 0 (WWDG) vector, which points at the default handler; the bootloader enables only IRQ 67 and moves the vector table only to start the application."
+          "offset": "0x40",
+          "value": "054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b000800000000000000000000000000000000054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b0008054b000800000000054b0008054b0008054b000800000000000000000000000000000000054b000800000000054b0008054b0008054b000800000000000000000000000000000000054b0008054b0008054b0008054b0008054b0008000000000000000000000000000000000000000000000000",
+          "description": "Vectors of IRQ 0-66, never enabled."
+        },
+        {
+          "offset": "0x150",
+          "value": "054b0008054b0008054b0008054b0008054b0008054b000800000000000000000000000000000000000000000000000000000000054b00080000000000000000054b0008",
+          "description": "Vectors of IRQ 68-84, never enabled."
+        },
+        {
+          "offset": "0x5000",
+          "value": "ff",
+          "length": 12288,
+          "description": "Blank flash after the code."
         }
       ]
     },
     {
       "sha256": "78a40301e48ba57c781a78c487ada67bce264aa34450c89c06daf4c972e3a51f",
       "identity_reply": "01120103",
-      "description": "1e00811d with 0x20 at its inert byte 0x43 (issue #1047)."
+      "description": "1e00811d with 0x20 at 0x43, in an unused vector (issue #1047)."
     }
   ],
   "targets": {

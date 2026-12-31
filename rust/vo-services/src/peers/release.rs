@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{json, Value};
 use vo_common::paths::host;
-use vo_common::{clock, jobs, net};
+use vo_common::{clock, jobs, net, pyjson};
 use vo_http::Reply;
 
 use super::seal::{self, Head, Id, Pieces, Secret, Use, SALT, TAG};
@@ -321,7 +321,7 @@ impl Service {
     }
 
     /// Answer the updater: 200 and the archive, 202 while a paired printer downloads it, or 404. `X-VO-Keep` says that
-    /// a paired printer may want it from this one.
+    /// a paired printer may want it from this one, and `X-VO-From` is the name of the one it comes from, as JSON.
     pub fn release(&self, checksum: &str) -> Reply {
         if !is_checksum(checksum) {
             return Reply::json(404, &json!({"message": "Not found."}));
@@ -341,7 +341,13 @@ impl Service {
             match self.ask_release(*id, checksum) {
                 Some((Has::Here(size), Some(archive))) => {
                     log(&format!("Copying a release from {id}"));
-                    return keep(Reply::stream(200, "application/gzip", Box::new(archive), size as usize));
+                    let name = self
+                        .lock()
+                        .book
+                        .known()
+                        .and_then(|group| Some(group.printer(*id)?.name.clone()));
+                    let reply = Reply::stream(200, "application/gzip", Box::new(archive), size as usize);
+                    return keep(reply.header("X-VO-From", &pyjson::dumps(&json!(name.unwrap_or_default()))));
                 }
                 Some((Has::Soon, _)) => soon = true,
                 _ => {}

@@ -1,7 +1,6 @@
-"""vo-addons sets where spools are kept for Valve Oil UI: on the printer, on a Spoolman server, or nowhere. It checks a
-server's address reaches a Spoolman, writes it into the one file Moonraker read it from or removes the section, saves
-whether Moonraker loads the spool library, restarts Moonraker while the printer is idle, and puts everything back when
-Moonraker never took the change (openspec/specs/qidi-box-heat-and-spools). These run it against a fake Moonraker whose
+"""vo-addons sets where spools are kept for Valve Oil UI: on the printer or on a Spoolman server. It checks a
+server's address reaches a Spoolman, writes it into the one file Moonraker read it from or removes the section, restarts
+Moonraker while the printer is idle, and puts the file back when Moonraker never took the change (openspec/specs/qidi-box-heat-and-spools). These run it against a fake Moonraker whose
 configuration and restart a test controls, and a stand-in Spoolman over HTTP and HTTPS."""
 from __future__ import annotations
 
@@ -23,7 +22,6 @@ STATUS = "/api/addons/spoolman"
 # How long the address read from Moonraker is kept while its files stay the same.
 SAVED_KEPT_SECONDS = 60.0
 CONFIGURE = "/api/addons/spoolman/configure"
-CHOICE = "/home/qidi/printer_data/valve_oil/spool_library.json"
 SPOOLMAN_INFO = {"version": "0.22.1", "db_type": "sqlite", "debug_mode": False}
 ORIGINAL = b"[server]\r\nport: 7125\r\n"
 BUSY = "Where spools are kept can be changed only while the printer is idle."
@@ -71,13 +69,8 @@ class Spoolman(AddonsCase):
             self.orig["spoolman"] = {"server": server}
             if address is None:
                 self.files[0]["sections"].append("spoolman")
-        self.library = server is None and self.choice() is not False
+        self.library = server is None
         return {"result": "ok"}
-
-    def choice(self) -> bool | None:
-        """The saved choice, or None without one."""
-        path = self.printer.path(CHOICE)
-        return json.loads(path.read_text())["enabled"] if path.exists() else None
 
     def conf(self) -> bytes:
         return self.printer.path(MOONRAKER_CONF).read_bytes()
@@ -91,11 +84,6 @@ class Spoolman(AddonsCase):
             (text or f"[server]\nport: 7125\n\n[spoolman]\nserver: {self.address}\n").encode())
         self.reload()
         return self.conf()
-
-    def turned_off(self) -> None:
-        """Moonraker running with neither."""
-        self.printer.write(CHOICE, '{"enabled": false}')
-        self.reload()
 
     def edited(self) -> None:
         """moonraker.conf written again, as an edit before Moonraker's restart leaves it."""
@@ -289,34 +277,27 @@ class Spoolman(AddonsCase):
         self.assertEqual(self.post(CONFIGURE, {"server": self.address, "previous": "printer"})[0], 200)
         self.assertIn(b"[spoolman]", (real / "moonraker.conf").read_bytes())
 
-    # ---- On the printer and Off ----
+    # ---- On the printer ----
 
-    def test_keeps_follows_the_saved_choice_unless_moonraker_has_a_server(self) -> None:
+    def test_leaving_a_server_removes_the_section(self) -> None:
         self.start()
-        for saved, keeps in (('{"enabled": false}', "off"), ('{"enabled": true}', "printer"), ("{", "printer"),
-                             ("[]", "printer"), ("{}", "printer")):
-            with self.subTest(saved=saved):
-                self.printer.write(CHOICE, saved)
-                self.assertEqual(self.keeps(), keeps)
-        self.printer.write(CHOICE, '{"enabled": false}')
-        self.orig["spoolman"] = {}
-        self.edited()
-        self.assertEqual(self.keeps(), "spoolman")
-
-    def test_leaving_a_server_removes_the_section_and_saves_the_choice(self) -> None:
-        self.start()
-        for server, keeps, choice in (("printer", "printer", None), (None, "off", False)):
-            with self.subTest(keeps=keeps):
-                self.on_server()
-                before = self.restarts()
-                self.assertEqual(self.post(CONFIGURE, {"server": server, "previous": self.address}),
-                                 (200, {"keeps": keeps, "server": None, "connected": False, "printer_busy": False}))
-                self.assertEqual(self.conf(), b"[server]\nport: 7125\n")
-                self.assertEqual(self.choice(), choice)
-                self.assertEqual(self.restarts(), before + 1)
-                self.assertEqual(self.keeps(), keeps)
-        # Neither asks a Spoolman server anything, which may be why the operator is leaving it.
+        self.on_server()
+        self.assertEqual(self.post(CONFIGURE, {"server": "printer", "previous": self.address}),
+                         (200, {"keeps": "printer", "server": None, "connected": False, "printer_busy": False}))
+        self.assertEqual(self.conf(), b"[server]\nport: 7125\n")
+        self.assertEqual(self.restarts(), 1)
+        self.assertEqual(self.keeps(), "printer")
+        # It asks the Spoolman server nothing, which may be why the operator is leaving it.
         self.assertEqual(self.probes(), [])
+
+    def test_spools_cant_be_kept_nowhere(self) -> None:
+        self.start()
+        # Turned off in an earlier version.
+        self.printer.write("/home/qidi/printer_data/valve_oil/spool_library.json", '{"enabled": false}')
+        self.assertEqual(self.keeps(), "printer")
+        self.assertEqual(self.post(CONFIGURE, {"server": None, "previous": "printer"})[0], 400)
+        self.assertEqual(self.post(CONFIGURE, {"server": self.address, "previous": None})[0], 400)
+        self.assertEqual((self.conf(), self.restarts()), (ORIGINAL, 0))
 
     def test_removing_the_section_takes_its_options_and_keeps_the_rest(self) -> None:
         self.start()
@@ -329,91 +310,46 @@ class Spoolman(AddonsCase):
         self.assertEqual(self.conf(), b"[server]\r\nport: 7125\r\n\r\n# Spools\r\n\r\n# Prints\r\n[timelapse]\r\n"
                                       b"server: x\r\n")
 
-    def test_changing_between_the_printer_and_off_only_saves_the_choice_and_restarts(self) -> None:
+    def test_the_same_choice_again_changes_nothing(self) -> None:
         self.start()
-        for server, previous, keeps in ((None, "printer", "off"), ("printer", None, "printer")):
-            with self.subTest(keeps=keeps):
-                before = self.restarts()
-                status, body = self.post(CONFIGURE, {"server": server, "previous": previous})
-                self.assertEqual((status, body["keeps"]), (200, keeps))
-                self.assertEqual(self.library, keeps == "printer")
-                self.assertEqual(self.restarts(), before + 1)
-                # The same choice again changes nothing.
-                self.assertEqual(self.post(CONFIGURE, {"server": server, "previous": server})[0], 200)
-                self.assertEqual(self.restarts(), before + 1)
-        self.assertEqual(self.conf(), ORIGINAL)
-        self.assertEqual([path.name for path in self.printer.path(CHOICE).parent.iterdir()], ["spool_library.json"])
-
-    def test_a_server_chosen_after_off_leaves_the_printer_keeping_spools_without_it(self) -> None:
-        self.turned_off()
-        self.start()
-        self.assertEqual(self.post(CONFIGURE, {"server": self.address, "previous": None})[1]["keeps"], "spoolman")
-        # The section removed by hand.
-        self.printer.path(MOONRAKER_CONF).write_bytes(ORIGINAL)
-        self.reload()
-        self.edited()
-        self.assertEqual(self.keeps(), "printer")
+        self.assertEqual(self.post(CONFIGURE, {"server": "printer", "previous": "printer"})[0], 200)
+        self.assertEqual((self.conf(), self.restarts()), (ORIGINAL, 0))
 
     def test_a_busy_printer_or_a_choice_changed_elsewhere_leaves_everything_as_it_was(self) -> None:
         self.start()
-        changes = {"printer": (None, self.address), "off": ("printer", self.address), "spoolman": ("printer", None)}
-        for keeps, servers in changes.items():
-            {"printer": self.reload, "off": self.turned_off, "spoolman": self.on_server}[keeps]()
-            conf, choice = self.conf(), self.choice()
-            previous = {"printer": "printer", "off": None, "spoolman": self.address}[keeps]
-            for server in servers:
-                with self.subTest(keeps=keeps, server=server):
-                    self.moonraker.objects = {"print_stats": {"state": "paused"}, "idle_timeout": {"state": "Idle"}}
-                    self.assertEqual(self.post(CONFIGURE, {"server": server, "previous": previous}),
-                                     (409, {"error": BUSY}))
-                    self.moonraker.objects = IDLE
-                    for stale in {"printer", None, "http://other.local:7912"} - {previous}:
-                        self.assertEqual(self.post(CONFIGURE, {"server": server, "previous": stale}),
-                                         (409, {"error": CHANGED}))
-                    self.assertEqual((self.conf(), self.choice()), (conf, choice))
+        for keeps, server in (("printer", self.address), ("spoolman", "printer")):
+            {"printer": self.reload, "spoolman": self.on_server}[keeps]()
+            conf = self.conf()
+            previous = {"printer": "printer", "spoolman": self.address}[keeps]
+            with self.subTest(keeps=keeps):
+                self.moonraker.objects = {"print_stats": {"state": "paused"}, "idle_timeout": {"state": "Idle"}}
+                self.assertEqual(self.post(CONFIGURE, {"server": server, "previous": previous}), (409, {"error": BUSY}))
+                self.moonraker.objects = IDLE
+                for stale in {"printer", "http://other.local:7912"} - {previous}:
+                    self.assertEqual(self.post(CONFIGURE, {"server": server, "previous": stale}),
+                                     (409, {"error": CHANGED}))
+                self.assertEqual(self.conf(), conf)
         self.assertEqual(self.restarts(), 0)
 
     def test_a_section_changed_on_disk_is_not_removed(self) -> None:
         self.start()
         self.on_server()
         self.printer.write(MOONRAKER_CONF, "[server]\n\n[spoolman]\nserver: http://third.local\n")
-        self.assertEqual(self.post(CONFIGURE, {"server": None, "previous": self.address})[0], 409)
+        self.assertEqual(self.post(CONFIGURE, {"server": "printer", "previous": self.address})[0], 409)
         self.assertIn("third.local", self.printer.read(MOONRAKER_CONF))
-        self.assertIsNone(self.choice())
-        self.assertEqual(self.restarts(), 0)
-
-    def test_a_choice_that_cant_be_saved_leaves_moonrakers_configuration(self) -> None:
-        self.start()
-        conf = self.on_server()
-        self.printer.write("/home/qidi/printer_data/valve_oil", "not a folder")
-        self.assertEqual(self.post(CONFIGURE, {"server": None, "previous": self.address}),
-                         (500, {"error": "Couldn't save Moonraker's configuration."}))
-        self.assertEqual(self.conf(), conf)
         self.assertEqual(self.restarts(), 0)
 
     # ---- Moonraker's restart ----
 
-    def test_a_restart_that_doesnt_happen_puts_the_section_and_the_choice_back(self) -> None:
+    def test_a_restart_that_doesnt_happen_puts_the_section_back(self) -> None:
         self.start()
-        refused = lambda: (400, {"error": {"code": 400, "message": "no"}})  # noqa: E731
-        ignored = lambda: {"result": "ok"}  # noqa: E731
-        for on_restart in (refused, ignored):
-            for saved in (None, '{"enabled": true, "by": "hand"}'):
-                with self.subTest(refused=on_restart is refused, saved=saved):
-                    self.printer.path(CHOICE).unlink(missing_ok=True)
-                    if saved:
-                        self.printer.write(CHOICE, saved)
-                    self.on_restart = on_restart
-                    conf = self.on_server()
-                    self.assertEqual(self.post(CONFIGURE, {"server": None, "previous": self.address})[0], 503)
-                    self.assertEqual(self.conf(), conf)
-                    self.assertEqual(self.printer.read(CHOICE) if saved else self.choice(), saved)
-                    # Between the printer and Off.
-                    self.printer.path(MOONRAKER_CONF).write_bytes(ORIGINAL)
-                    self.reload()
-                    self.assertEqual(self.post(CONFIGURE, {"server": None, "previous": "printer"})[0], 503)
-                    self.assertEqual(self.printer.read(CHOICE) if saved else self.choice(), saved)
-                    self.assertEqual(self.keeps(), "printer")
+        for refused, answer in ((True, (400, {"error": {"code": 400, "message": "no"}})), (False, {"result": "ok"})):
+            with self.subTest(refused=refused):
+                self.on_restart = lambda answer=answer: answer
+                conf = self.on_server()
+                self.assertEqual(self.post(CONFIGURE, {"server": "printer", "previous": self.address})[0], 503)
+                self.assertEqual(self.conf(), conf)
+                self.assertEqual(self.keeps(), "spoolman")
 
     def test_a_moonraker_that_restarted_without_loading_the_library_keeps_the_new_files(self) -> None:
         def restart():

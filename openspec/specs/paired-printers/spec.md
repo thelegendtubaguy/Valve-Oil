@@ -178,7 +178,7 @@ Settings → Paired printers and the VO screen SHALL each have a switch for fila
 - **THEN** the printer shares it again as in a first pairing, and items it had shared before are still the same ones
 
 #### Scenario: Spools kept elsewhere
-- **WHEN** a printer keeps its spools on a Spoolman server or nowhere
+- **WHEN** a printer keeps its spools on a Spoolman server
 - **THEN** it has no spools switch and shares none
 
 #### Scenario: Print queue off
@@ -304,7 +304,7 @@ While printers share spools, the Spools page of Valve Oil UI and of the VO scree
 - **THEN** the Plus 5 still lists what it last had in its slots
 
 #### Scenario: Unpaired or not sharing any more
-- **WHEN** a printer is unpaired, or spools are turned off on this one
+- **WHEN** a printer is unpaired, or sharing spools is turned off on this one
 - **THEN** what is in the other's slots is no longer listed
 
 #### Scenario: Choosing a slot's spool
@@ -369,6 +369,7 @@ While printers share update downloads, one that sees a new release SHALL tell th
 #### Scenario: The second printer updates
 - **WHEN** the Max 4 has downloaded a release and the Plus 5 installs it
 - **THEN** the Plus 5 copies it from the Max 4 and checks it against GitHub's checksum
+- **AND** when **Update now** started it, Valve Oil UI and the VO screen say that it copies from the Max 4
 
 #### Scenario: Both update at once
 - **WHEN** the Plus 5 starts to install a release the Max 4 is still downloading

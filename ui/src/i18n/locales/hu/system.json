@@ -1,6 +1,7 @@
 {
   "tabs": {
     "overview": "Áttekintés",
+    "updates": "Frissítések",
     "services": "Szolgáltatások",
     "logs": "Naplók",
     "ssh": "SSH-konzol",
@@ -27,7 +28,6 @@
       "os": "Operációs rendszer",
       "distribution": "Disztribúció",
       "distribution_like": "Alapdisztribúció",
-      "codename": "Kódnév",
       "kernel": "Rendszermag",
       "virtualization": "Virtualizáció"
     },
@@ -67,13 +67,8 @@
     "title": "{{name}} MCU",
     "info_title": "{{name}} MCU adatai",
     "details": "Részletek",
-    "klipper_name": "Klipper-név",
-    "micro_controller": "Mikrovezérlő",
     "version": "Verzió",
-    "application": "Alkalmazás",
-    "non_critical": "Nem kritikus kapcsolat",
     "disconnected": "Nincs kapcsolat",
-    "connected": "Csatlakozva",
     "awake": "Ébren",
     "constants": "Állandók",
     "last_stats": "Legutóbbi statisztika",
@@ -241,7 +236,7 @@
       "running": "A gép naplóinak ellenőrzése akár egy percig is tarthat.",
       "failed": "Az ellenőrzés félbeszakadt.",
       "unreadable": "Az oldal nem tudja értelmezni a nyomtató válaszát.",
-      "needs_newer": "A hibakereséshez újabb Valve Oil szükséges. Frissíts a Frissítések lapon.",
+      "needs_newer": "A hibakereséshez újabb Valve Oil szükséges. Frissíts a Rendszer → Frissítések lapon.",
       "not_run": "Még nem volt ellenőrzés.",
       "none_found": "Nem találtam ismert hibát.",
       "found_one": "{{count}} ismert hiba található.",

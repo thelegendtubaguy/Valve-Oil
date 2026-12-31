@@ -11,7 +11,6 @@
     "history": "History",
     "system": "System",
     "settings": "Settings",
-    "updates": "Updates",
     "more": "More",
     "open_fluidd": "Open Fluidd",
     "updating": "Updating"
@@ -60,7 +59,7 @@
   "topbar": {
     "switch_theme": "Switch theme",
     "estop": "Emergency stop",
-    "estop_short": "Stop",
+    "estop_short": "E-stop",
     "estop_title": "Emergency stop: halts the printer immediately. Klipper must be restarted afterward.",
     "estop_confirm_title": "Emergency stop?",
     "estop_confirm_body": "Klipper halts the printer at once and has to be restarted afterward.",

@@ -92,6 +92,7 @@
       "pull_out": "Extruder pulls out",
       "back_to_hub": "Pull back to the hub",
       "park": "Park",
+      "read_tag": "Read the tag",
       "eject": "Eject",
       "push": "Push",
       "pull": "Extruder retracts"

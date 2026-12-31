@@ -1,4 +1,4 @@
-//! moonraker-timelapse's settings (`machine.timelapse.*`) as VO UI's Settings → Timelapse shows them
+//! moonraker-timelapse's settings (`machine.timelapse.*`) as VO UI's Settings shows them
 //! (`ui/src/components/settings/Timelapse.tsx`): the same settings in the same three groups, with VO UI's labels, steps,
 //! and limits, and the rows each shows only when another setting makes it matter. Settings the printer's
 //! `moonraker.conf` sets are locked there and shown, but not changed.

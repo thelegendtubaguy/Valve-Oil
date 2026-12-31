@@ -1,4 +1,18 @@
 {
+  "search": {
+    "label": "設定を検索",
+    "no_match": "一致する設定がありません",
+    "alias": {
+      "box_runout": "フィラメント切れ 材料切れ 空のスプール",
+      "quiet_hours": "夜間モード サイレントモード",
+      "probe_count": "ベッドレベリング 測定点 プローブ グリッド",
+      "network": "Wi-Fi 無線 LAN 有線 LAN IP アドレス SSH NAS SMB",
+      "updates": "自動アップデート 自動更新 ファームウェア バージョン 情報 アンインストール",
+      "filament": "AMS 多色 材料 予熱 spoolman フィラメント切れ",
+      "alerts": "お知らせ ntfy discord telegram ブザー 音",
+      "addons": "プラグイン tailscale zerotier octoeverywhere obico VPN AI 失敗検出"
+    }
+  },
   "general": {
     "printer_name": "プリンター名",
     "printer_name_sub": "上部バーとこのプリンターのブラウザータブに表示され、プリンターを見分けるのに使います。",
@@ -38,60 +52,28 @@
     "theme_dark": "ダーク",
     "theme_light": "ライト",
     "confirm_estop": "緊急停止時に確認を求める",
-    "warn_cpu": "CPU のスロットリングを検出したら警告する",
-    "warn_cpu_sub": "CPU のスロットリングは印刷失敗の原因になることがあります。",
-    "warn_drivers": "ステッパードライバーが過熱したら警告する",
     "reset": "Valve Oil UI の設定をリセット",
-    "reset_confirm": "このブラウザーとプリンター上の Valve Oil UI の設定を既定値に戻しますか？"
+    "reset_confirm": "このブラウザーとプリンター上の Valve Oil UI の設定を既定値に戻しますか？",
+    "this_printer": "このプリンター",
+    "this_browser": "このブラウザー"
   },
   "sections": {
     "general": {
       "label": "一般",
-      "sub": "名前、タイムゾーン、テーマ、警告"
-    },
-    "printer": {
-      "label": "プリンター",
-      "sub": "印刷開始、安全チェック、QIDI Box"
+      "sub": "名前、色、言語、時刻"
     },
     "toolhead": {
-      "label": "ツールヘッド",
-      "sub": "ジョグ距離、速度、軸"
-    },
-    "cameras": {
-      "label": "カメラ",
-      "sub": "カメラの追加、編集、削除"
-    },
-    "presets": {
-      "label": "温度プリセット",
-      "sub": "材料ごとの目標温度"
-    },
-    "files": {
-      "label": "ファイルとエディター",
-      "sub": "並べ替え、ドラッグ＆ドロップ、エディター"
+      "label": "ツールヘッド"
     },
     "share": {
-      "label": "ネットワーク共有",
-      "sub": "サーバー上の印刷ファイル"
-    },
-    "gcode_preview": {
-      "label": "G-code プレビュー",
-      "sub": "線の太さ、反転、自動読み込み"
+      "label": "ネットワーク共有"
     },
     "timelapse": {
-      "label": "タイムラプス",
-      "sub": "カメラ、パーキング、レンダリング"
-    },
-    "notifications": {
-      "label": "通知",
-      "sub": "印刷に関するメッセージ"
-    },
-    "addons": {
-      "label": "アドオン",
-      "sub": "リモートアクセスとネットワーク"
+      "label": "タイムラプス"
     },
     "network": {
       "label": "ネットワーク",
-      "sub": "Wi-Fi と有線 LAN"
+      "sub": "Wi-Fi、ネットワーク共有、パスワード"
     },
     "printers": {
       "label": "ペアリングしたプリンター",
@@ -102,25 +84,44 @@
       "sub": "明るさ、スリープ、スクリーンセーバー"
     },
     "password": {
-      "label": "パスワード",
       "sub": "プリンターの qidi ユーザーのパスワード"
     },
-    "about": {
-      "label": "情報",
-      "sub": "バージョン"
+    "cameras": {
+      "label": "カメラ"
+    },
+    "presets": {
+      "label": "温度プリセット"
+    },
+    "printing": {
+      "label": "印刷",
+      "sub": "印刷開始、ベッドメッシュ、一時停止"
+    },
+    "filament": {
+      "label": "フィラメントと Box",
+      "sub": "フィラメント切れ、湿度、プリセット、スプール"
+    },
+    "hardware": {
+      "label": "ハードウェア",
+      "sub": "ホットエンド、モーター、ファン"
+    },
+    "camera": {
+      "label": "カメラとタイムラプス",
+      "sub": "映像と動画"
+    },
+    "alerts": {
+      "label": "アラート",
+      "sub": "メッセージ、音、ライト、静音時間帯"
+    },
+    "addons": {
+      "label": "アドオン",
+      "sub": "リモートアクセスと監視"
     }
   },
   "screen": {
     "back": "設定に戻る",
     "sections": "設定のセクション",
     "waiting": "Moonraker を待っています…",
-    "valve_oil_sub": "アップデートと自動アップデート",
-    "summary_release": "Valve Oil {{release}}",
-    "summary_release_auto_on": "Valve Oil {{release}}、自動アップデート オン",
-    "summary_release_auto_off": "Valve Oil {{release}}、自動アップデート オフ",
-    "summary_auto_on": "自動アップデート オン",
-    "summary_auto_off": "自動アップデート オフ",
-    "update_waiting": "アップデート待ち"
+    "valve_oil_sub": "アップデートと自動アップデート"
   },
   "common": {
     "managed_by_config": "Moonraker の設定で管理されています",
@@ -128,44 +129,15 @@
     "add_to": "{{label}}に追加"
   },
   "toolhead": {
-    "moves": "移動",
-    "distances": "ツールヘッドの移動距離",
-    "distances_sub": "選択できるジョグのステップ（mm）。最大6個。",
-    "distances_label": "ツールヘッドの移動距離",
-    "move_length": "ツールヘッドの既定の移動距離",
-    "xy_speed": "ツールヘッドの既定の XY 速度",
-    "z_speed": "ツールヘッドの既定の Z 速度",
-    "gcode_coords": "G-code 座標を使用",
-    "gcode_coords_sub": "ツールヘッドの位置の代わりに G-code の位置を表示します。",
-    "invert_x": "X の操作を反転",
-    "invert_y": "Y の操作を反転",
     "invert_z": "Z の操作を反転",
-    "extrude_length": "既定の押し出し長さ",
-    "extrude_speed": "既定の押し出し速度",
     "z_adjust": "Z 調整値",
     "z_adjust_sub": "Z オフセットを調整するステップ（mm）。最大6個。",
-    "confirmations": "確認と補助",
     "force_move": "FORCE_MOVE の有効化時に確認を求める",
     "manual_probe": "手動プローブのダイアログを自動で表示",
     "manual_probe_sub": "手動プローブの実行中に補助画面を表示します。",
     "bed_screws": "ベッドねじ調整のダイアログを自動で表示",
     "bed_screws_sub": "BED_SCREWS_ADJUST の実行中に補助画面を表示します。",
-    "screws_tilt": "ねじ傾き調整のダイアログを自動で表示",
-    "screws_tilt_sub": "SCREWS_TILT_CALCULATE の後に補助画面を表示します。"
-  },
-  "files": {
-    "browser": "ファイルブラウザー",
-    "sort_order": "テキストの並び順",
-    "sort_order_sub": "ファイル名の並べ方：テキストとして、先頭の数字で、またはバージョン番号として。",
-    "sort_default": "既定",
-    "sort_numeric": "先頭の数字",
-    "sort_version": "バージョン",
-    "drag_drop": "ファイルとフォルダーのドラッグ＆ドロップ",
-    "drag_drop_sub": "ファイルをフォルダーにドラッグして移動します。",
-    "editor": "ファイルエディター",
-    "confirm_close": "未保存の変更があるエディターを閉じるときに確認を求める",
-    "auto_edit": "自動的に編集モードで開く拡張子",
-    "add_extension": "拡張子を追加"
+    "options": "ツールヘッドのオプション"
   },
   "gcode_preview": {
     "extrusion_width": "押し出し線の太さ",
@@ -176,11 +148,9 @@
     "flip_v": "上下反転",
     "draw_origin": "原点を表示",
     "draw_background": "背景を表示",
-    "show_animations": "アニメーションを表示",
-    "auto_load": "印刷開始時にファイルを自動で読み込む",
-    "auto_load_mobile": "モバイル端末でもファイルを自動で読み込む",
     "auto_follow": "ファイル読み込み時に自動で進捗に追従",
-    "hide_bounding_box": "パーツが1つの印刷ではパーツの外枠を非表示"
+    "hide_bounding_box": "パーツが1つの印刷ではパーツの外枠を非表示",
+    "options": "プレビューのオプション"
   },
   "cameras": {
     "add": "カメラを追加",
@@ -218,6 +188,43 @@
       "hls": "HLS ストリーム",
       "ip": "IP カメラ",
       "iframe": "HTTP ページ"
+    },
+    "picture": {
+      "open": "画質",
+      "title": "カメラの画質",
+      "zoom": "ズーム",
+      "drag": "映像をドラッグして表示する範囲を選びます。",
+      "zoom_locked": "タイムラプスを撮影中のため、この印刷の後に変更できます。",
+      "brightness": "明るさ",
+      "contrast": "コントラスト",
+      "saturation": "彩度",
+      "sharpness": "シャープネス",
+      "hue": "色相",
+      "white_balance_auto": "自動ホワイトバランス",
+      "white_balance": "ホワイトバランス",
+      "exposure_auto": "自動露出",
+      "exposure": "露出",
+      "gain": "ゲイン",
+      "gamma": "ガンマ",
+      "backlight": "逆光補正",
+      "power_line": "ちらつき低減",
+      "automatic": "自動",
+      "resolution": "解像度",
+      "rate": "フレームレート",
+      "between_prints": "印刷していないときに変更できます。",
+      "restarting": "カメラを再起動中…",
+      "advanced": "詳細設定",
+      "reset": "画質をリセット",
+      "error": {
+        "camera": "プリンターのカメラが接続されていません。",
+        "value": "カメラはこの値に対応していません。",
+        "save": "カメラの設定を保存できませんでした。",
+        "refused": "カメラがこの設定を受け付けませんでした。",
+        "busy": "解像度とフレームレートは、印刷していないときにのみ変更できます。",
+        "timelapse": "タイムラプス付きの印刷中はズームを変更できません。",
+        "restart": "新しい設定でカメラが起動しなかったため、以前の設定に戻しました。",
+        "service": "プリンターのカメラサービスが応答しませんでした。"
+      }
     }
   },
   "presets": {
@@ -294,12 +301,7 @@
     }
   },
   "about": {
-    "title": "バージョン情報",
-    "dev_build": "開発ビルド",
-    "dev_build_n": "開発ビルド {{n}}",
     "qidi_klipper": "QIDI の Klipper",
-    "host_name": "ホスト名",
-    "updates": "Valve Oil のアップデート",
     "github": "GitHub の Valve Oil"
   },
   "notifications": {
@@ -556,7 +558,6 @@
     "scanning": "ネットワークを探しています…",
     "not_scanned": "スキャンすると、プリンターが接続できるネットワークが表示されます。",
     "none_found": "Wi-Fi ネットワークが見つかりませんでした。",
-    "wifi_off": "Wi-Fi はオフです。",
     "scan_failed": "スキャンが完了しませんでした: {{error}}",
     "moved": "Wi-Fi はオフです。Valve Oil UI は有線 LAN の {{address}} にあります。",
     "current": "接続中",
@@ -622,16 +623,20 @@
     }
   },
   "printer": {
-    "intro": "プリンターに保存される Valve Oil の設定です。すべてのブラウザーとタッチスクリーンに適用され、特に記載がなければすぐに反映されます。",
     "groups": {
-      "print": "印刷の開始と終了",
+      "print": "印刷の開始",
+      "idle": "一時停止と待機",
+      "filament": "フィラメント",
+      "humidity": "Box の湿度",
+      "box_advanced": "詳細設定",
+      "parts": "取り付けた部品",
       "motion": "モーター",
       "fans": "ファン",
-      "box": "QIDI Box",
-      "alerts": "通知",
+      "hardware_advanced": "詳細設定",
+      "alerts": "音とライト",
       "quiet": "静音時間帯",
       "calibration": "キャリブレーション",
-      "diagnostics": "診断"
+      "diagnostics": "Box の接続"
     },
     "more": "この設定について",
     "reset": "{{value}} にリセット",
@@ -680,6 +685,7 @@
     "vo_step_loss_monitor_sub": "X または Y のモーターが脱調すると印刷を一時停止し、印刷開始中であればキャンセルします。",
     "vo_step_loss_recovery": "脱調後に位置を補正",
     "vo_step_loss_recovery_sub": "一時停止する代わりに、Klipper の位置を脱調分だけずらして印刷を続けます（1回の印刷につき1度まで）。",
+    "vo_quiet_z_motors": "印刷中は Z モーターを静音化",
     "vo_hotend_fan_pin": "ホットエンドファンのピン",
     "vo_hotend_fan_pin_thr:pa15": "THR:PA15",
     "vo_hotend_fan_pin_thr:pb10": "THR:PB10",
@@ -743,6 +749,8 @@
     "password": "パスワード",
     "saved": "ネットワーク共有を設定しました",
     "remove_title": "ネットワーク共有を削除しますか？",
-    "remove_body": "コピー済みのファイルはプリンターに残ります。"
+    "remove_body": "コピー済みのファイルはプリンターに残ります。",
+    "about": "ネットワーク上のフォルダーのファイルを印刷します。",
+    "set_up": "設定する"
   }
 }
