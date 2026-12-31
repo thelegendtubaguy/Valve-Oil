@@ -37,13 +37,13 @@ sizes. Add a fixture for each new screen or state.
 ## How a screen is written
 
 A screen is a function from the state (`src/data/state.rs`) to a frame. It lays out `Rect`s in CSS pixels, the
-mockups' units, inside `screens::frame::CONTENT`, and records VO UI's components from `src/ui/widgets.rs` into a
-`Ui`: `card`, `button` (plain, primary, danger, chosen), `estop`, `pill`, `section_label`, `rail_item`, `bar`,
-`spool`, `spark`, `confirm`, and text placed in CSS line boxes (`text`, `text_fit`, `text_right`, `text_runs`,
-`wrap`). Untouched text gets Tailwind's line height of 1.5 (`widgets::lh`); `leading-tight` and `leading-none` are
-1.25 and 1. Colors come from `ui.theme`, VO UI's dark theme with the printer's accent. Larger components have their
-own files in `src/ui/`: `keypad`, `keyboard`, `picker`, `segments` (tabs in the top bar), `slider`, `toast`, and
-`toggle`.
+mockups' units, inside `screens::frame::CONTENT`, and records VO UI's components from `src/ui/widgets.rs` into a `Ui`:
+`card`, `button` (plain, primary, danger, chosen), `estop`, `pill`, `section_label`, `rail_item`, `bar`, `spool`,
+`spark`, `confirm`, `back_title`, `stepper`, and text placed in CSS line boxes (`text`, `text_fit`, `text_right`,
+`text_center`, `text_runs`, `para`). Untouched text gets Tailwind's line height of 1.5 (`widgets::lh`);
+`leading-tight` and `leading-none` are 1.25 and 1. Colors come from `ui.theme`, VO UI's dark theme with the printer's
+accent. Larger components have their own files in `src/ui/`: `keypad`, `keyboard`, `picker`, `segments` (tabs in the
+top bar), `slider`, `toast`, and `toggle`.
 
 A screen that keeps something of its own while it shows, such as Control's step size, an open keypad, or a target
 waiting for taps to stop, keeps it in `View` (Control's is `screens::control::ControlView`) and gets its own
