@@ -5,6 +5,7 @@
 use crate::gfx::hash::{FxBuild, FxHashMap};
 use crate::ui::widgets::SparkMemo;
 use serde_json::{json, Map, Value};
+use std::cell::OnceCell;
 use std::collections::{HashMap, VecDeque};
 
 /// Samples kept per heater: ten minutes at Moonraker's one a second.
@@ -97,6 +98,8 @@ pub struct Printer {
     pub watch_calibration: bool,
     /// The screen sleeps: only what wakes it, what standby acts on, and what the screensaver shows is subscribed.
     pub asleep: Option<Asleep>,
+    /// The print queue as read from `status`, until Klipper reports a change to it ([`super::print_queue::queue`]).
+    pub(super) queue: OnceCell<Option<super::print_queue::Queue>>,
     /// `objects` as a set, for [`Printer::has`].
     names: std::collections::HashSet<String, FxBuild>,
 }
@@ -384,6 +387,9 @@ impl Printer {
                 if let Some(message) = fields.get("state_message").and_then(Value::as_str) {
                     self.klippy_message = message.to_string();
                 }
+            }
+            if name == super::print_queue::OBJECT {
+                self.queue.take();
             }
             // Looked up first: the name is cloned only for an object not seen before.
             if let Some(target) = self.status.get_mut(&name).and_then(Value::as_object_mut) {

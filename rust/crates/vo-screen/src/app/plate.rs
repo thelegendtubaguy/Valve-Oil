@@ -216,7 +216,7 @@ impl App {
         let Queue { entries, last, waiting, .. } = queue;
         let mut files: Vec<String> = Vec::new();
         let waiting = waiting.map(|print| split_key(&print).0.to_string());
-        for file in entries.into_iter().chain(last).map(|e| e.file).chain(waiting) {
+        for file in entries.iter().chain(&last).map(|e| e.file.clone()).chain(waiting) {
             if !files.contains(&file) {
                 files.push(file);
             }

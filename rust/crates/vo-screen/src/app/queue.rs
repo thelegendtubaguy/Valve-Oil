@@ -125,7 +125,8 @@ impl App {
     /// The page's entry as Klipper has it, and its place.
     fn queued_now(&self) -> Option<(usize, Queued)> {
         let id = &self.view.queue.item.as_ref()?.id;
-        print_queue::queue(&self.state.printer)?.entries.into_iter().enumerate().find(|(_, e)| e.id == *id)
+        let entries = print_queue::queue(&self.state.printer)?.entries;
+        entries.iter().enumerate().find(|(_, e)| e.id == *id).map(|(place, e)| (place, e.clone()))
     }
 
     /// When a change waiting for its taps to stop is sent.
