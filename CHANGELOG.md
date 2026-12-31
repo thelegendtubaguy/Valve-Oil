@@ -2,6 +2,7 @@
 
 ## 26.12.30.1
 - **Control → Lubricate**, in Valve Oil UI and on the VO screen, helps you oil the X and Y rods and grease the Z screws. The printer homes, moves the toolhead and bed out of the way, and then spreads the oil or lowers and raises the bed when you say so. Home shows a line when it's time, which you can skip or turn off. See [Oiling the rods and greasing the screws](docs/tools.md#oiling-the-rods-and-greasing-the-screws).
+- The Max 4's Z motors are now quieter while it prints. QIDI switches them to a louder mode for every print, which it doesn't do on its other printers. To go back to it, turn off **Quiet Z motors while printing** in Valve Oil UI's **Settings → Hardware** or on the VO screen's **Settings → Printer**. See [Max 4 Z motors](docs/tools.md#max-4-z-motors).
 - Settings in Valve Oil UI are now on fewer pages, sorted by what they're for, such as **Printing**, **Filament and Box**, **Hardware**, and **Alerts**. Settings that few people need are under **Advanced**, and one that does nothing while another is off shows once that one is on. See [Settings](docs/valve-oil-ui.md#settings).
 - Valve Oil UI can search Settings by name, description, or common terms and take you to a match. See [Find a setting](docs/valve-oil-ui.md#find-a-setting).
 - **Updates** in Valve Oil UI is now a tab of **System**, which shows a dot while an update waits or runs. The installer's logs are with the other logs.

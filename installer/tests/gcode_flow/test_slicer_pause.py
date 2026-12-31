@@ -137,10 +137,10 @@ class ZDriverModeTests(checks.FlowTestCase):
 
     def test_quiet_z_motors_keeps_stealthchop_through_a_print_and_its_resume(self):
         """QIDI's Max 4 status module switches both Z drivers to the louder SpreadCycle (VELOCITY=0) for `printing`,
-        a resume included. vo_quiet_z_motors = 1 must keep them out of it, or a resumed print turns loud again, and
-        both motors must always be in the same mode, since they carry one bed."""
+        a resume included. Valve Oil must keep them out of it unless vo_quiet_z_motors is 0, or a resumed print turns
+        loud again, and both motors must always be in the same mode, since they carry one bed."""
         stealthchop, spreadcycle = 9999999999., 0.
-        for value, expected in ((None, [spreadcycle, stealthchop, spreadcycle]),
+        for value, expected in ((None, [stealthchop]),
                                 (0, [spreadcycle, stealthchop, spreadcycle]),
                                 (1, [stealthchop])):
             with self.subTest(vo_quiet_z_motors=value):

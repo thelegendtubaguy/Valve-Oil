@@ -685,6 +685,7 @@
     "vo_step_loss_monitor_sub": "Ставит печать на паузу, когда мотор X или Y пропускает шаги, а в начале печати отменяет её.",
     "vo_step_loss_recovery": "Исправлять положение после пропуска",
     "vo_step_loss_recovery_sub": "Вместо паузы сдвигает положение Klipper на величину пропуска и продолжает печать, один раз за печать.",
+    "vo_quiet_z_motors": "Тихие моторы Z во время печати",
     "vo_hotend_fan_pin": "Пин вентилятора хотэнда",
     "vo_hotend_fan_pin_thr:pa15": "THR:PA15",
     "vo_hotend_fan_pin_thr:pb10": "THR:PB10",

@@ -505,6 +505,7 @@ pub fn chinese(source: &str) -> &str {
         "Play" => "播放",
         "Polar cooler" => "Polar 冷却器",
         "Polar cooler attached" => "已连接 Polar 冷却器",
+        "Quiet Z motors while printing" => "打印时 Z 电机静音",
         "Preheat" => "预热",
         "Preparing to resume" => "正在准备继续",
         "Presets" => "预设",

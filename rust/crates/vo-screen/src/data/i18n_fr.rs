@@ -495,6 +495,7 @@ pub fn french(source: &str) -> &str {
         "Play" => "Écouter",
         "Polar cooler" => "Polar cooler",
         "Polar cooler attached" => "Polar cooler branché",
+        "Quiet Z motors while printing" => "Moteurs Z silencieux pendant l’impression",
         "Preheat" => "Préchauffer",
         "Preparing to resume" => "Préparation de la reprise",
         "Presets" => "Préréglages",

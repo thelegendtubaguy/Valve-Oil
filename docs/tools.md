@@ -388,6 +388,16 @@ From the console:
 VO_MAX_FLOW_CALIBRATE TEMP=245
 ```
 
+## Max 4 Z motors
+
+The Max 4's Z motors run quietly while it prints, as they do on the other printers. QIDI switches them to a louder mode for every print, which has more force to spare. If the bed loses height during your prints, try that mode. Turn off **Quiet Z motors while printing** in Valve Oil UI's [Settings → Hardware](valve-oil-ui.md#printer-settings) or on the VO screen's **Settings → Printer**, or run this in the console:
+
+```gcode
+SAVE_VARIABLE VARIABLE=vo_quiet_z_motors VALUE=0
+```
+
+It takes effect when the next print starts or a paused one resumes.
+
 ## Max 4 fans
 
 On the Max 4, Valve Oil UI's [Settings → Hardware](valve-oil-ui.md#printer-settings) has two settings that QIDI firmware updates and Valve Oil updates keep.
