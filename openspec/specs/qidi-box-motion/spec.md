@@ -321,13 +321,17 @@ Valve Oil SHALL publish the running Box flow: its steps, the current step, wheth
 ### Requirement: Box flow retry and stop
 A failed Box flow step, or one that raises an error, SHALL pause the flow on that step with the hotend target unchanged. `FLOW_RETRY` SHALL rerun the step, first heating again at the chute for a heated flow whose hotend target has fallen since, and `FLOW_STOP` SHALL end the flow and return without blocking later G-code, turning the hotend off only when no print is running or paused.
 
+#### Scenario: Retrying a failed tool change after the nozzle cooled
+- **WHEN** a print paused on a failed tool-change step, which turned the nozzle off, and `FLOW_RETRY` runs
+- **THEN** the nozzle heats at the chute to the temperature the pause saved before the step reruns, the rest of the change runs, and the print stays paused until `RESUME`, with the nozzle off again whether the change finished or not
+
 #### Scenario: Stopping a paused flow while idle
 - **WHEN** `FLOW_STOP` runs while a flow is paused at a failed step and no print is running or paused
 - **THEN** the flow ends, the command returns, later commands run, and the hotend target is set to 0
 
 #### Scenario: Stopping a flow during a print
 - **WHEN** a flow is stopped while a print is running or paused
-- **THEN** the flow ends, the hotend target is unchanged, and the console says the nozzle stays hot for the print
+- **THEN** the flow ends, the hotend target is unchanged, and the console says the nozzle stays hot for the print only when it has a target
 
 #### Scenario: Stopping through Klipper's endpoint
 - **WHEN** a client stops a flow through Klipper's `multi_color_controller/flow_stop` endpoint
@@ -499,6 +503,11 @@ Valve Oil SHALL run a tool change, `T0`–`T15`, only while a print is running o
 #### Scenario: A tool-change step fails during a print
 - **WHEN** a tool-change step fails or raises during a print and Klipper has not shut down
 - **THEN** the print pauses, the flow is paused on that step, the console names the tool, the step, and the error, and `RESUME` retries the tool change
+- **AND** a `RESUME` whose load fails again leaves the print paused with the nozzle off
+
+#### Scenario: A load stopped with its filament at the toolhead
+- **WHEN** a slot's load ended with an error after its filament reached the toolhead sensor and before the extruder took it
+- **THEN** `RESUME`, or a print that starts on that slot, finishes the load without a cut or an unload, and the print goes on only once it has
 
 #### Scenario: Two tools on one slot
 - **WHEN** slicer G-code's `TOOL_CHANGE_START` and `TOOL_CHANGE_END` wrap a change between two tools on one slot

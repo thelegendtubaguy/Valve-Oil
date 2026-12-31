@@ -320,6 +320,91 @@ class FailedFilamentChangeTests(checks.FlowTestCase):
                     self.assertEqual(printer.toolhead.moves[-1].end[:2], (job.resume_xy[0] + 5, job.resume_xy[1]))
 
 
+    def change_paused_cold(self, printer_id):
+        """A print whose change to 1B paused on filament caught at the toolhead, since freed, with the nozzle cooled
+        down during the pause."""
+        filaments = [slicer.Filament(temperature=220), slicer.Filament(temperature=230, range_high=250)]
+        printer = FlowPrinter(printer_id, box=BoxSetup(
+            boxes=1, enable_box=1, tools={0: "slot0", 1: "slot1"}, loaded_slot="slot0", current_tool=0, caught=True))
+        job = slicer.print_with_change("orca", printer_id, filaments=filaments, current=0, following=1)
+        printer.start_print(job.text)
+        self.assertEqual(printer.status("print_stats")["state"], "paused")
+        self.assertEqual(printer.status("extruder")["target"], 0.)
+        self.cool(printer)
+        printer.vendor.caught = None
+        printer.responses.lines.clear()
+        return printer, job
+
+    def cool(self, printer):
+        give_up = printer.reactor.monotonic() + 1800.
+        while printer.status("extruder")["temperature"] > 50.:
+            self.assertLess(printer.reactor.monotonic(), give_up)
+            printer.reactor.advance(printer.reactor.monotonic() + 5.)
+
+    def test_retry_heats_the_nozzle_the_pause_turned_off_and_leaves_the_print_paused(self):
+        """The pause turned the nozzle off, and Retry on the Box card 17 minutes later loaded 1C with it at 35 C, which
+        ended with "Extrude below minimum temp" (Max 4, 2026-12-30)."""
+        for printer_id in (*FIRMWARE, "q2"):
+            with self.subTest(printer=printer_id):
+                printer, job = self.change_paused_cold(printer_id)
+                printer.command("FLOW_RETRY")
+                checks.assert_no_errors(self, printer)
+                self.assertEqual(printer.variables()["last_load_slot"], "slot1")
+                self.assertGreaterEqual(printer.status("extruder")["temperature"], 200.)
+                self.assertEqual(printer.status("extruder")["target"], 0.)
+                self.assertEqual(printer.status("print_stats")["state"], "paused")
+                checks.assert_purges_only_at_the_chute(
+                    self, printer, printer.moves_from_line(job.change_line), len(printer.toolhead.moves))
+                self.cool(printer)
+                printer.command("RESUME")
+                checks.assert_no_errors(self, printer)
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+
+    def test_resume_finishes_a_load_that_stopped_at_the_toolhead(self):
+        """That Retry left 1C recorded as loaded and at the toolhead sensor, with the extruder not holding it. RESUME
+        took it for loaded and went on with the print."""
+        for printer_id in (*FIRMWARE, "q2"):
+            for stop in (False, True):
+                with self.subTest(printer=printer_id, stopped=stop):
+                    printer, job = self.change_paused_cold(printer_id)
+                    loads = printer.lookup_object("vo_box_motion").loads
+                    check, finished = loads._check, []
+
+                    def fails(*args):
+                        raise printer.command_error("Extrude below minimum temp")
+                    loads._check = fails
+                    with self.assertRaisesRegex(printer.command_error, "Extrude below minimum temp"):
+                        printer.command("FLOW_RETRY")
+                    self.assertEqual(printer.status("extruder")["target"], 0.)
+                    self.assertTrue(printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
+                    if stop:
+                        printer.command("FLOW_STOP")
+                        self.assertEqual(printer.responses.lines[-1], "// Box flow stopped.")
+                    loads._check = lambda *args: finished.append(check(*args)) or finished[-1]
+                    self.cool(printer)
+                    printer.responses.lines.clear()
+                    cuts = checks.cuts(printer)
+                    printer.command("RESUME")
+                    checks.assert_no_errors(self, printer)
+                    self.assertEqual(printer.status("print_stats")["state"], "complete")
+                    self.assertTrue(finished and finished[-1])
+                    self.assertEqual(checks.cuts(printer), cuts)
+                    self.assertFalse(printer.lookup_object("vo_box_motion").engine.load_unfinished(1))
+                    checks.assert_purges_only_at_the_chute(
+                        self, printer, printer.moves_from_line(job.change_line),
+                        printer.moves_from_line(job.change_line + job.change_lines))
+
+    def test_a_resume_that_fails_again_turns_the_nozzle_off(self):
+        """The print stays paused, for up to three days, and RESUME had heated the nozzle for the load."""
+        for printer_id in (*FIRMWARE, "q2"):
+            with self.subTest(printer=printer_id):
+                printer, _change = self.change_paused_cold(printer_id)
+                printer.vendor.caught = True
+                printer.command("RESUME")
+                self.assertEqual(printer.status("print_stats")["state"], "paused")
+                self.assertEqual(printer.status("extruder")["target"], 0.)
+
+
 class RanOutInAChangeTests(checks.FlowTestCase):
     """A change away from a slot that ran out with its tail still at the toolhead, with QIDI's auto_reload_detect on.
     QIDI's tool change purged the rest and then raised AttributeError before switching slots (harness, 2026-11-20;
