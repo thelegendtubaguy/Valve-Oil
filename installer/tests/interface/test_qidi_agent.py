@@ -280,6 +280,10 @@ class ErrorResume(AgentCase):
     def test_other_errors_are_not_resumed(self) -> None:
         self.assertEqual(self.scenario(message="ADC out of range", wait=1.0), [])
 
+    def test_a_lost_mainboard_that_stops_klipper_as_a_bed_fault_is_not_resumed(self) -> None:
+        # Issue #669: the mainboard dropped off USB, and Klipper stopped for the bed before it reported the board.
+        self.assertEqual(self.scenario(message="Heater heater_bed not heating at expected rate", wait=1.0), [])
+
     def test_a_paused_print_is_offered_not_resumed(self) -> None:
         # 2026-12-11: a Box dropped off USB as filament went into it during a runout pause, and the resume started the
         # printer moving and heating with the operator at it. Klipper is restarted; the job Klipper's stop ended is

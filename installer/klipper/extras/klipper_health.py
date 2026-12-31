@@ -85,6 +85,20 @@
 # link stays that way. vo_printer_warnings then names the board until its link
 # has gone LINK_LOSS_REPEAT without a resend, or Klipper restarts.
 #
+# Lost boards: when a board's USB connection drops, Klipper's serial thread
+# for it logs "Got EOF when reading from device", which names no board, and
+# ends. Klipper's own "Lost communication" comes about 40 s later. A heated
+# bed's readings are too old after 7 s and count as 0 C, so a print stops
+# first, with "Heater heater_bed not heating at expected rate" (issue #669).
+# On the Max 4 and Plus 5 the mainboard, the Boxes, and the camera share one
+# USB hub, so one fault can take them all. Each board's serial thread is
+# checked every second. When one has ended, the console names the board, and
+# klippy.log and LOST_LOG get what a power cycle erases: the kernel's
+# messages, the USB devices, and the hub ports' over-current counts, at the
+# loss and again LOST_FOLLOW_UPS seconds after it, which shows whether the
+# board came back. LOST_LOG outlives klippy.log's daily rotation. All of it is
+# read on a thread of its own, and none of it changes what Klipper does.
+#
 # Main-loop blocks: Klipper sends the boards their steps from its main loop,
 # at most 0.7 s ahead of the moves. When one callback holds the loop longer
 # than that, the motion queue runs dry, the toolhead stops, and it restarts
@@ -205,6 +219,19 @@ COMMAND_STALL = 3.
 LINK_LOSS_RUNS = 3
 LINK_LOSS_WINDOW = 600.
 LINK_LOSS_REPEAT = 3600.
+# Lost boards' own log, beside klippy.log, and the size its oldest lines are
+# dropped at. One loss is about 10 KB.
+LOST_LOG = "vo_lost_boards.log"
+LOST_LOG_BYTES = 512 * 1024
+# How many seconds after a loss the USB devices and the kernel's new messages
+# are read again.
+LOST_FOLLOW_UPS = (5., 30.)
+# The kernel's messages kept from before a loss, in seconds, and the most
+# lines each reading logs, newest first to stay.
+LOST_KERNEL_BEFORE = 120.
+LOST_KERNEL_LINES = 200
+KMSG = "/dev/kmsg"
+USB_DEVICES = "/sys/bus/usb/devices"
 # Main-loop blocks: how long the loop has to be stuck before its stack is
 # sampled, how often it is sampled then, how often the loop is checked
 # otherwise, and the shortest block reported. Upstream Klipper v0.14 flushes
@@ -1171,6 +1198,219 @@ class CommandStall:
                    _clock_time(self.progress_wall), self._resent(stats)))
 
 
+def board_label(name):
+    """A board's name for an operator, with Klipper's name for it."""
+    box = re.match(r"mcu_box(\d+)$", name)
+    if box:
+        return "Box %s (%s)" % (box.group(1), name)
+    return {"mcu": "the mainboard (mcu)",
+            "THR": "the toolhead board (THR)"}.get(name, name)
+
+
+def kernel_messages(since, after=-1, path=None):
+    """The kernel's messages from `since` seconds after it started on, with
+    a sequence number above `after`, as (sequence, seconds, message)."""
+    messages = []
+    fd = os.open(path or KMSG, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        while True:
+            # Each read gives one record. One overwritten meanwhile fails with
+            # EPIPE, and the next read goes on from the oldest still kept.
+            try:
+                record = os.read(fd, 16384)
+            except BrokenPipeError:
+                continue
+            except BlockingIOError:
+                break
+            if not record:
+                break
+            head, _, text = record.decode("utf-8", "replace").partition(";")
+            try:
+                _level, sequence, micros = head.split(",")[:3]
+                sequence, seconds = int(sequence), int(micros) / 1e6
+            except ValueError:
+                continue
+            if sequence > after and seconds >= since:
+                # The lines after the first are the device's properties.
+                messages.append((sequence, seconds, text.split("\n")[0]))
+    finally:
+        os.close(fd)
+    return messages
+
+
+def usb_devices(root=None):
+    """A line for each USB device: its port path, IDs, name, speed, device
+    number, which goes up each time it reconnects, and serial device. Then
+    one for the hub ports that counted an over-current."""
+    root = root or USB_DEVICES
+    lines, counts = [], []
+    for name in sorted(os.listdir(root)):
+        folder = os.path.join(root, name)
+
+        def field(key):
+            return (_read(os.path.join(folder, key)) or "").strip()
+        for port in sorted(os.listdir(folder)):
+            count = (_read(os.path.join(folder, port, "over_current_count"))
+                     if "-port" in port else None)
+            if count is not None:
+                counts.append((port, count.strip()))
+        if not field("idVendor"):
+            continue
+        ttys = sorted(
+            tty for part in os.listdir(folder) if part.startswith(name + ":")
+            for tty in _listdir(os.path.join(folder, part, "tty")))
+        lines.append("%s %s:%s %s, %s Mbit/s, device %s%s" % (
+            name, field("idVendor"), field("idProduct"),
+            field("product") or "unnamed", field("speed"), field("devnum"),
+            "".join(", " + tty for tty in ttys)))
+    over = ["%s %s" % entry for entry in counts if entry[1] != "0"]
+    lines.append("Over-current counts: " + (
+        ", ".join(over) if over else
+        "none on %d ports" % (len(counts),) if counts else
+        "not given by this kernel"))
+    return lines
+
+
+def _listdir(path):
+    try:
+        return os.listdir(path)
+    except OSError:
+        return []
+
+
+class LostBoards:
+    """Finds boards whose serial connection ended, and records what the
+    kernel says about it. `path` is LOST_LOG's, or None for klippy.log
+    alone."""
+
+    def __init__(self, path, sleep=time.sleep):
+        self.path = path
+        self.sleep = sleep
+        self.serials = {}
+        self.lost = set()
+
+    def watch(self, name, serial):
+        self.serials[name] = serial
+
+    def newly_lost(self):
+        """The names of the boards lost since the last check."""
+        found = []
+        for name, serial in self.serials.items():
+            # Klipper's thread for a board ends when the board's device does.
+            # Klipper's own disconnect leaves None.
+            thread = getattr(serial, "background_thread", None)
+            if name not in self.lost and thread is not None \
+                    and not thread.is_alive():
+                self.lost.add(name)
+                found.append(name)
+        return found
+
+    def link_lines(self, names, eventtime):
+        """Each lost board's device and its serial counters at the loss."""
+        lines = []
+        for name in names:
+            serial = self.serials[name]
+            try:
+                stats = serial.stats(eventtime).strip()
+            except Exception as e:
+                stats = "counters not read (%s)" % (e,)
+            lines.append("%s on %s: %s" % (name, self._port(name), stats))
+        return lines
+
+    def _port(self, name):
+        return getattr(getattr(self.serials[name], "serial_dev", None),
+                       "port", None) or "an unknown device"
+
+    def record(self, names, lines):
+        """Starts the thread that logs `lines` and the readings."""
+        ports = [(name, self._port(name)) for name in names]
+        thread = threading.Thread(target=self._record, name="vo_lost_boards",
+                                  args=(names, ports, lines), daemon=True)
+        thread.start()
+        return thread
+
+    def _record(self, names, ports, lines):
+        try:
+            title = "lost %s" % (_and_list(names),)
+            started = time.monotonic()
+            last = self._log(title, lines + self._came_back(ports),
+                             started - LOST_KERNEL_BEFORE, -1)
+            waited = 0.
+            for after in LOST_FOLLOW_UPS:
+                self.sleep(after - waited)
+                waited = after
+                last = self._log("%d s after it %s" % (after, title),
+                                 self._came_back(ports),
+                                 started - LOST_KERNEL_BEFORE, last)
+        except Exception:
+            logging.exception("vo_klipper_health: lost board details")
+
+    @staticmethod
+    def _came_back(ports):
+        return ["%s's device %s is %s" % (
+            name, port, "there" if os.path.exists(port) else "gone")
+            for name, port in ports if port.startswith("/")]
+
+    def _log(self, title, lines, since, after):
+        """Logs one reading and returns the newest kernel message's
+        sequence number."""
+        lines = list(lines)
+        try:
+            lines += ["USB devices:"] + ["  " + line for line in usb_devices()]
+        except Exception as e:
+            lines.append("USB devices not read: %s" % (e,))
+        try:
+            messages = kernel_messages(since, after)
+            left_out = len(messages) - LOST_KERNEL_LINES
+            lines.append("Kernel messages%s:%s" % (
+                "" if after < 0 else " since the last reading",
+                "" if messages else " none"))
+            if left_out > 0:
+                lines.append("  (%d older ones left out)" % (left_out,))
+            booted = time.time() - time.monotonic()
+            lines += ["  %s [%.6f] %s" % (_clock_time(booted + seconds),
+                                          seconds, text)
+                      for _, seconds, text in messages[-LOST_KERNEL_LINES:]]
+            if messages:
+                after = messages[-1][0]
+        except Exception as e:
+            lines.append("Kernel messages not read: %s" % (e,))
+        text = "%s\n%s" % (title, "\n".join("  " + line for line in lines))
+        logging.info("vo_klipper_health: %s", text)
+        if self.path is not None:
+            try:
+                self._append("%s %s\n" % (
+                    time.strftime("%Y-%m-%d %H:%M:%S"), text))
+            except Exception as e:
+                logging.warning("vo_klipper_health: %s not written: %s",
+                                LOST_LOG, e)
+        return after
+
+    def _append(self, text):
+        data = text.encode("utf-8", "replace")
+        try:
+            with open(self.path, "rb") as log:
+                size = log.seek(0, os.SEEK_END)
+                log.seek(0)
+                kept = (log.read() if size + len(data) > LOST_LOG_BYTES
+                        and size <= 2 * LOST_LOG_BYTES else None)
+        except FileNotFoundError:
+            size, kept = 0, None
+        if size + len(data) > LOST_LOG_BYTES:
+            # Its newer half, from the start of a line.
+            kept = (kept or b"")[-(LOST_LOG_BYTES // 2):].partition(b"\n")[2]
+            with open(self.path + ".tmp", "wb") as log:
+                log.write(kept + data)
+                log.flush()
+                os.fsync(log.fileno())
+            os.replace(self.path + ".tmp", self.path)
+            return
+        with open(self.path, "ab") as log:
+            log.write(data)
+            log.flush()
+            os.fsync(log.fileno())
+
+
 class LoopBlockWatcher:
     """Samples the main thread's stack while Klipper's main loop is stuck in
     one callback, and logs the stacks of each block of BLOCK_REPORT seconds
@@ -1312,6 +1552,7 @@ class KlipperHealth:
         self.late_commands = {}
         self.sync_summary = None
         self.command_stalls = []
+        self.lost_boards = None
         self._next_report = None
         self._waketime = None
         self.underruns = collections.deque(maxlen=EVENT_HISTORY_COUNT)
@@ -1363,6 +1604,7 @@ class KlipperHealth:
         self._next_report = now + REPORT_INTERVAL
         self._waketime = now + SAMPLE_INTERVAL
         self.command_stalls = []
+        self.lost_boards = LostBoards(self._log_path(LOST_LOG))
         for _name, mcu in self.printer.lookup_objects("mcu"):
             serial = getattr(mcu, "_serial", None)
             self._watch_output(mcu.get_name(), serial)
@@ -1371,6 +1613,7 @@ class KlipperHealth:
                 continue
             self.command_stalls.append(CommandStall(mcu.get_name(), serial,
                                                     mcu))
+            self.lost_boards.watch(mcu.get_name(), serial)
         self.reactor.register_timer(self._sample, self._waketime)
         if self.block_watcher is None:
             if LoopBlockWatcher.supported(self.reactor):
@@ -1381,6 +1624,57 @@ class KlipperHealth:
                 logging.info("vo_klipper_health: this Klipper doesn't record"
                              " its main loop's passes; long blocks are not"
                              " sampled")
+
+    def _log_path(self, name):
+        """The path of `name` beside klippy.log, or None without one."""
+        log_file = self.printer.get_start_args().get("log_file")
+        if not log_file:
+            return None
+        return os.path.join(os.path.dirname(os.path.abspath(log_file)), name)
+
+    def _check_lost_boards(self, eventtime):
+        """Reports the boards whose connection ended since the last check. A
+        lost board takes no commands either, which needs no report of its
+        own."""
+        names = self.lost_boards.newly_lost()
+        if not names:
+            return
+        self.command_stalls = [stall for stall in self.command_stalls
+                               if stall.name not in self.lost_boards.lost]
+        self._say(
+            "Lost the connection to %s. Klipper will stop, and its error can "
+            "name something else, such as \"Heater heater_bed not heating at "
+            "expected rate\". If nobody unplugged it, download the support "
+            "bundle in Valve Oil UI's System > Diagnostics before you turn "
+            "the printer off." % (_and_list(map(board_label, names)),))
+        lines = self.lost_boards.link_lines(names, eventtime)
+        lines.append("Still connected: %s" % (_and_list(
+            name for name in self.lost_boards.serials
+            if name not in self.lost_boards.lost) or "none",))
+        lines += self._doing(eventtime)
+        self.lost_boards.record(names, lines)
+
+    def _doing(self, eventtime):
+        """What the printer was doing, for LOST_LOG, which has none of
+        klippy.log's lines around it."""
+        lines = []
+        for name, fields in (
+                ("print_stats", ("state", "filename", "print_duration")),
+                ("virtual_sdcard", ("file_position",)),
+                ("toolhead", ("position", "homed_axes")),
+                ("heater_bed", ("temperature", "target", "power")),
+                ("extruder", ("temperature", "target", "power"))):
+            try:
+                obj = self.printer.lookup_object(name, None)
+                if obj is None:
+                    continue
+                status = obj.get_status(eventtime)
+                lines.append("%s: %s" % (name, ", ".join(
+                    "%s %s" % (field, status[field]) for field in fields
+                    if field in status)))
+            except Exception as e:
+                lines.append("%s: not read (%s)" % (name, e))
+        return lines
 
     def _watch_output(self, name, serial):
         """Show the board's late event reports in the console."""
@@ -1409,6 +1703,10 @@ class KlipperHealth:
 
     def _shutdown(self):
         eventtime = self.reactor.monotonic()
+        try:
+            self._check_lost_boards(eventtime)
+        except Exception:
+            logging.exception("vo_klipper_health: lost board check")
         for stall in self.command_stalls:
             try:
                 message = stall.at_shutdown(eventtime)
@@ -1509,6 +1807,10 @@ class KlipperHealth:
         delay = max(0., eventtime - self._waketime)
         self.samples.append((eventtime, time.thread_time(), delay))
         wall = time.time()
+        try:
+            self._check_lost_boards(eventtime)
+        except Exception:
+            logging.exception("vo_klipper_health: lost board check")
         for stall in self.command_stalls:
             try:
                 messages = stall.update(eventtime, wall)

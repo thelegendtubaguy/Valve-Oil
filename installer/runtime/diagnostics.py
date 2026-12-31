@@ -251,6 +251,23 @@ SIGNATURES = {
             docs="a-boards-connection-keeps-losing-klippers-commands",
         ),
         Signature(
+            id="board_connection_lost",
+            title="Klipper lost its connection to a board",
+            meaning=(
+                "A board's USB or serial connection dropped while Klipper ran. Klipper stops soon after, often with an "
+                "error that names something else, such as \"Heater heater_bed not heating at expected rate\", because "
+                "the bed's temperature comes from the mainboard. On the Max 4 and Plus 5 the mainboard, every QIDI "
+                "Box, and the camera share one USB hub, so several lost at once point to the hub, its power, or "
+                "something plugged into the printer's USB."
+            ),
+            action=(
+                "If you unplugged the board, nothing. Otherwise download the support bundle, turn the printer off, and "
+                "reseat the board's cable at both ends. Unplug anything you added to the printer's USB. If it happens "
+                "again, report it with the support bundle."
+            ),
+            docs="klipper-lost-its-connection-to-a-board",
+        ),
+        Signature(
             id="closed_loop_driver_not_answering",
             title="A closed-loop motor driver didn't answer",
             meaning=(
@@ -295,7 +312,7 @@ TIMESTAMP = re.compile(rb"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) - ")
 MARKERS = re.compile(
     rb"Start printer at|MCU '[\w ]+' config:|got \{|\[MCB\] STATE|Code:QDE_|vo_box_watch: |box_flow_recovery: "
     rb"|vo_box_motion: |ENABLE delay: stepper=slot|Status changed: |^variable_package_version = |Data error, discard the data value=999"
-    rb"|no commands from Klipper|had to resend commands to|vo_closed_loop_watch: "
+    rb"|no commands from Klipper|had to resend commands to|Lost the connection to |vo_closed_loop_watch: "
     rb"|vo_toolhead_supply: "
 )
 VERSION = re.compile(r'^variable_package_version = "([\d.]+)"')
@@ -330,6 +347,8 @@ STALL_LENGTH = re.compile(
 LINK_LOSS = re.compile(
     r"vo_klipper_health: Klipper had to resend commands to (\S+) (\d+) times in the last (\d+) minutes"
 )
+# It writes this when a board's connection ends.
+LOST_BOARDS = re.compile(r"vo_klipper_health: Lost the connection to (.+?)\. Klipper will stop")
 # Valve Oil's Box watcher (installer/klipper/extras/box_watch.py) writes these.
 CLOSED_LOOP_SILENT = re.compile(
     r"vo_closed_loop_watch: (\S+) closed-loop driver not answering for (\d+) s: version (\S+), state (.+)$"
@@ -526,6 +545,10 @@ class Checker:
             return
         if "no commands from Klipper" in line:
             self._command_stall(line, when)
+            return
+        match = LOST_BOARDS.search(line)
+        if match:
+            self._note("board_connection_lost", when, lines=[line], detail=match.group(1))
             return
         match = LINK_LOSS.search(line)
         if match:

@@ -354,6 +354,9 @@ fn files() -> Vec<(String, PathBuf)> {
     for name in ["vo_homes.log", "vo_homes.log.1"] {
         files.push((format!("logs/{name}"), logs.join(name)));
     }
+    // Each board that dropped off USB, with the kernel's messages and USB devices then, which a power cycle erases
+    // (installer/klipper/extras/klipper_health.py).
+    files.push(("logs/vo_lost_boards.log".into(), logs.join("vo_lost_boards.log")));
     files.push(("logs/vo_box_link.log".into(), logs.join("vo_box_link.log")));
     files.push(("logs/vo_memory.log".into(), host(super::memory::LOG)));
     files.extend(newest_log(&logs, "vo_memory.log.", ""));
