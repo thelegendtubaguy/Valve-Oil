@@ -339,15 +339,18 @@ class PrintSchedule:
         choice = self.printer.lookup_object("vo_print_choice", None)
         if choice is not None:
             choice.check(self.reactor.monotonic(), mesh, polar, gcmd.error)
-        self.schedule = {
+        schedule = {
             "file": filename, "at": at, "slots": slots, "mesh_profile": mesh,
             "polar_cooler": polar, "queued": False,
             "entry": self.printer.lookup_object("vo_print_queue").entry(
                 filename, slots, mesh, polar)}
+        # Nothing changes when saving fails, so what the UIs show, and what
+        # starts, is what a restart brings back.
+        self._save(VARIABLE, schedule)
+        self.schedule = schedule
         self.last_error = ""
-        self._save(VARIABLE, self.schedule)
-        self._set_notice(None)
         self.reactor.update_timer(self.timer, self.reactor.NOW)
+        self._set_notice(None)
         logging.info("vo_print_schedule: %s at %s", filename, at)
         gcmd.respond_info("%s will start at %s." % (filename, time.strftime(
             "%Y-%m-%d %H:%M", time.localtime(at))))

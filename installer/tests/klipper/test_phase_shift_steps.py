@@ -16,12 +16,12 @@ import json
 import math
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from installer.tests import step_trace
 from installer.tests.helpers import FIXTURES_ROOT, REPO_ROOT
 
 KLIPPY = REPO_ROOT / "klipper/klippy"
@@ -155,38 +155,20 @@ class Tree:
 
     def __init__(self, root: Path):
         self.root = root
-        shutil.copytree(KLIPPY, root / "klippy", ignore=shutil.ignore_patterns("c_helper.so", "__pycache__"))
+        step_trace.copy_tree(KLIPPY, root)
         shutil.copy(TEST_MODULE, root / "klippy/extras/vo_test_phase_shift.py")
-        # klippy.py imports QIDI's compiled box_detect and pyudev, which this configuration doesn't use
-        (root / "klippy/extras/box_detect.py").write_text("")
-        (root / "klippy/pyudev.py").write_text("")
         (root / "printer.cfg").write_text(CONFIG)
         (root / "mcu.dict").write_text(json.dumps(make_dictionary()))
-        self.runs = 0
 
-    def run(self, text: str) -> tuple[dict, str, str]:
-        """Run G-code. Returns ({step pin: [(clock, dir)]}, every command sent in order, the log)."""
-        self.runs += 1
-        name = f"run{self.runs}"
-        (self.root / f"{name}.gcode").write_text(text)
-        serial, log = self.root / f"{name}.serial", self.root / f"{name}.log"
-        # Batch mode can exit before a large output is fully written. A complete one ends with the motor-off commands
-        # sent at exit, so a cut one is run again.
-        for _ in range(5):
-            # klippy appends to its log, and a run again must not count the cut run's lines.
-            log.unlink(missing_ok=True)
-            result = subprocess.run([sys.executable, "klippy/klippy.py", "printer.cfg", "-i", f"{name}.gcode",
-                                     "-o", str(serial), "-d", "mcu.dict", "-l", str(log)],
-                                    cwd=self.root, capture_output=True, text=True, timeout=600)
-            log_text = log.read_text() if log.exists() else ""
-            if result.returncode or re.search(r"Invalid sequence|stepcompress o=|Internal error|Traceback", log_text):
-                raise AssertionError(
-                    f"klippy failed ({result.returncode}):\n{result.stderr[-3000:]}\n{log_text[-5000:]}")
-            dump = subprocess.run([sys.executable, "klippy/parsedump.py", "mcu.dict", str(serial)], cwd=self.root,
-                                  capture_output=True, text=True, check=True).stdout
-            if dump.rstrip().splitlines()[-1].startswith("queue_digital_out"):
-                return decode_steps(dump), dump, log_text
-        raise AssertionError(f"{name}'s output was cut short five times")
+    def run(self, text: str, ends_with: str = "") -> tuple[dict, str, str]:
+        """Run G-code. Returns ({step pin: [(clock, dir)]}, every command sent in order, the log). `ends_with` is an
+        error the last command may stop with, since batch mode exits at one."""
+        result = step_trace.run(self.root, text)
+        if (result.code and not (ends_with and ends_with in result.log)) or re.search(
+                r"Invalid sequence|stepcompress o=|Internal error|Traceback", result.log):
+            raise AssertionError(f"klippy failed ({result.code}):\n{result.stderr[-3000:]}\n{result.log[-5000:]}")
+        dump = step_trace.commands(result.trace, (self.root / "mcu.dict").read_bytes())
+        return decode_steps(dump), dump, result.log
 
 
 def by_oid(dump: str) -> dict:

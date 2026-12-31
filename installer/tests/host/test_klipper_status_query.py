@@ -6,8 +6,11 @@ also gets the fields the object gains later, which Klipper left out until upstre
 reactor and QueryStatusHelper."""
 from __future__ import annotations
 
+import random
 import sys
+import types
 import unittest
+from unittest import mock
 
 from installer.tests.helpers import REPO_ROOT
 
@@ -16,6 +19,7 @@ if str(KLIPPY) not in sys.path:
     sys.path.insert(0, str(KLIPPY))
 
 import webhooks  # noqa: E402  (Valve Oil's Klipper's)
+from extras.gcode_macro import GCodeMacro  # noqa: E402
 
 
 class Reactor:
@@ -62,6 +66,17 @@ class Thing:
 
     def get_status(self, eventtime: float) -> dict:
         return dict(self.status)
+
+
+def macro(variables: dict, kind: type = GCodeMacro) -> GCodeMacro:
+    made = kind.__new__(kind)
+    made.variables = variables
+    return made
+
+
+def set_variable(made: GCodeMacro, variable: str, value) -> None:
+    values = {"VARIABLE": variable, "VALUE": repr(value)}
+    made.cmd_SET_GCODE_VARIABLE(types.SimpleNamespace(get=values.get, error=Exception))
 
 
 class Endpoints:
@@ -287,6 +302,79 @@ class StatusQueryTests(unittest.TestCase):
         thing.status = {"a": 2, "late": 1}
         self.updates(*clients)
         self.assertEqual(thing.calls, 1)
+
+    def test_macros_are_followed_without_asking_each(self) -> None:
+        macros = {"gcode_macro M%d" % i: macro({"a": 0, "b": [1, 2]}) for i in range(3)}
+        self.printer.objects.update(macros)
+        _, whole = self.joins(dict.fromkeys(macros))
+        _, some = self.joins({"gcode_macro M1": ["b"], "print_stats": None})
+        self.status_pass()
+        with mock.patch.object(GCodeMacro, "get_status", side_effect=AssertionError("asked a macro")):
+            self.assertEqual(self.updates(whole, some), [None, None])
+            set_variable(macros["gcode_macro M1"], "a", 5)
+            self.assertEqual(self.updates(whole, some), [{"gcode_macro M1": {"a": 5}}, None])
+            set_variable(macros["gcode_macro M1"], "b", [1, 3])
+            self.printer.objects["print_stats"].status["state"] = "printing"
+            changed = {"gcode_macro M1": {"b": [1, 3]}}
+            self.assertEqual(self.updates(whole, some), [changed, {**changed, "print_stats": {"state": "printing"}}])
+            # The same value again is a new dict with nothing to send.
+            set_variable(macros["gcode_macro M1"], "b", [1, 3])
+            self.assertEqual(self.updates(whole, some), [None, None])
+
+    def test_the_timer_stops_once_the_last_client_with_macros_has_gone(self) -> None:
+        self.printer.objects["gcode_macro M"] = macro({"a": 0})
+        self.helper.clients.clear()
+        _, client = self.joins({"gcode_macro M": None})
+        self.status_pass()
+        self.assertIsNotNone(self.helper.query_timer)
+        client.is_closed = lambda: True
+        self.status_pass()
+        self.assertIsNone(self.helper.query_timer)
+        self.assertEqual(self.helper.clients, {})
+
+    def test_macros_get_the_updates_asking_each_gives(self) -> None:
+        """Clients that come, go and change what they follow, over macros and other objects that change at random. A
+        subclass isn't taken as a macro, so its objects are asked one by one, as every object was."""
+
+        class Asked(GCodeMacro):
+            pass
+
+        def sent(kind: type) -> list:
+            self.setUp()
+            rng = random.Random(3)
+            names = ["gcode_macro M%d" % i for i in range(12)]
+            for name in names:
+                self.printer.objects[name] = macro({"a": 0, "b": 0}, kind)
+            clients, log = [], []
+            for _ in range(2000):
+                action = rng.random()
+                if action < .06:
+                    objects = {name: rng.choice((None, ["a"], ["b", "gone"]))
+                               for name in rng.sample([*names, "extruder", "print_stats"], rng.randrange(14))}
+                    if clients and action < .02:
+                        connection = rng.choice(clients)        # subscribes again
+                        request = Request(objects, connection)
+                        self.reactor.on_wait = self.status_pass
+                        self.helper._handle_subscribe(request)
+                        self.reactor.on_wait = None
+                        log.append(request.answer["status"])
+                    else:
+                        answer, connection = self.joins(objects)
+                        clients.append(connection)
+                        log.append(answer)
+                elif action < .08 and clients:
+                    clients.pop(rng.randrange(len(clients))).is_closed = lambda: True
+                elif action < .3:
+                    set_variable(self.printer.objects[rng.choice(names)], rng.choice("ab"), rng.randrange(3))
+                elif action < .4:
+                    self.printer.objects["extruder"].status["temperature"] = rng.randrange(3)
+                else:
+                    log.append(self.updates(*clients))
+            return log
+
+        updates = sent(GCodeMacro)
+        self.assertGreater(sum(1 for entry in updates if isinstance(entry, list) and any(entry)), 100)
+        self.assertEqual(updates, sent(Asked))
 
 
 class CountedThing(Thing):
