@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use vo_common::lock;
 use vo_common::{clock, command};
 
-use super::util::{is_file, unix_time};
+use super::util::{is_file};
 use super::{live, units};
 
 pub const TIMER: &str = "/etc/systemd/system/vo-auto-update.timer";
@@ -45,7 +45,7 @@ pub fn next_check_at() -> Option<String> {
     let [realtime, monotonic] = timer_properties();
     let value = match realtime {
         Some(realtime) => Some(iso(realtime as f64 / 1e6)),
-        None => monotonic.map(|monotonic| iso(unix_time() + monotonic as f64 / 1e6 - vo_common::clock::monotonic())),
+        None => monotonic.map(|monotonic| iso(clock::unix() + monotonic as f64 / 1e6 - vo_common::clock::monotonic())),
     };
     *cache = Cached {
         until: Some(now + clock::seconds(NEXT_CHECK_CACHE_SECONDS)),

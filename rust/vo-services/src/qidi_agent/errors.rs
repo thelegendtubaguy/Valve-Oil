@@ -53,7 +53,6 @@ use std::collections::HashMap;
 use std::ffi::CString;
 use std::sync::Arc;
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 use vo_common::{clock, paths};
@@ -225,13 +224,6 @@ fn read_definition(code: &str) -> Option<Definition> {
     Some((definition, variants))
 }
 
-fn now_millis() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| (elapsed.as_secs_f64() * 1000.0) as i64)
-        .unwrap_or(0)
-}
-
 /// The app's error list and what its rules last saw.
 pub struct Errors {
     definitions: HashMap<String, Option<Definition>>,
@@ -287,7 +279,7 @@ impl Errors {
         let popup = definition.contains_key("popup_stlye");
         let error_type = int(definition.get("error_type"));
         let weight = int(definition.get("weight"));
-        let timestamp = now_millis();
+        let timestamp = (clock::unix() * 1000.0) as i64;
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry["error_code"] == code) {
             entry.insert("error_message".into(), json!(message));
             entry.insert("prossess_message".into(), json!(process));

@@ -5,6 +5,7 @@
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 
+use vo_common::clock;
 use miniz_oxide::deflate::core::{compress, CompressorOxide, TDEFLFlush, TDEFLStatus};
 
 /// Every member is a regular file only its owner reads and writes, so it unzips readable. Without the file type and
@@ -48,14 +49,14 @@ impl ZipWriter {
 
     /// A member with `data`, dated now, as `ZipFile.writestr` adds one.
     pub fn add_bytes(&mut self, name: &str, data: &[u8]) -> io::Result<()> {
-        let mut entry = self.start(name, now())?;
+        let mut entry = self.start(name, clock::unix() as i64)?;
         entry.write(data)?;
         entry.finish()
     }
 
     /// A member with all of `file`, dated now, a piece at a time.
     pub fn add_file(&mut self, name: &str, file: &mut File) -> io::Result<()> {
-        let mut entry = self.start(name, now())?;
+        let mut entry = self.start(name, clock::unix() as i64)?;
         let mut piece = vec![0u8; 64 * 1024];
         loop {
             match file.read(&mut piece)? {
@@ -164,14 +165,6 @@ impl Entry<'_> {
         self.zip.entries.push(self.central);
         Ok(())
     }
-}
-
-/// Seconds since 1970.
-fn now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 fn flags(name: &str) -> u16 {

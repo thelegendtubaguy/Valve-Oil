@@ -6,7 +6,7 @@
 //! says.
 
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::paths::TEST_ROOT_ENV;
 
@@ -30,6 +30,13 @@ fn scale() -> f64 {
 /// A wait of `seconds`, as long as it says on the printer.
 pub fn seconds(seconds: f64) -> Duration {
     Duration::from_secs_f64((seconds * scale()).max(0.0))
+}
+
+/// Seconds since 1970, as Python's `time.time()`.
+pub fn unix() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |elapsed| elapsed.as_secs_f64())
 }
 
 /// The system's monotonic clock in seconds, as Python's `time.clock_gettime(time.CLOCK_MONOTONIC)`.

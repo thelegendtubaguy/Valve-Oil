@@ -290,10 +290,7 @@ pub fn main(args: &[String]) -> u8 {
         },
         // Different after a restart, so a page doesn't take a new copy for the one it started.
         next: AtomicU64::new(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(1, |now| now.as_secs()),
-        ),
+clock::unix() as u64        ),
     });
     service.place.clean();
     let slot = Arc::clone(&service.slot);

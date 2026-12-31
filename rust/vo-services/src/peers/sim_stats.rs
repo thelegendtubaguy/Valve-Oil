@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 
-use super::super::unix_time;
+use vo_common::clock;
 use super::super::upkeep::Job;
 use super::super::Kind;
 use super::{seeds, World, REACHES};
@@ -12,7 +12,7 @@ const COUNTS: u64 = 120;
 
 /// Let Moonraker have prints of an hour that ended now.
 fn add_jobs(world: &World, number: usize, count: usize) {
-    let now = unix_time();
+    let now = clock::unix() as u64;
     let job = json!({"start_time": now - 3600, "end_time": now, "print_duration": 3600, "filament_used": 1000,
                      "status": "completed", "metadata": {}});
     let mut history = world.wires.history.lock().unwrap();

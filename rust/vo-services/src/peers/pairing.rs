@@ -39,7 +39,7 @@ use super::link::common;
 use super::seal::{self, derive, hex, same, unhex, Head, Id, Secret, Use};
 use super::web::{self, Error};
 use super::{
-    log, protocols, protocols_json, shared_kinds, unix_time, Inner, Kind, Protocols, Refusal, Service, PROTOCOL,
+    log, protocols, protocols_json, shared_kinds, Inner, Kind, Protocols, Refusal, Service, PROTOCOL,
 };
 
 /// How long the operator has to accept, in seconds.
@@ -436,7 +436,7 @@ impl Service {
             shown: true,
             accepted: false,
             until: now + clock::seconds(LASTS),
-            expires: unix_time() + clock::seconds(LASTS).as_secs(),
+            expires: clock::unix() as u64 + clock::seconds(LASTS).as_secs(),
             heard: now,
             said,
         });
@@ -709,7 +709,7 @@ impl Service {
             shown: false,
             accepted: false,
             until: now + clock::seconds(LASTS),
-            expires: unix_time() + clock::seconds(LASTS).as_secs(),
+            expires: clock::unix() as u64 + clock::seconds(LASTS).as_secs(),
             heard: now,
             said: Said::default(),
         });

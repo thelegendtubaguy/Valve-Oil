@@ -22,10 +22,10 @@ use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use vo_common::{lock, pyjson, tz};
+use vo_common::{clock, lock, pyjson, tz};
 
 use super::live::{self, quote};
-use super::util::{host, log, read_json, replace_file, unix_time, Object, MAX_BODY};
+use super::util::{host, log, read_json, replace_file, Object, MAX_BODY};
 use super::Refusal;
 
 pub const RECORD_FILE: &str = "/home/qidi/printer_data/.vo_clock.json";
@@ -206,7 +206,7 @@ fn database() -> Option<Stamp> {
             .ok()
             .map(|info| (info.mtime(), info.mtime_nsec(), info.size(), info.ino()))
     });
-    let still = unix_time() - CHANGING_SECONDS;
+    let still = clock::unix() - CHANGING_SECONDS;
     (stamp[0].is_some() && stamp.iter().flatten().all(|(changed, ..)| (*changed as f64) < still)).then_some(stamp)
 }
 

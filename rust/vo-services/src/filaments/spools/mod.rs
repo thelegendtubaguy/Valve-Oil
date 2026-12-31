@@ -24,8 +24,8 @@ mod there;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
+use vo_common::clock;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use vo_http::{websocket, Reply, Request};
@@ -187,7 +187,7 @@ impl Spools {
             (None, Some(weight)) => Use::Weight(milligrams("use_weight", weight)?),
             _ => return Err(bad("Expected use_length or use_weight.")),
         };
-        self.store.charge(id, amount, now())
+        self.store.charge(id, amount, clock::unix() as i64)
     }
 
     fn weigh(&self, id: i64, body: &Map<String, Value>) -> Answer {
@@ -296,7 +296,7 @@ impl<H, F: Fn() -> Library<H>, S: Fn() -> Option<BTreeMap<i64, i64>>> Owner for 
     fn changes(&self, ask: &Ask) -> share::Answer {
         let slots = (self.slots)();
         self.spools
-            .call(|store, filaments| store.slots_changes(ask, slots.as_ref(), now(), filaments))
+            .call(|store, filaments| store.slots_changes(ask, slots.as_ref(), clock::unix() as i64, filaments))
     }
 
     fn take(&self, _: &str, changes: &[Change]) -> share::Answer {
@@ -397,12 +397,6 @@ fn unsaved(error: &impl std::fmt::Display) -> Reply {
 
 fn unsaved_message(error: &impl std::fmt::Display) -> String {
     format!("The spool library couldn't be read or saved: {error}")
-}
-
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
 /// A spool's number from the path.

@@ -22,7 +22,7 @@ use super::own::Own;
 use super::seal::{hex, Id};
 use super::stats::{self, Printed};
 use super::web::Error;
-use super::{log, unix_time, Inner, Kind, Service, ALERTS_WAIT, NOTIFY_SERVICE};
+use super::{log, Inner, Kind, Service, ALERTS_WAIT, NOTIFY_SERVICE};
 
 /// How often the followed printers' logs are read whatever was heard, in seconds, and the least time between two reads.
 const READ: f64 = 60.0;
@@ -469,7 +469,7 @@ impl Service {
                 for (id, heard) in gone {
                     let ago = heard.map(|heard| now.saturating_duration_since(heard).as_secs());
                     if let (Some(member), Some(ago)) = (group.printer_mut(id), ago) {
-                        member.seen = Some(unix_time().saturating_sub(ago));
+                        member.seen = Some((clock::unix() as u64).saturating_sub(ago));
                     }
                 }
             });
@@ -570,7 +570,7 @@ impl Service {
     fn read_history(&self) -> Option<()> {
         let mut zone = tz::Local::new();
         let mut offset = |time: i64| zone.offset(time);
-        let today = stats::day(unix_time() as f64, &mut offset);
+        let today = stats::day(clock::unix(), &mut offset);
         let mut printed = Printed::default();
         for start in (0..).step_by(JOBS) {
             if self.own.read().prints() {
@@ -664,7 +664,7 @@ impl Service {
             } else {
                 if inner.gossip.is_none() {
                     // Past any before, also when an earlier file was put back, unless the clock is wrong too.
-                    run = unix_time().max(run.saturating_add(1));
+                    run = (clock::unix() as u64).max(run.saturating_add(1));
                     if let Err(why) = inner.book.change(|group| group.run = run) {
                         log(&why);
                     }
@@ -951,7 +951,7 @@ impl Inner {
 
     /// Save now and then when the printers that are there were, for after a restart.
     fn save_seen(&mut self, now: Instant) {
-        let time = unix_time();
+        let time = clock::unix() as u64;
         let Some(group) = self.book.known() else {
             return;
         };

@@ -72,11 +72,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 use vo_common::paths::host;
-use vo_common::{files, jobs, lock, net};
+use vo_common::{clock, files, jobs, lock, net};
 use vo_http::{ActionCheck, Reply, Request, Server};
 
 use carry::{Carrier, Mark};
@@ -136,12 +136,6 @@ const ACTION_CHECK: ActionCheck = ActionCheck {
 
 fn log(message: &str) {
     println!("{message}");
-}
-
-fn unix_time() -> u64 {
-    SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
 }
 
 /// What printers share, each with a switch but the slots, which go with the spools, and the statistics. Whoever can

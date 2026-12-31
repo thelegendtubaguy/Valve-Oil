@@ -187,11 +187,7 @@ pub fn boot_id() -> Option<String> {
 
 /// The time now in UTC as `2026-12-06T10:00:00Z`.
 pub fn now_utc() -> String {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs() as i64)
-        .unwrap_or(0);
-    utc(seconds)
+    utc(crate::clock::unix() as i64)
 }
 
 /// `seconds` since 1970 in UTC as `2026-12-06T10:00:00Z`.

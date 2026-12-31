@@ -54,10 +54,7 @@ pub fn rounded(value: Value) -> Value {
 
 /// The printer's local time as upstream writes it, `2026-12-08 01:24:11`.
 pub fn local_time() -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+    let now = vo_common::clock::unix() as i64;
     let local = now + vo_common::tz::Local::new().offset(now);
     let (year, month, day, hour, minute, _) = vo_common::tz::civil(local);
     format!(

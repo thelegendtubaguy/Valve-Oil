@@ -20,7 +20,7 @@ use vo_common::{clock, pytext};
 use super::body::{self, blocker, BUNDLE, CHECK_RUNNING, INSTALLER_MISSING, RUN_IN_PROGRESS, STATUS_FILE};
 use super::support;
 use super::util::{
-    cut, host, is_file, log, now, py_equals, py_int, read_json, record, same_text, text, unix_time, Object, MAX_BODY,
+    cut, host, is_file, log, now, py_equals, py_int, read_json, record, same_text, text, Object, MAX_BODY,
 };
 use super::Refusal;
 
@@ -103,7 +103,7 @@ fn this_boot(record: &Object) -> bool {
             .and_then(|first| first.parse::<f64>().ok())
     });
     match (started, uptime) {
-        (Some(started), Some(uptime)) => started as f64 >= unix_time() - uptime,
+        (Some(started), Some(uptime)) => started as f64 >= clock::unix() - uptime,
         _ => true,
     }
 }
@@ -404,7 +404,7 @@ impl Jobs {
             "finished_at".into(),
             job.get("finished_at").cloned().unwrap_or(Value::Null),
         );
-        let log = if log_wanted(&job, run, unix_time()) {
+        let log = if log_wanted(&job, run()) {
             json!(lines)
         } else {
             json!([])
@@ -654,7 +654,7 @@ impl CheckNow {
             check.insert("id".into(), json!(id));
             check.insert("state".into(), json!("running"));
             check.insert("started_at".into(), json!(now()));
-            check.insert("started".into(), json!(unix_time()));
+            check.insert("started".into(), json!(clock::unix()));
             check.insert("finished_at".into(), Value::Null);
             check.insert("error".into(), Value::Null);
             check.insert("pid".into(), json!(child.id()));
@@ -689,7 +689,7 @@ impl CheckNow {
     fn watch(&self, id: &Value, pid: i64, started: Option<f64>) {
         // A check started before this service restarted isn't its child; poll until its process is gone.
         while alive(pid) {
-            if started.is_some_and(|started| unix_time() - started > CHECK_TIME_LIMIT.as_secs_f64()) {
+            if started.is_some_and(|started| clock::unix() - started > CHECK_TIME_LIMIT.as_secs_f64()) {
                 stop_process_group(pid);
                 self.finish(id, Some(CHECK_TIMED_OUT));
                 return;

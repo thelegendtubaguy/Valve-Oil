@@ -113,7 +113,7 @@ impl Jobs {
             "addon": addon,
             "action": action,
             "state": "running",
-            "started": now(),
+            "started": clock::unix(),
             "finished": null,
             "pid": child.id(),
         });
@@ -182,7 +182,7 @@ impl Finisher {
             "state".into(),
             json!(if code == Some(0) { "succeeded" } else { "failed" }),
         );
-        job.insert("finished".into(), json!(now()));
+        job.insert("finished".into(), json!(clock::unix()));
         if code.is_none() {
             let appended = OpenOptions::new()
                 .append(true)
@@ -219,14 +219,6 @@ fn read(files: &JobFiles) -> Option<Map<String, Value>> {
         Value::Object(job) => Some(job),
         _ => None,
     }
-}
-
-/// Seconds since 1970, as Python's `time.time()`.
-fn now() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs_f64())
-        .unwrap_or(0.0)
 }
 
 /// A random UUID as `uuid.uuid4().hex` writes it.

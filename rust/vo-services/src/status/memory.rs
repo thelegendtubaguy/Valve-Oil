@@ -24,7 +24,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use super::util::{host, log};
 
@@ -584,7 +584,7 @@ impl Watcher {
         let Some(info) = self.proc_fs.meminfo() else {
             return;
         };
-        let unix = unix_now();
+        let unix = clock::unix() as i64;
         self.text.clear();
         match self.detector.step(at, unix, info) {
             Step::Nothing => {}
@@ -897,7 +897,7 @@ impl Watcher {
     /// A snapshot now, for the support bundle, with the event under way if there is one.
     pub fn bundle_snapshot(&mut self) -> String {
         self.text.clear();
-        let unix = unix_now();
+        let unix = clock::unix() as i64;
         match self.proc_fs.meminfo() {
             Some(info) => {
                 let mut title = String::from("When this support bundle was made.");
@@ -938,12 +938,6 @@ fn megabytes(kilobytes: u64) -> String {
 
 fn scaled(seconds: f64) -> f64 {
     vo_common::clock::seconds(seconds).as_secs_f64()
-}
-
-fn unix_now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
 /// `text` at the end of the log, which first moves to `<log>.1` when it would pass `limit`.
