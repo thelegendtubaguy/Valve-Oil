@@ -16,14 +16,14 @@ mod framebuffer;
 mod touch;
 
 use std::collections::VecDeque;
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use vo_common::{lock, paths, pyjson, signals::Stop};
-use vo_http::websocket::{self, Connection, Ended, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
+use vo_common::{lock, paths, signals::Stop};
+use vo_http::websocket::{self, Connection, Ended, Handshake, Peer, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
 
 use framebuffer::{Encoder, Framebuffer, Rect, Unavailable};
 use touch::Touchscreen;
@@ -44,11 +44,7 @@ const MIN_FRAME_INTERVAL: Duration = Duration::from_millis(120);
 const SAMPLE_STEP: usize = 8;
 const MAX_VIEWERS: usize = 4;
 const PING_INTERVAL: Duration = Duration::from_secs(15);
-const HEADER_LIMIT: usize = 16384;
-const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_MESSAGE: u64 = 4096;
-/// A viewer that stops reading is dropped rather than holding its threads forever.
-const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 /// qidiclient reads queued touch events in batches and acts on the final state, so a press released in the same
 /// batch is lost. Presses last at least MIN_PRESS and start at least MIN_GAP after the previous release.
 const MIN_PRESS: Duration = Duration::from_millis(80);
@@ -81,12 +77,7 @@ pub fn main(args: &[String]) -> u8 {
     log(&format!("listening on {LISTEN}"));
     let server = Arc::new(Server::default());
     let accepting = Arc::clone(&server);
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let server = Arc::clone(&accepting);
-            std::thread::spawn(move || server.handle(stream));
-        }
-    });
+    websocket::listen(listener, move |handshake| Arc::clone(&accepting).handle(handshake));
     while !stop.wait(Duration::from_secs(3600)) {}
     // Never leave the touchscreen pressed when the service stops.
     if let Some(touch) = lock(&server.state).touch.clone() {
@@ -122,64 +113,27 @@ struct State {
 }
 
 impl Server {
-    fn handle(self: Arc<Self>, stream: TcpStream) {
-        let _ = stream.set_nodelay(true);
-        let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
-        let mut connection = Connection::new(stream);
-        let Some(head) = connection.read_head(HEADER_LIMIT, HEADER_TIMEOUT) else {
-            return;
-        };
-        let Some(request) = websocket::parse_head(&head) else {
-            return;
-        };
-        let stream = &mut connection.stream;
-        if request.method != "GET" || websocket::split_url(&request.target).1 != "/ws" {
-            return websocket::reject(stream, 404, "Not Found");
-        }
-        let key = request.header("sec-websocket-key");
-        if !websocket::is_handshake(
-            request.header("upgrade"),
-            request.header("connection"),
-            request.header("sec-websocket-version"),
-            key,
-        ) {
-            return websocket::reject(stream, 400, "Bad Request");
-        }
-        if !key.is_ascii() {
-            return;
-        }
-        // Refusing other origins keeps unrelated pages from driving the screen.
-        if !websocket::same_origin(request.header("origin"), request.header("host")) {
-            return websocket::reject(stream, 403, "Forbidden");
-        }
+    fn handle(self: Arc<Self>, handshake: Handshake) {
         {
             let mut state = lock(&self.state);
             if state.viewers.len() + state.joining >= MAX_VIEWERS {
                 drop(state);
-                return websocket::reject(stream, 503, "Service Unavailable");
+                return handshake.refuse();
             }
             state.joining += 1;
         }
-        let accepted = format!(
-            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
-             Sec-WebSocket-Accept: {}\r\n\r\n",
-            websocket::accept_key(key)
-        );
-        let viewer = match (connection.stream.try_clone(), connection.stream.try_clone()) {
-            (Ok(socket), Ok(writer)) => Arc::new(Viewer::new(
-                self.next_id.fetch_add(1, Ordering::Relaxed),
-                socket,
-                writer,
-            )),
-            _ => {
-                lock(&self.state).joining -= 1;
-                return;
-            }
-        };
-        if viewer.write(accepted.as_bytes()).is_err() {
+        let peer = handshake.peer(self.next_id.fetch_add(1, Ordering::Relaxed));
+        let (Ok(peer), Ok(mut connection)) = (peer, handshake.accept()) else {
             lock(&self.state).joining -= 1;
             return;
-        }
+        };
+        let viewer = Arc::new(Viewer {
+            peer,
+            outbox: Mutex::default(),
+            ready: Condvar::new(),
+            rects: AtomicBool::new(false),
+            wants_whole: AtomicBool::new(false),
+        });
         if !self.join(&viewer) {
             return;
         }
@@ -188,17 +142,8 @@ impl Server {
             std::thread::spawn(move || viewer.send_loop())
         };
         let ended = self.receive_loop(&viewer, &mut connection);
-        if let Err(Ended::Io(error)) = &ended {
-            if !matches!(
-                error.kind(),
-                std::io::ErrorKind::UnexpectedEof
-                    | std::io::ErrorKind::ConnectionReset
-                    | std::io::ErrorKind::ConnectionAborted
-                    | std::io::ErrorKind::BrokenPipe
-                    | std::io::ErrorKind::NotConnected
-            ) {
-                log(&format!("viewer error: {error}"));
-            }
+        if let Some(error) = ended.err().as_ref().and_then(Ended::failure) {
+            log(&format!("viewer error: {error}"));
         }
         viewer.close();
         let _ = sender.join();
@@ -212,8 +157,8 @@ impl Server {
         state.joining -= 1;
         if let Err(Unavailable(message)) = open_devices(&mut state) {
             drop(state);
-            let _ = viewer.send_json(&json!({"type": "error", "message": message}));
-            let _ = viewer.send(OP_CLOSE, &1011u16.to_be_bytes());
+            let _ = viewer.peer.send_json(&json!({"type": "error", "message": message}));
+            let _ = viewer.peer.send(OP_CLOSE, &1011u16.to_be_bytes());
             return false;
         }
         let geometry = state
@@ -230,7 +175,7 @@ impl Server {
             "rects": true,
         });
         // Written under the lock, so no frame reaches the viewer before it.
-        if viewer.send_json(&hello).is_err() {
+        if viewer.peer.send_json(&hello).is_err() {
             if state.viewers.is_empty() {
                 close_devices(&mut state);
             }
@@ -259,7 +204,7 @@ impl Server {
     fn leave(&self, viewer: &Arc<Viewer>) {
         let mut state = lock(&self.state);
         if let Some(touch) = &state.touch {
-            let _ = touch.release(Some(viewer.id));
+            let _ = touch.release(Some(viewer.peer.id));
         }
         state.viewers.retain(|other| !Arc::ptr_eq(other, viewer));
         log(&format!("viewer disconnected ({} watching)", state.viewers.len()));
@@ -270,15 +215,14 @@ impl Server {
     }
 
     fn receive_loop(&self, viewer: &Viewer, connection: &mut Connection) -> Result<(), Ended> {
-        connection.stream.set_read_timeout(None)?;
         loop {
             let (opcode, payload) = connection.read_message(MAX_MESSAGE)?;
             match opcode {
                 OP_CLOSE => {
-                    let _ = viewer.send(OP_CLOSE, &1000u16.to_be_bytes());
+                    let _ = viewer.peer.send(OP_CLOSE, &1000u16.to_be_bytes());
                     return Ok(());
                 }
-                OP_PING => viewer.send(OP_PONG, &payload)?,
+                OP_PING => viewer.peer.send(OP_PONG, &payload)?,
                 OP_TEXT => {
                     let text = std::str::from_utf8(&payload).map_err(|_| Ended::Protocol)?;
                     let message: Value = serde_json::from_str(text).map_err(|_| Ended::Protocol)?;
@@ -313,11 +257,11 @@ impl Server {
         let action = message.get("action").and_then(Value::as_str);
         if action == Some("up") {
             let (owner, pressed_at, _) = touch.timing();
-            if owner == Some(viewer.id) {
+            if owner == Some(viewer.peer.id) {
                 if let Some(pressed_at) = pressed_at {
                     std::thread::sleep((pressed_at + MIN_PRESS).saturating_duration_since(Instant::now()));
                 }
-                touch.release(Some(viewer.id))?;
+                touch.release(Some(viewer.peer.id))?;
             }
             return Ok(());
         }
@@ -330,9 +274,9 @@ impl Server {
                 if let (_, _, Some(released_at)) = touch.timing() {
                     std::thread::sleep((released_at + MIN_GAP).saturating_duration_since(Instant::now()));
                 }
-                touch.press(viewer.id, x, y)?;
+                touch.press(viewer.peer.id, x, y)?;
             }
-            Some("move") => touch.move_to(viewer.id, x, y)?,
+            Some("move") => touch.move_to(viewer.peer.id, x, y)?,
             _ => {}
         }
         Ok(())
@@ -515,10 +459,7 @@ fn integer(value: Option<&Value>) -> Option<i64> {
 
 /// One viewer's socket, written by its threads one frame at a time, and the frames it hasn't been sent.
 struct Viewer {
-    id: u64,
-    /// The socket, apart from the writer's lock, so closing never waits on a blocked write.
-    socket: TcpStream,
-    writer: Mutex<TcpStream>,
+    peer: Peer,
     outbox: Mutex<Outbox>,
     ready: Condvar,
     /// Whether it takes the changed parts of a screen, as its hello said.
@@ -535,31 +476,6 @@ struct Outbox {
 }
 
 impl Viewer {
-    fn new(id: u64, socket: TcpStream, writer: TcpStream) -> Viewer {
-        Viewer {
-            id,
-            socket,
-            writer: Mutex::new(writer),
-            outbox: Mutex::new(Outbox::default()),
-            ready: Condvar::new(),
-            rects: AtomicBool::new(false),
-            wants_whole: AtomicBool::new(false),
-        }
-    }
-
-    fn write(&self, data: &[u8]) -> std::io::Result<()> {
-        use std::io::Write;
-        lock(&self.writer).write_all(data)
-    }
-
-    fn send(&self, opcode: u8, payload: &[u8]) -> std::io::Result<()> {
-        self.write(&websocket::frame(opcode, payload))
-    }
-
-    fn send_json(&self, message: &Value) -> std::io::Result<()> {
-        self.send(OP_TEXT, pyjson::dumps_compact(message).as_bytes())
-    }
-
     /// A whole screen: a slow viewer skips to it from whatever it hadn't been sent.
     fn offer_whole(&self, frame: Arc<Vec<u8>>) {
         let mut outbox = lock(&self.outbox);
@@ -588,7 +504,7 @@ impl Viewer {
     fn close(&self) {
         lock(&self.outbox).closed = true;
         self.ready.notify_one();
-        let _ = self.socket.shutdown(Shutdown::Both);
+        self.peer.close();
     }
 
     /// Send each offered frame, and a ping after PING_INTERVAL without one.
@@ -608,8 +524,8 @@ impl Viewer {
             drop(outbox);
             let sent = match frame {
                 // Already a binary message ([`framebuffer::Encoder::encode`], [`framebuffer::Encoder::encode_rects`]).
-                Some(message) => self.write(&message),
-                None => self.send(OP_PING, b""),
+                Some(message) => self.peer.write(&message),
+                None => self.peer.send(OP_PING, b""),
             };
             if sent.is_err() {
                 self.close();

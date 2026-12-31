@@ -12,9 +12,9 @@ use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Instant;
 
-use super::peer::Peer;
 use super::shell::Account;
 use vo_common::lock;
+use vo_http::websocket::{Peer, OP_BINARY};
 
 /// How much of a shell's output is kept for a page that attaches.
 pub const KEPT_OUTPUT: usize = 256 * 1024;
@@ -154,7 +154,7 @@ impl Session {
             inner.peer.clone()
         };
         if let Some(peer) = peer {
-            if peer.send_binary(data).is_err() {
+            if peer.send(OP_BINARY, data).is_err() {
                 peer.close();
             }
         }

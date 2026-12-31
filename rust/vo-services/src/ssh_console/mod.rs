@@ -13,12 +13,10 @@
 //! the page's `end` or when it exits. With no page connected, no shell, and no sign-in wait, the
 //! service exits after EXIT_AFTER, and systemd starts it again on the next connection.
 
-mod peer;
 mod session;
 pub mod shell;
 
 use std::fs::File;
-use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::Child;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,20 +29,15 @@ use vo_common::random::{hex, random};
 use vo_common::{clock, listen, notify, signals::Stop};
 
 use crate::peers::seal::same;
-use peer::Peer;
 use session::{Reason, Session};
 use shell::Account;
-use vo_http::websocket::{self, Connection, Ended, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
+use vo_http::websocket::{self, Connection, Ended, Handshake, Peer, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
 
 const LISTEN: &str = "127.0.0.1:7134";
 const MAX_SESSIONS: usize = 4;
 /// Pages connected at once: one per shell, and as many again signing in or locked out.
 const MAX_PEERS: usize = 2 * MAX_SESSIONS;
 const MAX_MESSAGE: u64 = 64 * 1024;
-const HEADER_LIMIT: usize = 16384;
-const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
-/// A page that stops reading is dropped rather than holding a shell's output forever.
-const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 const PASSWORD_MAX: usize = 128;
 /// QIDI's password for `qidi`, which anyone can look up, so a console on a printer that still has it doesn't ask.
 const QIDI_DEFAULT_PASSWORD: &str = "qiditech";
@@ -86,12 +79,7 @@ pub fn main(args: &[String]) -> u8 {
     };
     let server = Arc::new(Server::new());
     let accepting = Arc::clone(&server);
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let server = Arc::clone(&accepting);
-            std::thread::spawn(move || server.handle(stream));
-        }
-    });
+    websocket::listen(listener, move |handshake| Arc::clone(&accepting).handle(handshake));
     log(&format!("listening on {LISTEN}"));
     notify::ready();
     let mut last_ping = Instant::now();
@@ -162,59 +150,22 @@ impl Server {
         }
     }
 
-    fn handle(self: Arc<Self>, stream: TcpStream) {
-        let _ = stream.set_nodelay(true);
-        let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
-        let mut connection = Connection::new(stream);
-        let Some(head) = connection.read_head(HEADER_LIMIT, HEADER_TIMEOUT) else {
+    fn handle(self: Arc<Self>, handshake: Handshake) {
+        let Ok(peer) = handshake.peer(self.next_id.fetch_add(1, Ordering::Relaxed)) else {
             return;
         };
-        let Some(request) = websocket::parse_head(&head) else {
-            return;
-        };
-        let stream = &mut connection.stream;
-        if request.method != "GET" || websocket::split_url(&request.target).1 != "/ws" {
-            return websocket::reject(stream, 404, "Not Found");
-        }
-        let key = request.header("sec-websocket-key");
-        if request.header("upgrade").to_lowercase() != "websocket"
-            || !request
-                .header("connection")
-                .to_lowercase()
-                .split(',')
-                .any(|item| item.trim() == "upgrade")
-            || request.header("sec-websocket-version") != "13"
-            || key.is_empty()
-            || !key.is_ascii()
-        {
-            return websocket::reject(stream, 400, "Bad Request");
-        }
-        // Browsers always send Origin; refusing other origins keeps other sites' pages from reaching a shell.
-        let origin = request.header("origin");
-        if !origin.is_empty() && websocket::split_url(origin).0.to_lowercase() != request.header("host").to_lowercase()
-        {
-            return websocket::reject(stream, 403, "Forbidden");
-        }
-        let (Ok(socket), Ok(writer)) = (connection.stream.try_clone(), connection.stream.try_clone()) else {
-            return;
-        };
-        let peer = Arc::new(Peer::new(self.next_id.fetch_add(1, Ordering::Relaxed), socket, writer));
+        let peer = Arc::new(peer);
         {
             let mut state = lock(&self.state);
             if state.peers.len() >= MAX_PEERS {
                 drop(state);
-                return websocket::reject(&mut connection.stream, 503, "Service Unavailable");
+                return handshake.refuse();
             }
             state.peers.push(Arc::clone(&peer));
             state.idle_since = None;
         }
-        let accepted = format!(
-            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
-             Sec-WebSocket-Accept: {}\r\n\r\n",
-            websocket::accept_key(key)
-        );
         let mut page = Page { peer, session: None };
-        if page.peer.write(accepted.as_bytes()).is_ok() {
+        if let Ok(mut connection) = handshake.accept() {
             let wait = self.wait_left();
             let ready = json!({"type": "ready", "wait": wait, "default_password": self.default_password(false)});
             if page.peer.send_json(&ready).is_ok() {
@@ -226,7 +177,6 @@ impl Server {
     }
 
     fn receive_loop(self: &Arc<Self>, page: &mut Page, connection: &mut Connection) -> Result<(), Ended> {
-        connection.stream.set_read_timeout(None)?;
         loop {
             let (opcode, payload) = connection.read_message(MAX_MESSAGE)?;
             match opcode {
@@ -461,7 +411,7 @@ impl Server {
                 Told::Attached(replay) => {
                     let attached = json!({"type": "attached", "session": session.key, "history": history});
                     if page.peer.send_json(&attached).is_ok() && !replay.is_empty() {
-                        let _ = page.peer.send_binary(&replay);
+                        let _ = page.peer.send(OP_BINARY, &replay);
                     }
                 }
             }

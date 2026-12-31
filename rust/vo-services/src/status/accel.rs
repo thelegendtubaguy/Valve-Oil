@@ -23,8 +23,7 @@
 mod stream;
 mod tap;
 
-use std::io::{self, Write};
-use std::net::{Shutdown, TcpStream};
+use std::io;
 use std::os::unix::net::UnixDatagram;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -34,7 +33,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use vo_common::lock;
 use vo_common::{clock, pyjson};
-use vo_http::websocket::{self, Connection, Ended, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
+use vo_http::websocket::{self, Connection, Ended, Peer, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
 use vo_http::{Reply, Request};
 use vo_moonraker::rpc::{Error, KlipperLink};
 
@@ -163,15 +162,16 @@ impl Hub {
     fn viewer(self: &Arc<Self>, mut connection: Connection) {
         let _ = connection.stream.set_nodelay(true);
         let _ = connection.stream.set_write_timeout(Some(Duration::from_secs(10)));
-        let (Ok(socket), Ok(writer)) = (connection.stream.try_clone(), connection.stream.try_clone()) else {
+        let Ok(peer) = Peer::new(self.next_id.fetch_add(1, Ordering::Relaxed), &connection) else {
             lock(&self.shared).joining -= 1;
             return;
         };
-        let viewer = Arc::new(Viewer::new(
-            self.next_id.fetch_add(1, Ordering::Relaxed),
-            socket,
-            writer,
-        ));
+        let viewer = Arc::new(Viewer {
+            peer,
+            outbox: Mutex::default(),
+            ready: Condvar::new(),
+            heard: Mutex::new(Instant::now()),
+        });
         {
             let mut shared = lock(&self.shared);
             shared.joining -= 1;
@@ -194,17 +194,8 @@ impl Hub {
             std::thread::spawn(move || viewer.send_loop())
         };
         let ended = self.read_loop(&viewer, &mut connection);
-        if let Err(Ended::Io(error)) = &ended {
-            if !matches!(
-                error.kind(),
-                io::ErrorKind::UnexpectedEof
-                    | io::ErrorKind::ConnectionReset
-                    | io::ErrorKind::ConnectionAborted
-                    | io::ErrorKind::BrokenPipe
-                    | io::ErrorKind::NotConnected
-            ) {
-                log(&format!("Live viewer error: {error}"));
-            }
+        if let Some(error) = ended.err().as_ref().and_then(Ended::failure) {
+            log(&format!("Live viewer error: {error}"));
         }
         viewer.close();
         let _ = sender.join();
@@ -214,7 +205,7 @@ impl Hub {
     fn leave(&self, viewer: &Arc<Viewer>) {
         let mut shared = lock(&self.shared);
         shared.viewers.retain(|other| !Arc::ptr_eq(other, viewer));
-        if shared.hold.as_ref().is_some_and(|hold| hold.owner == viewer.id) {
+        if shared.hold.as_ref().is_some_and(|hold| hold.owner == viewer.peer.id) {
             shared.hold = None;
             shared.stop_hold = true;
             shared.kick = true;
@@ -235,7 +226,7 @@ impl Hub {
             viewer.heard();
             match opcode {
                 OP_CLOSE => {
-                    let _ = viewer.write(&websocket::frame(OP_CLOSE, &1000u16.to_be_bytes()));
+                    let _ = viewer.peer.send(OP_CLOSE, &1000u16.to_be_bytes());
                     return Ok(());
                 }
                 OP_PING => viewer.send(&[(OP_PONG, Arc::new(payload))]),
@@ -263,7 +254,7 @@ impl Hub {
         }
         match message.get("hold") {
             Some(Value::Null) => {
-                if shared.hold.as_ref().is_some_and(|hold| hold.owner == viewer.id) {
+                if shared.hold.as_ref().is_some_and(|hold| hold.owner == viewer.peer.id) {
                     shared.hold = None;
                     shared.stop_hold = true;
                     shared.kick = true;
@@ -277,9 +268,9 @@ impl Hub {
                         let seen_running = shared
                             .hold
                             .as_ref()
-                            .is_some_and(|hold| hold.owner == viewer.id && hold.seen_running);
+                            .is_some_and(|hold| hold.owner == viewer.peer.id && hold.seen_running);
                         shared.hold = Some(Hold {
-                            owner: viewer.id,
+                            owner: viewer.peer.id,
                             target: Some((axis, freq)),
                             renewed: None,
                             seen_running,
@@ -631,10 +622,7 @@ fn bind(path: &PathBuf) -> io::Result<UnixDatagram> {
 
 /// One viewer: its socket, the frames waiting for it, and when it was last heard from.
 struct Viewer {
-    id: u64,
-    /// The socket, apart from the writer's lock, so closing never waits on a blocked write.
-    socket: TcpStream,
-    writer: Mutex<TcpStream>,
+    peer: Peer,
     outbox: Mutex<Outbox>,
     ready: Condvar,
     heard: Mutex<Instant>,
@@ -654,17 +642,6 @@ struct Outbox {
 }
 
 impl Viewer {
-    fn new(id: u64, socket: TcpStream, writer: TcpStream) -> Viewer {
-        Viewer {
-            id,
-            socket,
-            writer: Mutex::new(writer),
-            outbox: Mutex::new(Outbox::default()),
-            ready: Condvar::new(),
-            heard: Mutex::new(Instant::now()),
-        }
-    }
-
     fn outbox(&self) -> MutexGuard<'_, Outbox> {
         lock(&self.outbox)
     }
@@ -696,7 +673,7 @@ impl Viewer {
     fn close(&self) {
         self.outbox().closed = true;
         self.ready.notify_one();
-        let _ = self.socket.shutdown(Shutdown::Both);
+        self.peer.close();
     }
 
     /// Send what is queued, a ping every PING_INTERVAL, and drop a viewer silent for SILENCE.
@@ -733,14 +710,10 @@ impl Viewer {
             for (opcode, payload) in messages.drain(..) {
                 websocket::frame_into(&mut buffer, opcode, &payload);
             }
-            if !buffer.is_empty() && self.write(&buffer).is_err() {
+            if !buffer.is_empty() && self.peer.write(&buffer).is_err() {
                 self.close();
                 return;
             }
         }
-    }
-
-    fn write(&self, frames: &[u8]) -> io::Result<()> {
-        lock(&self.writer).write_all(frames)
     }
 }

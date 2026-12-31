@@ -1,17 +1,19 @@
 //! The little of WebSocket (RFC 6455) Valve Oil's services need: the upgrade request, the accept key, and frames.
 //!
-//! The remote screen and the SSH console read request heads from their own listeners ([`Connection::read_head`], [`parse_head`]). A
+//! The remote screen and the SSH console serve their one route with [`listen`], which limits a request's head. A
 //! [`crate::Server`]'s request becomes a WebSocket through [`crate::Request::websocket`].
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
-use std::net::{Shutdown, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::os::fd::AsRawFd;
 use std::sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use vo_common::lock;
+use serde_json::Value;
+use vo_common::{lock, pyjson};
 
 pub const OP_TEXT: u8 = 0x1;
 pub const OP_BINARY: u8 = 0x2;
@@ -28,24 +30,29 @@ pub struct Connection {
     _server: Option<Box<dyn crate::ReadWrite + Send>>,
 }
 
-/// A request's line and headers, names lower-cased; a later header replaces an earlier one of the same name.
-pub struct Head {
-    pub method: String,
-    pub target: String,
-    pub headers: HashMap<String, String>,
-}
-
-impl Head {
-    pub fn header(&self, name: &str) -> &str {
-        self.headers.get(name).map(String::as_str).unwrap_or("")
-    }
-}
-
 /// Why a session ended other than by the peer.
 #[derive(Debug)]
 pub enum Ended {
     Io(io::Error),
     Protocol,
+}
+
+impl Ended {
+    /// What failed; None when the client left or sent what isn't a message.
+    pub fn failure(&self) -> Option<&io::Error> {
+        use io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, NotConnected, UnexpectedEof};
+        match self {
+            Ended::Io(error)
+                if !matches!(
+                    error.kind(),
+                    UnexpectedEof | ConnectionReset | ConnectionAborted | BrokenPipe | NotConnected
+                ) =>
+            {
+                Some(error)
+            }
+            _ => None,
+        }
+    }
 }
 
 impl From<io::Error> for Ended {
@@ -55,14 +62,6 @@ impl From<io::Error> for Ended {
 }
 
 impl Connection {
-    pub fn new(stream: TcpStream) -> Connection {
-        Connection {
-            stream,
-            buffer: Vec::new(),
-            _server: None,
-        }
-    }
-
     /// A connection a [`crate::Server`] handed over, read and written through `stream`, another descriptor of the
     /// same socket.
     pub(crate) fn taken(stream: TcpStream, server: Box<dyn crate::ReadWrite + Send>) -> Connection {
@@ -73,20 +72,20 @@ impl Connection {
         }
     }
 
-    /// The request head, through its blank line, within `limit` bytes and `timeout`; None for one that isn't.
-    pub fn read_head(&mut self, limit: usize, timeout: Duration) -> Option<Vec<u8>> {
+    /// The request head, through its blank line; None for one that is too long, comes too slowly, or isn't.
+    fn read_head(&mut self, timeout: Duration) -> Option<Vec<u8>> {
         let deadline = Instant::now() + timeout;
         let mut chunk = [0u8; 4096];
         loop {
             if let Some(end) = self.buffer.windows(4).position(|window| window == b"\r\n\r\n") {
-                if end > limit {
+                if end > HEAD_LIMIT {
                     return None;
                 }
                 let rest = self.buffer.split_off(end + 4);
                 return Some(std::mem::replace(&mut self.buffer, rest));
             }
             // asyncio's readuntil gives up once the separator can't start within the limit.
-            if self.buffer.len() + 1 > limit + 4 {
+            if self.buffer.len() + 1 > HEAD_LIMIT + 4 {
                 return None;
             }
             let left = deadline.saturating_duration_since(Instant::now());
@@ -243,29 +242,189 @@ impl Hub {
     }
 }
 
-/// The request line and headers of a head read as Latin-1; None when the request line isn't three parts.
-pub fn parse_head(head: &[u8]) -> Option<Head> {
+/// The longest request head taken, and how long it may take to come.
+const HEAD_LIMIT: usize = 16384;
+const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
+/// A page that takes no bytes for this long is dropped rather than holding its threads forever.
+const PAGE_WRITE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Serve the route `/ws` of `listener` on threads of its own: each request for a WebSocket from the same origin goes to
+/// `take` on a thread of its own, and any other is refused. It waits for a slow head only so long and takes one only so
+/// long, unlike a [`crate::Server`].
+pub fn listen(listener: TcpListener, take: impl Fn(Handshake) + Send + Sync + 'static) {
+    let take = Arc::new(take);
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let take = Arc::clone(&take);
+            thread::spawn(move || {
+                if let Some(handshake) = Handshake::read(stream, HEAD_TIMEOUT) {
+                    take(handshake);
+                }
+            });
+        }
+    });
+}
+
+/// A page's request for a WebSocket that passed its checks and waits for its answer.
+pub struct Handshake {
+    connection: Connection,
+    key: String,
+}
+
+impl Handshake {
+    fn read(stream: TcpStream, timeout: Duration) -> Option<Handshake> {
+        let _ = stream.set_nodelay(true);
+        let _ = stream.set_write_timeout(Some(PAGE_WRITE_TIMEOUT));
+        let mut connection = Connection {
+            stream,
+            buffer: Vec::new(),
+            _server: None,
+        };
+        let head = connection.read_head(timeout)?;
+        match checked(&head)? {
+            Ok(key) => Some(Handshake { connection, key }),
+            Err(refusal) => {
+                reject(connection.stream, refusal);
+                None
+            }
+        }
+    }
+
+    /// The writing side of the connection, under the ID `id`.
+    pub fn peer(&self, id: u64) -> io::Result<Peer> {
+        Peer::new(id, &self.connection)
+    }
+
+    /// Refuse a page there is no room for.
+    pub fn refuse(self) {
+        reject(self.connection.stream, "503 Service Unavailable");
+    }
+
+    /// Answer that the connection is a WebSocket from here on.
+    pub fn accept(mut self) -> io::Result<Connection> {
+        let accept = accept_key(&self.key);
+        self.connection.stream.write_all(
+            format!(
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+                 Sec-WebSocket-Accept: {accept}\r\n\r\n"
+            )
+            .as_bytes(),
+        )?;
+        self.connection.stream.set_read_timeout(None)?;
+        Ok(self.connection)
+    }
+}
+
+/// The key of a request head for a WebSocket on `/ws` from the same origin, or the status it is refused with. None when
+/// its request line isn't three parts.
+fn checked(head: &[u8]) -> Option<Result<String, &'static str>> {
     let text: String = head.iter().map(|&byte| byte as char).collect();
     let mut lines = text.split("\r\n");
     let mut parts = lines.next()?.splitn(3, ' ');
-    let (method, target) = (parts.next()?.to_string(), parts.next()?.to_string());
-    parts.next()?;
+    let (method, target, _) = (parts.next()?, parts.next()?, parts.next()?);
     let mut headers = HashMap::new();
-    for line in lines {
-        if let Some((name, value)) = line.split_once(':') {
-            headers.insert(name.trim().to_lowercase(), value.trim().to_string());
+    for (name, value) in lines.filter_map(|line| line.split_once(':')) {
+        headers.insert(name.trim().to_lowercase(), value.trim());
+    }
+    let header = |name: &str| headers.get(name).copied().unwrap_or("");
+    let key = header("sec-websocket-key");
+    Some(if method != "GET" || split_url(target).1 != "/ws" {
+        Err("404 Not Found")
+    } else if !key.is_ascii()
+        || !is_handshake(
+            header("upgrade"),
+            header("connection"),
+            header("sec-websocket-version"),
+            key,
+        )
+    {
+        Err("400 Bad Request")
+    } else if !same_origin(header("origin"), header("host")) {
+        Err("403 Forbidden")
+    } else {
+        Ok(key.to_string())
+    })
+}
+
+/// A plain HTTP refusal, after which the connection closes.
+fn reject(mut stream: TcpStream, status: &str) {
+    let _ = stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
+}
+
+/// A page's WebSocket, written one frame at a time by whichever thread has something to say.
+pub struct Peer {
+    pub id: u64,
+    /// The socket, apart from the writer's lock, so closing never waits on a blocked write.
+    socket: TcpStream,
+    writer: Mutex<TcpStream>,
+}
+
+impl Peer {
+    pub fn new(id: u64, connection: &Connection) -> io::Result<Peer> {
+        Ok(Peer {
+            id,
+            socket: connection.stream.try_clone()?,
+            writer: Mutex::new(connection.stream.try_clone()?),
+        })
+    }
+
+    /// Write whole frames.
+    pub fn write(&self, frames: &[u8]) -> io::Result<()> {
+        lock(&self.writer).write_all(frames)
+    }
+
+    pub fn send(&self, opcode: u8, payload: &[u8]) -> io::Result<()> {
+        self.write(&frame(opcode, payload))
+    }
+
+    pub fn send_json(&self, message: &Value) -> io::Result<()> {
+        self.send(OP_TEXT, pyjson::dumps_compact(message).as_bytes())
+    }
+
+    /// Ping the page without waiting: the service's timers send it, and a page that stopped reading mustn't hold them
+    /// up. A page being written to isn't silent, so it isn't pinged; one whose socket is full is dropped by the write
+    /// that filled it.
+    pub fn ping(&self) {
+        let writer = match self.writer.try_lock() {
+            Ok(writer) => writer,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        let frame = frame(OP_PING, b"");
+        // SAFETY: send(2) reads `frame.len()` bytes from the live frame on the socket the writer owns.
+        let sent = unsafe {
+            libc::send(
+                writer.as_raw_fd(),
+                frame.as_ptr().cast(),
+                frame.len(),
+                libc::MSG_DONTWAIT,
+            )
+        };
+        if sent == frame.len() as isize {
+            return;
+        }
+        let full = sent < 0 && io::Error::last_os_error().kind() == io::ErrorKind::WouldBlock;
+        if !full {
+            // Gone, or part of a frame written, which the page can't read past.
+            drop(writer);
+            self.close();
         }
     }
-    Some(Head {
-        method,
-        target,
-        headers,
-    })
+
+    /// Say goodbye and drop the connection; the page's reader thread then ends.
+    pub fn close_with(&self, code: u16) {
+        let _ = self.send(OP_CLOSE, &code.to_be_bytes());
+        self.close();
+    }
+
+    pub fn close(&self) {
+        let _ = self.socket.shutdown(Shutdown::Both);
+    }
 }
 
 /// Whether an upgrade request's `Upgrade`, `Connection`, `Sec-WebSocket-Version`, and `Sec-WebSocket-Key` headers
 /// (empty when missing) make it a WebSocket handshake. One that isn't is refused with 400.
-pub fn is_handshake(upgrade: &str, connection: &str, version: &str, key: &str) -> bool {
+pub(crate) fn is_handshake(upgrade: &str, connection: &str, version: &str, key: &str) -> bool {
     upgrade.to_lowercase() == "websocket"
         && connection
             .to_lowercase()
@@ -282,7 +441,7 @@ pub fn same_origin(origin: &str, host: &str) -> bool {
 }
 
 /// A URL's network location and path, as Python's urllib.parse.urlsplit splits them.
-pub fn split_url(url: &str) -> (&str, &str) {
+fn split_url(url: &str) -> (&str, &str) {
     let mut rest = url;
     if let Some(colon) = rest.find(':') {
         let scheme = &rest[..colon];
@@ -304,7 +463,7 @@ pub fn split_url(url: &str) -> (&str, &str) {
 }
 
 /// Sec-WebSocket-Accept for a Sec-WebSocket-Key.
-pub fn accept_key(key: &str) -> String {
+pub(crate) fn accept_key(key: &str) -> String {
     let digest = sha1_smol::Sha1::from(format!("{key}{GUID}")).digest().bytes();
     base64(&digest)
 }
@@ -350,12 +509,6 @@ pub fn frame_into(out: &mut Vec<u8>, opcode: u8, payload: &[u8]) {
     out.extend_from_slice(payload);
 }
 
-/// A plain HTTP refusal, after which the connection closes.
-pub fn reject(stream: &mut TcpStream, status: u16, reason: &str) {
-    let _ = stream
-        .write_all(format!("HTTP/1.1 {status} {reason}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,13 +530,72 @@ mod tests {
         assert_eq!(split_url("//host/ws"), ("host", "/ws"));
     }
 
+    /// What [`checked`] makes of a request with `line` and these headers besides the ones a WebSocket needs.
+    fn answer(line: &str, headers: &str) -> Option<Result<String, &'static str>> {
+        checked(
+            format!(
+                "{line}\r\nHost: Printer.local\r\nUPGRADE :  WebSocket \r\nConnection: keep-alive, Upgrade\r\n\
+                 Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: k\r\nbad line\r\n{headers}\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+    }
+
     #[test]
-    fn heads_parse_into_a_request_line_and_headers() {
-        let request = parse_head(b"GET /ws HTTP/1.1\r\nHost: a\r\nUPGRADE :  WebSocket \r\nbad line\r\n\r\n").unwrap();
-        assert_eq!((request.method.as_str(), request.target.as_str()), ("GET", "/ws"));
-        assert_eq!(request.header("upgrade"), "WebSocket");
-        assert_eq!(request.header("missing"), "");
-        assert!(parse_head(b"GET /ws\r\n\r\n").is_none());
+    fn a_route_takes_only_a_websocket_from_the_same_origin() {
+        let line = "GET /ws HTTP/1.1";
+        for headers in ["", "Origin: http://printer.local", "Origin: https://PRINTER.local/"] {
+            assert_eq!(answer(line, headers), Some(Ok("k".into())), "{headers}");
+        }
+        assert_eq!(answer("GET /ws?token=a HTTP/1.1", ""), Some(Ok("k".into())));
+        for (line, headers, status) in [
+            ("POST /ws HTTP/1.1", "", "404 Not Found"),
+            ("GET / HTTP/1.1", "", "404 Not Found"),
+            ("GET /ws/extra HTTP/1.1", "", "404 Not Found"),
+            // A later header replaces an earlier one.
+            (line, "Upgrade: h2c", "400 Bad Request"),
+            (line, "Connection: keep-alive", "400 Bad Request"),
+            (line, "Sec-WebSocket-Version: 8", "400 Bad Request"),
+            (line, "Sec-WebSocket-Key:", "400 Bad Request"),
+            (line, "Sec-WebSocket-Key: k\u{e9}", "400 Bad Request"),
+            (line, "Origin: http://evil.example", "403 Forbidden"),
+            (line, "Origin: http://printer.local:8080", "403 Forbidden"),
+            (line, "Origin: http://evil.example/printer.local", "403 Forbidden"),
+            (line, "Origin: http://printer.local.evil.example", "403 Forbidden"),
+            (line, "Origin: null", "403 Forbidden"),
+        ] {
+            assert_eq!(answer(line, headers), Some(Err(status)), "{line} {headers}");
+        }
+        assert_eq!(answer("GET /ws", ""), None);
+    }
+
+    #[test]
+    fn a_head_that_is_too_long_is_dropped_without_an_answer() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        listen(listener, |handshake| handshake.refuse());
+        let ask = |padding: usize| {
+            let mut stream = TcpStream::connect(address).unwrap();
+            let head = "GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: upgrade\r\nSec-WebSocket-Version: 13\r\n\
+                        Sec-WebSocket-Key: k\r\nX: ";
+            let _ = stream.write_all(format!("{head}{}\r\n\r\n", "x".repeat(padding)).as_bytes());
+            let mut answer = Vec::new();
+            // Ends with a reset when it was dropped with bytes unread.
+            let _ = stream.read_to_end(&mut answer);
+            String::from_utf8(answer).unwrap()
+        };
+        assert!(ask(16_000).starts_with("HTTP/1.1 503 Service Unavailable\r\n"));
+        assert_eq!(ask(17_000), "");
+    }
+
+    #[test]
+    fn a_head_that_comes_too_slowly_is_dropped_without_an_answer() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        client.write_all(b"GET /ws HTTP/1.1\r\nUpgrade: websocket\r\n").unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        assert!(Handshake::read(stream, Duration::from_millis(50)).is_none());
+        assert_eq!(client.read(&mut [0; 16]).unwrap(), 0);
     }
 
     #[test]
