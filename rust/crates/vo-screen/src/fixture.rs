@@ -61,7 +61,8 @@
 //! Settings → Calibration → Bed screws goes in `view.bed_screws` (see `screens::bed_screws::from_fixture`), and its
 //! questions are `view.dialog` `bed_screws_check` and `bed_screws_by_hand`.
 //! Settings → Calibration → Filament goes in `view.filament_measure`, and its questions are `view.dialog`
-//! `measure_advance`, `measure_flow`, and `measure_remove`.
+//! `measure_advance`, `measure_flow`, and `measure_remove`. The hotend choice goes in `view.hotend` (see
+//! `screens::hotend::from_fixture`), and its question is `view.dialog` `remove_hotend`.
 //!
 //! The pairing service's state goes in `peers`, as it answers `state`, `false` or nothing for one that's stopped, and
 //! `view.peers` opens Settings → Network's Paired printers page (see `screens::peers::from_fixture`), with the items that
@@ -229,10 +230,12 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
         Some("measure_flow") => {
             Some(Dialog::FilamentMeasure(filament_measure::Ask::Measure(filament_measure::Kind::Flow)))
         }
+        Some("remove_hotend") => Some(Dialog::RemoveHotend("Maker HF".into())),
         Some("measure_remove") => Some(Dialog::FilamentMeasure(filament_measure::Ask::Remove)),
         Some("bed_screws_check") => Some(Dialog::BedScrews(crate::screens::bed_screws::Ask::Check)),
         _ => None,
     };
+    let hotend = crate::screens::hotend::from_fixture(&v["view"]["hotend"], tab);
     let (files, mut setup) = files_fixture(&mut s, v, dir);
     let qbox = crate::screens::qbox::view_from_json(&v["view"]["box"], &s);
     let control = crate::screens::control::from_fixture(&v["view"]["control"]);
@@ -327,6 +330,7 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
             preheat,
             dry,
             settings,
+            hotend,
             standby,
             toast,
             probe_notice,

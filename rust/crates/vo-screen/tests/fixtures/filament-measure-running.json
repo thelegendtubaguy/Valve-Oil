@@ -110,6 +110,58 @@
      0.604,
      0.672
     ]
+   ],
+   "hotend": "bimetal-0.4",
+   "hotends": [
+    {
+     "id": "bimetal-0.2",
+     "type": "bimetal",
+     "name": "Bimetal",
+     "size": 0.2,
+     "own": false
+    },
+    {
+     "id": "bimetal-0.4",
+     "type": "bimetal",
+     "name": "Bimetal",
+     "size": 0.4,
+     "own": false
+    },
+    {
+     "id": "bimetal-0.6",
+     "type": "bimetal",
+     "name": "Bimetal",
+     "size": 0.6,
+     "own": false
+    },
+    {
+     "id": "bimetal-0.8",
+     "type": "bimetal",
+     "name": "Bimetal",
+     "size": 0.8,
+     "own": false
+    },
+    {
+     "id": "tungsten-0.4",
+     "type": "tungsten",
+     "name": "Tungsten carbide",
+     "size": 0.4,
+     "own": false
+    },
+    {
+     "id": "tungsten-0.6",
+     "type": "tungsten",
+     "name": "Tungsten carbide",
+     "size": 0.6,
+     "own": false
+    },
+    {
+     "id": "tungsten-0.8",
+     "type": "tungsten",
+     "name": "Tungsten carbide",
+     "size": 0.8,
+     "own": false
+    }
    ]
   },
   "save_variables": {

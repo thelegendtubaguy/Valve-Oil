@@ -121,6 +121,8 @@ pub struct FileMeta {
     /// Grams by tool, where Moonraker says them.
     pub filament_weights: Vec<Option<f64>>,
     pub layer_height: Option<f64>,
+    /// The nozzle size it was sliced for, in mm.
+    pub nozzle: Option<f64>,
     pub filament_type: Option<String>,
     pub thumbnails: Vec<Thumbnail>,
     /// The slicer that wrote the file ("OrcaSlicer").
@@ -214,6 +216,7 @@ impl FileMeta {
                 .map(|w| w.as_f64().filter(|g| g.is_finite() && *g >= 0.0))
                 .collect(),
             layer_height: num("layer_height"),
+            nozzle: num("nozzle_diameter"),
             // "PLA;PLA" from multi-filament projects reads as its first type.
             filament_type: filament_type
                 .map(|t| t.split(';').next().unwrap_or("").trim().to_string())

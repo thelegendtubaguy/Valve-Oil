@@ -214,8 +214,8 @@ pub fn ghost(ui: &mut Ui<Action>, r: Rect, columns: bool) {
     ui.push(Step::Polyline { points: Rc::from(points), color: ink_3, width: 2.5, dash: Some((2.0, 6.0)) });
 }
 
-/// What was measured of a filament on this printer, for its row or page: "PA curve" and its max flow, or while
-/// `missing`, that it has no curve here. Each with whether it's the curve.
+/// What was measured of a filament with the fitted hotend, for its row or page: "PA curve" and its max flow, or while
+/// `missing`, that it has no curve for it. Each with whether it's the curve.
 pub fn facts(ui: &Ui<Action>, s: &crate::data::state::State, id: Option<&str>, missing: bool) -> Vec<(String, bool)> {
     use crate::data::measured;
     let p = &s.printer;
@@ -224,7 +224,7 @@ pub fn facts(ui: &Ui<Action>, s: &crate::data::state::State, id: Option<&str>, m
     if measured::advance(p, id).is_some() {
         out.push((ui.tr("PA curve").to_string(), true));
     } else if missing {
-        out.push((ui.tr("No PA curve on this printer").to_string(), false));
+        out.push((ui.tr("No PA curve for this hotend").to_string(), false));
     }
     if let Some(flow) = measured::max_flow(p, id) {
         out.push((format!("{} {}", flow.number(), ui.tr("mm³/s")), false));
@@ -277,7 +277,7 @@ mod tests {
             "flows": [{"id": "QFA00", "key": "QFA00", "flow": 18, "least": true}]}}));
         let texts = |id, missing| facts(&ui, &s, id, missing).into_iter().map(|f| f.0).collect::<Vec<_>>();
         assert_eq!(texts(Some("QFA00"), true), ["PA curve", "≥ 18 mm³/s"]);
-        assert_eq!(texts(Some("QFB01"), true), ["No PA curve on this printer"]);
+        assert_eq!(texts(Some("QFB01"), true), ["No PA curve for this hotend"]);
         assert!(texts(Some("QFB01"), false).is_empty() && texts(None, true).is_empty());
     }
 }

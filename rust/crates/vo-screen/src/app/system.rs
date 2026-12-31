@@ -425,6 +425,7 @@ impl App {
             self.request("printer.info", Value::Null, Req::System(MrReq::PrinterInfo));
         }
 
+        self.hotend_tick();
         // A tab coming into view.
         let pane = self.visible_pane();
         if pane != self.sys.shown_pane {
@@ -590,6 +591,7 @@ impl App {
             self.view.settings.ask = None;
             self.view.settings.picker = false;
             self.view.settings.choose = None;
+            self.view.hotend = Default::default();
             self.pressed = None;
             self.sys.standby_key = None;
             self.dirty = true;

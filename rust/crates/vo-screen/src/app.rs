@@ -11,6 +11,7 @@ mod blank_tag;
 mod dry;
 mod filament_measure;
 mod history;
+mod hotend;
 mod other_queues;
 mod pace;
 mod peers;
@@ -873,7 +874,7 @@ impl App {
         if self.probe_notice_shown() {
             return self.probe_notice_gesture(g);
         }
-        if self.blank_tag_gesture(&g) || self.peers_gesture(&g) {
+        if self.blank_tag_gesture(&g) || self.peers_gesture(&g) || self.hotend_gesture(&g) {
             return;
         }
         let hit = |hits: &[(Rect, Action)], x: f32, y: f32| {
@@ -963,6 +964,7 @@ impl App {
                 }
                 self.view.tab = tab;
                 self.view.dialog = None;
+                self.view.hotend = Default::default();
                 self.view.preheat = None;
                 self.view.dry = None;
                 self.files_tab();
@@ -1091,6 +1093,7 @@ impl App {
             Action::Calibration(_) => {}
             Action::BedScrews(a) => self.bed_screws_act(a),
             Action::FilamentMeasure(a) => self.filament_measure_act(a),
+            Action::Hotend(a) => self.hotend_act(a),
             Action::Klipper(a) => self.klipper_act(a),
             Action::Settings(a) => self.settings_act(a),
             Action::ProbeNotice(a) => self.probe_notice_act(a),

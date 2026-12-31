@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { CalendarClock, Clock, Layers, ListPlus, Play, Trash2 } from 'lucide-react'
 import { Dialog, HoldButton, Notice, Segmented, Toggle } from './ui'
 import { attempt, toast } from './toast'
+import { hotendName, otherNozzle } from './tune/hotend'
+import { HotendDialog, useHotends } from './tune/HotendChoice'
+import { useMeasuredHere } from './tune/use-measured'
 import { DrawnSlotSpool } from './spoolman/DrawnSlotSpool'
 import { PrinterSwatch, QueueWarning } from './queue/parts'
 import { boxLeftOn, completeMeta, queueSlots } from './files/queue'
@@ -251,6 +254,12 @@ export function PrintDialog({ filename, plate = null, entry, other, onClose }: {
     </button>
   ) : null
 
+  const { fitted } = useHotends()
+  const { known } = useMeasuredHere()
+  const [choosingHotend, setChoosingHotend] = useState(false)
+  // Said so the operator can change the hotend, whose measured values the print uses. It starts either way.
+  const nozzle = known ? otherNozzle(meta?.nozzle_diameter, fitted) : null
+
   const thumb = other ? otherPicture(other.printer.id, other.print) : thumbnailUrl(filename, meta, 200)
   return (
     <Dialog
@@ -303,6 +312,13 @@ export function PrintDialog({ filename, plate = null, entry, other, onClose }: {
               {!printStart && !entry && <div className="text-warn">{t('app.print.drying')}</div>}
             </div>
           </div>
+
+          {nozzle != null && fitted && (
+            <Notice tone="warn" className="mt-4" action={<button type="button" className="btn btn-sm" onClick={() => setChoosingHotend(true)}>{t('tune.hotend.change')}</button>}>
+              {t('tune.hotend.mismatch', { size: nozzle, name: hotendName(fitted) })}
+            </Notice>
+          )}
+          {choosingHotend && <HotendDialog size={nozzle ?? undefined} onClose={() => setChoosingHotend(false)} />}
 
           {startOffered && (scheduleOffered || queue) && (
             <div className="mt-4 grid gap-2.5 rounded-xl well px-3.5 py-2.5">

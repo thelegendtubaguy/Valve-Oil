@@ -295,15 +295,16 @@ It takes about 7 minutes and 2 g of filament. The bed stays cold, and a print le
 
 **The curve.** **Tune → Filament** draws how far ahead the printer pushes the filament at each flow, beside the straight line that one pressure advance value gives. During a print, **Tune** shows the pressure advance in use at that moment, which changes with the flow, and a dot on the curve at that flow.
 
-**Each printer has its own.** The result belongs to the printer that measured it, because the hotend and extruder change it. Spools and filaments say **PA curve** when this printer has one, and a filament in a slot says **No PA curve on this printer** when it doesn't.
+**Each printer and hotend has its own.** The result belongs to the printer that measured it and to the [hotend](#hotends) you chose, because both change it. Spools and filaments say **PA curve** when there is one for the chosen hotend, and a filament in a slot says **No PA curve for this hotend** when there isn't.
 
-Measure a filament again after you change to another kind of nozzle or print it much hotter or cooler.
+Measure a filament again when you print it much hotter or cooler.
 
 ### Edit what was measured
 
 1. Open **Library → Filaments** in Valve Oil UI and choose the filament's **PA curve** or max flow. The same tags open it on the Box card's slot and on a spool's page, and so does the pencil under **Measured on this printer** in **Tune → Filament**.
-2. Drag a point of the curve, or type its pressure advance value under the chart. **Max flow** has a field of its own.
-3. Choose **Save**. A print that runs with that filament uses the new values right away.
+2. If the filament was measured with several hotends, choose one at the top.
+3. Drag a point of the curve, or type its pressure advance value under the chart. **Max flow** has a field of its own.
+4. Choose **Save**. A print that runs with that filament uses the new values right away.
 
 A higher flow has to push the filament further ahead than a lower one, so a point can't pass the ones beside it. A max flow you typed holds prints to it, also where the result had a **≥**.
 
@@ -325,6 +326,29 @@ VO_PRESSURE_CURVE_EDIT FILAMENT=QFA00 RESET=1
 SET_PRESSURE_CURVE ENABLE=0
 ```
 
+`VO_PRESSURE_CURVE_REMOVE` and `VO_PRESSURE_CURVE_EDIT` act on the results for the chosen hotend. Add a hotend's ID, such as `HOTEND=bimetal-0.6`, for another one's.
+
+## Hotends
+
+Pressure advance and max flow change with the nozzle size and the kind of hotend, so the printer keeps what it measured of a filament for each hotend. It can't tell which one is fitted, so choose it after you swap hotends.
+
+1. Open **Tune → Filament** in Valve Oil UI, or **Settings → Calibration → Filament** on the VO screen, and choose the button with the hotend's name. **Hotend** under **Settings → Printer** opens the same list.
+2. Choose the nozzle size beside **Bimetal** or **Tungsten carbide**, the ones QIDI sells.
+
+For any other hotend, choose **Add hotend** and give it a name and a nozzle size. Add it again under the same name for another size. The trash button beside a hotend you added removes it with everything measured with it. Choose another hotend first if it's the chosen one.
+
+Prints then use what was measured with that hotend, and the print file's values for a filament you haven't measured with it. Choosing the earlier hotend again brings its results back. In Valve Oil UI, **+1 hotend** on a filament says that it was also measured with another hotend.
+
+**When a file is for another nozzle size,** the print options say so, and **Change** opens the list. The print starts either way, with what was measured with the chosen hotend. Two hotends with the same nozzle size can't be told apart from the file.
+
+From the console, where the IDs are `bimetal-0.2`, `tungsten-0.4`, and so on, and `own1`, `own2` for the ones you add:
+
+```gcode
+VO_HOTEND SET=bimetal-0.6
+VO_HOTEND NAME="Maker HF" SIZE=0.4
+VO_HOTEND REMOVE=own1
+```
+
 ## Max flow
 
 The printer can also measure the highest flow the hotend keeps up with for a filament. It extrudes the filament down the waste chute, holds each flow for 8 seconds, and goes 2 mm³/s higher until the force on the nozzle keeps climbing, the extruder slips, or the filament presses too hard. It keeps the highest flow that held for that filament.
@@ -336,15 +360,15 @@ The printer can also measure the highest flow the hotend keeps up with for a fil
 
 A result with **≥** ended because the filament pressed as hard as the printer allows, while the hotend still kept up. The real limit is higher, so prints aren't slowed to it. Printing hotter lets the printer measure further.
 
-Like the pressure advance, the result belongs to the filament and to the printer that measured it. **Remove**, on the filament under **Measured on this printer**, removes both. So does **Clear** on the Box card's slot or a spool's page in Valve Oil UI, and on a spool's page on the VO screen, for every spool of that filament.
+Like the pressure advance, the result belongs to the filament, the [hotend](#hotends), and the printer that measured it. **Remove**, on the filament under **Measured on this printer**, removes both for that hotend. So does **Clear** on the Box card's slot or a spool's page in Valve Oil UI, and on a spool's page on the VO screen, for every spool of that filament.
 
-It takes about 5 minutes and 2 g of filament, and needs the same [toolhead firmware](firmware.md) as pressure advance. Measure again for another temperature or nozzle.
+It takes about 5 minutes and 2 g of filament, and needs the same [toolhead firmware](firmware.md) as pressure advance. Measure again for another temperature, and with each hotend you use.
 
 ## Measure new filaments during prints
 
 The printer can measure a filament by itself the first time a print uses it. Turn on **Measure new filaments during prints** under **Settings → Printer** in Valve Oil UI or on the VO screen. It's off by default, and needs Valve Oil's start G-code in your slicer. Files you already sliced with it work.
 
-The print's first filament is measured at print start, after it loads and before the nozzle is cleaned. Every other filament is measured at the print's first change to it. The printer measures [pressure advance](#pressure-advance) and [max flow](#max-flow) at the temperature the print file has for that filament, leaves out what it already knows, and uses the results from there on.
+The print's first filament is measured at print start, after it loads and before the nozzle is cleaned. Every other filament is measured at the print's first change to it. The printer measures [pressure advance](#pressure-advance) and [max flow](#max-flow) at the temperature the print file has for that filament, leaves out what it already knows for the chosen [hotend](#hotends), and uses the results from there on.
 
 **Each new filament adds about 12 minutes and 4 g of filament.** At a filament change the part waits that long with the bed and chamber hot. When a filament first appears high up in the part, that can leave a visible line or a weaker layer there, like a long pause does. To avoid it, [measure the filament](#pressure-advance) before you print.
 

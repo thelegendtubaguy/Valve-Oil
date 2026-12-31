@@ -7,6 +7,8 @@ import { useBoxPresent } from '../../state/box'
 import { VO_SETTING_GROUPS, VO_SETTINGS, boxFansSlowed, meshGridCommand, meshGridRange, meshGridStatus, meshGridValues, voDocUrl, voSettingSave, voSettingValue, voWindowCommand, voWindowValid, voWindowValue, type MeshGridStatus, type Pair, type VoChoice, type VoHourWindow, type VoMeshGrid, type VoSettingContext, type VoSettingGroup, type VoValueSetting } from '../../state/vo-settings'
 import { HourSelect, Row, SettingsCard } from './common'
 import { t, type MessageKey } from '../../i18n'
+import { HotendButton } from '../tune/HotendChoice'
+import { useMeasuredHere } from '../tune/use-measured'
 import { Slider, send } from '../control/common'
 import { record } from '../../lib/json'
 import { fmtHour } from '../../lib/format'
@@ -44,6 +46,7 @@ export function PrinterSettings() {
   const ready = useKlippyReady()
   const gridStatus = usePrinter((s) => s.status.vo_bed_mesh_grid)
   const grid = useMemo(() => meshGridStatus(gridStatus), [gridStatus])
+  const { known } = useMeasuredHere()
   const measuresFilament = usePrinter((s) => s.status.vo_pressure_curve?.supported === true)
   const context: VoSettingContext = { objects, closedLoop, stepLoss, box, meshGrid: !!grid, measuresFilament }
   context.boxFanSlowed = boxFansSlowed(context, variables)
@@ -63,6 +66,11 @@ export function PrinterSettings() {
         if (!rows.length) return null
         return (
           <SettingsCard key={group} title={t(`settings.printer.groups.${group}` as MessageKey)} icon={GROUP_ICONS[group]}>
+            {group === 'print' && known && (
+              <Row title={<SettingTitle name={t('tune.hotend.title')} doc="tools.md#hotends" />} wide>
+                <HotendButton className="w-full" />
+              </Row>
+            )}
             {rows.map((s) =>
               s.kind === 'grid' ? (
                 grid && <MeshGridRow key={s.name} setting={s} status={grid} variables={variables} disabled={!ready} />

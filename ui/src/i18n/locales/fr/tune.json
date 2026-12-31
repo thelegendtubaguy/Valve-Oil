@@ -541,12 +541,12 @@
     "pressure_advance": {
       "title": "Pressure advance",
       "what": "Extrude le filament chargé dans la goulotte à déchets à différents débits et mesure la pression dans le hotend avec le capteur de force de la buse. Tant que ce filament est chargé, l’imprimante utilise ce qu’elle a mesuré et ignore le pressure advance du fichier d’impression. Les tests de pressure advance s’impriment toujours avec leurs propres valeurs.",
-      "use": "Mesurez chaque filament à la température à laquelle vous l’imprimez, puis de nouveau après avoir changé de buse."
+      "use": "Mesurez chaque filament à la température à laquelle vous l’imprimez, et avec chaque hotend que vous utilisez."
     },
     "max_flow": {
       "title": "Débit maximal",
       "what": "Extrude le filament chargé dans la goulotte à déchets à des débits de plus en plus élevés et trouve le plus élevé que le hotend peut tenir.",
-      "use": "Les parties plus rapides d’une impression ralentissent jusqu’à ce débit, sauf si le résultat porte un ≥, car le hotend tenait encore. Réglez aussi la vitesse volumétrique maximale du filament sur cette valeur dans votre slicer, pour que la durée d’impression affichée soit juste. Mesurez à nouveau pour une autre température ou une autre buse."
+      "use": "Les parties plus rapides d’une impression ralentissent jusqu’à ce débit, sauf si le résultat porte un ≥, car le hotend tenait encore. Réglez aussi la vitesse volumétrique maximale du filament sur cette valeur dans votre slicer, pour que la durée d’impression affichée soit juste. Mesurez à nouveau pour une autre température, et avec chaque hotend que vous utilisez."
     }
   },
   "chopper": {
@@ -840,6 +840,19 @@
     "remove_body": "Pour l’utiliser à nouveau, ajoutez de nouveau sa ligne SET_SKEW.",
     "needs_start": "Nécessite le G-code de démarrage de Valve Oil dans votre trancheur."
   },
+  "hotend": {
+    "title": "Hotend",
+    "bimetal": "Bimétal",
+    "tungsten": "Carbure de tungstène",
+    "add": "Ajouter un hotend",
+    "size": "Diamètre de la buse",
+    "others_one": "+{{count}} hotend",
+    "others_many": "+{{count}} hotends",
+    "others_other": "+{{count}} hotends",
+    "remove_body": "Tout ce qui a été mesuré avec lui est aussi supprimé.",
+    "mismatch": "Ce fichier est prévu pour une buse de {{size}} mm, et le hotend choisi est {{name}}.",
+    "change": "Modifier"
+  },
   "filament": {
     "loaded": "Filament chargé",
     "uses_file": "Le pressure advance du fichier d’impression est utilisé.",
@@ -856,7 +869,7 @@
     "remove_flow_body": "Les impressions avec ce filament ne sont plus ralenties à son débit maximal jusqu’à une nouvelle mesure.",
     "clear": "Effacer les mesures",
     "clear_title": "Effacer les mesures ?",
-    "clear_body": "Les impressions avec {{name}} suivent le fichier d’impression jusqu’à une nouvelle mesure.",
+    "clear_body": "Les impressions avec {{name}} sur {{hotend}} suivent le fichier d’impression jusqu’à une nouvelle mesure.",
     "edit": "Modifier les mesures",
     "edits_print": "L’impression en cours utilise les nouvelles valeurs dès l’enregistrement.",
     "reset_title": "Remettre les valeurs mesurées ?",
@@ -865,11 +878,11 @@
     "confirm_advance": "L’imprimante fait l’origine de X et Y, chauffe la buse à {{temp}} °C et extrude environ 2 g de filament dans la goulotte à déchets. Cela prend environ 7 minutes.",
     "confirm_flow": "L’imprimante fait l’origine de X et Y, chauffe la buse à {{temp}} °C et extrude environ 2 g de filament dans la goulotte à déchets. Cela prend environ 5 minutes.",
     "measured_here": "Mesurés sur cette imprimante",
-    "not_here": "Non mesuré sur cette imprimante",
+    "not_here": "Non mesuré avec ce hotend",
     "in_use": "Utilisé",
     "off": "Celui du fichier est utilisé",
     "has_curve": "Courbe PA",
-    "no_curve": "Pas de courbe PA sur cette imprimante",
+    "no_curve": "Pas de courbe PA pour ce hotend",
     "flow_held": "Les parties plus rapides d’une impression ralentissent jusqu’à ce débit.",
     "flow_least": "Le hotend a tenu tous les débits essayés, les impressions ne sont donc pas ralenties.",
     "curve_chart": "Pressure advance à chaque débit",

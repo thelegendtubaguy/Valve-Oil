@@ -161,6 +161,23 @@ class NewFilamentTests(checks.FlowTestCase):
                 self.assert_printed(printer)
                 self.assertEqual(self.runs, [])
 
+    def test_a_print_measures_for_the_chosen_hotend_and_keeps_the_others(self):
+        failed = {PLA: {"name": NAMES[PLA], "kinds": ["advance", "flow"]}}
+        printer = self.printer(**MEASURED, vo_hotend="bimetal-0.6", vo_unmeasured_filaments=failed)
+        printer.print_file(self.job(printer, changes=(1,)))
+        self.assert_printed(printer)
+        self.assertEqual([run[:2] for run in self.runs],
+                         [(PLA, "advance"), (PLA, "flow"), (OTHER, "advance"), (OTHER, "flow")])
+        for variable in CURVE_AND_FLOW:
+            found = printer.variables()[variable]
+            self.assertEqual(set(found), {PLA, OTHER, f"{PLA}@bimetal-0.6", f"{OTHER}@bimetal-0.6"})
+            self.assertEqual({key: found[key] for key in (PLA, OTHER)}, MEASURED[variable])
+        self.assertEqual(printer.variables()["vo_unmeasured_filaments"], failed)
+        self.runs.clear()
+        printer.print_file(self.job(printer, changes=(1,)))
+        self.assert_printed(printer)
+        self.assertEqual(self.runs, [])
+
     def test_the_external_spool_is_measured_before_the_nozzle_is_cleaned(self):
         for printer_id in PRINTERS:
             with self.subTest(printer_id):

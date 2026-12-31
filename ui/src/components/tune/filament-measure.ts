@@ -25,8 +25,11 @@ export type Measured = { temp: number | null; at: number | null; edited: boolean
 export type MeasuredAdvance = Measured & { curve: Curve }
 /** `flow` is the max flow in mm³/s, or with `least`, the most the printer tried. `held` is what the measurement itself found. */
 export type MeasuredFlow = Measured & { flow: number; least: boolean; held: number; steps: ForceStep[] }
-/** A filament that was measured. `key` names it to the printer; `id` is its ID now, or null when it's gone from the library. */
-export type MeasuredFilament = { key: string; id: string | null; name: string; advance: MeasuredAdvance | null; flow: MeasuredFlow | null }
+/**
+ * A filament that was measured with a hotend. `key` and `hotend` name it to the printer; `id` is its ID now, or null when
+ * it's gone from the library.
+ */
+export type MeasuredFilament = { key: string; hotend: string | null; id: string | null; name: string; advance: MeasuredAdvance | null; flow: MeasuredFlow | null }
 export type MeasureStatus = {
   /** The toolhead's firmware can record the load cell. */
   supported: boolean
@@ -41,7 +44,10 @@ export type MeasureStatus = {
   steps: ForceStep[]
   /** Why the last measurement of the loaded filament failed. */
   problem: string | null
+  /** What was measured with the fitted hotend. */
   measured: MeasuredFilament[]
+  /** What was measured with every hotend. */
+  all: MeasuredFilament[]
 }
 
 const pairs = (raw: unknown): (number | null)[][] => (Array.isArray(raw) ? raw.filter(Array.isArray).map((one: unknown[]) => one.map(num)) : [])
@@ -71,11 +77,14 @@ export function measureStatus(raw: Record<string, unknown> | undefined): Measure
       if (!key) continue
       const name = optionalText(one.name) ?? key
       // An ID that another filament had takes a row of its own.
-      const row = `${key}\n${name}`
-      const filament = measured.get(row) ?? { key, id: optionalText(one.id), name, advance: null, flow: null }
+      const hotend = optionalText(one.hotend)
+      const row = `${hotend}\n${key}\n${name}`
+      const filament = measured.get(row) ?? { key, hotend, id: optionalText(one.id), name, advance: null, flow: null }
       measured.set(row, { ...filament, ...(kind === 'advance' ? { advance: advanceOf(one) } : { flow: flowOf(one) }) })
     }
   }
+  const all = [...measured.values()].sort((a, b) => a.name.localeCompare(b.name))
+  const fitted = optionalText(raw?.hotend)
   return {
     supported: raw?.supported === true,
     running: raw?.running === true,
@@ -85,7 +94,8 @@ export function measureStatus(raw: Record<string, unknown> | undefined): Measure
     filament: id ? { id, name: optionalText(f.name) ?? id, temp: num(f.temp) } : null,
     steps: forceSteps(raw?.steps),
     problem: id && result.filament === id ? optionalText(result.problem) : null,
-    measured: [...measured.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    measured: all.filter((m) => m.hotend === fitted),
+    all,
   }
 }
 
@@ -93,13 +103,15 @@ export function measureStatus(raw: Record<string, unknown> | undefined): Measure
 export const measureShown = (raw: Record<string, unknown> | undefined) => raw != null && (raw.supported === true || records(raw.curves).length > 0 || records(raw.flows).length > 0)
 
 export const measureCommand = (kind: MeasureKind, temp: number) => `${kind === 'advance' ? 'VO_PRESSURE_CURVE_CALIBRATE' : 'VO_MAX_FLOW_CALIBRATE'} TEMP=${temp}`
-/** Removes both of a filament's measurements. */
-export const removeMeasured = (key: string) => `VO_PRESSURE_CURVE_REMOVE FILAMENT=${key}`
+type Named = Pick<MeasuredFilament, 'key' | 'hotend'>
+const named = ({ key, hotend }: Named) => `FILAMENT=${key}${hotend ? ` HOTEND=${hotend}` : ''}`
+/** Removes both of a filament's measurements with a hotend. */
+export const removeMeasured = (m: Named) => `VO_PRESSURE_CURVE_REMOVE ${named(m)}`
 /** Changes a filament's curve, as the filament pushed ahead at each of its flows, or its max flow. A print that runs goes on with them. */
-export const editMeasured = (key: string, { extra, flow }: { extra?: number[]; flow?: number }) =>
-  [`VO_PRESSURE_CURVE_EDIT FILAMENT=${key}`, extra && `EXTRA=${extra.map((e) => e.toFixed(5)).join(',')}`, flow != null && `MAX_FLOW=${flow}`].filter(Boolean).join(' ')
+export const editMeasured = (m: Named, { extra, flow }: { extra?: number[]; flow?: number }) =>
+  [`VO_PRESSURE_CURVE_EDIT ${named(m)}`, extra && `EXTRA=${extra.map((e) => e.toFixed(5)).join(',')}`, flow != null && `MAX_FLOW=${flow}`].filter(Boolean).join(' ')
 /** Puts back what was measured. */
-export const resetMeasured = (key: string) => `VO_PRESSURE_CURVE_EDIT FILAMENT=${key} RESET=1`
+export const resetMeasured = (m: Named) => `VO_PRESSURE_CURVE_EDIT ${named(m)} RESET=1`
 /** What an edit may set the max flow to. */
 export const FLOW_RANGE = { min: 4, max: 100 }
 /** Stops at once. A command would wait for the measurement to end, since it holds Klipper's G-code queue. */

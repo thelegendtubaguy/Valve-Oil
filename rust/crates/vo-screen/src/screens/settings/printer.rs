@@ -6,11 +6,11 @@
 //! and the skew profiles, which VO UI's Tune → Skew adds, once there is one. The bed mesh's area and probe
 //! points (`vo_bed_mesh_grid`) are a card of their own, each X and Y a value that opens the number keypad. Polar cooler
 //! attached is a switch on printers with the cooler's pin, the filament cutter's cuts are counted with Blade replaced
-//! beside them, and measuring new filaments during prints on those that can. Quiet hours are a card of their own: the switch, the start
+//! beside them, and the fitted hotend and measuring new filaments during prints on those that measure. Quiet hours are a card of their own: the switch, the start
 //! and end hours each opening a grid of the day's hours, the print speed and exhaust fan limit as − value +, and the
 //! lights and beeper switches, the rows under the switch dimmed while it's off, as VO UI dims them.
 
-use super::super::filament_measure;
+use super::super::{filament_measure, hotend};
 use super::{open_button, row, row_height, stepper, Act, Choose, MeshKeypad};
 use crate::data::box_model::{runout_mode, RunoutMode};
 use crate::data::control;
@@ -18,6 +18,7 @@ use crate::data::files;
 use crate::data::gcode;
 use crate::data::i18n::{plural, Language};
 use crate::data::lights::CASELIGHT_PIN;
+use crate::data::measured;
 use crate::data::mesh_grid::{self, Field, Grid};
 use crate::data::printer::Printer;
 use crate::data::qbox;
@@ -129,6 +130,7 @@ const MEASURE_Z_OFFSET_PAUSE_TITLE: &str = "Pause if the Z offset can't be measu
 pub fn measure_new_filaments(p: &Printer) -> bool {
     switch(p, "vo_measure_new_filaments", false)
 }
+const HOTEND_TITLE: &str = "Hotend";
 const MEASURE_NEW_FILAMENTS_TITLE: &str = "Measure new filaments during prints";
 const MEASURE_NEW_FILAMENTS_SUB: &str = "Adds about 12 minutes the first time a print uses one.";
 
@@ -727,8 +729,8 @@ fn card_heights(ui: &Ui<Action>, s: &State, quiet: Option<[u32; 2]>) -> Vec<f32>
     if s.printer.has(MEASURE_Z_OFFSET) {
         cards.push(2.0 * ROW);
     }
-    if filament_measure::supported(s) {
-        cards.push(ROW);
+    if measured::known(&s.printer) {
+        cards.push(if filament_measure::supported(s) { 2.0 * ROW } else { ROW });
     }
     if polar_cooler_row(&s.printer) {
         cards.push(ROW);
@@ -827,13 +829,19 @@ fn draw_rows(ui: &mut Ui<Action>, s: &State, top: f32, quiet: Option<[u32; 2]>) 
         y = card.bottom() + GAP;
     }
 
-    if filament_measure::supported(s) {
-        let card = Rect::new(c.x, y, c.w, ROW);
+    if measured::known(&s.printer) {
+        let supported = filament_measure::supported(s);
+        let card = Rect::new(c.x, y, c.w, if supported { 2.0 * ROW } else { ROW });
         widgets::card(ui, card);
-        let r = row(ui, card, MEASURE_NEW_FILAMENTS_TITLE, Some(ui.tr(MEASURE_NEW_FILAMENTS_SUB)), true);
-        let on = measure_new_filaments(&s.printer);
-        let (tx, ty) = (r.right() - toggle::WIDTH, r.center_y() - toggle::HEIGHT / 2.0);
-        toggle::toggle(ui, tx, ty, on, card, Action::Settings(Act::MeasureNewFilaments(!on)), ready);
+        let r = row(ui, Rect::new(c.x, y, c.w, ROW), HOTEND_TITLE, None, true);
+        hotend::entry(ui, s, r.right(), r.center_y());
+        if supported {
+            let at = Rect::new(c.x, y + ROW, c.w, ROW);
+            let r = row(ui, at, MEASURE_NEW_FILAMENTS_TITLE, Some(ui.tr(MEASURE_NEW_FILAMENTS_SUB)), false);
+            let on = measure_new_filaments(&s.printer);
+            let (tx, ty) = (r.right() - toggle::WIDTH, r.center_y() - toggle::HEIGHT / 2.0);
+            toggle::toggle(ui, tx, ty, on, at, Action::Settings(Act::MeasureNewFilaments(!on)), ready);
+        }
         y = card.bottom() + GAP;
     }
 
