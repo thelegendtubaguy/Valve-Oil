@@ -101,7 +101,8 @@ impl Told {
                 self.color = value["color"].as_str().and_then(own::color_from);
                 self.queue = queue::told(&value["queue"]);
             }
-            Topic::Logs => self.heads = heads(value),
+            // Those that `sync` alone carries in a large group stay as it said.
+            Topic::Logs => self.heads.extend(heads(value)),
             Topic::Alerts => {
                 let alerts = value.as_array().into_iter().flatten();
                 self.alerts = alerts.filter_map(alert).take(MAX_ALERTS).collect();
