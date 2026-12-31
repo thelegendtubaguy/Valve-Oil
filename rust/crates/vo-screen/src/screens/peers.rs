@@ -11,7 +11,7 @@
 
 use super::print_flow::{self, finished, spool_choice, SlipPage};
 use super::settings::{open_button, Act as SettingsAct};
-use super::{blank_tag, klipper, probe_notice, scroll, Action, Tab, View};
+use super::{blank_tag, klipper, probe_notice, run_out, scroll, Action, Tab, View};
 use crate::data::i18n::Language;
 use crate::data::peers::{Answer, Kind, Pairing, Peers, Question};
 use crate::data::power_loss;
@@ -182,6 +182,7 @@ fn asks(s: &State, view: &View) -> bool {
         || power_loss::shown(s).is_some()
         || probe_notice::shown(s).is_some()
         || blank_tag::shown(s, view).is_some()
+        || run_out::shown(s, view).is_some()
 }
 
 /// What shows now.
@@ -193,7 +194,7 @@ pub fn shown(s: &State, view: &View) -> Option<Shown> {
     let printing = s.printer.job_active();
     if let Some(pairing) = &peers.pairing {
         if view.tab == Tab::Settings && view.settings.peers.is_some() {
-            return blank_tag::shown(s, view).is_none().then_some(Shown::Card);
+            return (blank_tag::shown(s, view).is_none() && run_out::shown(s, view).is_none()).then_some(Shown::Card);
         }
         let aside = view.peers.aside.as_ref().is_some_and(|(id, d)| *id == pairing.printer.id && *d == pairing.digits);
         if !pairing.asked || aside || asks(s, view) {

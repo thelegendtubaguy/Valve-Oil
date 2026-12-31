@@ -657,7 +657,7 @@ export const HIDDEN_SUBSCRIPTION: Record<string, string[] | null> = {
   vo_box_runout_continue: null,
   vo_box_rfid: ['blank_tags'],
   [START_SPOOL_CHOICE_OBJECT]: null,
-  vo_box_motion: ['task', 'busy'],
+  vo_box_motion: ['task', 'busy', 'run_out'],
   multi_color_controller: ['box_warning_info', 'box'],
 }
 // The full subscription of the current Klipper session, as initKlippy built it.

@@ -253,6 +253,11 @@ class InsertMotion:
         self.idle_inserts.discard(slot)
         if slot in self.hub_runs:
             self.hub_runs.remove(slot)
+        try:
+            self.box.prints.note_run_out(slot)
+        except Exception:
+            logging.exception("vo_box_motion: recording that %s ran out "
+                              "failed", label)
         if print_state == "printing" and self.engine.loaded_slot() == slot:
             try:
                 self.box.prints.on_inlet_runout(slot)

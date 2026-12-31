@@ -1170,10 +1170,15 @@ FLOW_MAP = {
     12: ("BOX_HEAT", "BOX_UNLOAD", "EXT_HEAT", "EXT_BITE", "EXT_LOAD",
          "EXT_WIPE"),
     13: ("BOX_CUT", "BOX_UNLOAD", "BOX_LOAD"),
+    # Valve Oil's own, with the rest of a slot that ran out at the toolhead.
+    14: ("BOX_HEAT", "BOX_PURGE"),
+    15: ("BOX_HEAT", "BOX_PURGE", "BOX_LOAD", "BOX_WIPE"),
+    16: ("BOX_HEAT", "BOX_PURGE", "EXT_HEAT", "EXT_BITE", "EXT_LOAD",
+         "EXT_WIPE"),
 }
 STEPS = ("BOX_HEAT", "BOX_CUT", "BOX_UNLOAD", "BOX_LOAD", "BOX_WIPE",
-         "BOX_EJECT", "EXT_HEAT", "EXT_CUT", "EXT_UNLOAD", "EXT_BITE",
-         "EXT_LOAD", "EXT_WIPE")
+         "BOX_EJECT", "BOX_PURGE", "EXT_HEAT", "EXT_CUT", "EXT_UNLOAD",
+         "EXT_BITE", "EXT_LOAD", "EXT_WIPE")
 # QIDI's slot16, the external spool, as a slot number.
 EXTERNAL_SLOT = 16
 LOAD, UNLOAD, EJECT = "LOAD", "UNLOAD", "EJECT"
@@ -1182,6 +1187,9 @@ LOAD, UNLOAD, EJECT = "LOAD", "UNLOAD", "EJECT"
 NO_STEPS, STRANDED = 0, -1
 # A print's tool change.
 TOOL_CHANGE_FLOW = 13
+# Purging the rest of a slot that ran out, alone, before a Box slot's load, and
+# before the external spool's.
+PURGE_FLOW, PURGE_LOAD_FLOW, PURGE_EXTERNAL_FLOW = 14, 15, 16
 PRINTING = ("printing", "paused")
 
 
@@ -1281,6 +1289,8 @@ class FlowEngine:
 
     # For the parts, which import nothing from this module.
     EXTERNAL_SLOT, LOAD, UNLOAD, EJECT = EXTERNAL_SLOT, LOAD, UNLOAD, EJECT
+    PURGE_FLOW, PURGE_LOAD_FLOW, PURGE_EXTERNAL_FLOW = (
+        PURGE_FLOW, PURGE_LOAD_FLOW, PURGE_EXTERNAL_FLOW)
     NO_STEPS, STRANDED, TOOL_CHANGE_FLOW = NO_STEPS, STRANDED, TOOL_CHANGE_FLOW
     slot_label = staticmethod(slot_label)
     slot_number = staticmethod(slot_number)
@@ -1720,6 +1730,7 @@ class FlowEngine:
             "wipe_started": flow.wipe_started,
             "error": self.error,
             "pause_error": self.pause_error,
+            "purged": flow.data.get("purged"),
         }
 
 
@@ -2131,6 +2142,7 @@ class BoxMotion:
             self.motion.queue.busy() or self.inserts.busy())
         return dict(cache[1], task=self.task, busy=busy,
                     tool_change=self.engine.tool_change,
+                    run_out=self.prints.run_out_status(),
                     feed_stopped=self.feed.stuck)
 
     @property
