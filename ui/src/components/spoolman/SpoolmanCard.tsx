@@ -48,16 +48,19 @@ export function SpoolmanCard({ grouped = false }: { grouped?: boolean }) {
 
   // With vo_spool_library, Change spool sets the loaded slot's spool (Valve Oil's Moonraker patch passes it on).
   const target = klippyReady && perSlot?.loadedSlot != null ? slotTarget(perSlot.loadedSlot) : null
-  // With no slot spools set the active spool doesn't follow the loaded slot, so there's nothing per slot to show. A slot
-  // whose spool tag belongs to no spool yet is listed to be given one.
-  const slotRows =
-    perSlot && (perSlot.spools.size || perSlot.needsSpool.size)
-      ? [...new Set([...perSlot.spools.keys(), ...perSlot.needsSpool, ...(perSlot.loadedSlot != null ? [perSlot.loadedSlot] : [])])].sort((a, b) => a - b)
-      : []
   // The module counts the external spool as loaded whenever no Box slot is, also with nothing at the toolhead. Change
   // spool would then take a Box slot's spool for it, so with a Box each slot's row chooses instead.
   const nothingLoaded = perSlot?.loadedSlot === QIDI_BOX_EXTERNAL_SLOT && box.toolheadFilament === false
-  const canChange = !(nothingLoaded && box.boxCount > 0 && box.enabled && slotRows.length > 0)
+  const boxOn = box.boxCount > 0 && box.enabled
+  // Slots with filament and no spool are listed too, or nothing here could give them one until they load.
+  const filled = perSlot && boxOn ? box.slots.filter((s) => s.present && s.index !== QIDI_BOX_EXTERNAL_SLOT).map((s) => s.index) : []
+  // With no slot spools set the active spool doesn't follow the loaded slot, so there's nothing per slot to show unless
+  // the rows are the only way to choose. A slot whose spool tag belongs to no spool yet is listed to be given one.
+  const slotRows =
+    perSlot && (perSlot.spools.size || perSlot.needsSpool.size || (nothingLoaded && filled.length))
+      ? [...new Set([...perSlot.spools.keys(), ...perSlot.needsSpool, ...filled, ...(perSlot.loadedSlot != null ? [perSlot.loadedSlot] : [])])].sort((a, b) => a - b)
+      : []
+  const canChange = !(nothingLoaded && boxOn && slotRows.length > 0)
   const choose = (slot: SlotChoice | null) => (setChoice(slot), setOpen(true))
 
   return (

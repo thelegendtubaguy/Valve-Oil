@@ -236,3 +236,34 @@ it("doesn't call the external spool loaded, or offer to change its spool, while 
   show({}, false)
   expect(change()).toBeDefined()
 })
+
+it('lists a slot with filament and no spool, so an unloaded slot can be given one', async () => {
+  vi.useFakeTimers()
+  const p = await page({ rows: [spool(4, 419)] })
+  const { printer } = await import('../../state/printer')
+  const card = render(createElement(p.SpoolmanCard, {})).container
+  await act(() => vi.advanceTimersByTimeAsync(0))
+  // 1A has filament and 1B none, with nothing at the toolhead after an unload.
+  act(() =>
+    printer.set((s) => ({
+      ...s,
+      klippy: 'ready',
+      status: {
+        ...s.status,
+        save_variables: { variables: { box_count: 1, enable_box: 1 } },
+        'filament_switch_sensor filament_switch_sensor': { filament_detected: false },
+        'box_stepper slot0': { runout_button: 0 },
+        'box_stepper slot1': { runout_button: 1 },
+      },
+    })),
+  )
+  const row = (slot: string) => card.querySelector<HTMLButtonElement>(`button[title="${p.t('spoolman.choose_for', { slot })}"]`)
+  for (const spools of [{ slot16: 4 }, {}]) {
+    p.slots({ loaded_slot: 'slot16', spools, needs_spool: [] })
+    expect(button(card, p.t('spoolman.change_spool'))).toBeUndefined()
+    expect([row('1A') != null, row('1B') != null]).toEqual([true, false])
+  }
+  await click(row('1A')!)
+  await act(() => vi.advanceTimersByTimeAsync(0))
+  expect(text(document.body)).toContain(p.t('spoolman.target_slot', { slot: '1A' }))
+})
