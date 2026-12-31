@@ -144,22 +144,11 @@ fn index(key: &str) -> usize {
 /// A print-state field as the app writes it to QIDI's config table.
 fn written_form(field: &Field) -> String {
     match field {
-        Field::Float(value) => percent_f(*value),
+        Field::Float(value) => pyjson::percent_f(*value),
         Field::Int(value) => value.to_string(),
         Field::Flag(value) => if *value { "1" } else { "0" }.to_string(),
         Field::Text(value) => value.clone(),
     }
-}
-
-/// Python's "%f".
-fn percent_f(value: f64) -> String {
-    if value.is_nan() {
-        return "nan".into();
-    }
-    if value.is_infinite() {
-        return if value > 0.0 { "inf" } else { "-inf" }.into();
-    }
-    format!("{value:.6}")
 }
 
 /// A value through a 32-bit float and back, as the app keeps it.
@@ -192,17 +181,6 @@ pub fn integer(value: &Value) -> Option<i64> {
         Value::Bool(flag) => Some(i64::from(*flag)),
         Value::String(text) => text.trim().parse().ok(),
         _ => None,
-    }
-}
-
-/// Python's str() of a JSON value, for the plate index.
-fn text(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        Value::Bool(true) => "True".into(),
-        Value::Bool(false) => "False".into(),
-        Value::Number(number) if number.is_f64() => pyjson::float_repr(number.as_f64().unwrap_or(0.0)),
-        other => other.to_string(),
     }
 }
 
@@ -358,7 +336,7 @@ impl Recorder {
             .and_then(|sdcard| sdcard.get("plate_index"))
             .filter(|plate| !plate.is_null())
         {
-            self.set("plate_index", Field::Text(text(plate)));
+            self.set("plate_index", Field::Text(pyjson::text(plate)));
         }
         let objects = object(source, "exclude_object").unwrap_or(&empty);
         if let Some(excluded) = objects.get("excluded_objects") {
@@ -447,10 +425,10 @@ impl Recorder {
         let any_state = if unseen { status } else { changes };
         if let Some(movement) = object(any_state, "gcode_move") {
             if let Some(value) = movement.get("absolute_coordinates") {
-                self.set("absolute_coord", Field::Flag(truthy(value)));
+                self.set("absolute_coord", Field::Flag(pyjson::truthy(value)));
             }
             if let Some(value) = movement.get("absolute_extrude") {
-                self.set("absolute_extrude", Field::Flag(truthy(value)));
+                self.set("absolute_extrude", Field::Flag(pyjson::truthy(value)));
             }
         }
         if let Some(target) = object(any_state, "heater_bed")
@@ -499,18 +477,6 @@ impl Recorder {
     }
 }
 
-/// Python's bool() of a JSON value.
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64() != Some(0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(items) => !items.is_empty(),
-    }
-}
-
 pub fn update(agent: &Arc<Agent>, inner: &mut Inner, changes: &Map<String, Value>) {
     let rows = inner.print_state.update(changes, &inner.status);
     if inner.print_state.over {
@@ -530,13 +496,13 @@ mod tests {
 
     #[test]
     fn values_are_written_in_the_apps_forms() {
-        assert_eq!(percent_f(1.0 / 60.0), "0.016667");
-        assert_eq!(percent_f(f32_of(0.6)), "0.600000");
+        assert_eq!(pyjson::percent_f(1.0 / 60.0), "0.016667");
+        assert_eq!(pyjson::percent_f(f32_of(0.6)), "0.600000");
         assert_eq!(round_half_away(219.6), 220);
         assert_eq!(round_half_away(-0.5), -1);
         assert_eq!(round_half_away(59.5), 60);
-        assert_eq!(text(&json!(2)), "2");
-        assert_eq!(text(&json!(2.0)), "2.0");
+        assert_eq!(pyjson::text(&json!(2)), "2");
+        assert_eq!(pyjson::text(&json!(2.0)), "2.0");
     }
 
     #[test]
