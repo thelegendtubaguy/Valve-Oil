@@ -419,6 +419,10 @@ The printer SHALL tell every service that picked it about a print that started, 
 - **WHEN** a print pauses because a Box slot's spool is tangled
 - **THEN** the services that picked it get one message that the spool is tangled, and nothing more until the print resumes, pauses again, or ends
 
+#### Scenario: A file name with special characters
+- **WHEN** a print of `bracket <v2>.gcode` finishes and the service takes HTML or Markdown, as Telegram does
+- **THEN** the message arrives with the name as it is
+
 #### Scenario: Klipper restarts between prints
 - **WHEN** Klipper stops and is ready again within 30 seconds with no print running
 - **THEN** no message is sent
@@ -436,6 +440,10 @@ One end of a print SHALL give one message, with the best reason known within a f
 
 ### Requirement: Notification addresses stay on the printer
 The addresses, which hold tokens and passwords, SHALL be readable only by the printer's own user and by the paired printers that share notification services with it. Valve Oil UI, the logs, and the support bundle SHALL NOT show one whole. Uninstall SHALL keep them for a later install and remove everything else notifications put on the printer. A printer with no service set up and no paired printer sharing alerts SHALL NOT be followed for notifications.
+
+#### Scenario: A support bundle after a message failed
+- **WHEN** Telegram refuses a test message and the operator downloads a support bundle
+- **THEN** the bundle says a message to Telegram failed, when, and why, without the bot token, the chat ID, the address, or the name the operator gave the service
 
 #### Scenario: Looking at a service set up before
 - **WHEN** an operator opens a service to edit it

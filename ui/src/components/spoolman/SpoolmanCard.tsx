@@ -4,7 +4,7 @@ import { CircleAlert, Disc3, ExternalLink, Info } from 'lucide-react'
 import { Card, SectionLabel, Notice } from '../ui'
 import { fmtWeight } from '../../lib/format'
 import { usePrinter, useKlippyReady } from '../../state/printer'
-import { QIDI_BOX_EXTERNAL_SLOT, qidiBoxSlotLabel } from '../../state/box'
+import { QIDI_BOX_EXTERNAL_SLOT, qidiBoxSlotLabel, useBox } from '../../state/box'
 import { refreshAssignments, startSpoolman, useSpoolman } from './store'
 import { Left } from './Left'
 import { SpoolDetails } from './SpoolDetails'
@@ -32,6 +32,7 @@ export function SpoolmanCard({ grouped = false }: { grouped?: boolean }) {
   const url = useSpoolman((s) => s.url)
   const spoolmanModule = usePrinter((s) => s.status.vo_spool_library)
   const klippyReady = useKlippyReady()
+  const box = useBox()
   const perSlot = useMemo(() => slotSpools(spoolmanModule, 'spoolman'), [spoolmanModule])
   const spools = useMemo(() => new Map(raw.map((s) => [s.id, toSpool(s)])), [raw])
   const active = connected && activeId != null ? spools.get(activeId) : undefined
@@ -53,6 +54,10 @@ export function SpoolmanCard({ grouped = false }: { grouped?: boolean }) {
     perSlot && (perSlot.spools.size || perSlot.needsSpool.size)
       ? [...new Set([...perSlot.spools.keys(), ...perSlot.needsSpool, ...(perSlot.loadedSlot != null ? [perSlot.loadedSlot] : [])])].sort((a, b) => a - b)
       : []
+  // The module counts the external spool as loaded whenever no Box slot is, also with nothing at the toolhead. Change
+  // spool would then take a Box slot's spool for it, so with a Box each slot's row chooses instead.
+  const nothingLoaded = perSlot?.loadedSlot === QIDI_BOX_EXTERNAL_SLOT && box.toolheadFilament === false
+  const canChange = !(nothingLoaded && box.boxCount > 0 && box.enabled && slotRows.length > 0)
   const choose = (slot: SlotChoice | null) => (setChoice(slot), setOpen(true))
 
   return (
@@ -61,12 +66,14 @@ export function SpoolmanCard({ grouped = false }: { grouped?: boolean }) {
       title={grouped ? undefined : 'Spoolman'}
       icon={<Disc3 size={14} />}
       aside={
-        <button className="btn btn-sm" onClick={() => choose(null)}>
-          {t('spoolman.change_spool')}
-        </button>
+        canChange && (
+          <button className="btn btn-sm" onClick={() => choose(null)}>
+            {t('spoolman.change_spool')}
+          </button>
+        )
       }
     >
-      {grouped && <button className="btn btn-sm mb-2" disabled={!connected} onClick={() => choose(null)}>{t('spoolman.change_spool')}</button>}
+      {grouped && canChange && <button className="btn btn-sm mb-2" disabled={!connected} onClick={() => choose(null)}>{t('spoolman.change_spool')}</button>}
       {active ? (
         <ActiveSpool spool={active} url={url} />
       ) : connected ? (
@@ -87,7 +94,7 @@ export function SpoolmanCard({ grouped = false }: { grouped?: boolean }) {
                 slot={slot}
                 spoolId={perSlot!.spools.get(slot) ?? null}
                 spool={spools.get(perSlot!.spools.get(slot) ?? -1)}
-                loaded={perSlot!.loadedSlot === slot}
+                loaded={perSlot!.loadedSlot === slot && !nothingLoaded}
                 newTag={perSlot!.needsSpool.has(slot)}
                 onPick={klippyReady ? () => choose({ slot, spool: perSlot?.spools.get(slot) ?? null, loaded: perSlot?.loadedSlot === slot }) : undefined}
               />
