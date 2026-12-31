@@ -3,7 +3,8 @@
 `vo_klippy.so` is a library Valve Oil's Klipper loads with cffi. It decodes the accelerometer's `sensor_bulk_data`
 messages, which Python did at about 0.2 of a core on a Max 4 streaming the LIS2DW at 1600 Hz. It also plans the
 resonance test's moves, which took Klippy's one core through the toolhead's lookahead on a Max 4 until the boards ran
-out of steps. It reads each QIDI Box's temperature and humidity sensor in place of QIDI's compiled `aht20_f.so`.
+out of steps. It reads each QIDI Box's temperature and humidity sensor in place of QIDI's compiled `aht20_f.so`, and the
+toolhead's load cell, which is the probe, in place of `cs1237.so`.
 
 Klipper's serial thread hands each matching message block to `vo_bulk_ring_sink`, which keeps its sequence and data in
 a ring in memory Klippy allocates (`vo_bulk_ring_bytes`, `vo_bulk_ring_init`). The message never reaches Python. Once
@@ -119,6 +120,48 @@ A failed measurement has no temperature, and the heater is off until the next re
 again after 10, 10, 20, 40, and 80 ms, and the measurement fails 160 ms after the last. After one with no reply, a late
 reply isn't taken for the next measurement's. The commands, their timing, and the conversion are what QIDI's module
 was seen doing. `installer/tests/klipper/test_aht20_f_native.py` compares the two and lists each difference with why.
+
+## Load cell
+
+The `vo_lc_` functions (`src/load_cell.rs`) are Klippy's side of the toolhead's load cell, which is the probe and Z's
+endstop. The board zeroes it, watches it and stops Z. These functions make its commands, check its replies, ask again
+when one is lost, and decide what a touch came to. `klippy/extras/probe_air.py` does what they say.
+
+```c
+struct vo_lc_setup {       /* the board's clock rate, oids, threshold in uV, and message ids */
+    double frequency; uint32_t oid, trsync_oid, threshold;
+    int32_t begin, read_config, zero, kept_zero, read, rest, arm, home_state;
+    uint32_t prefix_lens[6];
+};
+struct vo_lc_run {         /* one operation in progress */
+    int32_t op; uint32_t clock;
+    int32_t action;        /* 0 done, 1 send, 2 send and wait for the acknowledgement, 3 wait */
+    uint32_t len; uint8_t data[64];
+    double pause;
+    int32_t value;         /* counts, or a configuration */
+    uint32_t homing, trigger_clock;
+    uint32_t place, asked; /* the library's own */
+};
+int32_t vo_lc_threshold(double delta_v);
+double vo_lc_millivolts(int32_t counts);
+size_t vo_lc_bytes(void);
+int32_t vo_lc_init(void *state, size_t bytes, const struct vo_lc_setup *setup);
+void *vo_lc_mailbox(void *state, uint32_t place);
+void vo_lc_sink(void *mailbox, double eventtime, uint8_t *data, int32_t len);
+int32_t vo_lc_next(void *state, struct vo_lc_run *run);
+int32_t vo_lc_touch(void *state, const struct vo_lc_run *run, uint32_t reason, uint64_t start, uint64_t now,
+                    uint64_t *trigger);
+const char *vo_lc_message(int32_t code);
+```
+
+- An operation is a struct of the caller's. `vo_lc_next` moves it on and leaves in it what to do next, until it's done
+  or returns the code of what went wrong. `vo_lc_message` has the operator's words for a code.
+- Each of the board's six replies has a mailbox, one word the serial thread writes and Klippy's thread reads. A reply
+  that isn't exactly what the board's dictionary says never gets there. The query is then asked again after 10, 20, 40,
+  80 and 160 ms, as Klipper does.
+- `vo_lc_touch` takes a contact only when Klipper's trigger synchronisation ended with one, and the board says it has
+  stopped watching, at a clock between the start of the touch and now.
+- The threshold is whole microvolts from 1 to 20,000. 0 would turn the board's trigger off.
 
 ## Tests
 
