@@ -377,22 +377,35 @@ impl Fitted {
         find_shaper_max_accel(&self.shaper, scv)
     }
 
-    /// Klipper's `vals`, the shaper's worst response over the test damping ratios, from the spectrum's `freq_bins` onto
-    /// its own frequencies, interpolated onto `freqs` as Shake&Tune does.
-    pub fn vals_on(&self, freq_bins: &[f64], freqs: &[f64]) -> Vec<f64> {
-        let bins = &freq_bins[..up_to(freq_bins, self.grid.1)];
-        let mut response = vec![0.; bins.len()];
-        for dr in TEST_DAMPING_RATIOS {
-            let estimate = estimate_shaper(&self.shaper, dr);
-            for (r, &f) in response.iter_mut().zip(bins) {
-                *r = f64::max(*r, estimate(f));
+    /// The frequencies Klipper gives a shaper's response on.
+    pub fn grid(&self) -> Vec<f64> {
+        arange(self.grid.0, self.grid.1, 0.2)
+    }
+
+    /// Klipper's `vals`, the shaper's worst response over the test damping ratios, from each spectrum's frequencies onto
+    /// its own, interpolated onto `freqs` as Shake&Tune does.
+    pub fn vals_on(&self, spectra: &[Spectrum], freqs: &[f64]) -> Vec<f64> {
+        let grid = self.grid();
+        let mut vals = vec![0.; grid.len()];
+        for (freq_bins, _) in spectra {
+            let bins = &freq_bins[..up_to(freq_bins, self.grid.1)];
+            let mut response = vec![0.; bins.len()];
+            for dr in TEST_DAMPING_RATIOS {
+                let estimate = estimate_shaper(&self.shaper, dr);
+                for (r, &f) in response.iter_mut().zip(bins) {
+                    *r = f64::max(*r, estimate(f));
+                }
+            }
+            for (v, r) in vals.iter_mut().zip(interp(&grid, bins, &response)) {
+                *v = f64::max(*v, r);
             }
         }
-        let grid = arange(self.grid.0, self.grid.1, 0.2);
-        let vals: Vec<f64> = interp(&grid, bins, &response).into_iter().map(|v| v.max(0.)).collect();
         interp(freqs, &grid, &vals)
     }
 }
+
+/// (frequencies, normalized power) of one recording.
+pub type Spectrum<'a> = (&'a [f64], &'a [f64]);
 
 /// How many of the ascending `freqs` are at most `max_freq`.
 fn up_to(freqs: &[f64], max_freq: f64) -> usize {
@@ -403,8 +416,7 @@ fn up_to(freqs: &[f64], max_freq: f64) -> usize {
 #[allow(clippy::too_many_arguments)]
 fn fit_shaper(
     name: &'static str,
-    freq_bins: &[f64],
-    psd_sum: &[f64],
+    spectra: &[Spectrum],
     damping_ratio: f64,
     scv: f64,
     max_smoothing: Option<f64>,
@@ -420,9 +432,14 @@ fn fit_shaper(
     let test_freqs = arange(freq_start, freq_end, 0.2);
     let test_max = test_freqs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let max_freq = max_freq.filter(|&f| f != 0.).unwrap_or(MAX_FREQ).max(test_max);
-    let min_freq_all = max_freq.min(freq_bins.iter().copied().fold(f64::INFINITY, f64::min));
-    let keep = up_to(freq_bins, max_freq);
-    let target = Target::new(&freq_bins[..keep], &psd_sum[..keep]);
+    let min_freq_all = spectra.iter().flat_map(|s| s.0).copied().fold(max_freq, f64::min);
+    let targets: Vec<Target> = spectra
+        .iter()
+        .map(|(freqs, psd)| {
+            let keep = up_to(freqs, max_freq);
+            Target::new(&freqs[..keep], &psd[..keep])
+        })
+        .collect();
 
     let mut best: Option<usize> = None;
     let mut results: Vec<Fitted> = Vec::new();
@@ -437,10 +454,12 @@ fn fit_shaper(
                 return Some((results[b].clone(), results));
             }
         }
-        for dr in TEST_DAMPING_RATIOS {
-            let vibrations = target.remaining_vibrations(&shaper, dr);
-            if vibrations > shaper_vibrations {
-                shaper_vibrations = vibrations;
+        for target in &targets {
+            for dr in TEST_DAMPING_RATIOS {
+                let vibrations = target.remaining_vibrations(&shaper, dr);
+                if vibrations > shaper_vibrations {
+                    shaper_vibrations = vibrations;
+                }
             }
         }
         let score = smoothing * (shaper_vibrations.powf(1.5) + shaper_vibrations * 0.2 + 0.01);
@@ -475,13 +494,13 @@ pub fn top_test_freq(name: &str, freq_end: f64) -> f64 {
     arange(freq_start, freq_end, 0.2).last().copied().unwrap_or(freq_start)
 }
 
-/// Klipper's `find_best_shaper` over `shapers`, trying frequencies below `freq_end` (Klipper's `shaper_freqs` end):
+/// Klipper's `find_best_shaper` over `shapers` for every recording in `spectra` at once, trying frequencies below
+/// `freq_end` (Klipper's `shaper_freqs` end):
 /// (the recommended shaper, the best fit of each shaper type).
 #[allow(clippy::too_many_arguments)]
 pub fn find_best_shaper(
     shapers: &[&'static str],
-    freq_bins: &[f64],
-    psd_sum: &[f64],
+    spectra: &[Spectrum],
     damping_ratio: f64,
     scv: f64,
     max_smoothing: Option<f64>,
@@ -491,16 +510,9 @@ pub fn find_best_shaper(
     let mut best: Option<Fitted> = None;
     let mut all = Vec::new();
     for &name in shapers {
-        let Some((mut shaper, results)) = fit_shaper(
-            name,
-            freq_bins,
-            psd_sum,
-            damping_ratio,
-            scv,
-            max_smoothing,
-            max_freq,
-            freq_end,
-        ) else {
+        let Some((mut shaper, results)) =
+            fit_shaper(name, spectra, damping_ratio, scv, max_smoothing, max_freq, freq_end)
+        else {
             continue;
         };
         let take = match &best {

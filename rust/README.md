@@ -104,6 +104,8 @@ A print changes Moonraker's database about once a second, so each of the service
 | Vibrations | 4.05 s | 1.50 s | 40 MB |
 | Axes map | 0.36 s | 0.27 s | 14 MB |
 
+`shaketune resonances` does the shaper search of Klipper's own `SHAPER_CALIBRATE` with the same code. It hasn't been timed on a printer.
+
 ### What an answer costs
 
 One request a second to each service on the Smart 5 (2026-12-21, 1104 MHz, `performance` governor), in the service alone. Moonraker spends about 5 ms on each request it is asked in turn.

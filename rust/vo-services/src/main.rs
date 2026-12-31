@@ -13,6 +13,7 @@
 //! - `vo-services share-worker`: one listing or one copy, started and ended by `shares`.
 //! - `vo-services status`: Valve Oil's status, updates, and settings for Valve Oil UI and Fluidd (vo-status.service).
 //! - `vo-services shaketune analyze <capture> <result>`: analyzes a Shake&Tune recording for Valve Oil's Klipper module.
+//! - `vo-services shaketune resonances|raw ...`: the same for Klipper's own SHAPER_CALIBRATE and TEST_RESONANCES.
 //! - `vo-services phase-correction start|next ...`: plans and analyzes phase correction runs for Valve Oil's Klipper module.
 //! - `vo-services chopper-tuning start|next ...`: plans and scores chopper tuning runs for Valve Oil's Klipper module.
 //! - `vo-services screen`: the VO screen, Valve Oil's touchscreen app (vo-screen.service), in `crates/vo-screen`.
@@ -41,7 +42,7 @@ use std::process::ExitCode;
 pub const MARKER: &str = "vo:services-program";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const USAGE: &str =
-    "usage: vo-services <qidi-block [clear] | remote-screen | qidi-agent | addons | filaments | notify | peers | ssh-console | shares | camera | status | shaketune analyze <capture> <result> | phase-correction start|next ... | chopper-tuning start|next ... | screen | --version>";
+    "usage: vo-services <qidi-block [clear] | remote-screen | qidi-agent | addons | filaments | notify | peers | ssh-console | shares | camera | status | shaketune analyze|resonances|raw ... | phase-correction start|next ... | chopper-tuning start|next ... | screen | --version>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();

@@ -96,17 +96,9 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
     let fr = mechanical.fr;
     let zeta = mechanical.zeta.unwrap_or(0.1);
     let (names, unfitted): (Vec<&str>, Vec<&str>) = AUTOTUNE_SHAPERS.iter().partition(|name| zeta < max_damping(name));
-    let (choice, shapers) = find_best_shaper(
-        &names,
-        &calibration.freq_bins,
-        &calibration.psd_sum,
-        zeta,
-        scv,
-        max_smoothing,
-        Some(max_freq),
-        search_end,
-    )
-    .ok_or("No input shaper could be fitted to this measurement.")?;
+    let spectrum = [(calibration.freq_bins.as_slice(), calibration.psd_sum.as_slice())];
+    let (choice, shapers) = find_best_shaper(&names, &spectrum, zeta, scv, max_smoothing, Some(max_freq), search_end)
+        .ok_or("No input shaper could be fitted to this measurement.")?;
     out.say(&format!(
         "Detected a square corner velocity of {scv:.1} and a damping ratio of {zeta:.3}. These values will be used to \
          compute the input shaper filter recommendations"
@@ -142,7 +134,7 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
     let mut klipper_freq = 0.;
     let mut klipper_accel = 0.;
     for s in &shapers {
-        let vals = s.vals_on(&calibration.freq_bins, freqs);
+        let vals = s.vals_on(&spectrum, freqs);
         let max_accel = s.max_accel(scv);
         table.push(
             json!({"type": s.name.to_uppercase(), "frequency": s.freq, "vibrations": s.vibrs,
