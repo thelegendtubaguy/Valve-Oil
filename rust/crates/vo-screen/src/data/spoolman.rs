@@ -394,11 +394,13 @@ fn offered(s: &Spool, query: &str, material: Option<&str>) -> bool {
 type Shown = (String, Option<String>, SortOrder, Rc<[usize]>);
 
 /// Spoolman's spools, which keep the order they were last shown in until they, the search, the material, or the
-/// order change, so a frame that only scrolls them doesn't sort them again.
+/// order change, so a frame that only scrolls them doesn't sort them again. The unarchived ones' number and materials
+/// are kept the same way.
 #[derive(Clone, Debug, Default)]
 pub struct Spools {
     list: Vec<Spool>,
     shown: RefCell<Option<Shown>>,
+    unarchived: RefCell<Option<(usize, Rc<[String]>)>>,
 }
 
 impl Spools {
@@ -419,13 +421,34 @@ impl Spools {
         places
     }
 
-    pub fn push(&mut self, spool: Spool) {
+    fn unarchived(&self) -> (usize, Rc<[String]>) {
+        let count = || self.list.iter().filter(|s| !s.archived).count();
+        self.unarchived.borrow_mut().get_or_insert_with(|| (count(), materials(&self.list).into())).clone()
+    }
+
+    /// How many spools aren't archived.
+    pub fn available(&self) -> usize {
+        self.unarchived().0
+    }
+
+    /// [`materials`] of these spools.
+    pub fn materials(&self) -> Rc<[String]> {
+        self.unarchived().1
+    }
+
+    /// The spools changed: what was worked out from them is worked out again.
+    fn changed(&mut self) {
         *self.shown.get_mut() = None;
+        *self.unarchived.get_mut() = None;
+    }
+
+    pub fn push(&mut self, spool: Spool) {
+        self.changed();
         self.list.push(spool);
     }
 
     pub fn remove(&mut self, id: u64) {
-        *self.shown.get_mut() = None;
+        self.changed();
         self.list.retain(|spool| spool.id != id);
     }
 }
@@ -445,16 +468,16 @@ impl std::ops::Deref for Spools {
 }
 
 impl std::ops::DerefMut for Spools {
-    /// A spool changed in place: the order is worked out again.
+    /// A spool changed in place.
     fn deref_mut(&mut self) -> &mut [Spool] {
-        *self.shown.get_mut() = None;
+        self.changed();
         &mut self.list
     }
 }
 
 impl FromIterator<Spool> for Spools {
     fn from_iter<I: IntoIterator<Item = Spool>>(spools: I) -> Spools {
-        Spools { list: spools.into_iter().collect(), shown: RefCell::default() }
+        Spools { list: spools.into_iter().collect(), ..Spools::default() }
     }
 }
 
@@ -717,8 +740,14 @@ mod tests {
         // The order shown is kept until the spools or what's asked for change.
         let shown = list.selectable("", None, &by_id);
         assert!(Rc::ptr_eq(&shown, &list.selectable("", None, &by_id)));
+        assert_eq!((list.available(), &*list.materials()), (3, &["PETG".to_string(), "PLA".to_string()][..]));
         list[1].archived = true;
         assert_eq!(ids(&list, list.selectable("", None, &by_id)), [3, 1]);
+        assert_eq!((list.available(), &*list.materials()), (2, &["PLA".to_string()][..]));
+        list.push(spool(5, "ABS"));
+        assert_eq!((list.available(), &*list.materials()), (3, &["ABS".to_string(), "PLA".to_string()][..]));
+        list.remove(1);
+        assert_eq!((list.available(), &*list.materials()), (2, &["ABS".to_string()][..]));
     }
 
     #[test]
