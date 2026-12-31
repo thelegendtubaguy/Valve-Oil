@@ -6,6 +6,7 @@
 
 use super::{App, Event, Req};
 use crate::data::commands;
+use crate::data::i18n::Language;
 use crate::data::lights;
 use crate::data::mesh_grid;
 
@@ -323,6 +324,13 @@ fn refusal(result: &Result<Answer, String>) -> (String, Vec<vo_status::Blocker>)
 }
 
 impl App {
+    /// Sends what Klipper has to be ready for.
+    fn send_ready(&mut self, call: commands::Call) {
+        if self.state.printer.ready() {
+            self.send(call);
+        }
+    }
+
     /// Calls the status service off the drawing thread; the answer comes back as [`Event::Status`].
     fn status_call(&mut self, call: Call, route: &'static str, body: Option<Value>) {
         // A change lets go of the reads of what it changes that are on their way; the next read asks again.
@@ -344,18 +352,13 @@ impl App {
         }
         self.sys.asked += 1;
         let read = self.sys.asked;
-        let tx = self.tx.clone();
-        std::thread::Builder::new()
-            .name("status".into())
-            .stack_size(128 * 1024)
-            .spawn(move || {
-                let result = match &body {
-                    Some(b) => status_service::post(route, b),
-                    None => status_service::get(route),
-                };
-                let _ = tx.send(Event::Status(Reply { call, result, read }));
-            })
-            .ok();
+        self.spawn("status", 128, move |tx| {
+            let result = match &body {
+                Some(b) => status_service::post(route, b),
+                None => status_service::get(route),
+            };
+            let _ = tx.send(Event::Status(Reply { call, result, read }));
+        });
     }
 
     /// Lets go of a status read on its way, whose answer would put back what a change replaces.
@@ -666,10 +669,7 @@ impl App {
 
     /// The slider's touch target under (x, y), if there is one.
     fn slider_at(&self, x: f32, y: f32) -> Option<Rect> {
-        self.hits
-            .iter()
-            .rev()
-            .find(|(r, _)| r.contains(x, y))
+        crate::ui::frame::hit_at(&self.hits, x, y)
             .filter(|(_, a)| *a == Action::Settings(Act::Brightness))
             .map(|(r, _)| *r)
     }
@@ -1051,23 +1051,15 @@ impl App {
                 self.send(commands::rgb_sleep(enabled));
             }
             Act::MotorsOff(m) => self.send(commands::motors_off_minutes(m)),
-            Act::ChamberAuxFan(speed) => {
-                if self.state.printer.ready() {
-                    self.send(commands::chamber_heat_aux_fan(speed));
-                }
-            }
+            Act::ChamberAuxFan(speed) => self.send_ready(commands::chamber_heat_aux_fan(speed)),
             Act::Choose(c) => local.choose = c,
             Act::Tune(tune) => {
                 local.choose = None;
-                if self.state.printer.ready() {
-                    self.send(commands::vo_choice("vo_load_alert_tune", &tune));
-                }
+                self.send_ready(commands::vo_choice("vo_load_alert_tune", &tune));
             }
             Act::Skew(name) => {
                 local.choose = None;
-                if self.state.printer.ready() {
-                    self.send(commands::skew_profile(&name));
-                }
+                self.send_ready(commands::skew_profile(&name));
             }
             Act::PlayTune => {
                 let tune = settings::printer::tune(&self.state.printer);
@@ -1075,52 +1067,16 @@ impl App {
                     self.send(commands::load_alert_test(tune));
                 }
             }
-            Act::AlertLight(on) => {
-                if self.state.printer.ready() {
-                    self.send(commands::vo_switch("vo_load_alert_light", on));
-                }
-            }
-            Act::FinishLight(on) => {
-                if self.state.printer.ready() {
-                    self.send(commands::vo_switch("vo_finish_light", on));
-                }
-            }
-            Act::MeasureZOffset(on) => {
-                if self.state.printer.ready() {
-                    self.send(commands::vo_switch("vo_measure_z_offset", on));
-                }
-            }
-            Act::MeasureZOffsetPause(on) => {
-                if self.state.printer.ready() {
-                    self.send(commands::vo_switch("vo_measure_z_offset_pause", on));
-                }
-            }
-            Act::MeasureNewFilaments(on) => {
-                if self.state.printer.ready() {
-                    self.send(commands::vo_switch("vo_measure_new_filaments", on));
-                }
-            }
-            Act::PolarCoolerAttached(on) => {
-                if self.state.printer.ready() {
-                    self.send(commands::vo_switch("vo_polar_cooler_attached", on));
-                }
-            }
-            Act::QuietZMotors(on) => {
-                if self.state.printer.ready() {
-                    self.send(commands::vo_switch("vo_quiet_z_motors", on));
-                }
-            }
+            Act::AlertLight(on) => self.send_ready(commands::vo_switch("vo_load_alert_light", on)),
+            Act::FinishLight(on) => self.send_ready(commands::vo_switch("vo_finish_light", on)),
+            Act::MeasureZOffset(on) => self.send_ready(commands::vo_switch("vo_measure_z_offset", on)),
+            Act::MeasureZOffsetPause(on) => self.send_ready(commands::vo_switch("vo_measure_z_offset_pause", on)),
+            Act::MeasureNewFilaments(on) => self.send_ready(commands::vo_switch("vo_measure_new_filaments", on)),
+            Act::PolarCoolerAttached(on) => self.send_ready(commands::vo_switch("vo_polar_cooler_attached", on)),
+            Act::QuietZMotors(on) => self.send_ready(commands::vo_switch("vo_quiet_z_motors", on)),
             Act::BladeReplaced => local.ask = Some(Ask::BladeReplaced),
-            Act::BoxRunout(mode) => {
-                if self.state.printer.ready() {
-                    self.send(commands::box_runout(mode));
-                }
-            }
-            Act::QuietSwitch(name, on) => {
-                if self.state.printer.ready() {
-                    self.send(commands::vo_switch(name, on));
-                }
-            }
+            Act::BoxRunout(mode) => self.send_ready(commands::box_runout(mode)),
+            Act::QuietSwitch(name, on) => self.send_ready(commands::vo_switch(name, on)),
             Act::QuietStep(n, up) => {
                 let next = n.step(n.read(&self.state.printer), up);
                 if let Some(v) = next.filter(|_| self.state.printer.ready()) {
@@ -1154,9 +1110,7 @@ impl App {
                         let Some(v) = settings::printer::mesh_entry(&grid, k) else { return };
                         let call = commands::mesh_grid(k.field, Some(grid.with(k.field, k.axis, v)));
                         local.mesh_keypad = None;
-                        if self.state.printer.ready() {
-                            self.send(call);
-                        }
+                        self.send_ready(call);
                     }
                     keypad::Key::Off | keypad::Key::Card => {}
                     keypad::Key::Digit(_) | keypad::Key::Delete => {
@@ -1166,11 +1120,7 @@ impl App {
                     }
                 }
             }
-            Act::MeshReset(field) => {
-                if self.state.printer.ready() {
-                    self.send(commands::mesh_grid(field, None));
-                }
-            }
+            Act::MeshReset(field) => self.send_ready(commands::mesh_grid(field, None)),
             Act::Timelapse => {
                 local.timelapse = Some(TimelapsePage::default());
                 local.choose = None;
@@ -1344,9 +1294,7 @@ impl App {
             Act::Confirm => {
                 let Some(ask) = local.ask.take() else { return };
                 let Some((call, route, body)) = answer(&ask, local.undo_os) else {
-                    if self.state.printer.ready() {
-                        self.send(commands::blade_replaced());
-                    }
+                    self.send_ready(commands::blade_replaced());
                     return;
                 };
                 let u = &mut self.state.system.updates;
@@ -1385,8 +1333,7 @@ impl App {
     pub(super) fn uninstall_tick(&mut self, now: Instant) {
         let Some(hold) = self.view.settings.uninstall_hold.filter(|h| h.due() <= now) else { return };
         self.dirty = true;
-        let top = self.hits.iter().rev().find(|(r, _)| r.contains(hold.at.0, hold.at.1)).map(|(_, a)| a);
-        if top != Some(&Action::Settings(Act::HoldUninstall)) {
+        if self.hit_at(hold.at) != Some(&Action::Settings(Act::HoldUninstall)) {
             self.view.settings.uninstall_hold = None;
         } else if now < hold.since + HOLD_TO_ACT {
             self.view.settings.uninstall_hold = Some(settings::UninstallHold { shown: now, ..hold });
@@ -1541,18 +1488,7 @@ impl App {
                     u.error = vo_status::check_hours_error(&e, language);
                 } else {
                     let (e, _) = refusal(&r.result);
-                    u.error = match language {
-                        crate::data::i18n::Language::Hungarian => {
-                            format!("Az automatikus frissítés nem módosítható. {e}")
-                        }
-                        crate::data::i18n::Language::Chinese => format!("无法更改自动更新：{e}"),
-                        crate::data::i18n::Language::Japanese => format!("自動アップデートを変更できませんでした：{e}"),
-                        crate::data::i18n::Language::English => format!("Automatic updates couldn't be changed: {e}"),
-                        crate::data::i18n::Language::French => {
-                            format!("Impossible de changer les mises à jour automatiques : {e}")
-                        }
-                        crate::data::i18n::Language::Russian => format!("Не удалось изменить автообновления: {e}"),
-                    };
+                    u.error = say!(language, "updates.card.auto_error", error = e);
                 }
                 self.poll_status();
             }
@@ -1563,52 +1499,19 @@ impl App {
                 match r.result.as_ref().ok().filter(|a| ok(a)).and_then(|a| parse_job(&a.body["job"])) {
                     Some(job) => u.uninstall_job = Some(job),
                     None if answered => {
-                        u.error = language
-                            .select(
-                                "The uninstall couldn't be started: Invalid response",
-                                "Не удалось начать удаление: неверный ответ",
-                            )
-                            .into()
+                        u.error = language.text("The uninstall couldn't be started: Invalid response").into()
                     }
                     None => {
                         let (e, b) = refusal(&r.result);
                         u.error = if b.is_empty() {
-                            match language {
-                                crate::data::i18n::Language::Hungarian => {
-                                    format!("Az eltávolítás nem indult el. {e}")
-                                }
-                                crate::data::i18n::Language::Chinese => format!("无法启动卸载：{e}"),
-                                crate::data::i18n::Language::Japanese => {
-                                    format!("アンインストールを起動できませんでした：{e}")
-                                }
-                                crate::data::i18n::Language::English => {
-                                    format!("The uninstall couldn't be started: {e}")
-                                }
-                                crate::data::i18n::Language::French => {
-                                    format!("La désinstallation n’a pas pu être lancée : {e}")
-                                }
-                                crate::data::i18n::Language::Russian => format!("Не удалось начать удаление: {e}"),
-                            }
+                            say!(language, "updates.uninstall.error", error = e)
                         } else {
                             String::new()
                         };
                         u.blocked_by = b;
                         if !u.blocked_by.is_empty() {
                             let reason = vo_status::uninstall_blocked_text(&u.blocked_by, language);
-                            u.error = match language {
-                                crate::data::i18n::Language::Hungarian => {
-                                    format!("Az eltávolítás nem indult el. {reason}")
-                                }
-                                crate::data::i18n::Language::Chinese => format!("无法开始卸载。{reason}"),
-                                crate::data::i18n::Language::Japanese => {
-                                    format!("アンインストールを開始できませんでした。{reason}")
-                                }
-                                crate::data::i18n::Language::English => format!("Uninstall couldn't start. {reason}"),
-                                crate::data::i18n::Language::French => {
-                                    format!("La désinstallation n’a pas pu démarrer. {reason}")
-                                }
-                                crate::data::i18n::Language::Russian => format!("Не удалось начать удаление. {reason}"),
-                            };
+                            u.error = say!(language, "updates.uninstall.blocked_now", reasons = reason);
                             u.blocked_by.clear();
                         }
                     }
@@ -1630,45 +1533,12 @@ impl App {
                     None => {
                         let (e, b) = refusal(&r.result);
                         u.error = if b.is_empty() {
-                            match language {
-                                crate::data::i18n::Language::Hungarian => {
-                                    format!("Az USB-telepítő nem indult el. {e}")
-                                }
-                                crate::data::i18n::Language::Chinese => format!("无法启动 USB 安装程序：{e}"),
-                                crate::data::i18n::Language::Japanese => {
-                                    format!("USB インストーラーを起動できませんでした：{e}")
-                                }
-                                crate::data::i18n::Language::English => {
-                                    format!("The USB installer couldn't start: {e}")
-                                }
-                                crate::data::i18n::Language::French => {
-                                    format!("L’installeur USB n’a pas pu démarrer : {e}")
-                                }
-                                crate::data::i18n::Language::Russian => {
-                                    format!("Не удалось запустить установщик с USB-накопителя: {e}")
-                                }
-                            }
+                            say!(language, "screen.the_usb_installer_couldnt_start", error = e)
                         } else {
                             let reasons: Vec<String> = b.iter().map(|b| vo_status::sentence(&b.message)).collect();
-                            match language {
-                                crate::data::i18n::Language::Hungarian => {
-                                    format!("Az USB-telepítő nem indult el. {}", reasons.join(" "))
-                                }
-                                crate::data::i18n::Language::Chinese => {
-                                    format!("无法启动 USB 安装程序。{}", reasons.join(" "))
-                                }
-                                crate::data::i18n::Language::Japanese => {
-                                    format!("USB インストーラーを起動できませんでした。{}", reasons.join(""))
-                                }
-                                crate::data::i18n::Language::English => {
-                                    format!("The USB installer couldn't start. {}", reasons.join(" "))
-                                }
-                                crate::data::i18n::Language::French => {
-                                    format!("L’installeur USB n’a pas pu démarrer. {}", reasons.join(" "))
-                                }
-                                crate::data::i18n::Language::Russian => {
-                                    format!("Не удалось запустить установщик с USB-накопителя. {}", reasons.join(" "))
-                                }
+                            {
+                                let reasons = reasons.join(if language == Language::Japanese { "" } else { " " });
+                                say!(language, "screen.usb_not_started", reasons = reasons)
                             }
                         };
                         u.blocked_by.clear();
@@ -2331,9 +2201,9 @@ mod tests {
         let mut app = app("tests/fixtures/settings-language.json");
         assert_eq!(app.view.settings.choose, Some(settings::Choose::Language));
         let before = asked(&app, |r| matches!(r, Req::Action));
-        app.settings_act(Act::Language(crate::data::i18n::Language::French));
+        app.settings_act(Act::Language(Language::French));
         assert_eq!(app.view.settings.choose, None);
-        assert_eq!(app.state.system.prefs.language, crate::data::i18n::Language::French);
+        assert_eq!(app.state.system.prefs.language, Language::French);
         assert_eq!(asked(&app, |r| matches!(r, Req::Action)), before + 1);
     }
 

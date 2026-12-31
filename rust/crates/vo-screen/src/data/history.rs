@@ -2,7 +2,6 @@
 //! (`ui/src/state/history.ts`, `components/history/logic.ts`): the list, newest first and as far as the operator
 //! scrolled, with only what a row and a print's page show, and the file's slicer data only for the print that is open.
 
-use super::history_text;
 use super::i18n::Language;
 use super::job::FileMeta;
 use super::{format, qbox, schedule};
@@ -70,7 +69,7 @@ impl Past {
     /// `statusLabel`.
     pub fn status_text(&self, language: Language) -> String {
         let status = if self.running() { "in_progress" } else { &self.status };
-        history_text::find(language, &format!("history.status.{status}"), &[]).unwrap_or_else(|| {
+        language.message(&format!("history.status.{status}")).map(String::from).unwrap_or_else(|| {
             let text = status.replace('_', " ");
             let mut letters = text.chars();
             letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect())

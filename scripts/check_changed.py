@@ -114,7 +114,7 @@ CHECKS = (
                  "LICENSES/vo-services-crates.txt",
                  # Built into the VO screen.
                  "scripts/fonts/Montserrat-VF.ttf", "scripts/fonts/NotoSansSC-VF.ttf", "scripts/fonts/MPLUS1-VF.ttf", "ui/public/favicon.svg",
-                 "ui/public/valve-tag-mark.svg"),
+                 "ui/public/valve-tag-mark.svg", "ui/src/i18n/locales/"),
           # Nothing builds or tests rust/'s Markdown, which the docs check covers.
           ignore=("*.md",), needs=("rust",), real_time=True),
     # The network share against real SMB, NFS, and FTP servers. Its container is arm64 and runs the printers' program, so

@@ -14,6 +14,15 @@ impl Rect {
         Rect { x, y, w, h }
     }
 
+    /// The smallest one around `points`, or None without any.
+    pub fn around(points: &[(f32, f32)]) -> Option<Rect> {
+        let &(x, y) = points.first()?;
+        let grow =
+            |(x0, y0, x1, y1): (f32, f32, f32, f32), &(x, y): &(f32, f32)| (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        let (x0, y0, x1, y1) = points.iter().fold((x, y, x, y), grow);
+        Some(Rect::new(x0, y0, x1 - x0, y1 - y0))
+    }
+
     pub fn right(&self) -> f32 {
         self.x + self.w
     }

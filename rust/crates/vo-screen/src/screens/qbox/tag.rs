@@ -5,6 +5,7 @@
 
 use super::BoxAction;
 use crate::data::box_model::TagFormat;
+use crate::data::i18n::Language;
 use crate::data::printer::Printer;
 use crate::data::state::State;
 use crate::gfx::color::Color;
@@ -135,9 +136,9 @@ pub fn turns(p: &Printer, slot: usize) -> bool {
 }
 
 /// `refusal`: why a tag wasn't written, in the operator's terms.
-fn refusal(r: &JobResult, language: crate::data::i18n::Language) -> String {
+fn refusal(r: &JobResult, language: Language) -> String {
     if r.refusal.as_deref() == Some("openspool_tag") {
-        return crate::data::i18n::text(language, OPENSPOOL_REFUSAL).into();
+        return language.text(OPENSPOOL_REFUSAL).into();
     }
     refusal_for(&r.layout, r.reason.as_deref(), language)
 }
@@ -147,7 +148,7 @@ const OPENSPOOL_REFUSAL: &str =
 const OPENSPOOL_HINT: &str = "OpenSpool needs an NTAG215 or NTAG216 tag.";
 const NO_MATCH: &str = "No filament in the library matches it, so the Box doesn’t set the slot from this tag.";
 
-fn refusal_for(layout: &str, reason: Option<&str>, language: crate::data::i18n::Language) -> String {
+fn refusal_for(layout: &str, reason: Option<&str>, language: Language) -> String {
     let brand = match layout {
         "anycubic" => Some("Anycubic"),
         "elegoo" => Some("Elegoo"),
@@ -158,101 +159,31 @@ fn refusal_for(layout: &str, reason: Option<&str>, language: crate::data::i18n::
         _ => None,
     };
     if let Some(brand) = brand {
-        return match language {
-            crate::data::i18n::Language::Hungarian => format!("A Box olvassa a(z) {brand} adatait. A Valve Oil csak üres, QIDI-, OpenSpool- vagy korábban saját maga által írt címkére ír."),
-            crate::data::i18n::Language::English => format!("It holds {brand} data, which the Box already reads. Valve Oil writes only blank tags, QIDI spools’ tags, OpenSpool tags, and tags it wrote before."),
-            crate::data::i18n::Language::French => format!("Elle contient des données {brand}, que la Box lit déjà. Valve Oil n’écrit que les étiquettes vierges, celles des bobines QIDI, les étiquettes OpenSpool et celles qu’il a déjà écrites."),
-            crate::data::i18n::Language::Chinese => format!("它包含 {brand} 数据，Box 已经可以读取。Valve Oil 只写入空白标签、QIDI 料盘的标签、OpenSpool 标签以及它之前写入的标签。"),
-            crate::data::i18n::Language::Japanese => format!("このタグには Box が読み取れる {brand} のデータが入っています。Valve Oil が書き込むのは、空のタグ、QIDI スプールのタグ、OpenSpool のタグ、以前に Valve Oil が書き込んだタグだけです。"),
-            crate::data::i18n::Language::Russian => format!("Метка содержит данные {brand}, которые Box уже читает. Valve Oil записывает только пустые метки, метки катушек QIDI, метки OpenSpool и ранее записанные им метки."),
-        };
+        return say!(language, "box.tag.refusal_brand", brand = brand);
     }
-    match (language, layout, reason) {
-        (crate::data::i18n::Language::Hungarian, "bambu", _) => {
-            "A Box olvassa ezt a Bambu Lab címkét, de az nem írható újra.".into()
-        }
-        (crate::data::i18n::Language::English, "bambu", _) => {
-            "It’s a Bambu Lab tag, which the Box already reads. Bambu tags can’t be rewritten.".into()
-        }
-        (crate::data::i18n::Language::French, "bambu", _) => {
-            "C’est une étiquette Bambu Lab, que la Box lit déjà. Les étiquettes Bambu ne peuvent pas être réécrites."
-                .into()
-        }
-        (crate::data::i18n::Language::Chinese, "bambu", _) => {
-            "这是 Bambu Lab 标签，Box 已经可以读取。Bambu 标签无法重写。".into()
-        }
-        (crate::data::i18n::Language::Japanese, "bambu", _) => {
-            "これは Box がすでに読み取れる Bambu Lab のタグです。Bambu のタグは書き換えられません。".into()
-        }
-        (crate::data::i18n::Language::Russian, "bambu", _) => {
-            "Это метка Bambu Lab, которую Box уже читает. Метки Bambu нельзя перезаписать.".into()
-        }
-        (crate::data::i18n::Language::Hungarian, "locked", _) => "A címke írásvédett.".into(),
-        (crate::data::i18n::Language::English, "locked", _) => "The tag is locked against writing.".into(),
-        (crate::data::i18n::Language::French, "locked", _) => "L’étiquette est verrouillée en écriture.".into(),
-        (crate::data::i18n::Language::Chinese, "locked", _) => "标签已锁定，无法写入。".into(),
-        (crate::data::i18n::Language::Japanese, "locked", _) => "タグは書き込み禁止になっています。".into(),
-        (crate::data::i18n::Language::Russian, "locked", _) => "Метка защищена от записи.".into(),
-        (crate::data::i18n::Language::Hungarian, "unsupported", _) => {
-            "A Box ezt a címkét nem tudja írni. Használj MIFARE Classic 1K, NTAG213, 215 vagy 216 címkét.".into()
-        }
-        (crate::data::i18n::Language::English, "unsupported", _) => {
-            "The Box can’t write this kind of tag. Use a MIFARE Classic 1K or NTAG213, 215, or 216 tag.".into()
-        }
-        (crate::data::i18n::Language::French, "unsupported", _) => {
-            "La Box ne peut pas écrire ce type d’étiquette. Utilisez une MIFARE Classic 1K ou une NTAG213, 215 ou 216."
-                .into()
-        }
-        (crate::data::i18n::Language::Chinese, "unsupported", _) => {
-            "Box 无法写入这种标签。请使用 MIFARE Classic 1K 或 NTAG213、215、216 标签。".into()
-        }
-        (crate::data::i18n::Language::Japanese, "unsupported", _) => {
-            "Box はこの種類のタグに書き込めません。MIFARE Classic 1K か、NTAG213、215、216 のタグを使ってください。"
-                .into()
-        }
-        (crate::data::i18n::Language::Russian, "unsupported", _) => {
-            "Box не может записать метку этого типа. Используйте MIFARE Classic 1K либо NTAG213, 215 или 216.".into()
-        }
-        (crate::data::i18n::Language::Hungarian, _, Some(r)) => format!("Címke · {r}."),
-        (crate::data::i18n::Language::English, _, Some(r)) => format!("The tag {r}."),
-        (crate::data::i18n::Language::French, _, Some(r)) => format!("L’étiquette {r}."),
-        (crate::data::i18n::Language::Chinese, _, Some(r)) => format!("标签{r}。"),
-        (crate::data::i18n::Language::Japanese, _, Some(r)) => format!("タグ：{r}。"),
-        (crate::data::i18n::Language::Russian, _, Some(r)) => format!("Метка: {r}."),
-        (crate::data::i18n::Language::Hungarian, _, _) => "A címke adatait a Valve Oil nem írja felül.".into(),
-        (crate::data::i18n::Language::English, _, _) => "The tag holds data Valve Oil doesn’t write over.".into(),
-        (crate::data::i18n::Language::French, _, _) => {
-            "L’étiquette contient des données que Valve Oil n’écrase pas.".into()
-        }
-        (crate::data::i18n::Language::Chinese, _, _) => "标签包含 Valve Oil 不会覆盖的数据。".into(),
-        (crate::data::i18n::Language::Japanese, _, _) => {
-            "タグには Valve Oil が上書きしないデータが入っています。".into()
-        }
-        (crate::data::i18n::Language::Russian, _, _) => {
-            "Метка содержит данные, которые Valve Oil не перезаписывает.".into()
-        }
+    match (layout, reason) {
+        ("bambu", _) => say!(language, "box.tag.refusal_bambu").into(),
+        ("locked", _) => say!(language, "box.tag.refusal_locked").into(),
+        ("unsupported", _) => say!(language, "box.tag.refusal_unsupported").into(),
+        (_, Some(reason)) => say!(language, "box.tag.refusal_reason", reason = reason),
+        _ => say!(language, "box.tag.refusal_unknown").into(),
     }
 }
 
 /// How a failed write ended: (bold first sentence, the rest).
-fn failure(
-    p: &Printer,
-    run: &TagRun,
-    message: Option<&str>,
-    language: crate::data::i18n::Language,
-) -> (String, String) {
+fn failure(p: &Printer, run: &TagRun, message: Option<&str>, language: Language) -> (String, String) {
     match mine(p, run).and_then(|j| j.result) {
         Some(r) if !r.written => {
-            (crate::data::i18n::text(language, "Tag not written.").into(), refusal(&r, language))
+            (language.text("Tag not written.").into(), refusal(&r, language))
         }
         Some(r) if !r.verified => (
-            crate::data::i18n::text(language, "Tag not written.").into(),
-            crate::data::i18n::text(language, "The tag didn’t read back as written; it may have moved away mid-write.").into(),
+            language.text("Tag not written.").into(),
+            language.text("The tag didn’t read back as written; it may have moved away mid-write.").into(),
         ),
         Some(_) => (String::new(), message.unwrap_or("").to_string()),
         None if message.is_none() || mine(p, run).is_some() => (
-            crate::data::i18n::text(language, "No tag came past the reader.").into(),
-            crate::data::i18n::text(language, "The Box reads a tag only on the side of the spool facing the reader. If the tag is on the other side, turn the spool over and try again.").into(),
+            language.text("No tag came past the reader.").into(),
+            language.text("The Box reads a tag only on the side of the spool facing the reader. If the tag is on the other side, turn the spool over and try again.").into(),
         ),
         None => (String::new(), message.unwrap_or("").to_string()),
     }
@@ -284,26 +215,9 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, run: &TagRun, can_write: bool) {
         Phase::Done => vec![
             (ui.tr("Tag written and checked.").into(), TextStyle::new(16.0, BOLD), t.good),
             (
-                match (ui.locale(), sets(p, format, &run.filament, run.after)) {
-                    (_, None) => ui.tr(NO_MATCH).to_string(),
-                    (crate::data::i18n::Language::Hungarian, Some(name)) => {
-                        format!("A tekercs betöltésekor a Box-hely beállítása mindig {name} lesz.")
-                    }
-                    (crate::data::i18n::Language::English, Some(name)) => {
-                        format!("Whenever this spool is loaded into a Box slot, the slot is set to {name}.")
-                    }
-                    (crate::data::i18n::Language::French, Some(name)) => format!("Chaque fois que cette bobine sera chargée dans un emplacement de la Box, l’emplacement sera réglé sur {name}."),
-                    (crate::data::i18n::Language::Chinese, Some(name)) => {
-                        format!("每当此料盘加载到 Box 槽位时，该槽位都会设置为 {name}。")
-                    }
-                    (crate::data::i18n::Language::Japanese, Some(name)) => {
-                        format!(
-                            "このスプールを Box のスロットにロードするたびに、そのスロットは {name} に設定されます。"
-                        )
-                    }
-                    (crate::data::i18n::Language::Russian, Some(name)) => {
-                        format!("При загрузке этой катушки в ячейку Box для ячейки будет задано: {name}.")
-                    }
+                match sets(p, format, &run.filament, run.after) {
+                    None => ui.tr(NO_MATCH).to_string(),
+                    Some(name) => say!(ui.locale(), "screen.tag_sets_slot", name = name),
                 },
                 body,
                 ink_2,
@@ -340,26 +254,12 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, run: &TagRun, can_write: bool) {
     let at = (inner.x + 24.0, inner.y + 24.0);
     widgets::spool_left(ui, at, 48.0, Some(run.color), true, running, s.slot_left(run.slot));
     let tx = inner.x + 48.0 + 12.0;
-    let label = match ui.locale() {
-        crate::data::i18n::Language::Hungarian => {
-            format!("Címkeírás · Box {} · {}", run.slot / 4 + 1, crate::data::qbox::slot_label(run.slot))
-        }
-        crate::data::i18n::Language::English => {
-            format!("Write tag · Box {} · {}", run.slot / 4 + 1, crate::data::qbox::slot_label(run.slot))
-        }
-        crate::data::i18n::Language::French => {
-            format!("Écrire l’étiquette · Box {} · {}", run.slot / 4 + 1, crate::data::qbox::slot_label(run.slot))
-        }
-        crate::data::i18n::Language::Chinese => {
-            format!("写入标签 · Box {} · {}", run.slot / 4 + 1, crate::data::qbox::slot_label(run.slot))
-        }
-        crate::data::i18n::Language::Japanese => {
-            format!("タグに書き込む · Box {} · {}", run.slot / 4 + 1, crate::data::qbox::slot_label(run.slot))
-        }
-        crate::data::i18n::Language::Russian => {
-            format!("Запись метки · Box {} · {}", run.slot / 4 + 1, crate::data::qbox::slot_label(run.slot))
-        }
-    };
+    let label = say!(
+        ui.locale(),
+        "screen.write_tag_box",
+        n = run.slot / 4 + 1,
+        label = crate::data::qbox::slot_label(run.slot)
+    );
     widgets::section_label(ui, tx, inner.y + 4.0, &label);
     let name_style = TextStyle::new(20.0, BOLD);
     widgets::text_fit(
@@ -397,27 +297,18 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, run: &TagRun, can_write: bool) {
         let (now, right, pct) = match &j {
             Some(j) if run.turns && j.turn > 0.0 => (
                 ui.tr("Turning the spool to find its tag…"),
-                match ui.locale() {
-                    crate::data::i18n::Language::Hungarian => format!("{:.0} / {:.0} mm", j.turned, j.turn),
-                    crate::data::i18n::Language::English => format!("{:.0} of {:.0} mm", j.turned, j.turn),
-                    crate::data::i18n::Language::French => format!("{:.0} sur {:.0} mm", j.turned, j.turn),
-                    crate::data::i18n::Language::Chinese => format!("{:.0} / {:.0} mm", j.turned, j.turn),
-                    crate::data::i18n::Language::Japanese => format!("{:.0} / {:.0} mm", j.turned, j.turn),
-                    crate::data::i18n::Language::Russian => format!("{:.0} из {:.0} мм", j.turned, j.turn),
-                },
+                say!(
+                    ui.locale(),
+                    "box.tag.turned",
+                    turned = format_args!("{:.0}", j.turned),
+                    total = format_args!("{:.0}", j.turn)
+                ),
                 j.turned / j.turn,
             ),
             Some(j) if !run.turns && j.seconds.is_some() => {
                 let secs = j.seconds.unwrap_or(0.0);
                 let left = (secs - j.elapsed).max(0.0).round();
-                let right = match ui.locale() {
-                    crate::data::i18n::Language::Hungarian => format!("Még {left:.0} mp"),
-                    crate::data::i18n::Language::English => format!("{left:.0} s left"),
-                    crate::data::i18n::Language::French => format!("{left:.0} s restantes"),
-                    crate::data::i18n::Language::Chinese => format!("剩余 {left:.0} 秒"),
-                    crate::data::i18n::Language::Japanese => format!("残り {left:.0} 秒"),
-                    crate::data::i18n::Language::Russian => format!("осталось {left:.0} с"),
-                };
+                let right = say!(ui.locale(), "box.tag.left", s = format_args!("{left:.0}"));
                 (ui.tr("Turn the spool slowly backward by hand…"), right, j.elapsed / secs.max(1.0))
             }
             _ if run.turns => (ui.tr("Turning the spool to find its tag…"), String::new(), 0.0),
@@ -493,43 +384,12 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, run: &TagRun, can_write: bool) {
 
 /// The toast when a write ends after its card was closed, as VO UI's. FILAMENT is what the Box sets the slot to from
 /// the tag ([`sets`]), None for an OpenSpool tag no library filament matches.
-pub fn ended_toast(slot: usize, filament: Option<&str>, ok: bool, language: crate::data::i18n::Language) -> String {
+pub fn ended_toast(slot: usize, filament: Option<&str>, ok: bool, language: Language) -> String {
     let label = crate::data::qbox::slot_label(slot);
-    match (language, ok, filament) {
-        (crate::data::i18n::Language::Hungarian, true, Some(f)) => {
-            format!("A(z) {label} címkéjének új tartalma · {f}.")
-        }
-        (crate::data::i18n::Language::English, true, Some(f)) => format!("{label}’s spool tag now holds {f}."),
-        (crate::data::i18n::Language::French, true, Some(f)) => format!("L’étiquette de la bobine de {label} contient maintenant {f}."),
-        (crate::data::i18n::Language::Chinese, true, Some(f)) => format!("{label} 的料盘标签现已写入 {f}。"),
-        (crate::data::i18n::Language::Japanese, true, Some(f)) => {
-            format!("{label} のスプールタグに {f} を書き込みました。")
-        }
-        (crate::data::i18n::Language::Hungarian, true, None) => {
-            format!("A(z) {label} címke megírva, de nincs hozzá anyag az anyagtárban.")
-        }
-        (crate::data::i18n::Language::English, true, None) => {
-            format!("{label}’s spool tag was written, but no filament in the library matches it.")
-        }
-        (crate::data::i18n::Language::French, true, None) => format!("L’étiquette de la bobine de {label} a été écrite, mais aucun filament de la bibliothèque ne lui correspond."),
-        (crate::data::i18n::Language::Chinese, true, None) => {
-            format!("{label} 的料盘标签已写入，但耗材库中没有匹配的耗材。")
-        }
-        (crate::data::i18n::Language::Japanese, true, None) => {
-            format!(
-                "{label} のスプールタグに書き込みましたが、フィラメントライブラリに一致するフィラメントがありません。"
-            )
-        }
-        (crate::data::i18n::Language::Hungarian, false, _) => format!("A(z) {label} címke írása sikertelen."),
-        (crate::data::i18n::Language::English, false, _) => format!("{label}’s spool tag wasn’t written."),
-        (crate::data::i18n::Language::French, false, _) => format!("L’étiquette de la bobine de {label} n’a pas été écrite."),
-        (crate::data::i18n::Language::Chinese, false, _) => format!("{label} 的料盘标签未写入。"),
-        (crate::data::i18n::Language::Japanese, false, _) => format!("{label} のスプールタグは書き込まれていません。"),
-        (crate::data::i18n::Language::Russian, true, Some(f)) => format!("В метку катушки {label} записано: {f}."),
-        (crate::data::i18n::Language::Russian, true, None) => {
-            format!("Метка катушки {label} записана, но ни один филамент из библиотеки ей не соответствует.")
-        }
-        (crate::data::i18n::Language::Russian, false, _) => format!("Метка катушки {label} не записана."),
+    match filament {
+        _ if !ok => say!(language, "box.tag.failed_toast", slot = label),
+        Some(filament) => say!(language, "box.tag.written_toast", slot = label, filament = filament),
+        None => say!(language, "box.tag.written_no_match_toast", slot = label),
     }
 }
 

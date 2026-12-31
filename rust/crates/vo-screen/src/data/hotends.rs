@@ -4,7 +4,7 @@
 
 use super::commands::Call;
 use super::gcode;
-use super::i18n::{text, Language};
+use super::i18n::Language;
 use super::job::FileMeta;
 use super::measured::{self, OBJECT};
 use super::printer::Printer;
@@ -27,7 +27,7 @@ pub struct Hotend {
 impl Hotend {
     /// "Bimetal 0.4 mm"
     pub fn label(&self, language: Language) -> String {
-        format!("{} {} {}", self.name, gcode::number(self.size), text(language, "mm"))
+        format!("{} {} {}", self.name, gcode::number(self.size), language.text("mm"))
     }
 }
 
@@ -42,8 +42,8 @@ pub fn all(p: &Printer, language: Language) -> Vec<Hotend> {
     let listed = p.get(OBJECT, "hotends").as_array();
     let read = |h: &serde_json::Value| {
         let name = match h["type"].as_str() {
-            Some("bimetal") => text(language, "Bimetal"),
-            Some("tungsten") => text(language, "Tungsten carbide"),
+            Some("bimetal") => language.text("Bimetal"),
+            Some("tungsten") => language.text("Tungsten carbide"),
             _ => h["name"].as_str()?,
         };
         Some(Hotend {

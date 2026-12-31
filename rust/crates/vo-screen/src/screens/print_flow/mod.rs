@@ -19,9 +19,10 @@ pub mod tune;
 use super::frame::Bar;
 use super::plate::{self, PlateView};
 use super::Action;
-use crate::data::commands::print::{self as cmd, tune_fans};
+use crate::data::commands::print as cmd;
+use crate::data::control;
 use crate::data::format;
-use crate::data::heaters::{self, TargetRange};
+use crate::data::heaters;
 use crate::data::job::{Job, JobState};
 use crate::data::printer::{Klippy, Printer};
 use crate::data::qbox::EXTERNAL_SLOT;
@@ -422,57 +423,26 @@ pub fn bar_for(s: &State, job: &Job, screen: Option<&Screen>) -> Option<Bar> {
     let name = format::display_name(&job.filename);
     let progress = Some(job.progress());
     let back = |title: &'static str| {
-        Some((format!("{} · {name}", crate::data::i18n::text(s.language(), title)), Action::Print(PrintAction::Back)))
+        Some((format!("{} · {name}", s.language().text(title)), Action::Print(PrintAction::Back)))
     };
     match screen {
         Screen::Tune => Some(Bar { back: back("Tune"), progress, ..Bar::default() }),
         Screen::Objects => Some(Bar { back: back("Objects"), progress, ..Bar::default() }),
         Screen::Runout(r) => {
             let slot = if r.external() {
-                crate::data::i18n::text(s.language(), "external spool").to_string()
+                s.language().text("external spool").to_string()
             } else {
                 crate::data::qbox::slot_label(r.slot)
             };
-            let status = match (s.language(), r.tangled) {
-                _ if r.no_slot.is_some() => {
-                    let tool = r.no_slot.unwrap_or_default();
-                    match s.language() {
-                        crate::data::i18n::Language::Hungarian => format!("Szünet · T{tool}: nincs hozzá Box-hely"),
-                        crate::data::i18n::Language::English => format!("Paused · T{tool} has no Box slot"),
-                        crate::data::i18n::Language::French => {
-                            format!("Pause · T{tool} n’a pas d’emplacement dans la Box")
-                        }
-                        crate::data::i18n::Language::Russian => format!("Пауза · Для T{tool} нет слота Box"),
-                        crate::data::i18n::Language::Chinese => format!("暂停 · T{tool} 没有对应的 Box 槽位"),
-                        crate::data::i18n::Language::Japanese => {
-                            format!("一時停止 · T{tool} に対応する Box スロットがありません")
-                        }
-                    }
-                }
-                (crate::data::i18n::Language::Hungarian, false) => format!("Szünet · {slot} kifogyott"),
-                (crate::data::i18n::Language::English, false) => format!("Paused · {slot} ran out"),
-                (crate::data::i18n::Language::French, false) => format!("Pause · {slot} est vide"),
-                (crate::data::i18n::Language::Russian, false) => format!("Пауза · закончился филамент: {slot}"),
-                (crate::data::i18n::Language::Hungarian, true) => format!("Szünet · adagolási hiba: {slot}"),
-                (crate::data::i18n::Language::English, true) => format!("Paused · The Box couldn't feed {slot}"),
-                (crate::data::i18n::Language::French, true) => format!("Pause · La Box n’a pas pu alimenter {slot}"),
-                (crate::data::i18n::Language::Russian, true) => format!("Пауза · Box не смог подать {slot}"),
-                (crate::data::i18n::Language::Chinese, false) => format!("暂停 · {slot} 耗材用尽"),
-                (crate::data::i18n::Language::Japanese, false) => format!("一時停止 · {slot} のフィラメント切れ"),
-                (crate::data::i18n::Language::Chinese, true) => format!("暂停 · Box 无法送入 {slot}"),
-                (crate::data::i18n::Language::Japanese, true) => format!("一時停止 · Box が {slot} を送れません"),
+            let status = match r.no_slot {
+                Some(tool) => say!(s.language(), "screen.paused_t_has_no_box_slot", tool = tool),
+                None if r.tangled => say!(s.language(), "screen.paused_not_fed", slot = slot),
+                None => say!(s.language(), "screen.paused_ran_out", slot = slot),
             };
             Some(Bar { status, warn: true, progress, ..Bar::default() })
         }
         Screen::SpoolChoice => Some(Bar {
-            status: match s.language() {
-                crate::data::i18n::Language::Hungarian => "Szünet · külső tekercs a fejnél".into(),
-                crate::data::i18n::Language::English => "Paused · external spool at the toolhead".into(),
-                crate::data::i18n::Language::French => "Pause · bobine externe dans la tête".into(),
-                crate::data::i18n::Language::Russian => "Пауза · внешняя катушка у печатающей головки".into(),
-                crate::data::i18n::Language::Chinese => "暂停 · 工具头处为外置料盘".into(),
-                crate::data::i18n::Language::Japanese => "一時停止 · ツールヘッドに外部スプール".into(),
-            },
+            status: say!(s.language(), "screen.paused_external_spool_at_the_toolhead").into(),
             warn: true,
             progress,
             ..Bar::default()
@@ -494,46 +464,12 @@ pub fn ended_status(s: &State, job: &Job) -> String {
         .as_ref()
         .filter(|j| j.filename == job.filename)
         .and_then(|j| j.end_time)
-        .map(|t| match s.language() {
-            crate::data::i18n::Language::Hungarian => {
-                format!(" · {}", format::clock(t, s.twelve_hour, s.language()))
-            }
-            crate::data::i18n::Language::English => {
-                format!(" at {}", format::clock(t, s.twelve_hour, s.language()))
-            }
-            crate::data::i18n::Language::French => {
-                format!(" à {}", format::clock(t, s.twelve_hour, s.language()))
-            }
-            crate::data::i18n::Language::Russian => {
-                format!(" в {}", format::clock(t, s.twelve_hour, s.language()))
-            }
-            crate::data::i18n::Language::Chinese => {
-                format!("，{}", format::clock(t, s.twelve_hour, s.language()))
-            }
-            crate::data::i18n::Language::Japanese => {
-                format!("、{}", format::clock(t, s.twelve_hour, s.language()))
-            }
-        })
+        .map(|t| say!(s.language(), "screen.at_time", time = format::clock(t, s.twelve_hour, s.language())))
         .unwrap_or_default();
-    match (s.language(), job.state) {
-        (crate::data::i18n::Language::Hungarian, JobState::Complete) => format!("Elkészült{at}"),
-        (crate::data::i18n::Language::English, JobState::Complete) => format!("Finished{at}"),
-        (crate::data::i18n::Language::French, JobState::Complete) => format!("Terminée{at}"),
-        (crate::data::i18n::Language::Hungarian, JobState::Cancelled) => format!("Megszakítva{at}"),
-        (crate::data::i18n::Language::English, JobState::Cancelled) => format!("Cancelled{at}"),
-        (crate::data::i18n::Language::French, JobState::Cancelled) => format!("Annulée{at}"),
-        (crate::data::i18n::Language::Hungarian, _) => "Hiba miatt leállt".to_string(),
-        (crate::data::i18n::Language::English, _) => "Stopped with an error".to_string(),
-        (crate::data::i18n::Language::French, _) => "Arrêtée sur une erreur".to_string(),
-        (crate::data::i18n::Language::Russian, JobState::Complete) => format!("Завершено{at}"),
-        (crate::data::i18n::Language::Russian, JobState::Cancelled) => format!("Отменено{at}"),
-        (crate::data::i18n::Language::Russian, _) => "Остановлено из-за ошибки".to_string(),
-        (crate::data::i18n::Language::Chinese, JobState::Complete) => format!("已完成{at}"),
-        (crate::data::i18n::Language::Japanese, JobState::Complete) => format!("完了{at}"),
-        (crate::data::i18n::Language::Chinese, JobState::Cancelled) => format!("已取消{at}"),
-        (crate::data::i18n::Language::Japanese, JobState::Cancelled) => format!("キャンセル{at}"),
-        (crate::data::i18n::Language::Chinese, _) => "因错误停止".to_string(),
-        (crate::data::i18n::Language::Japanese, _) => "エラーで停止".to_string(),
+    match job.state {
+        JobState::Complete => say!(s.language(), "screen.finished_at", at = at),
+        JobState::Cancelled => say!(s.language(), "screen.cancelled_at", at = at),
+        _ => say!(s.language(), "home.job.error").into(),
     }
 }
 
@@ -556,11 +492,6 @@ pub fn shown(s: &State, view: &PrintView, knob: &Knob) -> f64 {
     view.pending.iter().find(|p| p.knob == *knob).map_or_else(|| reported(&s.printer, knob), |p| p.value)
 }
 
-/// A heater's targets from its configuration and its advertised maximum.
-pub fn heater_range(p: &Printer, object: &str, target: f64) -> TargetRange {
-    heaters::target_range(p.settings.get(object), heaters::advertised_max(&p.settings, object), target)
-}
-
 /// Where − (`up` false) or + takes a knob from what's shown, or None when it does nothing there, as before Klipper is
 /// ready.
 pub fn next(s: &State, view: &PrintView, knob: &Knob, up: bool) -> Option<f64> {
@@ -577,7 +508,7 @@ pub fn next(s: &State, view: &PrintView, knob: &Knob, up: bool) -> Option<f64> {
     };
     match knob {
         Knob::Heater(o) => {
-            let range = heater_range(&s.printer, o, v);
+            let range = heaters::range(&s.printer, o);
             let (down, upward) = heaters::target_steps(v, range, TEMP_STEP, heaters::start_target(o));
             if up {
                 upward
@@ -609,7 +540,7 @@ pub fn command(p: &Printer, knob: &Knob, value: f64, base: f64) -> Option<String
         Knob::Flow => cmd::flow(value),
         Knob::ZOffset => cmd::z_adjust(p, value - base),
         Knob::PressureAdvance => cmd::pressure_advance(value),
-        Knob::Fan(o) => cmd::fan(tune_fans(p).into_iter().find(|f| f.object == *o)?.p, value),
+        Knob::Fan(o) => control::fan_gcode(control::fans(p).into_iter().find(|f| f.object == *o)?.p, value),
     })
 }
 

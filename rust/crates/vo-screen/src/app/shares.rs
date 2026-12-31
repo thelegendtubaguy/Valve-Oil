@@ -5,7 +5,7 @@
 
 use super::{App, Event};
 use crate::data::format::display_name;
-use crate::data::i18n::{text, Language};
+use crate::data::i18n::Language;
 use crate::data::shares::{self, on_share, Copy, CopyState, Failure, Share};
 use crate::data::status_service::{self, Answer};
 use crate::screens::files::{FilesAction, FilesTab};
@@ -47,15 +47,14 @@ pub(super) struct Work {
 
 impl App {
     fn share_call(&mut self, call: Call, route: &'static str, body: Option<Value>) {
-        let tx = self.tx.clone();
         let asked = call.clone();
-        let started = std::thread::Builder::new().name("share".into()).stack_size(128 * 1024).spawn(move || {
+        let started = self.spawn("share", 128, move |tx| {
             let address = vo_common::net::local(shares::ADDRESS);
             let method = if body.is_some() { "POST" } else { "GET" };
             let result = status_service::request(&address, "shares", TIMEOUT, method, route, body.as_ref());
             let _ = tx.send(Event::Share(Reply { call, result }));
         });
-        if started.is_err() {
+        if !started {
             self.share_reply(Reply { call: asked, result: Err(String::new()) });
         }
     }
@@ -217,7 +216,7 @@ impl App {
             CopyState::Done if self.view.setup.is_none() => self.open_setup(&copy.file, None, Tab::Files),
             CopyState::Failed(why) if why.code == "printing" => {
                 let stopped = "The copy stopped because the printer started something else.";
-                self.toast(Toast::error(text(self.state.language(), stopped), Instant::now()));
+                self.toast(Toast::error(self.state.language().text(stopped), Instant::now()));
             }
             CopyState::Failed(why) if why.code != "cancelled" => self.share_failed(why),
             _ => {}
@@ -226,27 +225,13 @@ impl App {
 }
 
 fn only_first(count: usize, language: Language) -> String {
-    match language {
-        Language::English => format!("Only the first {count} files and folders are shown."),
-        Language::French => format!("Seuls les {count} premiers fichiers et dossiers sont affichés."),
-        Language::Hungarian => format!("Csak az első {count} fájl és mappa látszik."),
-        Language::Russian => format!("Показаны только первые файлы и папки: {count}."),
-        Language::Chinese => format!("仅显示前 {count} 个文件和文件夹。"),
-        Language::Japanese => format!("最初の {count} 件のファイルとフォルダーだけを表示しています。"),
-    }
+    say!(language, "files.share.more", limit = count)
 }
 
 /// "Copying lid", as VO UI's `files.share.copying` has it.
 pub(crate) fn copying(path: &str, language: Language) -> String {
     let name = display_name(path);
-    match language {
-        Language::English => format!("Copying {name}"),
-        Language::French => format!("Copie de {name}"),
-        Language::Hungarian => format!("{name} másolása"),
-        Language::Russian => format!("Копирование {name}"),
-        Language::Chinese => format!("正在复制 {name}"),
-        Language::Japanese => format!("{name} をコピー中"),
-    }
+    say!(language, "files.share.copying", name = name)
 }
 
 #[cfg(test)]

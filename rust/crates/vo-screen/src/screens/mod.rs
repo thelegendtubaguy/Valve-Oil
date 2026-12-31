@@ -40,6 +40,7 @@ use crate::data::printer::Klippy;
 use crate::data::state::{Identity, State};
 use crate::gfx::color::{Color, Theme};
 use crate::gfx::geom::Rect;
+use crate::gfx::icons::Icon;
 use crate::gfx::image::{image_id, Image};
 use crate::gfx::text::Fonts;
 use crate::ui::frame::{Frame, Ui};
@@ -246,18 +247,18 @@ pub fn status_line(s: &State) -> String {
     let p = &s.printer;
     if !s.connected {
         return if p.klippy == Klippy::Unknown {
-            crate::data::i18n::text(s.language(), "Loading…").into()
+            s.language().text("Loading…").into()
         } else {
-            crate::data::i18n::text(s.language(), "Offline").into()
+            s.language().text("Offline").into()
         };
     }
     match p.klippy {
         Klippy::Ready => {}
-        Klippy::Unknown => return crate::data::i18n::text(s.language(), "Loading…").into(),
-        Klippy::Startup => return crate::data::i18n::text(s.language(), "Klipper startup").into(),
-        Klippy::Error => return crate::data::i18n::text(s.language(), "Klipper error").into(),
-        Klippy::Shutdown => return crate::data::i18n::text(s.language(), "Klipper shutdown").into(),
-        Klippy::Disconnected => return crate::data::i18n::text(s.language(), "Klipper disconnected").into(),
+        Klippy::Unknown => return s.language().text("Loading…").into(),
+        Klippy::Startup => return s.language().text("Klipper startup").into(),
+        Klippy::Error => return s.language().text("Klipper error").into(),
+        Klippy::Shutdown => return s.language().text("Klipper shutdown").into(),
+        Klippy::Disconnected => return s.language().text("Klipper disconnected").into(),
     }
     let job = Job::read(p);
     let pct = (job.progress() * 100.0).floor();
@@ -267,27 +268,8 @@ pub fn status_line(s: &State) -> String {
             // Its own name, since a filament's would lose its capitals here.
             let now = stages.iter().find(|st| st.state == crate::data::start_stages::StageState::Now);
             match now.map(|now| crate::data::start_stages::label(&now.name, s.language())) {
-                Some(stage) => match s.language() {
-                    crate::data::i18n::Language::Hungarian => {
-                        format!("Indítás · {}", stage.to_lowercase())
-                    }
-                    crate::data::i18n::Language::English => {
-                        format!("Starting · {}", stage.to_lowercase())
-                    }
-                    crate::data::i18n::Language::French => {
-                        format!("Démarrage · {}", stage.to_lowercase())
-                    }
-                    crate::data::i18n::Language::Russian => {
-                        format!("Запуск · {}", stage.to_lowercase())
-                    }
-                    crate::data::i18n::Language::Chinese => {
-                        format!("启动中 · {}", stage.to_lowercase())
-                    }
-                    crate::data::i18n::Language::Japanese => {
-                        format!("開始中 · {}", stage.to_lowercase())
-                    }
-                },
-                None if !stages.is_empty() => crate::data::i18n::text(s.language(), "Starting").into(),
+                Some(stage) => say!(s.language(), "screen.starting_stage", stage = stage.to_lowercase()),
+                None if !stages.is_empty() => s.language().text("Starting").into(),
                 None => printing_line(s, &job, pct),
             }
         }
@@ -296,88 +278,27 @@ pub fn status_line(s: &State) -> String {
             // VO UI's job card: heating the nozzle back up, then purging and wiping.
             let target = p.num("extruder", "target").unwrap_or(0.0);
             let temp = p.num("extruder", "temperature").unwrap_or(0.0);
-            match (s.language(), target > 0.0 && temp < target - 2.0) {
-                (crate::data::i18n::Language::Hungarian, true) => {
-                    format!("Folytatás · fúvóka fűtése {target:.0}°-ra")
-                }
-                (crate::data::i18n::Language::English, true) => {
-                    format!("Resuming · heating the nozzle to {target:.0}°")
-                }
-                (crate::data::i18n::Language::French, true) => format!("Reprise · chauffe de la buse à {target:.0}°"),
-                (crate::data::i18n::Language::Hungarian, false) => "Folytatás · fúvóka öblítése és törlése".into(),
-                (crate::data::i18n::Language::English, false) => "Resuming · purging and wiping the nozzle".into(),
-                (crate::data::i18n::Language::French, false) => "Reprise · purge et essuyage de la buse".into(),
-                (crate::data::i18n::Language::Russian, true) => {
-                    format!("Продолжение · нагрев сопла до {target:.0}°")
-                }
-                (crate::data::i18n::Language::Russian, false) => "Продолжение · продувка и очистка сопла".into(),
-                (crate::data::i18n::Language::Chinese, true) => {
-                    format!("继续中 · 喷嘴加热至 {target:.0}°")
-                }
-                (crate::data::i18n::Language::Japanese, true) => {
-                    format!("再開中 · ノズルを {target:.0}° に加熱")
-                }
-                (crate::data::i18n::Language::Chinese, false) => "继续中 · 排料并擦拭喷嘴".into(),
-                (crate::data::i18n::Language::Japanese, false) => "再開中 · パージとノズルの拭き取り".into(),
+            if target > 0.0 && temp < target - 2.0 {
+                say!(s.language(), "screen.resuming_heating", target = format_args!("{target:.0}"))
+            } else {
+                say!(s.language(), "screen.resuming_purging").into()
             }
         }
-        JobState::Paused => match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("Szünet · {pct}%"),
-            crate::data::i18n::Language::English => format!("Paused · {pct}%"),
-            crate::data::i18n::Language::French => format!("Pause · {pct} %"),
-            crate::data::i18n::Language::Russian => format!("Пауза · {pct}%"),
-            crate::data::i18n::Language::Chinese => format!("已暂停 · {pct}%"),
-            crate::data::i18n::Language::Japanese => format!("一時停止中 · {pct}%"),
-        },
+        JobState::Paused => say!(s.language(), "screen.paused_percent", pct = pct),
         _ if p.get(crate::data::box_model::MOTION, "busy").as_bool() == Some(true) => {
-            crate::data::i18n::text(s.language(), "Box busy").into()
+            s.language().text("Box busy").into()
         }
-        _ => crate::data::i18n::text(s.language(), "Ready").into(),
+        _ => s.language().text("Ready").into(),
     }
 }
 
 /// "Printing · 47% · done at 17:03".
 fn printing_line(s: &State, job: &Job, pct: f64) -> String {
-    match job.state {
-        JobState::Printing => match job.remaining(s.job_meta()) {
-            Some(left) => match s.language() {
-                crate::data::i18n::Language::Hungarian => {
-                    format!("Nyomtatás · {pct}% · vége {}", format::clock(s.now + left, s.twelve_hour, s.language()))
-                }
-                crate::data::i18n::Language::English => {
-                    format!("Printing · {pct}% · done at {}", format::clock(s.now + left, s.twelve_hour, s.language()))
-                }
-                crate::data::i18n::Language::French => {
-                    format!("Impression · {pct} % · fin à {}", format::clock(s.now + left, s.twelve_hour, s.language()))
-                }
-                crate::data::i18n::Language::Russian => {
-                    format!("Печать · {pct}% · до {}", format::clock(s.now + left, s.twelve_hour, s.language()))
-                }
-                crate::data::i18n::Language::Chinese => {
-                    format!("打印中 · {pct}% · 预计 {} 完成", format::clock(s.now + left, s.twelve_hour, s.language()))
-                }
-                crate::data::i18n::Language::Japanese => {
-                    format!("印刷中 · {pct}% · {} に完了予定", format::clock(s.now + left, s.twelve_hour, s.language()))
-                }
-            },
-            None => match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("Nyomtatás · {pct}%"),
-                crate::data::i18n::Language::English => format!("Printing · {pct}%"),
-                crate::data::i18n::Language::French => format!("Impression · {pct} %"),
-                crate::data::i18n::Language::Russian => format!("Печать · {pct}%"),
-                crate::data::i18n::Language::Chinese => format!("打印中 · {pct}%"),
-                crate::data::i18n::Language::Japanese => format!("印刷中 · {pct}%"),
-            },
-        },
-        _ => match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("Nyomtatás · {pct}%"),
-            crate::data::i18n::Language::English => format!("Printing · {pct}%"),
-            crate::data::i18n::Language::French => format!("Impression · {pct} %"),
-            crate::data::i18n::Language::Russian => format!("Печать · {pct}%"),
-            crate::data::i18n::Language::Chinese => format!("打印中 · {pct}%"),
-            crate::data::i18n::Language::Japanese => format!("印刷中 · {pct}%"),
-        },
-    }
+    let Some(left) = job.remaining(s.job_meta()) else {
+        return say!(s.language(), "app.status.printing", pct = pct);
+    };
+    let time = format::clock(s.now + left, s.twelve_hour, s.language());
+    say!(s.language(), "screen.printing_done_at", pct = pct, time = time)
 }
 
 /// The power-loss resume's safety check under its question, VO UI's `home.power_loss.resume_body` without its first
@@ -410,20 +331,17 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
             qbox::title(&view.qbox, s.language()).map(|t| (t, Action::Box(qbox::BoxAction::Back)))
         }
         Tab::Home if !printing => match (&view.preheat, &view.dry) {
-            (Some(_), _) => {
-                Some((crate::data::i18n::text(s.language(), "Preheat").into(), Action::Preheat(preheat::Act::Back)))
-            }
+            (Some(_), _) => Some((s.language().text("Preheat").into(), Action::Preheat(preheat::Act::Back))),
             (None, Some(d)) if dry::shows(s, d) => {
-                Some((crate::data::i18n::text(s.language(), "Dry filament").into(), Action::Dry(dry::Act::Back)))
+                Some((s.language().text("Dry filament").into(), Action::Dry(dry::Act::Back)))
             }
             _ => None,
         },
         Tab::Control if lubricate::page(s, &view.control).is_some() => lubricate::page(s, &view.control)
-            .map(|page| (page.job.text(s.language(), "title"), Action::Lubricate(lubricate::Act::Back))),
-        Tab::Control if view.control.light_picker => Some((
-            crate::data::i18n::text(s.language(), "RGB effect").into(),
-            Action::Control(control::Act::RgbPicker(false)),
-        )),
+            .map(|page| (page.job.text(s.language(), "title").into(), Action::Lubricate(lubricate::Act::Back))),
+        Tab::Control if view.control.light_picker => {
+            Some((s.language().text("RGB effect").into(), Action::Control(control::Act::RgbPicker(false))))
+        }
         _ => None,
     };
     let home = view.tab == Tab::Home;
@@ -509,140 +427,89 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
     }
     hotend::draw(&mut ui, s, &view.hotend);
     let screen = crate::screens::frame::screen();
+    let language = ui.locale();
+    let tr = |text: &'static str| language.text(text);
+    // A question, what's under it, the answer that keeps things as they are, and the one that acts.
+    let ask = |ui: &mut Ui<Action>, question: &str, body: Option<&str>, keep, act: (Label, ButtonKind), on_act| {
+        widgets::confirm(ui, screen, question, body, Label::new(keep, 17.0), act, Action::Dismiss, on_act);
+    };
+    let label = |text| Label::new(text, 17.0);
     match view.dialog {
         Some(Dialog::Estop) => {
-            let (question, keep, stop) =
-                (ui.tr("Stop the printer now?"), ui.tr("Keep going"), crate::data::i18n::estop(ui.locale()));
-            widgets::confirm(
+            let stop = label(say!(language, "app.topbar.estop_short")).icon(Icon::OctagonX, 20.0);
+            ask(
                 &mut ui,
-                screen,
-                question,
-                Label::new(keep, 17.0),
-                (Label::new(stop, 17.0).icon(crate::gfx::icons::Icon::OctagonX, 20.0), ButtonKind::Danger),
-                Action::Dismiss,
+                tr("Stop the printer now?"),
+                None,
+                tr("Keep going"),
+                (stop, ButtonKind::Danger),
                 Action::StopNow,
-            )
+            );
         }
         Some(Dialog::Cancel) => {
-            let (question, keep, cancel) = (ui.tr("Cancel this print?"), ui.tr("Keep printing"), ui.tr("Cancel print"));
-            widgets::confirm(
+            let cancel = label(tr("Cancel print")).icon(Icon::X, 20.0);
+            ask(
                 &mut ui,
-                screen,
-                question,
-                Label::new(keep, 17.0),
-                (Label::new(cancel, 17.0).icon(crate::gfx::icons::Icon::X, 20.0), ButtonKind::Danger),
-                Action::Dismiss,
+                tr("Cancel this print?"),
+                None,
+                tr("Keep printing"),
+                (cancel, ButtonKind::Danger),
                 Action::CancelNow,
-            )
+            );
         }
         Some(Dialog::Calibration(step)) => {
             let (question, detail) = calibration::question(step);
-            let (question, detail, back, start) = (ui.tr(question), ui.tr(detail), ui.tr("Back"), ui.tr("Start"));
-            widgets::confirm_body(
-                &mut ui,
-                screen,
-                question,
-                detail,
-                Label::new(back, 17.0),
-                (Label::new(start, 17.0), ButtonKind::Primary),
-                Action::Dismiss,
-                Action::Calibration(calibration::Act::ConfirmRun),
-            )
+            let start = (label(tr("Start")), ButtonKind::Primary);
+            let confirm = Action::Calibration(calibration::Act::ConfirmRun);
+            ask(&mut ui, tr(question), Some(tr(detail)), tr("Back"), start, confirm);
         }
-        Some(Dialog::BedScrews(ask)) => {
-            let (question, detail) = bed_screws::question(s, ask);
-            let (question, detail, back, start) = (ui.tr(question), ui.tr(detail), ui.tr("Back"), ui.tr("Start"));
-            let confirm = match ask {
-                bed_screws::Ask::Check => bed_screws::Act::ConfirmCheck,
-            };
-            widgets::confirm_body(
-                &mut ui,
-                screen,
-                question,
-                detail,
-                Label::new(back, 17.0),
-                (Label::new(start, 17.0), ButtonKind::Primary),
-                Action::Dismiss,
-                Action::BedScrews(confirm),
-            )
+        Some(Dialog::BedScrews(about @ bed_screws::Ask::Check)) => {
+            let (question, detail) = bed_screws::question(s, about);
+            let start = (label(tr("Start")), ButtonKind::Primary);
+            let confirm = Action::BedScrews(bed_screws::Act::ConfirmCheck);
+            ask(&mut ui, tr(question), Some(tr(detail)), tr("Back"), start, confirm);
         }
-        Some(Dialog::FilamentMeasure(ask)) => {
-            let (question, detail, confirm) = filament_measure::question(s, &view.settings.filament_measure, ask);
-            let (back, confirm) = (ui.tr("Back"), ui.tr(confirm));
-            let kind = match ask {
+        Some(Dialog::FilamentMeasure(about)) => {
+            let (question, detail, confirm) = filament_measure::question(s, &view.settings.filament_measure, about);
+            let kind = match about {
                 filament_measure::Ask::Measure(_) => ButtonKind::Primary,
                 filament_measure::Ask::Remove => ButtonKind::Danger,
             };
-            widgets::confirm_body(
-                &mut ui,
-                screen,
-                &question,
-                &detail,
-                Label::new(back, 17.0),
-                (Label::new(confirm, 17.0), kind),
-                Action::Dismiss,
-                Action::FilamentMeasure(filament_measure::Act::Confirm(ask)),
-            )
+            let on_confirm = Action::FilamentMeasure(filament_measure::Act::Confirm(about));
+            ask(&mut ui, &question, Some(&detail), tr("Back"), (label(tr(confirm)), kind), on_confirm);
         }
         Some(Dialog::RemoveHotend(ref name)) => {
-            let question = ui.tr("Remove {name}?").replace("{name}", name);
-            let (body, back, remove) =
-                (ui.tr("Everything measured with it is removed too."), ui.tr("Back"), ui.tr("Remove"));
-            widgets::confirm_body(
-                &mut ui,
-                screen,
-                &question,
-                body,
-                Label::new(back, 17.0),
-                (Label::new(remove, 17.0), ButtonKind::Danger),
-                Action::Dismiss,
-                Action::Hotend(hotend::Act::Remove(name.clone())),
-            )
+            let question = say!(language, "control.macros.remove_title", name = name);
+            let remove = (label(tr("Remove")), ButtonKind::Danger);
+            let body = tr("Everything measured with it is removed too.");
+            ask(&mut ui, &question, Some(body), tr("Back"), remove, Action::Hotend(hotend::Act::Remove(name.clone())));
         }
         // VO UI's confirmations for the power-loss resume; Resume keeps VO UI's safety check.
         Some(Dialog::ResumePrint) => {
-            let (question, back, resume) = (ui.tr("Resume this print?"), ui.tr("Back"), ui.tr("Resume print"));
-            let check = ui.tr(RESUME_CHECK);
             // The icon goes when the label wouldn't keep 16 px each side in its half of the card (`width` holds 12 of
             // them), as in Russian.
-            let iconed = Label::new(resume, 17.0).icon(crate::gfx::icons::Icon::Play, 20.0);
+            let text = label(tr("Resume print"));
+            let iconed = text.icon(Icon::Play, 20.0);
             let half = (440.0 - 40.0 - 12.0) / 2.0;
-            let resume_label = if iconed.width(&ui) + 8.0 <= half { iconed } else { Label::new(resume, 17.0) };
-            widgets::confirm_body(
+            let resume = if iconed.width(&ui) + 8.0 <= half { iconed } else { text };
+            let action = Action::PowerLoss(home::PowerLossAct::Resume);
+            ask(
                 &mut ui,
-                screen,
-                question,
-                check,
-                Label::new(back, 17.0),
-                (resume_label, ButtonKind::Primary),
-                Action::Dismiss,
-                Action::PowerLoss(home::PowerLossAct::Resume),
-            )
+                tr("Resume this print?"),
+                Some(tr(RESUME_CHECK)),
+                tr("Back"),
+                (resume, ButtonKind::Primary),
+                action,
+            );
         }
         Some(Dialog::DiscardPrint) => {
-            let (question, back, discard) = (ui.tr("Discard this print?"), ui.tr("Back"), ui.tr("Discard"));
-            widgets::confirm(
-                &mut ui,
-                screen,
-                question,
-                Label::new(back, 17.0),
-                (Label::new(discard, 17.0).icon(crate::gfx::icons::Icon::X, 20.0), ButtonKind::Danger),
-                Action::Dismiss,
-                Action::PowerLoss(home::PowerLossAct::Discard),
-            )
+            let discard = (label(tr("Discard")).icon(Icon::X, 20.0), ButtonKind::Danger);
+            let action = Action::PowerLoss(home::PowerLossAct::Discard);
+            ask(&mut ui, tr("Discard this print?"), None, tr("Back"), discard, action);
         }
         Some(Dialog::DryBed) => {
-            let (question, back) = (ui.tr("Make sure the bed is empty."), ui.tr("Back"));
-            let start = ui.locale().select("Start", "Начать");
-            widgets::confirm(
-                &mut ui,
-                screen,
-                question,
-                Label::new(back, 17.0),
-                (Label::new(start, 17.0), ButtonKind::Primary),
-                Action::Dismiss,
-                Action::Dry(dry::Act::Confirm),
-            )
+            let start = (label(say!(language, "tune.full.start")), ButtonKind::Primary);
+            ask(&mut ui, tr("Make sure the bed is empty."), None, tr("Back"), start, Action::Dry(dry::Act::Confirm));
         }
         Some(Dialog::Lubricate) => lubricate::ask(&mut ui, s),
         None => {}
@@ -671,6 +538,22 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
         probe_notice::draw(&mut ui, &notice, &view.probe_notice);
     }
     ui.finish()
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    /// A frame of the state and view, without the printer's logo.
+    pub fn frame_of(s: &State, v: &View) -> Frame<Action> {
+        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
+        build(s, &look, v, &Fonts::new(), None)
+    }
+
+    /// What that frame offers.
+    pub fn offered_in(s: &State, v: &View) -> Vec<Action> {
+        frame_of(s, v).hits.into_iter().map(|(_, action)| action).collect()
+    }
 }
 
 #[cfg(test)]

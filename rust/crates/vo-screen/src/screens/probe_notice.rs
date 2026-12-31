@@ -6,6 +6,8 @@
 
 use super::Action;
 use crate::data::files::truthy;
+use crate::data::i18n::fill;
+use crate::data::i18n::Language;
 use crate::data::printer::{Klippy, Printer};
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
@@ -68,99 +70,23 @@ fn signed(v: f64) -> String {
 
 /// The notice's paragraphs. Without all three offsets, the first, which tells them, is left out, and without `adjust`,
 /// the change to print as before is too.
-pub fn paragraphs(n: &Notice, language: crate::data::i18n::Language) -> Vec<String> {
+pub fn paragraphs(n: &Notice, language: Language) -> Vec<String> {
     let mut out = Vec::with_capacity(3);
     if let (Some(from), Some(to), Some(adjust)) = (n.from, n.to, n.adjust) {
-        out.push(match language {
-            crate::data::i18n::Language::Hungarian => {
-                let way = if adjust > 0.0 { "közelebb" } else { "távolabb" };
-                format!(
-                    "A Valve Oil visszaállította a szonda gyári Z-eltolását ({} mm). Eddig {} mm volt. Az első réteg így {} mm-rel {way} kerül az asztalhoz képest.",
-                    mm(to), mm(from), mm(adjust.abs()),
-                )
-            }
-            crate::data::i18n::Language::English => {
-                let way = if adjust > 0.0 { "closer to" } else { "farther from" };
-                format!(
-                    "Valve Oil set the probe's Z offset back to QIDI's {} mm. It was {} mm, so prints now come out {} mm {way} the bed than before.",
-                    mm(to), mm(from), mm(adjust.abs()),
-                )
-            }
-            crate::data::i18n::Language::French => {
-                let way = if adjust > 0.0 { "plus près du" } else { "plus loin du" };
-                format!(
-                    "Valve Oil a remis l’offset Z de la sonde à la valeur QIDI de {} mm. Il était de {} mm, donc les impressions sortent {} mm {way} plateau qu’avant.",
-                    mm(to), mm(from), mm(adjust.abs()),
-                )
-            },
-            crate::data::i18n::Language::Russian => {
-                let way = if adjust > 0.0 { "ближе к столу" } else { "дальше от стола" };
-                format!(
-                    "Valve Oil вернул смещение Z датчика к значению QIDI: {} мм. Было {} мм, поэтому теперь модель печатается на {} мм {way}, чем раньше.",
-                    mm(to), mm(from), mm(adjust.abs()),
-                )
-            }
-            crate::data::i18n::Language::Chinese => {
-                let way = if adjust > 0.0 { "更靠近热床" } else { "更远离热床" };
-                format!(
-                    "Valve Oil 已将探针的 Z 偏移恢复为 QIDI 的 {} mm。原来为 {} mm，因此现在打印结果比之前{way} {} mm。",
-                    mm(to), mm(from), mm(adjust.abs()),
-                )
-            }
-            crate::data::i18n::Language::Japanese => {
-                let way = if adjust > 0.0 { "ベッドに近く" } else { "ベッドから遠く" };
-                format!(
-                    "Valve Oil がプローブの Z オフセットを QIDI の {} mm に戻しました。以前は {} mm だったため、印刷は以前より {2} mm {way}なります。",
-                    mm(to), mm(from), mm(adjust.abs()),
-                )
-            }
-        });
+        let change = if adjust > 0.0 {
+            say!(language, "app.probe_offset.changed_closer")
+        } else {
+            say!(language, "app.probe_offset.changed_farther")
+        };
+        out.push(fill(change, &[("to", &mm(to)), ("from", &mm(from)), ("shift", &mm(adjust.abs()))]));
     }
-    let mut how = match language {
-        crate::data::i18n::Language::Hungarian => {
-            "Mostantól csak a nyomtatási Z-eltolást állítsd. A gép megőrzi a nyomtatások között.".to_string()
-        }
-        crate::data::i18n::Language::English => {
-            "From now on, set the Z offset only with the print Z offset, which the printer saves between prints."
-                .to_string()
-        }
-        crate::data::i18n::Language::French => "Désormais, réglez l’offset Z uniquement avec l’offset Z d’impression, que l’imprimante garde d’une impression à l’autre.".to_string(),
-        crate::data::i18n::Language::Russian => {
-            "Теперь задавайте смещение Z только через смещение Z печати: принтер сохраняет его между заданиями."
-                .to_string()
-        }
-        crate::data::i18n::Language::Chinese => {
-            "今后请只用打印 Z 偏移来设置 Z 偏移，打印机会在打印之间保存它。".to_string()
-        }
-        crate::data::i18n::Language::Japanese => {
-            "今後、Z オフセットは印刷の Z オフセットだけで設定してください。プリンターは印刷をまたいで保存します。"
-                .to_string()
-        }
-    };
+    let mut how = say!(language, "app.probe_offset.from_now_on").to_string();
     if let Some(adjust) = n.adjust {
-        match language {
-            crate::data::i18n::Language::Hungarian => {
-                how.push_str(&format!(" A korábbi nyomtatáshoz módosítsd ennyivel · {} mm.", signed(adjust)));
-            }
-            crate::data::i18n::Language::English => {
-                how.push_str(&format!(" To print as before, change it by {} mm.", signed(adjust)));
-            }
-            crate::data::i18n::Language::French => {
-                how.push_str(&format!(" Pour imprimer comme avant, modifiez-le de {} mm.", signed(adjust)));
-            }
-            crate::data::i18n::Language::Russian => {
-                how.push_str(&format!(" Чтобы печатать как раньше, измените его на {} мм.", signed(adjust)));
-            }
-            crate::data::i18n::Language::Chinese => {
-                how.push_str(&format!("如需按原样打印，请将其调整 {} mm。", signed(adjust)));
-            }
-            crate::data::i18n::Language::Japanese => {
-                how.push_str(&format!("以前と同じように印刷するには、{} mm 調整してください。", signed(adjust)));
-            }
-        }
+        how.push_str(language.space());
+        how.push_str(&say!(language, "app.probe_offset.adjust", adjust = signed(adjust)));
     }
     out.push(how);
-    out.push(crate::data::i18n::text(language, CONFIRM).into());
+    out.push(language.text(CONFIRM).into());
     out
 }
 
@@ -246,45 +172,24 @@ pub fn draw(ui: &mut Ui<Action>, notice: &Notice, ack: &Ack) {
     let inner = card.inset(PAD);
 
     let mut y = inner.y;
-    ui.push(Step::Icon {
-        icon: Icon::TriangleAlert,
-        x: inner.x,
-        y: y + (lh(TITLE_SIZE) - ICON) / 2.0,
-        size: ICON,
-        color: t.warn,
-    });
-    for line in &title_lines {
-        widgets::text(ui, inner.x + title_x, y, lh(TITLE_SIZE), line, title, t.warn);
-        y += lh(TITLE_SIZE);
-    }
+    widgets::icon(ui, Icon::TriangleAlert, (inner.x, y + lh(TITLE_SIZE) / 2.0), ICON, t.warn);
+    widgets::lines(ui, (inner.x + title_x, y), lh(TITLE_SIZE), &title_lines, title, t.warn);
     y = inner.y + title_h + 18.0;
     for (i, (lines, style)) in blocks.iter().enumerate() {
         if i > 0 {
             y += GAP;
         }
         let color = if i + 1 == blocks.len() { t.ink } else { t.ink_2 };
-        for line in lines {
-            widgets::text(ui, inner.x, y, lh(BODY_SIZE), line, *style, color);
-            y += lh(BODY_SIZE);
-        }
+        y = widgets::lines(ui, (inner.x, y), lh(BODY_SIZE), lines, *style, color);
     }
 
     let button = Rect::new(inner.x, inner.bottom() - BUTTON_H, inner.w, BUTTON_H);
     if !error.is_empty() {
-        let mut ey = button.y - GAP - error.len() as f32 * lh(ERROR_SIZE);
+        let ey = button.y - GAP - error.len() as f32 * lh(ERROR_SIZE);
         let size = 17.0;
-        ui.push(Step::Icon {
-            icon: Icon::CircleAlert,
-            x: inner.x,
-            y: ey + (lh(ERROR_SIZE) - size) / 2.0,
-            size,
-            color: t.bad,
-        });
+        widgets::icon(ui, Icon::CircleAlert, (inner.x, ey + lh(ERROR_SIZE) / 2.0), size, t.bad);
         let style = TextStyle::new(ERROR_SIZE, SEMIBOLD);
-        for line in &error {
-            widgets::text(ui, inner.x + 26.0, ey, lh(ERROR_SIZE), line, style, t.bad);
-            ey += lh(ERROR_SIZE);
-        }
+        widgets::lines(ui, (inner.x + 26.0, ey), lh(ERROR_SIZE), &error, style, t.bad);
     }
     let action = Action::ProbeNotice(Act::Acknowledge);
     if ack.busy() {
@@ -299,9 +204,8 @@ pub fn draw(ui: &mut Ui<Action>, notice: &Notice, ack: &Ack) {
 mod tests {
     use super::*;
     use crate::data::commands::Call;
-    use crate::gfx::color::Theme;
-    use crate::gfx::text::Fonts;
-    use crate::screens::{build, Look, View};
+    use crate::screens::testing::{frame_of, offered_in};
+    use crate::screens::View;
     use serde_json::{json, Value};
     use std::path::Path;
 
@@ -318,9 +222,7 @@ mod tests {
     }
 
     fn targets(s: &State, v: &View) -> Vec<Action> {
-        let fonts = Fonts::new();
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-        build(s, &look, v, &fonts, None).hits.into_iter().map(|(_, a)| a).collect()
+        offered_in(s, v)
     }
 
     #[test]
@@ -341,7 +243,7 @@ mod tests {
     fn the_text_says_which_way_and_by_how_much() {
         let closer = Notice { from: Some(-0.08), to: Some(0.0), adjust: Some(0.08) };
         assert_eq!(
-            paragraphs(&closer, crate::data::i18n::Language::English),
+            paragraphs(&closer, Language::English),
             [
                 "Valve Oil set the probe's Z offset back to QIDI's 0.000 mm. It was −0.080 mm, so prints now come out \
                  0.080 mm closer to the bed than before.",
@@ -351,7 +253,7 @@ mod tests {
             ]
         );
         let farther = Notice { from: Some(0.125), to: Some(-0.02), adjust: Some(-0.145) };
-        let text = paragraphs(&farther, crate::data::i18n::Language::English);
+        let text = paragraphs(&farther, Language::English);
         assert!(text[0].contains("QIDI's −0.020 mm. It was 0.125 mm"), "{}", text[0]);
         assert!(text[0].contains("come out 0.145 mm farther from the bed"), "{}", text[0]);
         assert!(text[1].ends_with("change it by −0.145 mm."), "{}", text[1]);
@@ -363,14 +265,14 @@ mod tests {
     fn without_the_offsets_only_the_last_two_paragraphs_show() {
         let none = Notice { from: None, to: None, adjust: None };
         assert_eq!(
-            paragraphs(&none, crate::data::i18n::Language::English),
+            paragraphs(&none, Language::English),
             [
                 "From now on, set the Z offset only with the print Z offset, which the printer saves between prints.",
                 "Prints won't start until you confirm.",
             ]
         );
         let no_from = Notice { from: None, to: Some(0.0), adjust: Some(0.05) };
-        let text = paragraphs(&no_from, crate::data::i18n::Language::English);
+        let text = paragraphs(&no_from, Language::English);
         assert_eq!(text.len(), 2);
         assert!(text[0].ends_with("change it by +0.050 mm."));
     }
@@ -379,11 +281,9 @@ mod tests {
     fn the_notice_covers_every_screen_and_takes_every_touch() {
         let (s, v) = load("probe-notice.json");
         assert!(shown(&s).is_some());
-        let fonts = Fonts::new();
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
         for tab in [super::super::Tab::Home, super::super::Tab::Files, super::super::Tab::Settings] {
             let v = View { tab, ..v.clone() };
-            let frame = build(&s, &look, &v, &fonts, None);
+            let frame = frame_of(&s, &v);
             for (x, y) in [(10.0, 10.0), (40.0, 300.0), (790.0, 20.0), (400.0, 100.0)] {
                 assert_eq!(frame.hit_at(x, y), Some(Action::ProbeNotice(Act::Covered)), "{tab:?} at {x},{y}");
             }

@@ -116,19 +116,18 @@ pub fn draw_at<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look, dx:
 
     let temps = temperatures(s);
     let style = TextStyle::new(19.0, 400);
-    let w = ui.measure(&temps, &style);
     let temps_top = top + NAME_ROW + 12.0 + CLOCK + 12.0;
-    widgets::text(ui, cx - w / 2.0, temps_top, temps_h, &temps, style, ink_3);
+    widgets::text_center(ui, (cx, temps_top), temps_h, &temps, style, ink_3);
 
     let wake = ui.tr("Tap to wake");
     let style = TextStyle::new(15.0, 400);
-    let w = ui.measure(wake, &style);
-    widgets::text(ui, cx - w / 2.0, temps_top + temps_h + WAKE_GAP, lh(15.0), wake, style, ink_3);
+    widgets::text_center(ui, (cx, temps_top + temps_h + WAKE_GAP), lh(15.0), wake, style, ink_3);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::i18n::Language;
     use crate::data::state::Identity;
     use serde_json::json;
 
@@ -140,9 +139,9 @@ mod tests {
         let look = Look::new(&Identity::default());
         let a = key(&s, &look);
         assert_eq!(temperatures(&s), "Nozzle 26° · Bed 25°");
-        s.system.prefs.language = crate::data::i18n::Language::Russian;
+        s.system.prefs.language = Language::Russian;
         assert_eq!(temperatures(&s), "Сопло 26° · Стол 25°");
-        s.system.prefs.language = crate::data::i18n::Language::English;
+        s.system.prefs.language = Language::English;
         s.printer.merge(&json!({"extruder": {"temperature": 26.4}}));
         s.now += 20.0;
         assert_eq!(key(&s, &look), a, "a tenth of a degree and 20 seconds show nothing new");
@@ -152,18 +151,10 @@ mod tests {
 
     #[test]
     fn the_half_of_the_day_is_small_on_the_side_the_language_writes_it() {
-        use crate::data::i18n::Language;
         use crate::gfx::text::Fonts;
         let fonts = Fonts::new();
         let look = Look::new(&Identity::default());
-        for language in [
-            Language::English,
-            Language::Russian,
-            Language::Hungarian,
-            Language::Chinese,
-            Language::Japanese,
-            Language::French,
-        ] {
+        for language in Language::ALL {
             let mut s = State { now: 1796589120.0, twelve_hour: true, ..State::default() };
             s.system.prefs.language = language;
             let (digits, half) = format::clock_parts(s.now, true, language);

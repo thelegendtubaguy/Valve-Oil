@@ -15,6 +15,7 @@ pub mod updates;
 
 use super::print_flow::HOLD_TO_ACT;
 use super::Action;
+use crate::data::i18n::Language;
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
@@ -23,7 +24,7 @@ use crate::ui::frame::Ui;
 use crate::ui::keyboard::{Key, Keys};
 use crate::ui::segments::{self, Segment};
 use crate::ui::step::Step;
-use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, CONTROL, SEMIBOLD};
+use crate::ui::widgets::{self, lh, ButtonKind, Label, StepperLook, BOLD, CONTROL, SEMIBOLD};
 use std::time::{Duration, Instant};
 
 /// Settings' tabs.
@@ -309,7 +310,7 @@ pub enum Act {
     Pane(Pane),
     /// The brightness slider; the app reads where along it from the touch.
     Brightness,
-    Language(crate::data::i18n::Language),
+    Language(Language),
     Sleep(u32),
     SleepDuringPrint(bool),
     CaselightSleep(bool),
@@ -518,10 +519,7 @@ pub fn row(ui: &mut Ui<Action>, r: Rect, name: &'static str, sub: Option<&str>, 
     let mut y = body.center_y() - h / 2.0;
     widgets::text(ui, inner.x, y, lh(17.0), ui.tr(name), TextStyle::new(17.0, SEMIBOLD), ink);
     y += lh(17.0);
-    for l in &subs {
-        widgets::text(ui, inner.x, y, lh(14.0), l, TextStyle::new(14.0, 400), ink_3);
-        y += lh(14.0);
-    }
+    widgets::lines(ui, (inner.x, y), lh(14.0), &subs, TextStyle::new(14.0, 400), ink_3);
     inner
 }
 
@@ -550,37 +548,48 @@ pub fn open_button_within(
     let (ring, ink, ink_3) = (fade(t.line_strong), fade(t.ink), fade(t.ink_3));
     ui.push(Step::Box { r: b, radius: 10.0, fill, ring: Some(crate::ui::step::Ring::outset(ring, 1.0)) });
     widgets::text(ui, b.x + 16.0, b.center_y() - lh(17.0) / 2.0, lh(17.0), &text, style, ink);
-    ui.push(Step::Icon {
-        icon: Icon::ChevronRight,
-        x: b.right() - 12.0 - 18.0,
-        y: b.center_y() - 9.0,
-        size: 18.0,
-        color: ink_3,
-    });
+    widgets::icon(ui, Icon::ChevronRight, (b.right() - 12.0 - 18.0, b.center_y()), 18.0, ink_3);
     if enabled {
         ui.hit(b, action);
     }
     b
 }
 
+/// How wide [`choices_at`] draws the choices with these labels.
+pub fn choices_width<S: AsRef<str>>(ui: &Ui<Action>, labels: impl Iterator<Item = S>) -> f32 {
+    labels.map(|l| 32.0 + ui.measure(l.as_ref(), &TextStyle::new(17.0, CONTROL)) + 6.0).sum::<f32>() - 6.0
+}
+
+/// A button for each choice at a row's right edge: its label, whether it's the chosen one, and what picks it.
+pub fn choices_at(ui: &mut Ui<Action>, right: f32, cy: f32, choices: Vec<(&str, bool, Act)>, enabled: bool) {
+    let mut x = right - choices_width(ui, choices.iter().map(|choice| choice.0));
+    for (label, on, act) in choices {
+        let b = Rect::new(x, cy - 22.0, 32.0 + ui.measure(label, &TextStyle::new(17.0, CONTROL)), 44.0);
+        let kind = if on { ButtonKind::On } else { ButtonKind::Plain };
+        widgets::button(ui, b, kind, Label::new(label, 17.0), Action::Settings(act), enabled);
+        x = b.right() + 6.0;
+    }
+}
+
+/// The choices of minutes and their labels, 0 being Never.
+pub fn minutes_choices(ui: &Ui<Action>, minutes: &[u32]) -> Vec<(u32, String)> {
+    let label = |m| match m {
+        0 => ui.tr("Never").to_string(),
+        m => say!(ui.locale(), "screen.minutes_short", m = m),
+    };
+    minutes.iter().map(|m| (*m, label(*m))).collect()
+}
+
 /// VO UI's `Stepper` at a row's right edge: −, the value on the inset color, and +, each enabled on its own.
 pub fn stepper(ui: &mut Ui<Action>, right: f32, cy: f32, value: &str, down: Option<Action>, up: Option<Action>) {
-    let (bw, fw, gap) = (48.0, 104.0, 6.0);
-    let plus = Rect::new(right - bw, cy - 22.0, bw, 44.0);
-    let field = Rect::new(plus.x - gap - fw, cy - 22.0, fw, 44.0);
-    let minus = Rect::new(field.x - gap - bw, cy - 22.0, bw, 44.0);
-    let none = Action::Settings(Act::Stay);
-    let (down_ok, up_ok) = (down.is_some(), up.is_some());
-    let icon = |i| Label::new("", 21.0).icon(i, 20.0);
-    widgets::button(ui, minus, ButtonKind::Plain, icon(Icon::Minus), down.unwrap_or(none.clone()), down_ok);
-    let t = ui.theme;
-    let (inset, ink) = (t.inset, t.ink);
-    ui.push(Step::Box { r: field, radius: 10.0, fill: inset, ring: None });
-    let style = TextStyle::new(17.0, BOLD);
-    let text = ui.fit(value, &style, fw - 12.0);
-    let w = ui.measure(&text, &style);
-    widgets::text(ui, field.center_x() - w / 2.0, cy - lh(17.0) / 2.0, lh(17.0), &text, style, ink);
-    widgets::button(ui, plus, ButtonKind::Plain, icon(Icon::Plus), up.unwrap_or(none), up_ok);
+    let look = StepperLook { button: 48.0, gap: 6.0, radius: 10.0, size: 17.0 };
+    let side = |icon, action: Option<Action>| {
+        let can = action.is_some();
+        (Label::of(icon, 20.0), action.unwrap_or(Action::Settings(Act::Stay)), can)
+    };
+    let r = Rect::new(right - 212.0, cy - 22.0, 212.0, 44.0);
+    let value = ui.fit(value, &TextStyle::new(17.0, BOLD), 92.0);
+    widgets::stepper(ui, r, look, (&value, ui.theme.ink), side(Icon::Minus, down), side(Icon::Plus, up));
 }
 
 /// The height a row with `sub` needs: at least `min`, more when its sub takes two lines.
@@ -588,25 +597,6 @@ pub fn row_height(ui: &Ui<Action>, r_w: f32, sub: Option<&str>, min: f32) -> f32
     let lines =
         sub.map(|s| widgets::wrap(ui, s, &TextStyle::new(14.0, 400), (r_w - 32.0) * 0.62, 2).len()).unwrap_or(0);
     min.max(12.0 + lh(17.0) + lines as f32 * lh(14.0))
-}
-
-/// Text wrapped to `w` at `x`, from `y`, at most `max` lines. Returns the height drawn.
-pub fn para(
-    ui: &mut Ui<Action>,
-    x: f32,
-    y: f32,
-    w: f32,
-    s: &str,
-    style: TextStyle,
-    color: crate::gfx::color::Color,
-    max: usize,
-) -> f32 {
-    let line = lh(style.size);
-    let lines = widgets::wrap(ui, s, &style, w, max);
-    for (i, l) in lines.iter().enumerate() {
-        widgets::text(ui, x, y + i as f32 * line, line, l, style, color);
-    }
-    lines.len() as f32 * line
 }
 
 /// A question as VO UI's dialogs ask it: a title, what it does (in a warning tint when it's a strong one), for
@@ -639,7 +629,7 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
             w = 680.0;
             (
                 ui.tr("Uninstall Valve Oil").into(),
-                s.language().select(UNINSTALL_CONFIRM, UNINSTALL_CONFIRM_RU).into(),
+                say!(s.language(), "screen.uninstall_confirm").into(),
                 true,
                 "Yes, Uninstall",
                 ButtonKind::Danger,
@@ -649,26 +639,7 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
             // The approved mockup's sheet (`usb-confirm`): narrower, Back, and the drive's icon on the action.
             let release = u.status.as_ref().and_then(|st| st.usb_drive.as_ref()).map(|d| d.release.clone());
             let release = release.unwrap_or_default();
-            let body = match s.language() {
-                crate::data::i18n::Language::Hungarian => {
-                    format!("Valve Oil {release} a meghajtóról. A Telepítés megérintéséig semmi nem változik.")
-                }
-                crate::data::i18n::Language::English => {
-                    format!("Valve Oil {release} from the drive. Nothing changes until you tap Install.")
-                }
-                crate::data::i18n::Language::French => {
-                    format!("Valve Oil {release} sur la clé. Rien ne change tant que vous n’appuyez pas sur Installer.")
-                }
-                crate::data::i18n::Language::Russian => {
-                    format!("На накопителе находится Valve Oil {release}. Ничего не изменится, пока вы не нажмёте «Установить».")
-                }
-                crate::data::i18n::Language::Chinese => {
-                    format!("驱动器上有 Valve Oil {release}。在你点击安装前，不会有任何改动。")
-                }
-                crate::data::i18n::Language::Japanese => {
-                    format!("ドライブに Valve Oil {release} があります。「インストール」を押すまで何も変更されません。")
-                }
-            };
+            let body = say!(s.language(), "screen.valve_oil_from_the_drive_nothing", release = release);
             act = act.icon(Icon::HardDrive, 20.0);
             cancel_label = "Back";
             w = 620.0;
@@ -718,13 +689,9 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
         let tint = Rect::new(inner.x, y, inner.w, body_h);
         ui.push(Step::Box { r: tint, radius: 8.0, fill: warn_tint, ring: None });
         ui.push(Step::Icon { icon: Icon::TriangleAlert, x: inner.x + 12.0, y: y + 12.0, size: 16.0, color: warn });
-        for (i, l) in body_lines.iter().enumerate() {
-            widgets::text(ui, inner.x + 38.0, y + 10.0 + i as f32 * lh(size), lh(size), l, body_style, ink);
-        }
+        widgets::lines(ui, (inner.x + 38.0, y + 10.0), lh(size), &body_lines, body_style, ink);
     } else {
-        for (i, l) in body_lines.iter().enumerate() {
-            widgets::text(ui, inner.x, y + i as f32 * lh(size), lh(size), l, body_style, ink);
-        }
+        widgets::lines(ui, (inner.x, y), lh(size), &body_lines, body_style, ink);
     }
     y += body_h;
     if undo {
@@ -769,7 +736,7 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
 
 /// VO UI's hold button: `label` with a smaller "hold" after it, filled from the left as far as it's been held (0 to 1).
 fn hold_button(ui: &mut Ui<Action>, r: Rect, label: &str, action: Action, held: f32) {
-    widgets::button(ui, r, ButtonKind::Danger, Label::new("", 17.0), action, true);
+    widgets::blank_button(ui, r, ButtonKind::Danger, action, true);
     let bad = ui.theme.bad;
     if held > 0.0 {
         let radius = 10.0;
@@ -783,6 +750,3 @@ fn hold_button(ui: &mut Ui<Action>, r: Rect, label: &str, action: Action, held: 
     let base = baseline(r.center_y() - lh(17.0) / 2.0, lh(17.0), 17.0);
     widgets::text_runs(ui, x, base, &runs);
 }
-
-const UNINSTALL_CONFIRM: &str = "Are you really sure you want to uninstall Valve Oil from this printer? It puts back everything Valve Oil changed in QIDI's files: QIDI's Fluidd, Klipper and Moonraker files, and QIDI's touchscreen app, which offers QIDI's firmware updates again. It removes Valve Oil UI and this screen, and turns automatic updates off. It also puts QIDI's firmware back on the toolhead board (THR), the mainboard, and the USB Boxes that run Valve Oil's. The QIDI firmware version stays as it is. Klipper and Moonraker restart several times while it runs, so the printer can't be used for up to ten minutes. Keep it powered on until it finishes.";
-const UNINSTALL_CONFIRM_RU: &str = "Вы действительно хотите удалить Valve Oil с этого принтера? Будут восстановлены все изменённые Valve Oil файлы QIDI: Fluidd, файлы Klipper и Moonraker, а также сенсорное приложение QIDI, которое снова предложит обновления прошивки QIDI. Valve Oil UI и этот экран будут удалены, автоматические обновления отключены. На плату печатающей головки (THR), основную плату и USB Box с прошивкой Valve Oil вернётся прошивка QIDI. Версия прошивки QIDI не изменится. Во время удаления Klipper и Moonraker несколько раз перезапустятся, поэтому принтер будет недоступен до десяти минут. Не выключайте принтер до завершения.";

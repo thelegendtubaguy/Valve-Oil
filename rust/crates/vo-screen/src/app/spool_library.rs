@@ -3,7 +3,6 @@
 
 use super::{App, Req};
 use crate::data::commands::{self, Call};
-use crate::data::i18n;
 use crate::data::spool_library::{self, SpoolPages, Waiting};
 use crate::data::spoolman::unwrap_proxy;
 use crate::data::state::{Spool, SpoolList};
@@ -48,7 +47,7 @@ impl App {
     /// Says why the library refused a change. `v` is its answer.
     fn library_error(&mut self, v: &Value, message: &str) {
         self.note(format_args!("refused: {message}"));
-        let own = |text| i18n::text(self.state.language(), text);
+        let own = |text| self.state.language().text(text);
         let text = if v["error"]["status_code"] == 404 {
             own("This spool was deleted.")
         } else if self.state.library.up && !unreachable(v) {
@@ -138,7 +137,7 @@ impl App {
         p.close_opened();
         self.dirty = true;
         if !self.pending.values().any(|r| matches!(r, Req::Library(LibraryReq::Delete(d)) if *d == id)) {
-            let text = i18n::text(self.state.language(), "This spool was deleted.");
+            let text = self.state.language().text("This spool was deleted.");
             self.toast(Toast::error(text, Instant::now()));
         }
     }
@@ -254,7 +253,7 @@ impl App {
     pub(super) fn library_waits(&mut self, now: Instant) {
         if self.library_due().is_some_and(|at| now >= at) {
             self.state.library.waiting = None;
-            let text = i18n::text(self.state.language(), "The spool library didn't answer. Try again.");
+            let text = self.state.language().text("The spool library didn't answer. Try again.");
             self.toast(Toast::error(text, now));
         }
     }

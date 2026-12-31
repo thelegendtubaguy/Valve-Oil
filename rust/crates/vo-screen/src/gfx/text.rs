@@ -627,13 +627,7 @@ mod tests {
         let mut missing = Vec::new();
         let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         walk(&crate_dir.join("src"), &mut missing, &fonts, &japanese);
-        // VO UI's messages this screen shows.
-        for language in ["ja", "zh"] {
-            for name in ["queue", "history", "lubricate"] {
-                let path = crate_dir.join(format!("../../../ui/src/i18n/locales/{language}/{name}.json"));
-                check(&path, &mut missing, &fonts, &japanese);
-            }
-        }
+        check(concat!(env!("OUT_DIR"), "/messages.txt").as_ref(), &mut missing, &fonts, &japanese);
         missing.dedup();
         // Make scripts/fonts/NotoSansSC-VF.ttf or scripts/fonts/MPLUS1-VF.ttf again as THIRD_PARTY_NOTICES.md says, and
         // it takes these in.

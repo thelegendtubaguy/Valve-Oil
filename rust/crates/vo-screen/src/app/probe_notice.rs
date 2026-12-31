@@ -20,13 +20,10 @@ impl App {
 
     /// A touch while the notice shows. Only its button acts; drags, holds, sliders, and scrolling under it do nothing.
     pub(super) fn probe_notice_gesture(&mut self, g: Gesture) {
-        let hit = |hits: &[(crate::gfx::geom::Rect, Action)], x: f32, y: f32| {
-            hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, a)| a.clone())
-        };
         // A Cancel held when the notice came up doesn't cancel when the hold runs out, or ask when it's let go.
         self.view.print.cancel_hold = None;
         match g {
-            Gesture::Press(x, y) => self.pressed = hit(&self.hits, x, y),
+            Gesture::Press(x, y) => self.pressed = self.hit_at((x, y)).cloned(),
             Gesture::Tap(x, y) => {
                 if let Some(action @ Action::ProbeNotice(_)) = self.tapped(x, y) {
                     self.act(action);

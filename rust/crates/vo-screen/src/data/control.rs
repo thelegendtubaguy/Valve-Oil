@@ -284,34 +284,35 @@ impl Preset {
 
 // ---- fans ----
 
-/// A fan Control sets: its Klipper object, its name, and the M106 P index the printer's fan macro takes for it (None
+/// A fan Control and Tune set: its Klipper object, its name, Tune's shorter one, and the M106 P index the printer's fan macro takes for it (None
 /// for Klipper's plain `fan`, set with M106 and M107).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fan {
     pub object: String,
     pub name: &'static str,
+    pub label: &'static str,
     pub p: Option<u8>,
 }
 
 /// QIDI's fans with their M106 P index, as VO UI's Tune lists them; P2 drives both auxiliary fans.
-const QIDI_FANS: [(&str, &str, u8); 3] = [
-    ("fan_generic cooling_fan", "Part fan", 0),
-    ("fan_generic auxiliary_cooling_fan", "Auxiliary fan", 2),
-    ("fan_generic chamber_circulation_fan", "Chamber exhaust fan", 3),
+const QIDI_FANS: [(&str, &str, &str, u8); 3] = [
+    ("fan_generic cooling_fan", "Part fan", "Part fan", 0),
+    ("fan_generic auxiliary_cooling_fan", "Auxiliary fan", "Aux fan", 2),
+    ("fan_generic chamber_circulation_fan", "Chamber exhaust fan", "Exhaust fan", 3),
 ];
 
 /// The fans Control offers: QIDI's that the printer has, or else Klipper's part fan when it has one.
 pub fn fans(p: &Printer) -> Vec<Fan> {
     let qidi: Vec<Fan> = QIDI_FANS
         .iter()
-        .filter(|(o, _, _)| p.has(o))
-        .map(|(o, name, idx)| Fan { object: o.to_string(), name, p: Some(*idx) })
+        .filter(|(o, ..)| p.has(o))
+        .map(|(o, name, label, idx)| Fan { object: o.to_string(), name, label, p: Some(*idx) })
         .collect();
     if !qidi.is_empty() {
         return qidi;
     }
     if p.has("fan") {
-        return vec![Fan { object: "fan".into(), name: "Part fan", p: None }];
+        return vec![Fan { object: "fan".into(), name: "Part fan", label: "Part fan", p: None }];
     }
     Vec::new()
 }
@@ -321,10 +322,10 @@ pub fn fan_percent(p: &Printer, object: &str) -> f64 {
     js_round(p.num(object, "speed").unwrap_or(0.0) * 100.0)
 }
 
-/// Tune's `FanTile`: the printer's M106 with the fan's P index, or plain M106 and M107 for `fan`.
-pub fn fan_gcode(fan: &Fan, pct: f64) -> String {
+/// Tune's `FanTile`: the printer's M106 with the fan's P index `p`, or plain M106 and M107 for `fan`.
+pub fn fan_gcode(p: Option<u8>, pct: f64) -> String {
     let s255 = js_round(pct.clamp(0.0, 100.0) / 100.0 * 255.0);
-    match fan.p {
+    match p {
         None if s255 > 0.0 => format!("M106 S{}", gcode_number(s255)),
         None => "M107".into(),
         Some(p) => format!("M106 P{p} S{}", gcode_number(s255)),
@@ -612,14 +613,14 @@ mod tests {
         let list = fans(&max4);
         let names: Vec<&str> = list.iter().map(|f| f.name).collect();
         assert_eq!(names, ["Part fan", "Auxiliary fan", "Chamber exhaust fan"], "one auxiliary fan");
-        assert_eq!(fan_gcode(&list[0], 80.0), "M106 P0 S204");
-        assert_eq!(fan_gcode(&list[1], 40.0), "M106 P2 S102");
-        assert_eq!(fan_gcode(&list[2], 0.0), "M106 P3 S0");
+        assert_eq!(fan_gcode(list[0].p, 80.0), "M106 P0 S204");
+        assert_eq!(fan_gcode(list[1].p, 40.0), "M106 P2 S102");
+        assert_eq!(fan_gcode(list[2].p, 0.0), "M106 P3 S0");
         let mut plain = Printer::default();
         plain.set_objects(&json!({"objects": ["fan"]}));
         let part = &fans(&plain)[0];
-        assert_eq!(fan_gcode(part, 50.0), "M106 S128");
-        assert_eq!(fan_gcode(part, 0.0), "M107");
+        assert_eq!(fan_gcode(part.p, 50.0), "M106 S128");
+        assert_eq!(fan_gcode(part.p, 0.0), "M107");
         assert!(fans(&Printer::default()).is_empty());
 
         assert_eq!(fans_off(&max4), Vec::<String>::new());

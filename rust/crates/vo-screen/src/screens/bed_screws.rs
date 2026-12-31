@@ -129,7 +129,7 @@ pub fn screws(s: &State, section: &str) -> Vec<Screw> {
 }
 
 fn screw_n(language: Language, n: usize) -> String {
-    format!("{} {n}", language.select("Screw", "Винт"))
+    format!("{} {n}", language.text("Screw"))
 }
 
 /// The printer has the check: Klipper's `[screws_tilt_adjust]` and its command.
@@ -356,12 +356,7 @@ const DIAL: f32 = 64.0;
 
 /// The top bar: Back and the page's name.
 pub fn title(ui: &mut Ui<Action>, r: Rect) {
-    let ink = ui.theme.ink;
-    let back = Rect::new(r.x, r.center_y() - 19.0, 44.0, 38.0);
-    let label = Label::new("", 16.0).icon(Icon::ArrowLeft, 20.0);
-    widgets::button(ui, back, ButtonKind::Plain, label, Action::Settings(SettingsAct::Back), true);
-    let x = back.right() + 8.0;
-    widgets::text(ui, x, r.center_y() - lh(19.0) / 2.0, lh(19.0), ui.tr("Bed screws"), TextStyle::new(19.0, BOLD), ink);
+    widgets::back_title(ui, r, ui.tr("Bed screws"), "", Action::Settings(SettingsAct::Back));
 }
 
 /// What a screw's corner shows.
@@ -458,8 +453,7 @@ fn bed_map(ui: &mut Ui<Action>, area: Rect, screws: &[Screw], cells: &[Cell]) {
     }
     let front = ui.tr("Front").to_uppercase();
     let style = widgets::SECTION_LABEL;
-    let w = ui.measure(&front, &style);
-    widgets::text(ui, bed.center_x() - w / 2.0, bed.bottom() + 4.0, lh(12.5), &front, style, ink_3);
+    widgets::text_center(ui, (bed.center_x(), bed.bottom() + 4.0), lh(12.5), &front, style, ink_3);
     if screws.is_empty() {
         return;
     }
@@ -617,11 +611,8 @@ fn card_text(ui: &mut Ui<Action>, side: Rect, heading: &'static str, body: &'sta
         ink,
         r.w - 28.0,
     );
-    let mut y = r.y + 14.0 + lh(19.0) + 4.0;
-    for l in lines {
-        widgets::text(ui, r.x + 14.0, y, 14.0 * 1.375, &l, style, ink_2);
-        y += 14.0 * 1.375;
-    }
+    let y = r.y + 14.0 + lh(19.0) + 4.0;
+    widgets::lines(ui, (r.x + 14.0, y), 14.0 * 1.375, &lines, style, ink_2);
     r
 }
 
@@ -630,11 +621,8 @@ fn reason(ui: &mut Ui<Action>, side: Rect, why: &'static str) {
     let style = TextStyle::new(13.5, CONTROL);
     let lines = widgets::wrap(ui, ui.tr(why), &style, side.w, 3);
     let warn = ui.theme.warn;
-    let mut y = side.bottom() - lines.len() as f32 * 16.0;
-    for l in lines {
-        widgets::text(ui, side.x, y, 16.0, &l, style, warn);
-        y += 16.0;
-    }
+    let y = side.bottom() - lines.len() as f32 * 16.0;
+    widgets::lines(ui, (side.x, y), 16.0, &lines, style, warn);
 }
 
 /// What the last Z tilt adjust measured, pass by pass as it runs, in a card under the side's first. A run of more
@@ -721,7 +709,7 @@ fn results_side(ui: &mut Ui<Action>, s: &State, side: Rect, turns: &[Turn]) {
     let lang = ui.locale();
     let to_turn = turns.iter().filter(|t| !t.level()).count();
     let level = to_turn == 0;
-    let deviation = format!("{} {:.3} mm", lang.select("Max deviation", "Макс. отклонение"), max_deviation(turns));
+    let deviation = format!("{} {:.3} mm", lang.text("Max deviation"), max_deviation(turns));
     let hint = "Turn each screw the way its arrow shows, then check again. 01:15 is one full turn and a quarter.";
     let style = TextStyle::new(14.0, 400);
     let lines = if level { Vec::new() } else { widgets::wrap(ui, ui.tr(hint), &style, side.w - 28.0, 5) };
@@ -736,26 +724,17 @@ fn results_side(ui: &mut Ui<Action>, s: &State, side: Rect, turns: &[Turn]) {
     widgets::card(ui, r);
     let mut y = r.y + 14.0;
     if level {
-        ui.push(Step::Icon {
-            icon: Icon::Check,
-            x: r.x + 14.0,
-            y: y + (lh(21.0) - 22.0) / 2.0,
-            size: 22.0,
-            color: good,
-        });
+        widgets::icon(ui, Icon::Check, (r.x + 14.0, y + lh(21.0) / 2.0), 22.0, good);
         let style = TextStyle::new(21.0, BOLD);
         widgets::text_fit(ui, r.x + 14.0 + 30.0, y, lh(21.0), ui.tr("Bed is level"), style, good, r.w - 58.0);
     } else {
-        let heading = turn_screws(lang, to_turn);
+        let heading = lang.plural("tune.calibrate.turn_screws", to_turn as u64, &[]);
         widgets::text_fit(ui, r.x + 14.0, y, lh(21.0), &heading, TextStyle::new(21.0, BOLD), ink, r.w - 28.0);
     }
     y += lh(21.0) + 8.0;
     widgets::pill(ui, r.x + 14.0, y, &deviation, if level { Tone::Good } else { Tone::Warn });
     y += pill_h + 8.0;
-    for l in lines {
-        widgets::text(ui, r.x + 14.0, y, 14.0 * 1.375, &l, style, ink_2);
-        y += 14.0 * 1.375;
-    }
+    widgets::lines(ui, (r.x + 14.0, y), 14.0 * 1.375, &lines, style, ink_2);
     tilt_result(ui, s, r);
     if let Some(why) = blocked(s) {
         reason(ui, side, why);
@@ -763,23 +742,6 @@ fn results_side(ui: &mut Ui<Action>, s: &State, side: Rect, turns: &[Turn]) {
     }
     let kind = if level { ButtonKind::Plain } else { ButtonKind::Primary };
     buttons(ui, side, &[(kind, "Check again", None, 56.0, 16.0, Act::Check)]);
-}
-
-/// "Turn 2 screws", with Russian's three plural forms. Hungarian keeps the noun singular after a number, as Chinese
-/// does with its measure word.
-fn turn_screws(lang: Language, n: usize) -> String {
-    match lang {
-        Language::English if n == 1 => "Turn 1 screw".into(),
-        Language::French if n == 1 => "Tourner 1 vis".into(),
-        Language::English => format!("Turn {n} screws"),
-        Language::French => format!("Tourner {n} vis"),
-        Language::Hungarian => format!("Forgass el {n} csavart"),
-        Language::Russian => {
-            format!("Поверните {n} {}", crate::data::i18n::plural(n as u64, "винт", "винта", "винтов"))
-        }
-        Language::Chinese => format!("转动 {n} 颗螺丝"),
-        Language::Japanese => format!("{n} 本のねじを回す"),
-    }
 }
 
 fn running_side(ui: &mut Ui<Action>, s: &State, side: Rect, stage: Stage, first: Stage, probing: usize, count: usize) {
@@ -806,10 +768,7 @@ fn running_side(ui: &mut Ui<Action>, s: &State, side: Rect, stage: Stage, first:
     let r = Rect::new(side.x, side.y, side.w, h);
     widgets::card(ui, r);
     let mut y = r.y + 14.0;
-    for l in &heading {
-        widgets::text(ui, r.x + 14.0, y, line, l, style, ink);
-        y += line;
-    }
+    y = widgets::lines(ui, (r.x + 14.0, y), line, &heading, style, ink);
     y += 6.0;
     for (st, name) in stages {
         let done = order(st) < order(stage);
@@ -885,15 +844,9 @@ fn failed_side(ui: &mut Ui<Action>, s: &State, side: Rect, phase: &Phase) {
     widgets::card(ui, r);
     let mut y = r.y + 14.0;
     ui.push(Step::Icon { icon: Icon::CircleAlert, x: r.x + 14.0, y: y + (line - 20.0) / 2.0, size: 20.0, color: bad });
-    for l in &heading {
-        widgets::text(ui, r.x + 14.0 + 28.0, y, line, l, heading_style, bad);
-        y += line;
-    }
+    y = widgets::lines(ui, (r.x + 14.0 + 28.0, y), line, &heading, heading_style, bad);
     y += 6.0;
-    for l in lines {
-        widgets::text(ui, r.x + 14.0, y, 15.0 * 1.375, &l, style, ink_2);
-        y += 15.0 * 1.375;
-    }
+    widgets::lines(ui, (r.x + 14.0, y), 15.0 * 1.375, &lines, style, ink_2);
     tilt_result(ui, s, r);
     if let Some(why) = blocked(s) {
         reason(ui, side, why);
@@ -908,9 +861,9 @@ fn by_hand_side(ui: &mut Ui<Action>, s: &State, side: Rect, list: &[Screw], curr
     let lang = ui.locale();
     let total = list.len().max(1);
     let name = list.get(current).map_or("—".to_string(), |s| s.name.clone());
-    let of = format!("{} {} {total}", current + 1, lang.select("of", "из"));
+    let of = format!("{} {} {total}", current + 1, lang.text("of"));
     let position = if s.printer.text(HELPER, "state") == "fine" {
-        format!("{of} · {}", lang.select("fine adjustment", "точная настройка"))
+        format!("{of} · {}", lang.text("fine adjustment"))
     } else {
         of
     };
@@ -926,7 +879,7 @@ fn by_hand_side(ui: &mut Ui<Action>, s: &State, side: Rect, list: &[Screw], curr
     widgets::text_fit(ui, x, y, lh(15.0), &position, TextStyle::new(15.0, 400), ink_2, r.w - 28.0);
     y += lh(15.0) + 10.0;
     widgets::section_label(ui, x, y + (lh(16.0) - lh(12.5)) / 2.0, ui.tr("Accepted screws"));
-    let of = format!(" {} {total}", lang.select("of", "из"));
+    let of = format!(" {} {total}", lang.text("of"));
     let small = TextStyle::new(14.0, 400);
     let left = widgets::text_right(ui, r.right() - 14.0, y + 1.0, lh(16.0), &of, small, ink_3);
     widgets::text_right(ui, left, y, lh(16.0), &count.min(total).to_string(), TextStyle::new(16.0, BOLD), ink);
@@ -937,17 +890,14 @@ fn by_hand_side(ui: &mut Ui<Action>, s: &State, side: Rect, list: &[Screw], curr
     let row = Rect::new(side.x, abort.y - 10.0 - 52.0, side.w, 52.0);
     // In the room above the buttons, at VO UI's size and closer where it needs more lines than that at the VO
     // screen's.
-    let mut y = r.bottom() + 10.0;
+    let y = r.bottom() + 10.0;
     let room = row.y - 8.0 - y;
     let (mut lines, mut style, mut line) =
         widgets::wrap_in(ui, ui.tr(hint), TextStyle::new(14.0, 400), side.w, room, 1.375);
     if style.size < 14.0 && widgets::wrap(ui, ui.tr(hint), &style, side.w, 99).len() > lines.len() {
         (lines, style, line) = widgets::wrap_in(ui, ui.tr(hint), style, side.w, room, 1.25);
     }
-    for l in lines {
-        widgets::text(ui, side.x, y, line, &l, style, ink_2);
-        y += line;
-    }
+    widgets::lines(ui, (side.x, y), line, &lines, style, ink_2);
     if !s.connected || s.printer.klippy != Klippy::Ready {
         return;
     }
@@ -974,17 +924,11 @@ pub fn entry(ui: &mut Ui<Action>, x: f32, bottom: f32) -> f32 {
     let style = TextStyle::new(16.0, CONTROL);
     let w = 16.0 + 18.0 + 8.0 + ui.measure(text, &style) + 8.0 + 18.0 + 14.0;
     let r = Rect::new(x, bottom - 48.0, w, 48.0);
-    widgets::button(ui, r, ButtonKind::Plain, Label::new("", 16.0), action(Act::Open), true);
+    widgets::blank_button(ui, r, ButtonKind::Plain, action(Act::Open), true);
     ui.push(Step::Icon { icon: Icon::Scale, x: r.x + 16.0, y: r.center_y() - 9.0, size: 18.0, color: ink });
     let tx = r.x + 16.0 + 18.0 + 8.0;
     widgets::text(ui, tx, r.center_y() - lh(16.0) / 2.0, lh(16.0), text, style, ink);
-    ui.push(Step::Icon {
-        icon: Icon::ChevronRight,
-        x: r.right() - 14.0 - 18.0,
-        y: r.center_y() - 9.0,
-        size: 18.0,
-        color: ink_3,
-    });
+    widgets::icon(ui, Icon::ChevronRight, (r.right() - 14.0 - 18.0, r.center_y()), 18.0, ink_3);
     r.right()
 }
 
@@ -1212,16 +1156,5 @@ mod tests {
         let names: Vec<String> = screws(&s, HELPER).into_iter().map(|s| s.name).collect();
         assert_eq!(names, ["Front left", "Front right", "Last right", "Screw 4"]);
         assert!(available(&s) && has_check(&s));
-    }
-
-    #[test]
-    fn russian_screw_counts() {
-        assert_eq!(turn_screws(Language::Russian, 1), "Поверните 1 винт");
-        assert_eq!(turn_screws(Language::Russian, 3), "Поверните 3 винта");
-        assert_eq!(turn_screws(Language::Russian, 5), "Поверните 5 винтов");
-        assert_eq!(turn_screws(Language::English, 1), "Turn 1 screw");
-        assert_eq!(turn_screws(Language::Hungarian, 3), "Forgass el 3 csavart");
-        assert_eq!(turn_screws(Language::Chinese, 1), "转动 1 颗螺丝");
-        assert_eq!(turn_screws(Language::Chinese, 5), "转动 5 颗螺丝");
     }
 }

@@ -17,13 +17,12 @@ use super::print_setup::{self, SourceCard, Tone};
 use super::{scroll, Action, Tab, View};
 use crate::data::files::file_tools;
 use crate::data::format;
-use crate::data::i18n::{self, Language};
+use crate::data::i18n::Language;
 use crate::data::job::FileMeta;
 use crate::data::other_queues::{offered, OtherPrint, Picture};
 use crate::data::peers::Paired;
 use crate::data::print_queue::{self, Away, Draft, Place, Problem, Queue, QueueNeeds, Queued, MAX_COPIES};
 use crate::data::qbox::{self, BoxState, EXTERNAL_SLOT};
-use crate::data::queue_text;
 use crate::data::schedule;
 use crate::data::state::State;
 use crate::gfx::color::Color;
@@ -33,7 +32,7 @@ use crate::gfx::image::Image;
 use crate::gfx::text::{baseline, TextStyle};
 use crate::ui::frame::Ui;
 use crate::ui::step::{Ring, Step};
-use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD};
+use crate::ui::widgets::{self, lh, ButtonKind, Label, StepperLook, BOLD};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -49,7 +48,8 @@ const ROW_SLOTS: usize = 4;
 /// Place in queue's and Copies' rows, their buttons, and the field between them.
 const STEP_ROW: f32 = 68.0;
 const STEP_BUTTON: (f32, f32) = (52.0, 48.0);
-const STEP_FIELD: f32 = 84.0;
+/// Both buttons and the 84 px value between them.
+const STEPPER_W: f32 = 84.0 + 2.0 * (52.0 + 8.0);
 
 /// A touch on the queue, or one elsewhere that opens it.
 #[derive(Clone, Debug, PartialEq)]
@@ -272,7 +272,7 @@ fn sections<'a>(s: &'a State, queue: &'a Queue, scheduled: Option<&'a schedule::
     let mut out = Vec::new();
     if !rows.is_empty() {
         let totals = || print_queue::totals_text(queue, |file| s.queue_meta(file), language);
-        let title = (!others.is_empty()).then(|| i18n::text(language, "This printer"));
+        let title = (!others.is_empty()).then(|| language.text("This printer"));
         out.push(Section { title, aside: if count > 0 { totals() } else { String::new() }, rows });
     }
     out.extend(others.into_iter().map(|(printer, prints)| Section {
@@ -348,15 +348,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &QueueView) {
     let scheduled = schedule::scheduled(&s.printer);
     let sections = sections(s, &queue, scheduled.as_ref());
     if sections.is_empty() {
-        let style = TextStyle::new(17.0, widgets::SEMIBOLD);
-        let ink_3 = ui.theme.ink_3;
-        let empty = queue_text::text(s.language(), "empty", &[]);
-        let mut y = view_area().y + 48.0;
-        for line in widgets::wrap(ui, &empty, &style, view_area().w - 48.0, 3) {
-            let w = ui.measure(&line, &style);
-            widgets::text(ui, view_area().center_x() - w / 2.0, y, lh(17.0), &line, style, ink_3);
-            y += lh(17.0);
-        }
+        widgets::nothing(ui, view_area(), say!(s.language(), "queue.empty"), None);
         return;
     }
     let scroll = view.scroll.clamp(0.0, overflow(&sections));
@@ -459,13 +451,13 @@ fn row_button(ui: &mut Ui<Action>, row: &Row, icon: Icon, text: &str, action: Ac
 fn away_row(ui: &mut Ui<Action>, s: &State, view: &QueueView, away: &Away, row: &Row) {
     let (ink, accent) = (ui.theme.ink, ui.theme.accent_ink);
     let (cy, tx) = row.start(ui, s.files.thumb(&away.print, LIST_THUMB));
-    let back = queue_text::text(s.language(), "other.take_back", &[]);
+    let back = say!(s.language(), "queue.other.take_back");
     let enabled = s.printer.ready() && view.returning.as_ref() != Some(&away.take);
-    let right = row_button(ui, row, Icon::Undo2, &back, act(QueueAct::TakeBack(away.take.clone())), enabled);
+    let right = row_button(ui, row, Icon::Undo2, back, act(QueueAct::TakeBack(away.take.clone())), enabled);
     let (top, room) = (text_top(cy), right - 12.0 - tx);
     let name = print_queue::print_name(&away.print, s.language());
     widgets::text_fit(ui, tx, top, lh(17.0), &name, TextStyle::new(17.0, BOLD), ink, room);
-    let going = queue_text::text(s.language(), "other.going", &[("name", &away.name)]);
+    let going = say!(s.language(), "queue.other.going", name = away.name);
     widgets::text_fit(ui, tx, top + lh(17.0), lh(14.0), &going, TextStyle::new(14.0, 400), accent, room);
 }
 
@@ -473,9 +465,9 @@ fn away_row(ui: &mut Ui<Action>, s: &State, view: &QueueView, away: &Away, row: 
 fn other_row(ui: &mut Ui<Action>, s: &State, printer: &Paired, print: &OtherPrint, row: &Row) {
     let ink_2 = ui.theme.ink_2;
     let (cy, tx) = row.start(ui, s.others.pictures.get(&picture_key(printer, print)));
-    let here = queue_text::text(s.language(), "other.print_here", &[]);
+    let here = say!(s.language(), "queue.other.print_here");
     let action = act(QueueAct::PrintHere(printer.printer.id.clone(), print.id.clone()));
-    let button = row_button(ui, row, Icon::Play, &here, action, true);
+    let button = row_button(ui, row, Icon::Play, here, action, true);
     let mut filaments: Vec<(String, Option<Color>)> = Vec::new();
     for tool in print.tools() {
         if !filaments.contains(&(tool.kind.clone(), tool.color)) {
@@ -532,8 +524,7 @@ fn print_row(ui: &mut Ui<Action>, s: &State, e: &Queued, n: usize, needs: &Queue
     let (cy, tx) = row.start(ui, s.files.thumb(&e.key(), LIST_THUMB));
     let style = TextStyle::new(17.0, BOLD);
     let number = n.to_string();
-    let w = ui.measure(&number, &style);
-    widgets::text(ui, row.number_x() - w / 2.0, cy - lh(17.0) / 2.0, lh(17.0), &number, style, ink_3);
+    widgets::text_center(ui, (row.number_x(), cy - lh(17.0) / 2.0), lh(17.0), &number, style, ink_3);
     let chevron = row.r.right() - 12.0 - 20.0;
     ui.push(Step::Icon { icon: Icon::ChevronRight, x: chevron, y: cy - 10.0, size: 20.0, color: ink_3 });
     let right = slots(ui, s, e, held, chevron - 12.0, cy) - 12.0;
@@ -573,7 +564,7 @@ fn scheduled_row(ui: &mut Ui<Action>, s: &State, scheduled: &schedule::Scheduled
     widgets::text_fit(ui, tx, top, lh(17.0), &name, TextStyle::new(17.0, BOLD), ink, room);
     let time = schedule::when_text(scheduled.at, s.twelve_hour, s.language());
     let line = if scheduled.joins_queue {
-        queue_text::text(s.language(), "scheduled", &[("time", &time)])
+        say!(s.language(), "queue.scheduled", time = time)
     } else {
         schedule::starts_text(scheduled.at, s.twelve_hour, s.language())
     };
@@ -592,15 +583,13 @@ fn facts(meta: Option<&FileMeta>, language: Language) -> String {
 fn warning(s: &State, e: &Queued, needs: &QueueNeeds) -> String {
     let language = s.language();
     if let Some(problem) = e.problem {
-        return problem.text(language);
+        return problem.text(language).into();
     }
     if let Some(tool) = e.missing.first() {
         return print_queue::missing_text(s, e, *tool, language);
     }
     let short = needs.entries.get(&e.id).and_then(|n| n.short.first());
-    short.map_or(String::new(), |short| {
-        queue_text::text(language, "short.row", &[("slot", &qbox::slot_label(short.slot))])
-    })
+    short.map_or(String::new(), |short| say!(language, "queue.short.row", slot = qbox::slot_label(short.slot)))
 }
 
 /// The slots the print would start from, each once, or the filament that isn't loaded, ending at `right`. Returns where
@@ -686,7 +675,7 @@ fn item_column(ui: &mut Ui<Action>, s: &State, shown: &Shown, enabled: bool, r: 
     let mut y = r.y - scroll;
     y += steps_card(ui, s, shown, enabled, Rect::new(r.x, y, r.w, 0.0)) + GAP;
     // What keeps it from starting stands over the slots that put it right.
-    let mut stops: Vec<String> = e.problem.map(|p| p.text(language)).into_iter().collect();
+    let mut stops: Vec<String> = e.problem.map(|p| p.text(language).into()).into_iter().collect();
     if e.problem.is_none() {
         stops.extend(e.missing.iter().map(|tool| print_queue::missing_text(s, e, *tool, language)));
     }
@@ -732,8 +721,7 @@ fn short_texts(s: &State, e: &Queued) -> Vec<String> {
 
 /// "2 of 3".
 fn place_text(place: usize, count: usize, language: Language) -> String {
-    let text = i18n::text(language, "{place} of {count}");
-    text.replace("{place}", &(place + 1).to_string()).replace("{count}", &count.to_string())
+    say!(language, "screen.place_of_count", place = place + 1, count = count)
 }
 
 /// Place in queue, while there is another place, and Copies. Returns the card's height.
@@ -756,7 +744,7 @@ fn steps_card(ui: &mut Ui<Action>, s: &State, shown: &Shown, enabled: bool, r: R
     let copies = shown.entry.copies;
     let fewer = (Icon::Minus, act(QueueAct::Copies(false)), enabled && copies > 1);
     let more = (Icon::Plus, act(QueueAct::Copies(true)), enabled && copies < MAX_COPIES);
-    step_row(ui, row, &queue_text::text(language, "copies", &[]), &copies.to_string(), fewer, more);
+    step_row(ui, row, say!(language, "queue.copies"), &copies.to_string(), fewer, more);
     h
 }
 
@@ -769,23 +757,15 @@ fn step_row(
     before: (Icon, Action, bool),
     after: (Icon, Action, bool),
 ) {
-    let (ink, inset) = (ui.theme.ink, ui.theme.inset);
-    let cy = r.center_y();
-    let (w, h) = STEP_BUTTON;
-    let after_r = Rect::new(r.right() - 12.0 - w, cy - h / 2.0, w, h);
-    let field = Rect::new(after_r.x - 8.0 - STEP_FIELD, after_r.y, STEP_FIELD, h);
-    let before_r = Rect::new(field.x - 8.0 - w, after_r.y, w, h);
-    for (b, (icon, action, can)) in [(before_r, before), (after_r, after)] {
-        widgets::button(ui, b, ButtonKind::Plain, Label::new("", 21.0).icon(icon, 20.0), action, can);
-    }
-    ui.push(Step::Box { r: field, radius: 12.0, fill: inset, ring: None });
-    let style = TextStyle::new(19.0, BOLD);
-    let value = ui.fit(value, &style, field.w - 8.0);
-    let vw = ui.measure(&value, &style);
-    widgets::text(ui, field.center_x() - vw / 2.0, cy - lh(19.0) / 2.0, lh(19.0), &value, style, ink);
+    let (ink, cy) = (ui.theme.ink, r.center_y());
+    let look = StepperLook { button: STEP_BUTTON.0, gap: 8.0, radius: 12.0, size: 19.0 };
+    let side = |(icon, action, can)| (Label::of(icon, 20.0), action, can);
+    let buttons = Rect::new(r.right() - 12.0 - STEPPER_W, cy - STEP_BUTTON.1 / 2.0, STEPPER_W, STEP_BUTTON.1);
+    let value = ui.fit(value, &TextStyle::new(19.0, BOLD), 76.0);
+    widgets::stepper(ui, buttons, look, (&value, ink), side(before), side(after));
     let x = r.x + 12.0;
     let label_style = TextStyle::new(17.0, BOLD);
-    widgets::text_fit(ui, x, cy - lh(17.0) / 2.0, lh(17.0), label, label_style, ink, before_r.x - 12.0 - x);
+    widgets::text_fit(ui, x, cy - lh(17.0) / 2.0, lh(17.0), label, label_style, ink, buttons.x - 12.0 - x);
 }
 
 /// `view.queue` of a fixture: `{"item": "<id>", "from": "home", "copies": 4, "removing": true, "scroll": 40}`, or with

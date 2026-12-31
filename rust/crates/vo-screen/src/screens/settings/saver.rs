@@ -15,7 +15,7 @@ use crate::screens::frame::content;
 use crate::screens::Action;
 use crate::ui::frame::Ui;
 use crate::ui::step::{Ring, Step};
-use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, CONTROL, SEMIBOLD};
+use crate::ui::widgets::{self, lh, ButtonKind, CONTROL, SEMIBOLD};
 use std::rc::Rc;
 
 /// The picker's cards: four across.
@@ -79,45 +79,22 @@ fn small(ui: &mut Ui<Action>, r: Rect, image: Option<Rc<Image>>, radius: f32) {
 /// The Screensaver row's button: the chosen one drawn small, its name, and a chevron, ending at `right`.
 pub fn row_button(ui: &mut Ui<Action>, s: &State, right: f32, cy: f32) {
     let saver = s.system.prefs.screensaver;
-    let action = Action::Settings(Act::SaverPicker(true));
     let style = TextStyle::new(17.0, CONTROL);
     let label = ui.tr(saver.label());
     let w = 6.0 + 60.0 + 12.0 + ui.measure(label, &style) + 12.0 + 18.0 + 12.0;
     let b = Rect::new(right - w, cy - 24.0, w, 48.0);
-    let t = ui.theme;
-    let fill = if ui.is_pressed(&action) { t.hover_2 } else { t.inset };
-    let (line_strong, ink, ink_3) = (t.line_strong, t.ink, t.ink_3);
-    ui.push(Step::Box { r: b, radius: 10.0, fill, ring: Some(Ring::outset(line_strong, 1.0)) });
+    let (ink, ink_3) = (ui.theme.ink, ui.theme.ink_3);
+    widgets::blank_button(ui, b, ButtonKind::Plain, Action::Settings(Act::SaverPicker(true)), true);
     let (pw, ph) = (ROW_PREVIEW.0 as f32, ROW_PREVIEW.1 as f32);
     small(ui, Rect::new(b.x + 6.0, b.center_y() - ph / 2.0, pw, ph), row_preview(s, saver), 6.0);
     let x = b.x + 6.0 + 60.0 + 12.0;
     widgets::text(ui, x, b.center_y() - lh(17.0) / 2.0, lh(17.0), label, style, ink);
-    ui.push(Step::Icon {
-        icon: Icon::ChevronRight,
-        x: b.right() - 12.0 - 18.0,
-        y: b.center_y() - 9.0,
-        size: 18.0,
-        color: ink_3,
-    });
-    ui.hit(b, action);
+    widgets::icon(ui, Icon::ChevronRight, (b.right() - 12.0 - 18.0, b.center_y()), 18.0, ink_3);
 }
 
 /// The page's top bar: back and its name.
 pub fn title(ui: &mut Ui<Action>, r: Rect) {
-    let ink = ui.theme.ink;
-    let back = Rect::new(r.x, r.center_y() - 19.0, 44.0, 38.0);
-    let label = Label::new(ui.tr(""), 16.0).icon(Icon::ArrowLeft, 20.0);
-    widgets::button(ui, back, ButtonKind::Plain, label, Action::Settings(Act::SaverPicker(false)), true);
-    let x = back.right() + 8.0;
-    widgets::text(
-        ui,
-        x,
-        r.center_y() - lh(19.0) / 2.0,
-        lh(19.0),
-        ui.tr("Screensaver"),
-        TextStyle::new(19.0, BOLD),
-        ink,
-    );
+    widgets::back_title(ui, r, ui.tr("Screensaver"), "", Action::Settings(Act::SaverPicker(false)));
 }
 
 /// The page: each screensaver drawn small with its name, the chosen one ringed and ticked.
@@ -155,13 +132,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
         }
         widgets::text(ui, x, ly, lh(17.0), ui.tr(saver.label()), TextStyle::new(17.0, SEMIBOLD), color);
         if on {
-            ui.push(Step::Icon {
-                icon: Icon::Check,
-                x: r.right() - 12.0 - 17.0,
-                y: ly + (lh(17.0) - 17.0) / 2.0,
-                size: 17.0,
-                color,
-            });
+            widgets::icon(ui, Icon::Check, (r.right() - 12.0 - 17.0, ly + lh(17.0) / 2.0), 17.0, color);
         }
         ui.hit(r, Action::Settings(Act::Saver(*saver)));
     }
@@ -213,16 +184,13 @@ pub fn make(
     icons: &crate::gfx::icons::Icons,
 ) -> (Option<Rc<Image>>, Option<Rc<Image>>) {
     use crate::gfx::canvas::Canvas;
-    use crate::gfx::geom::IRect;
     use crate::gfx::image::Shrink;
-    use crate::ui::frame::{band_rows, SCREEN};
+    use crate::ui::frame::{band_rows, bands, SCREEN};
     let (w, h) = (SCREEN.w as usize, SCREEN.h as usize);
     let shrink = |size: (usize, usize)| (size, Shrink::new(w, h, size));
     let mut shrinks = [card.then(|| shrink(preview_size())), row.then(|| shrink(ROW_PREVIEW))];
-    let rows = band_rows(SCREEN.w);
-    let mut data = vec![0u32; (rows * SCREEN.w) as usize];
-    for y in (0..SCREEN.h).step_by(rows as usize) {
-        let band = IRect::new(0, y, SCREEN.w, rows.min(SCREEN.h - y));
+    let mut data = vec![0u32; (band_rows(SCREEN.w) * SCREEN.w) as usize];
+    for band in bands(SCREEN) {
         let data = &mut data[..(band.w * band.h) as usize];
         let mut canvas = Canvas::new(data, band, fonts, icons);
         canvas.clear(Color::BLACK);

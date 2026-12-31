@@ -1,0 +1,542 @@
+{
+  "app": {
+    "file": {
+      "printed_times": "{{n}} 回印刷"
+    },
+    "print": {
+      "mesh_load": "{{name}} を読み込む",
+      "mesh_missing": "{{name}} を読み込む（未保存）",
+      "none_of_type": "Box に {{type}} のフィラメントがロードされていません。",
+      "started": "{{name}} を印刷中"
+    },
+    "probe_offset": {
+      "adjust": "以前と同じように印刷するには、{{adjust}} mm 調整してください。",
+      "changed_closer": "Valve Oil がプローブの Z オフセットを QIDI の {{to}} mm に戻しました。以前は {{from}} mm だったため、印刷は以前より {{shift}} mm ベッドに近くなります。",
+      "changed_farther": "Valve Oil がプローブの Z オフセットを QIDI の {{to}} mm に戻しました。以前は {{from}} mm だったため、印刷は以前より {{shift}} mm ベッドから遠くなります。",
+      "from_now_on": "今後、Z オフセットは印刷の Z オフセットだけで設定してください。プリンターは印刷をまたいで保存します。"
+    }
+  },
+  "box": {
+    "heater": {
+      "heat_for": "{{temp}} °C で {{hours}} 時間加熱",
+      "hours": "{{h}} 時間",
+      "temp_of": "{{temp}} / {{target}}°"
+    },
+    "slot": {
+      "at_toolhead": "ツールヘッドにロード済み",
+      "stranded_elsewhere": "{{slot}} のフィラメントがハブとツールヘッドの間で止まっています。先に {{slot}} をアンロードするか排出してください。",
+      "stranded_here": "{{slot}} のフィラメントがハブとツールヘッドの間で止まっています。「アンロード」で Box に引き戻し、「排出」で Box から取り出します。",
+      "tag_reader": {
+        "applied": "タグを読み取りました：{{filament}}"
+      },
+      "unload_to_read_slot": "タグを読み取るには {{slot}} をアンロードしてください。"
+    },
+    "step": {
+      "eject_slot": "{{slot}} を排出中",
+      "heat_slot": "{{slot}} 用にノズルを加熱中",
+      "heat_temp_slot": "{{slot}} 用にノズルを {{temp}} °C に加熱中",
+      "load_slot": "{{slot}} をロード中",
+      "unload_slot": "{{slot}} をアンロード中"
+    },
+    "tag": {
+      "failed_toast": "{{slot}} のスプールタグは書き込まれていません。",
+      "left": "残り {{s}} 秒",
+      "refusal_bambu": "これは Box がすでに読み取れる Bambu Lab のタグです。Bambu のタグは書き換えられません。",
+      "refusal_brand": "このタグには Box が読み取れる {{brand}} のデータが入っています。Valve Oil が書き込むのは、空のタグ、QIDI スプールのタグ、OpenSpool のタグ、以前に Valve Oil が書き込んだタグだけです。",
+      "refusal_locked": "タグは書き込み禁止になっています。",
+      "refusal_reason": "タグ：{{reason}}。",
+      "refusal_unknown": "タグには Valve Oil が上書きしないデータが入っています。",
+      "refusal_unsupported": "Box はこの種類のタグに書き込めません。MIFARE Classic 1K か、NTAG213、215、216 のタグを使ってください。",
+      "written_no_match_toast": "{{slot}} のスプールタグに書き込みましたが、フィラメントライブラリに一致するフィラメントがありません。",
+      "written_toast": "{{slot}} のスプールタグに {{filament}} を書き込みました。"
+    },
+    "units": {
+      "heating_temp": "{{temp}} °C に加熱中",
+      "heating_temp_left": "{{temp}} °C に加熱中 · {{time}}"
+    }
+  },
+  "common": {
+    "time": {
+      "days_ago_other": "{{count}} 日前",
+      "hours_minutes": "{{h}} 時間 {{mm}} 分",
+      "minutes": "{{m}} 分",
+      "seconds": "{{s}} 秒"
+    }
+  },
+  "files": {
+    "browser": {
+      "open_failed": "このフォルダーを開けませんでした：{{error}}"
+    }
+  },
+  "home": {
+    "outputs": {
+      "speed_normal": "標準"
+    },
+    "pause_layer": {
+      "layer_error": "{{current}} より後、{{total}} までのレイヤーを入力してください。",
+      "now": "現在 {{total}} 層中 {{current}} 層目です。"
+    },
+    "pause_reason": {
+      "box_step": {
+        "body": "{{step}}。Box カードで対処してから再開してください。"
+      }
+    },
+    "runout": {
+      "hint_tangled": "スプールが絡まっているか、引っかかっている可能性があります。色を問わず {{family}} のスロットから続行できます。",
+      "none_external": "Box のどのスロットにも {{family}} がありません。外部スプールをロードしてから再開してください。",
+      "none_external_any": "Box のどのスロットにもフィラメントがありません。外部スプールをロードしてから再開してください。",
+      "none_family": "ロード済みのスロットに {{family}} がありません。スプールをロードして再開してください。",
+      "none_loaded": "Box のどのスロットにもフィラメントがありません。スプールをロードして再開してください。",
+      "resume_from": "再開すると {{slot}} から続けます。",
+      "retry_tangled": "{{slot}} のフィラメントの絡まりを解くと、再開でそこから続けます。",
+      "tangled_note": "続行すると、先に {{slot}} をアンロードします。"
+    },
+    "schedule": {
+      "cancel": "予約を取り消す",
+      "missed": "その時刻、プリンターの電源が切れていたか、Klipper が停止していました。"
+    }
+  },
+  "printers": {
+    "pairing": {
+      "shared": "共有するもの：{{kinds}}。{{place}} で変更できます。"
+    },
+    "settings": {
+      "full": "1 台のプリンターで使える通知サービスは 10 個までです。"
+    }
+  },
+  "screen": {
+    "0_catalog_to_100000_g": "0（カタログ）〜100000 g",
+    "12_hour": "12 時間制",
+    "24_hour": "24 時間制",
+    "a_bed_mesh_is_unavailable_on": "このプリンターではベッドメッシュを使えません。",
+    "a_print_is_running_start_this": "印刷を実行中です。終了してから開始してください。",
+    "about": "情報",
+    "accent_color": "アクセントカラー",
+    "actual_toolhead_shift_unknown": "ツールヘッドの実際のずれは不明です。",
+    "add_backup": "バックアップを追加",
+    "adjust_in_print_tune_during_a": "印刷中に「印刷 → チューン」で調整",
+    "all_fans_off": "すべてのファンをオフ",
+    "am": "午前",
+    "at": "速度",
+    "at_time": "、{{time}}",
+    "auto_cancelled": "自動キャンセル",
+    "aux": "補助",
+    "aux_fan": "補助ファン",
+    "axis_at_its_end": "{{axis}} は移動範囲の端にあります。",
+    "before_moving_the_toolhead": "ツールヘッドを動かす前に",
+    "between_hours": "{{start}}:00〜{{end}}:00",
+    "blade_replaced_in_total": "刃の交換: {{ago}} · 合計 {{total}} 回",
+    "blank_tag_box": "空のタグ · Box {{n}} · {{label}}",
+    "bottom": "下",
+    "box_filament": "Box {{n}} · {{label}} のフィラメント",
+    "box_is_left_out_because_of": "Box {{n}} はファームウェアのため使われていません。",
+    "box_is_working": "BOX 動作中",
+    "box_spool": "Box {{n}} · {{label}} のスプール",
+    "box_working": "実行中…",
+    "boxes_heating": "{{count}} 台の Box を加熱中",
+    "calibration_command_failed": "キャリブレーションのコマンドに失敗しました。",
+    "cancel_print": "キャンセル",
+    "cancelled_at": "キャンセル{{at}}",
+    "cancelling": "キャンセル中…",
+    "cancelling_print_automatically": "印刷を自動でキャンセルしています",
+    "capture": "撮影",
+    "check_bed_screws": "ベッドねじを確認しますか？",
+    "check_that_its_spool_turns_freely": "スプールが回ることを確認して、Box の「もう一度試す」を押してください。",
+    "check_that_the_part_is_still": "造形物がベッドに残っていて、ツールヘッドの通り道に何もないことを確認してください。",
+    "check_the_material_first": "先に材料を確認してください",
+    "checked_ago": "{{head}} · 前回のアップデート確認：{{ago}}",
+    "checking_for_updates": "{{head}} · アップデートを確認中…",
+    "checking_the_drive": "ドライブを確認中…",
+    "choose": "選択",
+    "choose_filament": "フィラメントを選ぶ",
+    "choose_its_spool": "スプールを選択",
+    "choose_spool": "スプールを選択",
+    "completed": "完了",
+    "confirming": "確定中…",
+    "connection_was_lost_check_the_saved": "接続が切れました。ベッドの結果を確定する前に、Valve Oil UI で保存されたメッシュを確認してください。",
+    "continue_it_with_update_now_or": " 「今すぐアップデート」か Valve Oil インストーラーで続行してください。",
+    "continue_the_qidi_firmware_update_that": "止まった QIDI ファームウェアのアップデートを続行しますか？アップデートが終わるまでプリンターは使えず、時間がかかることがあります。終わるまでプリンターの電源を切らないでください。",
+    "cooling": "クールダウン中",
+    "copying_release": "ドライブから Valve Oil {{release}} をコピー中…",
+    "copying_valve_oil": "ドライブから Valve Oil をコピー中…",
+    "custom_color": "カスタム #{{color}}",
+    "date": {
+      "day": "{{month}}月{{date}}日({{weekday}})",
+      "month_names": "1 2 3 4 5 6 7 8 9 10 11 12",
+      "month_year": "{{year}}年{{month}}月",
+      "months": "1 2 3 4 5 6 7 8 9 10 11 12",
+      "time": "{{month}}月{{date}}日 {{time}}",
+      "weekday_letters": "木 金 土 日 月 火 水",
+      "weekdays": "日 月 火 水 木 金 土",
+      "year": "{{year}}年{{month}}月{{date}}日 {{time}}"
+    },
+    "dev_build": "開発ビルド",
+    "dont_ask_for_this_spool": "このスプールは今後確認しない",
+    "dont_turn_the_printer_off_klipper": "プリンターの電源を切らないでください。アンインストール中に Klipper と Moonraker が再起動し、終わると QIDI のタッチスクリーンアプリがこの画面に戻ります。",
+    "down": "下",
+    "drag_to_reorder": "ドラッグして並べ替え",
+    "drying_temperature": "乾燥温度",
+    "drying_time": "乾燥時間",
+    "ended": "終了",
+    "ends_at": " · {{time}} に終了",
+    "equivalent_belt_travel_mm": "ベルトの移動量に換算：{{mm}} mm",
+    "exhaust": "排気",
+    "experimental_updates": "実験的なアップデート",
+    "external": "外部",
+    "external_loaded": "外部 · ロード済み",
+    "external_not_loaded": "外部 · 未ロード",
+    "external_spool": "外部スプール",
+    "external_spool_filament": "外部スプールのフィラメント",
+    "external_spool_spoolman": "外部スプール · Spoolman",
+    "failed_step": "失敗 · {{step}}",
+    "family_type": "{{family}} の種類",
+    "feed_mm": "{{mm}} mm 送る",
+    "feed_through_the_box_hub": "Box のハブ経由で送る",
+    "filament_is_fed_from_this_slot": "このスロットからフィラメントが送られているため、Box はスプールを回せません。手でゆっくり逆方向に最大 1 分間回してください。",
+    "filament_source": "フィラメントの供給元",
+    "files_pa_ignored": "ファイルの PA は無視",
+    "fine_adjustment": "微調整",
+    "finish_it_with_update_now_or": " 「今すぐアップデート」か Valve Oil インストーラーで完了してください。",
+    "finish_or_cancel_the_print_before": "キャリブレーションの前に印刷を完了するかキャンセルしてください。",
+    "finish_the_update_that_stopped_the": "止まったアップデートを完了しますか？終わるまでプリンターは使えず、時間がかかることがあります。終わるまでプリンターの電源を切らないでください。",
+    "finished_at": "完了{{at}}",
+    "folder_changed": "フォルダー · {{ago}}に変更",
+    "folders": "フォルダー",
+    "for_this_print_only_the_printers": "この印刷だけに使います。プリンターの設定は変わりません。",
+    "fps": "fps",
+    "from_time_zone": "タイムゾーンに従う",
+    "from_time_zone_12_hour": "タイムゾーンに従う（12 時間制）",
+    "from_time_zone_24_hour": "タイムゾーンに従う（24 時間制）",
+    "grams_unit": "g",
+    "heat_to": "{{temp}} °C まで加熱",
+    "heated_for": "加熱 · {{time}}",
+    "heating_left": "加熱中 · {{time}}",
+    "heating_to": "{{target}}° に加熱中",
+    "hold": "長押し",
+    "home_x_and_y_before_moving": "動かす前に X と Y をホーミングしてください",
+    "host_name": "ホスト名",
+    "hours": "時間",
+    "hz": "Hz",
+    "i_checked_the_saved_mesh": "保存したメッシュを確認しました",
+    "input_shaper_calibration_is_unavailable_on": "このプリンターではインプットシェーパーのキャリブレーションを使えません。",
+    "install_everything_thats_waiting_now_including": "QIDI ファームウェアとボードのファームウェアを含め、待機中のものをすべて今すぐインストールしますか？アップデートが終わるまでプリンターは使えず、時間がかかることがあります。終わるまでプリンターの電源を切らないでください。",
+    "install_from_usb_drive": "USB ドライブからインストール",
+    "its_firmware_doesnt_work_with_this": "このファームウェア（{{product}}）は、このプリンターの Klipper では使えません。",
+    "its_log_under_installer_logs_in": "原因と、プリンターがどの状態で止まったかは、Valve Oil UI の「システム → ログ」にある「インストーラーのログ」で確認できます。",
+    "jog": "手動送り",
+    "join_network": "{{name}} に接続",
+    "joining": "{{ssid}} に接続中…最大 1 分かかります。{{ssid}} に接続できるまで、プリンターは元のネットワークのままです。",
+    "joining_unreachable": "{{ssid}} に接続中…ネットワークの切り替え中は、画面からプリンターのサービスに接続できません。{{ssid}} が使えない場合、プリンターは 2 分以内に元のネットワークに戻ります。",
+    "just_finished": "完了したばかり",
+    "keep_going": "続ける",
+    "keep_it": "そのままにする",
+    "kind_from_file": "{{kind}} · {{file}} から",
+    "klipper_reports_no_fans_valve_oil": "Valve Oil が設定するファンを Klipper が報告していません。",
+    "klipper_reports_no_lights_valve_oil": "Valve Oil が操作するライトを Klipper が報告していません。",
+    "km": "km",
+    "layer_n": "レイヤー {{layer}}",
+    "leave_out": "除外する",
+    "leave_out_of_the_print": "{{name}} を印刷から除外しますか？",
+    "left": "残り",
+    "left_out": "除外済み",
+    "left_out_no_update": "Box {{n}} は使われていません。Valve Oil はまだ更新できません。Valve Oil UI のリンクからサポート Issue を作成してください。",
+    "left_out_open_issue": "Valve Oil はまだ更新できません。Valve Oil UI の Box {{n}} のファームウェア警告に入力済みのサポート Issue へのリンクがあるので、それを作成してください。",
+    "left_out_run_update": "SSH で ./box-firmware.sh install --box {{n}} を実行してください。Valve Oil がその Box のファームウェアに対応していれば更新し、対応していなければ入力済みのサポート Issue を表示するので、それを作成してください。",
+    "left_out_until_updated": "Box {{n}} は Valve Oil の Box ファームウェアを書き込むまで使われません。SSH で {{run}} を実行してください。",
+    "list_more": "{{list}}、{{last}}",
+    "list_two": "{{a}} と {{b}}",
+    "load_and_resume": "ロードして再開",
+    "m": "m",
+    "make_sure_the_toolhead_path_is": "ツールヘッドの通り道に何もないことを確認してください。",
+    "max_deviation": "最大偏差",
+    "measure_each_filament_at_the_temperature": "フィラメントごとに、印刷する温度で測定してください。",
+    "measured_at_c": "{{temp}} °C で測定",
+    "meters": "{{mm}} m",
+    "minutes_short": "{{m}} 分",
+    "missed_step_cycles": "脱調したステップサイクル：",
+    "mm": "mm",
+    "mm_s": "mm³/s",
+    "moonraker_is_offline": "Moonraker がオフラインです。",
+    "more_changes_are_on_github": "ほかの変更はGitHubにあります。",
+    "motor_lost_steps": "{{motor}} モーターが脱調しました",
+    "newer": "新しい順",
+    "newest": "最新",
+    "no_answer": "応答なし",
+    "no_filament_in_the_library_matches": "ライブラリに一致するフィラメントがないため、このタグからはスロットを設定しません。",
+    "no_files_yet_send_one_from": "まだファイルがありません。スライサーから送信してください。",
+    "no_folders_yet": "まだフォルダーがありません。",
+    "no_presets_yet_add_them_in": "プリセットはまだありません。VO UI の「設定」で追加してください。",
+    "no_prints_yet": "まだ印刷履歴がありません",
+    "no_qidi_box_is_connected": "QIDI Box が接続されていません。",
+    "no_tag_came_past_the_reader": "リーダーをタグが通過しませんでした。",
+    "none_loaded_or_external": "Box のどのスロットにもフィラメントがありません。Box にスプールをロードするか、外部スプールから続行してください。",
+    "none_of_family_or_external": "ロード済みのスロットに {{family}} がありません。Box にスプールをロードするか、外部スプールから続行してください。",
+    "nothing_loaded": "何もロードされていません",
+    "notification_service": "通知サービス",
+    "of": "/",
+    "of_filament": "のフィラメント",
+    "of_grams": "/ {{g}} g",
+    "of_meters": "/ {{total}} m",
+    "of_weight": "/ {{weight}}",
+    "off_only": "オフのみ",
+    "older_than_the_installed": "インストール済みの {{installed}} より古い",
+    "older_than_the_installed_release": "インストール済みのリリースより古い",
+    "open_installer": "インストーラーを開く",
+    "open_print_tune": "印刷のチューンを開く",
+    "open_the_usb_installer": "USB インストーラーを開きますか？",
+    "other_settings_differ_too": "ほかの設定にも差があります。",
+    "pa_curve_and_max_flow": "PA カーブと最大フロー",
+    "parking": "パーキング中",
+    "part": "造形物",
+    "parts_left": "残り {{left}} / {{count}}",
+    "parts_on_plate": "ベッド上に {{count}} 個",
+    "paused_external_spool_at_the_toolhead": "一時停止 · ツールヘッドに外部スプール",
+    "paused_not_fed": "一時停止 · Box が {{slot}} を送れません",
+    "paused_percent": "一時停止中 · {{pct}}%",
+    "paused_ran_out": "一時停止 · {{slot}} のフィラメント切れ",
+    "paused_t_has_no_box_slot": "一時停止 · T{{tool}} に対応する Box スロットがありません",
+    "photo": "写真",
+    "place_in_queue": "キュー内の順番",
+    "place_of_count": "{{place}} / {{count}}",
+    "pm": "午後",
+    "preparing_to_resume": "再開の準備中",
+    "pressure_curve": "PA カーブ",
+    "print_cancelled": "印刷がキャンセルされました",
+    "print_cancelled_automatically": "印刷が自動でキャンセルされました",
+    "print_started": "印刷を開始しました",
+    "print_time": "印刷時間",
+    "printed": "印刷済み",
+    "printed_ago": "{{ago}}に印刷",
+    "printer_cancelled_the_print": "プリンターが印刷をキャンセルしました",
+    "printing_done_at": "印刷中 · {{pct}}% · {{time}} に完了予定",
+    "printing_now": "印刷中",
+    "prints": "印刷",
+    "prints_2": "回",
+    "pull_back_mm": "{{mm}} mm 戻す",
+    "quiet_hours": "時間帯",
+    "range": "{{low}}〜{{high}}{{unit}}",
+    "range_c": "{{min}}〜{{max}}°",
+    "read_tag": "タグを読み取る",
+    "reading_the_timelapse_settings": "タイムラプスの設定を読み込んでいます…",
+    "ready": "準備完了",
+    "resuming_heating": "再開中 · ノズルを {{target}}° に加熱",
+    "resuming_print": "印刷を再開中",
+    "resuming_purging": "再開中 · パージとノズルの拭き取り",
+    "rgb_effect": "RGB エフェクト",
+    "save_or_discard_pending_configuration_changes": "先に保留中の設定変更を保存するか破棄してください。",
+    "saver_printed": "印刷済み",
+    "screen": "画面",
+    "service_back_up_your_configuration": "設定のバックアップ",
+    "service_box_firmware": "QIDI Box {{name}} のファームウェア",
+    "service_check_the_printer": "プリンターの確認",
+    "service_checking_that_the_printer_can_be": "プリンターをアップデートできるか確認",
+    "service_checking_that_the_printer_is_idle": "プリンターが待機中か確認",
+    "service_continuing_the_firmware_update": "ファームウェアのアップデートを続行",
+    "service_copying": "{{name}} から最新の Valve Oil リリースをコピー",
+    "service_downloading_the_latest_valve_oil_release": "最新の Valve Oil リリースをダウンロード",
+    "service_finish": "完了",
+    "service_firmware": "QIDI ファームウェア {{name}}",
+    "service_installing": "Valve Oil {{name}} をインストール",
+    "service_installing_firmware": "QIDI ファームウェア {{name}} をインストール",
+    "service_installing_for_firmware": "QIDI ファームウェア {{name}} 用の Valve Oil をインストール",
+    "service_installing_the_latest_valve_oil_release": "最新の Valve Oil リリースをインストール",
+    "service_macros_and_klipper_fixes": "マクロと Klipper の修正",
+    "service_remove_valve_oils_configuration": "Valve Oil の設定を削除",
+    "service_restart_klipper_and_verify": "Klipper の再起動と確認",
+    "service_restore_system_changes": "システムの変更を元に戻す",
+    "service_starting_the_printer_again": "プリンターを再起動",
+    "service_stopping_klipper_moonraker_and_the_touchscreen": "Klipper、Moonraker、タッチスクリーンを停止",
+    "service_system_changes": "システムの変更",
+    "service_this_drive_mixes_valve_oil_releases": "このドライブには複数の Valve Oil リリースが混在しています。QD_Update フォルダーを空にして、USB 用のダウンロードをもう一度ドライブに展開してください。",
+    "service_toolhead_and_mainboard_firmware": "ツールヘッドとメインボードのファームウェア",
+    "service_unpacking": "QIDI ファームウェア {{name}} を展開",
+    "service_updating_qidis_update_folder": "QIDI のアップデートフォルダーを更新",
+    "service_updating_the_board_firmware": "ボードのファームウェアをアップデート",
+    "service_updating_the_closed_loop_motor_drivers": "クローズドループのモータードライバーをアップデート",
+    "set_every_printer_heater_target_to": "先にプリンターのヒーターの目標をすべて 0 °C にしてください。",
+    "sharing": "共有",
+    "slicer_said": "スライサーの予測 {{time}}",
+    "slide_a_sheet_of_paper_under": "ノズルの下に紙を1枚差し込み、少し引っかかるまでねじを回してください。大きく回したときは「調整済み」を、そのまま進むときは「確定」を押してください。",
+    "sort_files": "ファイルの並べ替え",
+    "source": "供給元",
+    "space": "空白",
+    "spool_id": "スプール #{{id}}",
+    "spool_selected": "スプールを選択済み",
+    "spool_settings": "スプール設定",
+    "spool_settings_unavailable": "スプール設定は利用できません",
+    "spools_all_slots": "スプール · 全スロット",
+    "start_a_print_and_watch_the": "印刷を始めて1層目を確認してください。高すぎたり低すぎたりする場合は、印刷中に「印刷 → チューン」で Z オフセットを調整してください。印刷が終わっても、新しいオフセットはプリンターに残ります。",
+    "starting": "開始中…",
+    "starting_stage": "開始中 · {{stage}}",
+    "starting_the_usb_installer": "USB インストーラーを起動中",
+    "steady": "安定",
+    "step_mm": "ステップ mm",
+    "stop_the_printer_now": "今すぐプリンターを停止しますか？",
+    "stopped_at_layer": "レイヤー {{layer}} で停止",
+    "stopped_at_step": "。停止した手順：{{step}}。",
+    "stopping": "停止中…",
+    "tag_not_written": "タグに書き込めませんでした。",
+    "tag_sets_slot": "このスプールを Box のスロットにロードするたびに、そのスロットは {{name}} に設定されます。",
+    "tag_written_and_checked": "タグに書き込み、確認しました。",
+    "tap_to_wake": "タップして復帰",
+    "temperature_preset": "温度プリセット",
+    "the_box_reads_a_tag_only": "Box はスプールのリーダー側の面にあるタグしか読み取れません。タグが反対側にある場合は、スプールを裏返してもう一度試してください。",
+    "the_box_stopped_feeding": "Box が {{slot}} の送りを停止しました。{{fix}}",
+    "the_box_turns_the_spool_backward": "Box はタグがリーダーを通過するまでスプールを逆回転させます。最大で約1回転です。",
+    "the_closed_loop_motor_drivers": "クローズドループのモータードライバー",
+    "the_connection_was_lost_before_the": "確認が終わる前に接続が切れました。",
+    "the_external_spool": "外部スプール",
+    "the_file_has_for_t": "ファイルでの T{{tool}} の材料は {{family}} です",
+    "the_mainboard": "メインボード",
+    "the_printer_can_be_used_once": "Klipper の準備ができればプリンターを使えます。",
+    "the_printer_hasnt_confirmed_the_request": "プリンターが要求を確認していません",
+    "the_printer_homes_levels_the_bed": "プリンターがホーミングし、Z チルトでベッドを水平にしてから、各ねじの横をプローブします。先にベッドを空にしてください。",
+    "the_printer_homes_then_probes_beside": "プリンターがホーミングしてから、各ねじの横をプローブします。先にベッドを空にしてください。",
+    "the_printer_lost_the_toolhead_position": "プリンターがツールヘッドの位置を見失いました。",
+    "the_printer_refused_the_request": "プリンターが要求を拒否しました",
+    "the_printer_wont_move_or_heat": "Klipper を再起動するまで、プリンターは移動も加熱もしません。",
+    "the_qidi_box_is_off_turn": "QIDI Box がオフです。「Box」タブからオンにしてください。",
+    "the_uninstall_couldnt_be_started_invalid": "アンインストールを開始できませんでした：無効な応答",
+    "the_usb_installer_couldnt_start": "USB インストーラーを起動できませんでした：{{error}}",
+    "the_usb_installer_didnt_start": "USB インストーラーが起動しませんでした",
+    "the_usb_installer_stopped_before_it": "USB インストーラーは開始前に停止しました。",
+    "the_values_are_the_same_on": "値はどちらも同じです。",
+    "then_home_x_and_y_together": "次に X と Y を一緒にホーミングしてください。",
+    "this_drive_mixes_valve_oil_releases_empty": "このドライブには複数の Valve Oil リリースが混在しています。QD_Update フォルダーを空にして、ダウンロードをもう一度展開してください。",
+    "this_print_cant_resume": "この印刷は再開できません。",
+    "this_valve_oil_release_updates_the": "この Valve Oil のバージョンは QIDI ファームウェアを {{target}} にアップデートします。",
+    "this_week": "今週",
+    "time_zone_not_set": "未設定：{{error}}",
+    "tolerance": "公差",
+    "top": "上",
+    "total_weight": "/ {{weight}}",
+    "totals_since": "{{head}} · {{month}} から",
+    "toward_the_spool": "スプール側へ",
+    "toward_the_toolhead": "ツールヘッド側へ",
+    "try_again": "{{slot}} をもう一度試す",
+    "tune": "チューン",
+    "turn_off_when_screen_sleeps": "画面のスリープ時にオフ",
+    "type_brands": "{{name}} のブランド",
+    "uninstall_confirm": "本当にこのプリンターから Valve Oil をアンインストールしますか？QIDI のファイルで Valve Oil が変更したもの（QIDI の Fluidd、Klipper と Moonraker のファイル、QIDI のタッチスクリーンアプリ）をすべて元に戻し、QIDI のファームウェアアップデートが再び使えるようになります。Valve Oil UI とこの画面を削除し、自動アップデートをオフにします。ツールヘッドボード（THR）、メインボード、Valve Oil のファームウェアを使っている USB Box にも QIDI のファームウェアを戻します。QIDI ファームウェアのバージョンはそのままです。実行中に Klipper と Moonraker が何度か再起動するため、最大 10 分間プリンターを使えません。終わるまで電源を入れたままにしてください。",
+    "up": "上",
+    "updating_step": "Valve Oil をアップデート中です。{{step}}",
+    "usb_blocked": {
+      "check_running": "Valve Oil がアップデートを確認中です",
+      "firmware_update_pending": "QIDI ファームウェアのアップデートが完了していません。先に「今すぐアップデート」で完了してください",
+      "heaters_on": "ヒーターがオンです",
+      "installer_missing": "プリンターに Valve Oil インストーラーがありません",
+      "klipper_busy": "Klipper がキャリブレーションなどのコマンドを実行中です",
+      "printer_state_unknown": "プリンターが待機中かどうか Klipper がまだ報告していません",
+      "printing": "印刷を実行中です",
+      "run_in_progress": "別のアップデートを実行中です",
+      "usb_installer_running": "USB インストーラーがすでに実行中です"
+    },
+    "usb_drive": "USB ドライブ",
+    "usb_not_started": "USB インストーラーを起動できませんでした。{{reasons}}",
+    "use_files": "ファイルの値",
+    "valve_oil_from_the_drive_nothing": "ドライブに Valve Oil {{release}} があります。「インストール」を押すまで何も変更されません。",
+    "valve_oil_is_updating": "Valve Oil をアップデート中です。",
+    "wait_for_klipper_to_be_ready": "Klipper の準備ができるまでお待ちください。",
+    "wait_for_the_configuration_status_before": "キャリブレーションの前に、設定の状態が読み込まれるまでお待ちください。",
+    "wait_for_the_current_printer_operation": "プリンターの現在の動作が終わるまでお待ちください。",
+    "wait_for_the_printer_to_stop": "プリンターが停止するまでお待ちください。",
+    "waiting_for_the_printer_to_answer": "プリンターの応答を待っています。アップデート中はサービスが再起動するため、これは想定どおりです。",
+    "waiting_for_the_printer_to_answer_it": "プリンターの応答を待っています。アップデート中はサービスが再起動します。",
+    "warming": "昇温中",
+    "weight_left": "残り {{weight}}",
+    "wi_fi_is_off": "Wi-Fi はオフです。",
+    "write": "書き込む",
+    "write_tag_box": "タグに書き込む · Box {{n}} · {{label}}",
+    "yes_uninstall": "はい、アンインストール",
+    "z_step": "Z ステップ",
+    "z_step_of": "ステップ {{step}}",
+    "z_tilt_deviation": "Z チルトの偏差",
+    "zero_to_g": "0〜{{max}} g"
+  },
+  "settings": {
+    "network": {
+      "blocked": {
+        "other": "現在 Wi-Fi は変更できません：{{message}}。",
+        "printer_state_unknown": "印刷を実行中かどうか Klipper がまだ報告していません。確認できれば Wi-Fi を変更できます。",
+        "printing": "印刷を実行中か一時停止中です。印刷が終わるまで Wi-Fi は変更できません。",
+        "scan_running": "スキャン中です。",
+        "switch_running": "Wi-Fi をオンまたはオフにしています。"
+      },
+      "connected_at": "接続済み、アドレス {{address}}",
+      "join": {
+        "joined_at": "{{ssid}} に接続しました。このネットワークでのプリンターのアドレスは {{address}} です。",
+        "outcome": {
+          "no_address": "{{ssid}} からプリンターにアドレスが割り当てられませんでした。プリンターは元のネットワークのままです。",
+          "not_found": "プリンターは {{ssid}} を見つけられませんでした。プリンターは元のネットワークのままです。",
+          "timed_out": "プリンターは時間内に {{ssid}} に接続できませんでした。プリンターは元のネットワークのままです。",
+          "wrong_password": "{{ssid}} でパスワードが受け付けられませんでした。プリンターは元のネットワークのままです。"
+        },
+        "problem": {
+          "length": "Wi-Fi のパスワードは 8〜63 文字です。"
+        }
+      },
+      "scan_failed": "スキャンが完了しませんでした：{{error}}"
+    }
+  },
+  "spoolman": {
+    "library": {
+      "left_other": "残り {{count}} g"
+    },
+    "weight": {
+      "title": "スプール #{{id}} の残りのフィラメント"
+    }
+  },
+  "tune": {
+    "calibrate": {
+      "stage_homing": "ホーミング中"
+    },
+    "full": {
+      "chopper_start": "チューニングを実行",
+      "phase_start": "位相補正の調整",
+      "shaper_start": "インプットシェーパー調整"
+    },
+    "mesh": {
+      "clear": "消去"
+    }
+  },
+  "updates": {
+    "blocked": {
+      "code": {
+        "heaters_on": "ヒーターがオンです。すべてのヒーターがオフになると利用できます。",
+        "installer_busy": "Valve Oil がアップデートの確認またはインストール中です。終わると利用できます。",
+        "installer_missing": "プリンターに Valve Oil インストーラーがありません。「今すぐアップデート」を使うには Valve Oil を再インストールしてください。",
+        "printer_state_unknown": "プリンターが待機中かどうか Klipper がまだ報告していません。準備ができると利用できます。",
+        "printing": "印刷を実行中か一時停止中です。印刷が終わると利用できます。"
+      },
+      "other": "現在は利用できません：{{message}}。"
+    },
+    "card": {
+      "auto_error": "自動アップデートを変更できませんでした：{{error}}",
+      "check_failed_message": "前回のアップデートの確認に失敗しました：{{message}}",
+      "check_now_failed_message": "アップデートの確認が完了しませんでした：{{message}}"
+    },
+    "confirm": {
+      "install_version": "Valve Oil {{version}} を今すぐインストールしますか？インストール中は Klipper が再起動するため、数分間プリンターを使えません。",
+      "reinstall": "Valve Oil {{version}} を今すぐ再インストールしますか？プリンター上のファイルが見つからないか、変更されています。インストール中は Klipper が再起動するため、数分間プリンターを使えません。"
+    },
+    "install": {
+      "step_named": "手順 {{n}} / {{total}}：{{step}}"
+    },
+    "progress": {
+      "result": {
+        "interrupted": {
+          "automatic": "自動アップデートは完了前に停止しました",
+          "install": "Valve Oil インストーラーは完了前に停止しました",
+          "other": "アップデートは完了前に停止しました"
+        }
+      }
+    },
+    "uninstall": {
+      "blocked": {
+        "firmware_update_pending": "QIDI ファームウェアのアップデートが完了していません。先に「今すぐアップデート」で完了してください。",
+        "installer_missing": "プリンターに Valve Oil インストーラーがありません。SSH でアンインストールしてください。"
+      },
+      "error": "アンインストールを起動できませんでした：{{error}}"
+    }
+  }
+}

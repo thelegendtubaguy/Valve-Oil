@@ -3,7 +3,7 @@
 //! and limits, and the rows each shows only when another setting makes it matter. Settings the printer's
 //! `moonraker.conf` sets are locked there and shown, but not changed.
 
-use crate::data::i18n::{text, Language};
+use crate::data::i18n::Language;
 use serde_json::{json, Map, Value};
 
 /// What the VO screen knows of the timelapse: its settings once read, and the cameras to take frames from.
@@ -274,7 +274,7 @@ pub fn json_number(v: f64) -> Value {
 pub fn shown(kind: Kind, value: f64, language: Language) -> String {
     match kind {
         Kind::Number { digits, unit: "", .. } => format!("{value:.digits$}"),
-        Kind::Number { digits, unit, .. } => format!("{value:.digits$} {}", text(language, unit)),
+        Kind::Number { digits, unit, .. } => format!("{value:.digits$} {}", language.text(unit)),
         _ => String::new(),
     }
 }
@@ -392,7 +392,7 @@ mod tests {
                 _ => None,
             }))
         {
-            assert_ne!(text(Language::Russian, label), label, "{label}");
+            assert_ne!(Language::Russian.text(label), label, "{label}");
         }
     }
 }

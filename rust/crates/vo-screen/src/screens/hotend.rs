@@ -201,13 +201,8 @@ fn draw_add(ui: &mut Ui<Action>, s: &State, adding: &Adding) {
     ui.push(Step::Box { r: page_area, radius: 0.0, fill: page, ring: None });
     ui.push(Step::Box { r: Rect::new(RAIL, BAR - 1.0, page_area.w, 1.0), radius: 0.0, fill: line, ring: None });
     ui.hit(page_area, act(Act::Nothing));
-    let mid = (BAR - 1.0) / 2.0;
-    let back = Rect::new(RAIL + 16.0, mid - 19.0, 44.0, 38.0);
-    let label = Label::new("", 16.0).icon(Icon::ArrowLeft, 20.0);
-    widgets::button(ui, back, ButtonKind::Plain, label, act(Act::Add(false)), true);
-    let title = ui.tr("Add hotend");
-    let style = TextStyle::new(19.0, BOLD);
-    widgets::text(ui, back.right() + 8.0, mid - lh(19.0) / 2.0, lh(19.0), title, style, ink);
+    let bar = Rect::new(RAIL + 16.0, 0.0, page_area.w - 32.0, BAR - 1.0);
+    widgets::back_title(ui, bar, ui.tr("Add hotend"), "", act(Act::Add(false)));
 
     let c = content();
     let row = Rect::new(c.x, c.y, c.w, 52.0);
@@ -221,8 +216,8 @@ fn draw_add(ui: &mut Ui<Action>, s: &State, adding: &Adding) {
     widgets::button(ui, more, ButtonKind::Plain, Label::new("+", 24.0), act(Act::Step(true)), adding.size < SIZES.1);
     let value = format!("{} {}", crate::data::gcode::number(f64::from(adding.size) / 100.0), ui.tr("mm"));
     let style = TextStyle::new(19.0, BOLD);
-    let x = (less.right() + more.x) / 2.0 - ui.measure(&value, &style) / 2.0;
-    widgets::text(ui, x, row.center_y() - lh(19.0) / 2.0, lh(19.0), &value, style, ink);
+    let at = ((less.right() + more.x) / 2.0, row.center_y() - lh(19.0) / 2.0);
+    widgets::text_center(ui, at, lh(19.0), &value, style, ink);
 
     let field = Rect::new(row.x, row.y, less.x - 10.0 - row.x, row.h);
     ui.push(Step::Box { r: field, radius: 12.0, fill: inset, ring: Some(Ring::inset(accent, 1.5)) });

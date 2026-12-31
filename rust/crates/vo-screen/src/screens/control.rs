@@ -34,7 +34,8 @@ use crate::data::control::{
     self, Fan, Toolhead, DEFAULT_E_LENGTH, DEFAULT_STEP, E_LENGTHS, E_SPEED, FORCE_MOVE_COMMAND, STEPS, Z_SPEED,
     Z_STEP_MAX,
 };
-use crate::data::heaters::{self, TargetRange, TARGET_STEP};
+use crate::data::heaters::{self, TARGET_STEP};
+use crate::data::i18n::Language;
 use crate::data::lights::{self, Effect, LightChange, LightState, Speed};
 use crate::data::lubricate;
 use crate::data::printer::{Heater, Printer};
@@ -42,14 +43,14 @@ use crate::data::state::State;
 use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
-use crate::gfx::text::{baseline, TextStyle};
+use crate::gfx::text::TextStyle;
 use crate::ui::frame::Ui;
 use crate::ui::keypad::{self, Key, KeypadLook};
 use crate::ui::segments::{self, Segment};
 use crate::ui::slider::{self, slider_value, THUMB};
 use crate::ui::step::{Ring, Step};
 use crate::ui::toggle;
-use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, CONTROL, SEMIBOLD};
+use crate::ui::widgets::{self, lh, ButtonKind, Label, StepperLook, BOLD, CONTROL, SEMIBOLD};
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
@@ -393,29 +394,11 @@ pub fn heaters(p: &Printer) -> Vec<Heater> {
     p.heaters(false)
 }
 
-pub(crate) fn range_of(p: &Printer, object: &str, target: f64) -> TargetRange {
-    // Box heaters, whose limit comes from their filaments, are on the Box screen.
-    let config = p.settings.get(&object.to_lowercase()).unwrap_or(&Value::Null);
-    heaters::target_range(Some(config), heaters::advertised_max(&p.settings, object), target)
-}
-
 /// What − and + would set a heater's target to.
 fn steps_for(view: &ControlView, p: &Printer, object: &str) -> (Option<f64>, Option<f64>) {
     let cur = view.target(p, object);
-    let range = range_of(p, object, klipper_target(p, object));
+    let range = heaters::range(p, object);
     heaters::target_steps(cur, range, TARGET_STEP, heaters::start_target(object))
-}
-
-/// The keypad's range: the lowest and highest targets besides off.
-fn keypad_range(range: TargetRange) -> (f64, f64) {
-    (range.min.ceil().max(0.0), range.max.floor())
-}
-
-/// The keypad's entry as a target, when Set may send it.
-fn keypad_value(p: &Printer, k: &Keypad) -> Option<f64> {
-    let v: f64 = k.entry.parse().ok()?;
-    let range = range_of(p, &k.object, klipper_target(p, &k.object));
-    heaters::target_ok(v, range).then_some(v)
 }
 
 /// Whether a Control action acts on the printer, or on its status, so it waits for Klipper to be ready. The tabs, step
@@ -467,20 +450,13 @@ pub fn act(view: &mut ControlView, s: &State, a: Act, now: Instant) -> Vec<Call>
             if let Some(g) = control::jog(p, axis, dir as f64 * step) {
                 return gcode(g);
             }
-            view.say = Some(match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("A(z) {axis} tengely elérte a mozgáshatárt."),
-                crate::data::i18n::Language::English => format!("{axis} is at the end of its travel."),
-                crate::data::i18n::Language::French => format!("{axis} est en bout de course."),
-                crate::data::i18n::Language::Russian => format!("Ось {axis} достигла границы хода."),
-                crate::data::i18n::Language::Chinese => format!("{axis} 轴已到达行程终点。"),
-                crate::data::i18n::Language::Japanese => format!("{axis} は移動範囲の端にあります。"),
-            });
+            view.say = Some(say!(s.language(), "screen.axis_at_its_end", axis = axis));
         }
         Act::Jog(axis, dir) if view.moving_unhomed(p) => {
             let step = STEPS[view.step.min(STEPS.len() - 1)];
             let step = if axis == 'Z' { step.min(Z_STEP_MAX) } else { step };
             if view.inflight > 0 || p.text("idle_timeout", "state") == "Printing" {
-                view.say = Some(crate::data::i18n::text(s.language(), WAIT).into());
+                view.say = Some(s.language().text(WAIT).into());
             } else if let Some(g) = control::unhomed_move(&th, axis, dir as f64 * step) {
                 view.forced = Some(None);
                 return gcode(g);
@@ -533,7 +509,7 @@ pub fn act(view: &mut ControlView, s: &State, a: Act, now: Instant) -> Vec<Call>
         }
         Act::Keypad(object) => {
             let cur = view.target(p, &object);
-            let range = range_of(p, &object, klipper_target(p, &object));
+            let range = heaters::range(p, &object);
             if !(range.locked && cur == 0.0) {
                 view.keypad = Some(Keypad { object, entry: format!("{}", heaters::js_round(cur)), fresh: true });
             }
@@ -608,73 +584,43 @@ fn speed_value(entry: &str) -> Option<f64> {
     entry.parse::<f64>().ok().filter(|v| (SPEED_RANGE.0..=SPEED_RANGE.1).contains(v))
 }
 
-fn keypad_key(
-    view: &mut ControlView,
-    p: &Printer,
-    language: crate::data::i18n::Language,
-    key: Key,
-    now: Instant,
-) -> Vec<Call> {
+fn keypad_key(view: &mut ControlView, p: &Printer, language: Language, key: Key, now: Instant) -> Vec<Call> {
     let Some(k) = view.keypad.as_mut() else { return Vec::new() };
-    if k.object == SPEED_KEYPAD {
-        match key {
-            Key::Cancel => view.keypad = None,
-            Key::Set => {
-                if let Some(v) = speed_value(&k.entry) {
-                    view.e_speed = v;
-                    view.keypad = None;
-                }
-            }
-            // The speed keypad has no Off.
-            Key::Off | Key::Card => {}
-            Key::Digit(_) | Key::Delete => {
-                let from = if k.fresh { "" } else { k.entry.as_str() };
-                k.entry = keypad::press(from, key);
-                k.fresh = false;
-            }
-        }
-        return Vec::new();
-    }
+    let speed = k.object == SPEED_KEYPAD;
     match key {
-        Key::Digit(d) => {
-            if k.fresh || k.entry == "0" {
-                k.entry.clear();
-            }
+        Key::Cancel => view.keypad = None,
+        Key::Digit(_) | Key::Delete => {
+            let from = if k.fresh { "" } else { k.entry.as_str() };
+            k.entry = keypad::press(from, key);
             k.fresh = false;
-            if k.entry.len() < 3 {
-                k.entry.push(char::from(b'0' + d));
-            }
         }
-        Key::Off => {
+        Key::Off if !speed => {
             k.entry = "0".into();
             k.fresh = false;
         }
-        Key::Delete => {
-            if k.fresh {
-                k.entry.clear();
-            } else {
-                k.entry.pop();
-            }
-            k.fresh = false;
-        }
-        Key::Cancel => view.keypad = None,
-        Key::Card => {}
-        Key::Set => {
-            if let Some(v) = keypad_value(p, k) {
-                let object = k.object.clone();
+        // The speed keypad has no Off.
+        Key::Off | Key::Card => {}
+        Key::Set if speed => {
+            if let Some(v) = speed_value(&k.entry) {
+                view.e_speed = v;
                 view.keypad = None;
-                if klipper_target(p, &object) == v {
-                    view.drafts.retain(|d| d.object != object);
-                    return Vec::new();
-                }
-                view.set_draft(&object, v, None, Some(now));
-                return vec![Call::gcode(heaters::heater_gcode(&object, v))];
             }
+        }
+        Key::Set => {
+            let Ok(v) = k.entry.parse::<f64>() else { return Vec::new() };
             // Set takes any entry and says why one can't be set, as VO UI's target field does.
-            if let Ok(v) = k.entry.parse::<f64>() {
-                let range = range_of(p, &k.object, klipper_target(p, &k.object));
-                view.say = heaters::target_error(v, range, language);
+            view.say = heaters::target_error(v, heaters::range(p, &k.object), language);
+            if view.say.is_some() {
+                return Vec::new();
             }
+            let object = k.object.clone();
+            view.keypad = None;
+            if klipper_target(p, &object) == v {
+                view.drafts.retain(|d| d.object != object);
+                return Vec::new();
+            }
+            view.set_draft(&object, v, None, Some(now));
+            return vec![Call::gcode(heaters::heater_gcode(&object, v))];
         }
     }
     Vec::new()
@@ -754,7 +700,7 @@ pub fn release(view: &mut ControlView, s: &State, now: Instant) -> Vec<Call> {
         }
         view.fans_sent.retain(|(o, _, _)| *o != fan.object);
         view.fans_sent.push((fan.object.clone(), v, now));
-        return vec![Call::gcode(control::fan_gcode(fan, v))];
+        return vec![Call::gcode(control::fan_gcode(fan.p, v))];
     }
     if let Some((start, v)) = view.dragging_rgb.take() {
         if v == start || !lights::has_rgb(&s.printer) {
@@ -797,10 +743,10 @@ pub fn title(ui: &mut Ui<Action>, s: &State, view: &ControlView, x: f32) {
     if lights::has_any(&s.printer) || view.sub == Sub::Lights {
         options.push(tab(Icon::Lightbulb, "Lights", Sub::Lights));
     }
-    let lubricate = lubricate::text(ui.locale(), "tab", &[]);
+    let lubricate = say!(ui.locale(), "lubricate.tab");
     if lubricate::offered(&s.printer) {
         options.push(Segment {
-            label: Label::new(&lubricate, 16.0).icon(Icon::Droplet, 17.0),
+            label: Label::new(lubricate, 16.0).icon(Icon::Droplet, 17.0),
             ..tab(Icon::Droplet, "", Sub::Lubricate)
         });
     }
@@ -854,87 +800,30 @@ fn ui_act(a: Act) -> Action {
     Action::Control(a)
 }
 
-/// The text color of a `.btn` of `kind`, faded when disabled, as [`widgets::button`] colors its label.
-fn ink_of(ui: &Ui<Action>, kind: ButtonKind, enabled: bool) -> Color {
-    let t = ui.theme;
-    let ink = match kind {
-        ButtonKind::Plain => t.ink,
-        ButtonKind::Primary => t.on_accent,
-        ButtonKind::Danger => t.bad,
-        ButtonKind::On => t.accent_ink,
-        ButtonKind::Hot => t.bad,
-        ButtonKind::DangerOn => t.surface,
-    };
-    if enabled {
-        ink
-    } else {
-        ink.with_alpha(0.45)
-    }
-}
-
 /// The mockups' `J` stacked: the icon over the text, 2 px apart, centred.
 fn jog_button(
     ui: &mut Ui<Action>,
     r: Rect,
     kind: ButtonKind,
     icon: Icon,
-    icon_size: f32,
-    text: &str,
     size: f32,
+    text: &str,
     a: Act,
     enabled: bool,
 ) {
-    let text = crate::data::i18n::text(ui.locale(), text);
-    widgets::button(ui, r, kind, Label::new(ui.tr(""), size), ui_act(a), enabled);
-    let ink = ink_of(ui, kind, enabled);
-    let h = icon_size + 2.0 + lh(size);
-    let top = r.center_y() - h / 2.0;
-    ui.push(Step::Icon { icon, x: r.center_x() - icon_size / 2.0, y: top, size: icon_size, color: ink });
-    let style = TextStyle::new(size, CONTROL);
-    let w = ui.measure(text, &style);
-    let line_top = top + icon_size + 2.0;
-    ui.push(Step::Text {
-        x: r.center_x() - w / 2.0,
-        baseline: baseline(line_top, lh(size), size),
-        text: text.into(),
-        style,
-        color: ink,
-    });
+    let ink = widgets::blank_button(ui, r, kind, ui_act(a), enabled);
+    let top = r.center_y() - (size + 2.0 + lh(14.0)) / 2.0;
+    ui.push(Step::Icon { icon, x: r.center_x() - size / 2.0, y: top, size, color: ink });
+    let style = TextStyle::new(14.0, CONTROL);
+    widgets::text_center(ui, (r.center_x(), top + size + 2.0), lh(14.0), text, style, ink);
 }
 
 /// The bed's buttons: the icon and text in a row from 12 px in, so the icons line up.
 fn bed_button(ui: &mut Ui<Action>, r: Rect, kind: ButtonKind, icon: Icon, text: &str, a: Act, enabled: bool) {
-    let text = crate::data::i18n::text(ui.locale(), text);
-    widgets::button(ui, r, kind, Label::new(ui.tr(""), 15.0), ui_act(a), enabled);
-    let ink = ink_of(ui, kind, enabled);
-    ui.push(Step::Icon { icon, x: r.x + 12.0, y: r.center_y() - 10.0, size: 20.0, color: ink });
-    let top = r.center_y() - lh(15.0) / 2.0;
+    let ink = widgets::blank_button(ui, r, kind, ui_act(a), enabled);
+    widgets::icon(ui, icon, (r.x + 12.0, r.center_y()), 20.0, ink);
+    let (top, text) = (r.center_y() - lh(15.0) / 2.0, ui.locale().text(text));
     widgets::text(ui, r.x + 12.0 + 20.0 + 8.0, top, lh(15.0), text, TextStyle::new(15.0, CONTROL), ink);
-}
-
-/// A button with an icon and text in a row, `gap` apart.
-fn row_button(
-    ui: &mut Ui<Action>,
-    r: Rect,
-    kind: ButtonKind,
-    icon: Icon,
-    icon_size: f32,
-    text: &str,
-    size: f32,
-    gap: f32,
-    a: Act,
-    enabled: bool,
-) {
-    let text = crate::data::i18n::text(ui.locale(), text);
-    widgets::button(ui, r, kind, Label::new(ui.tr(""), size), ui_act(a), enabled);
-    let ink = ink_of(ui, kind, enabled);
-    widgets::centered_label(ui, r, &Label::new(text, size).icon(icon, icon_size), CONTROL, gap, ink);
-}
-
-/// The width of a `.btn` with an icon and text and `side` padding.
-fn row_button_width(ui: &Ui<Action>, text: &str, size: f32, icon: f32, side: f32) -> f32 {
-    let text = crate::data::i18n::text(ui.locale(), text);
-    2.0 * side + icon + 7.0 + ui.measure(text, &TextStyle::new(size, CONTROL))
 }
 
 fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
@@ -972,7 +861,8 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     let heading_w = ui.measure(&heading.to_uppercase(), &widgets::SECTION_LABEL).max(52.0);
     widgets::section_label(ui, row.x, row.center_y() - lh(12.5) / 2.0, heading);
     let mut x = row.x + heading_w + 12.0;
-    let all_w = if show_unhomed { 52.0 } else { row_button_width(ui, "All", 16.0, 18.0, 12.0).max(96.0) };
+    let all_label = Label::new(ui.tr("All"), 16.0).icon(Icon::House, 18.0);
+    let all_w = if show_unhomed { 52.0 } else { all_label.width(ui).max(96.0) };
     let axis_w = if show_unhomed { 48.0 } else { (64.0 - (heading_w - 52.0 + all_w - 96.0) / 3.0).max(44.0) };
     let gap = if show_unhomed { 4.0 } else { 8.0 };
     for (axis, cmd) in [("X", "G28 X"), ("Y", "G28 Y"), ("Z", "G28 Z")] {
@@ -984,15 +874,20 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     if show_unhomed {
         widgets::button(ui, all, ButtonKind::Primary, Label::new("XYZ", 17.0), ui_act(Act::Home("G28")), !busy);
     } else {
-        row_button(ui, all, ButtonKind::Primary, Icon::House, 18.0, "All", 16.0, 6.0, Act::Home("G28"), !busy);
+        widgets::button(ui, all, ButtonKind::Primary, all_label.gap(6.0), ui_act(Act::Home("G28")), !busy);
     }
     // Motors off is hidden while moving without homing, which turns the motors off after each move.
     let mut right = row.right();
     if !free {
+        let motors_label = if show_unhomed {
+            Label::new(ui.tr("Motors off"), 16.0).stacked()
+        } else {
+            Label::new(ui.tr("Motors off"), 15.0).icon(Icon::Power, 18.0)
+        };
         let mw = if show_unhomed {
             32.0 + ui.measure(ui.tr("Motors off"), &TextStyle::new(16.0, CONTROL))
         } else {
-            row_button_width(ui, "Motors off", 15.0, 18.0, 16.0)
+            motors_label.width(ui) + 8.0
         };
         let unhomed_w = if show_unhomed {
             32.0 + ui.measure(ui.tr("No homing"), &TextStyle::new(16.0, CONTROL)) + 8.0
@@ -1002,29 +897,7 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
         let mw = mw.min(right - all.right() - 8.0 - unhomed_w);
         let motors = Rect::new(right - mw, row.y, mw, 52.0);
         let can_off = !busy && control::steppers_on(p);
-        if show_unhomed {
-            widgets::button(
-                ui,
-                motors,
-                ButtonKind::Plain,
-                Label::new(ui.tr("Motors off"), 16.0).stacked(),
-                ui_act(Act::MotorsOff),
-                can_off,
-            );
-        } else {
-            row_button(
-                ui,
-                motors,
-                ButtonKind::Plain,
-                Icon::Power,
-                18.0,
-                "Motors off",
-                15.0,
-                7.0,
-                Act::MotorsOff,
-                can_off,
-            );
-        }
+        widgets::button(ui, motors, ButtonKind::Plain, motors_label, ui_act(Act::MotorsOff), can_off);
         right = motors.x - 8.0;
     }
     // VO UI's "Move without homing" switch, beside Motors off while an axis isn't homed.
@@ -1042,7 +915,7 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     let column = |ui: &mut Ui<Action>, r: Rect, label: &str| -> Vec<Rect> {
         widgets::card(ui, r);
         let inner = r.inset(8.0);
-        let label = crate::data::i18n::text(ui.locale(), label);
+        let label = ui.locale().text(label);
         let lw = ui.measure(&label.to_uppercase(), &widgets::SECTION_LABEL);
         widgets::section_label(ui, inner.center_x() - lw / 2.0, inner.y, label);
         let cells = Rect::new(inner.x, inner.y + lh(12.5) + 6.0, inner.w, inner.h - lh(12.5) - 6.0);
@@ -1064,11 +937,11 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     let jogs = |axis: char| !printing && (th.homed(axis) || free);
     let kind = |axis: char| if free && !th.homed(axis) { ButtonKind::Hot } else { ButtonKind::Plain };
     let (xk, yk) = (kind('X'), kind('Y'));
-    jog_button(ui, at(1.0, 0.0), yk, Icon::ArrowUp, 26.0, "Y+", 14.0, Act::Jog('Y', 1), jogs('Y'));
-    jog_button(ui, at(0.0, 1.0), xk, Icon::ArrowLeft, 26.0, "X−", 14.0, Act::Jog('X', -1), jogs('X'));
-    jog_button(ui, at(1.0, 1.0), ButtonKind::Primary, Icon::House, 24.0, "XY", 14.0, Act::Home("G28 X Y"), !busy);
-    jog_button(ui, at(2.0, 1.0), xk, Icon::ArrowRight, 26.0, "X+", 14.0, Act::Jog('X', 1), jogs('X'));
-    jog_button(ui, at(1.0, 2.0), yk, Icon::ArrowDown, 26.0, "Y−", 14.0, Act::Jog('Y', -1), jogs('Y'));
+    jog_button(ui, at(1.0, 0.0), yk, Icon::ArrowUp, 26.0, "Y+", Act::Jog('Y', 1), jogs('Y'));
+    jog_button(ui, at(0.0, 1.0), xk, Icon::ArrowLeft, 26.0, "X−", Act::Jog('X', -1), jogs('X'));
+    jog_button(ui, at(1.0, 1.0), ButtonKind::Primary, Icon::House, 24.0, "XY", Act::Home("G28 X Y"), !busy);
+    jog_button(ui, at(2.0, 1.0), xk, Icon::ArrowRight, 26.0, "X+", Act::Jog('X', 1), jogs('X'));
+    jog_button(ui, at(1.0, 2.0), yk, Icon::ArrowDown, 26.0, "Y−", Act::Jog('Y', -1), jogs('Y'));
 
     // Up brings the bed toward the nozzle (Z−), Down takes it away (Z+). Top and Bottom need Z homed.
     let z = !printing && th.homed('Z');
@@ -1084,20 +957,12 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
 
     let screen = crate::screens::frame::screen();
     if view.ask_unhomed {
-        let body = "Unhomed axes will move with no limits, so the toolhead can hit the frame and the bed can hit the \
-                    nozzle. After each move the motors switch off, so every axis needs homing again before printing.";
+        let body = say!(s.language(), "home.toolhead.unhomed_confirm_body");
         let yes = Label::new(ui.tr("Move without homing"), 17.0);
         ask(ui, screen, "Move without homing?", body, yes, Act::UnhomedNow);
     }
     if let Some(k) = view.keypad.as_ref().filter(|k| k.object == SPEED_KEYPAD) {
-        let range = match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("{}–{} mm/s", SPEED_RANGE.0, SPEED_RANGE.1),
-            crate::data::i18n::Language::English => format!("{} to {} mm/s", SPEED_RANGE.0, SPEED_RANGE.1),
-            crate::data::i18n::Language::French => format!("{} à {} mm/s", SPEED_RANGE.0, SPEED_RANGE.1),
-            crate::data::i18n::Language::Russian => format!("{}–{} мм/с", SPEED_RANGE.0, SPEED_RANGE.1),
-            crate::data::i18n::Language::Chinese => format!("{}–{} mm/s", SPEED_RANGE.0, SPEED_RANGE.1),
-            crate::data::i18n::Language::Japanese => format!("{}〜{} mm/s", SPEED_RANGE.0, SPEED_RANGE.1),
-        };
+        let range = say!(s.language(), "tune.shaketune.range_mmps", from = SPEED_RANGE.0, to = SPEED_RANGE.1);
         let look = KeypadLook {
             hint: "",
             title: ui.tr("Extrude speed"),
@@ -1145,7 +1010,8 @@ fn draw_extruder(ui: &mut Ui<Action>, s: &State, view: &ControlView, r: Rect) {
     ui.push(Step::Icon { icon, x, y: temp.center_y() - 7.5, size: 15.0, color: icon_ink });
     widgets::text(ui, x + 19.0, temp.center_y() - lh(17.0) / 2.0, lh(17.0), &now, style, text_ink);
 
-    row_button(ui, retract, ButtonKind::Plain, Icon::ArrowUp, 20.0, "Retract", 16.0, 8.0, Act::Extrude(false), ok);
+    let label = Label::new(ui.tr("Retract"), 16.0).icon(Icon::ArrowUp, 20.0).gap(8.0);
+    widgets::button(ui, retract, ButtonKind::Plain, label, ui_act(Act::Extrude(false)), ok);
 
     // VO UI's lengths, sharing the row evenly.
     let t = ui.theme;
@@ -1167,11 +1033,12 @@ fn draw_extruder(ui: &mut Ui<Action>, s: &State, view: &ControlView, r: Rect) {
             ui.hit(b, action);
             t.ink_2
         };
-        widgets::centered_label(ui, b, &Label::new(&label, 16.0), CONTROL, 6.0, color);
+        widgets::centered_label(ui, b, &Label::new(&label, 16.0), CONTROL, color);
     }
 
     let kind = if ok { ButtonKind::Primary } else { ButtonKind::Plain };
-    row_button(ui, extrude, kind, Icon::ArrowDown, 20.0, "Extrude", 16.0, 8.0, Act::Extrude(true), ok);
+    let label = Label::new(ui.tr("Extrude"), 16.0).icon(Icon::ArrowDown, 20.0).gap(8.0);
+    widgets::button(ui, extrude, kind, label, ui_act(Act::Extrude(true)), ok);
 
     if hot {
         // "at [speed] mm/s", right-aligned, the speed opening its keypad.
@@ -1184,32 +1051,12 @@ fn draw_extruder(ui: &mut Ui<Action>, s: &State, view: &ControlView, r: Rect) {
         widgets::rounded(ui, field, 10.0, inset);
         let speed = format!("{}", heaters::js_round(view.e_speed));
         let bold = TextStyle::new(17.0, BOLD);
-        let sw = ui.measure(&speed, &bold);
-        widgets::text(ui, field.center_x() - sw / 2.0, foot.center_y() - lh(17.0) / 2.0, lh(17.0), &speed, bold, ink);
+        widgets::text_center(ui, (field.center_x(), foot.center_y() - lh(17.0) / 2.0), lh(17.0), &speed, bold, ink);
         ui.hit(field, ui_act(Act::SpeedKeypad));
         let at_w = ui.measure(ui.tr("at"), &small);
         widgets::text(ui, field.x - 6.0 - at_w, text_y, lh(15.0), ui.tr("at"), small, ink_3);
     } else {
-        let text = match s.language() {
-            crate::data::i18n::Language::Hungarian => {
-                format!("Fűtés {} °C-ra", heaters::js_round(control::min_extrude_temp(p)))
-            }
-            crate::data::i18n::Language::English => {
-                format!("Heat to {} °C", heaters::js_round(control::min_extrude_temp(p)))
-            }
-            crate::data::i18n::Language::French => {
-                format!("Chauffez à {} °C", heaters::js_round(control::min_extrude_temp(p)))
-            }
-            crate::data::i18n::Language::Russian => {
-                format!("Нагреть до {} °C", heaters::js_round(control::min_extrude_temp(p)))
-            }
-            crate::data::i18n::Language::Chinese => {
-                format!("加热至 {} °C", heaters::js_round(control::min_extrude_temp(p)))
-            }
-            crate::data::i18n::Language::Japanese => {
-                format!("{} °C まで加熱", heaters::js_round(control::min_extrude_temp(p)))
-            }
-        };
+        let text = say!(s.language(), "screen.heat_to", temp = heaters::js_round(control::min_extrude_temp(p)));
         let style = TextStyle::new(15.0, SEMIBOLD);
         let w = 14.0 + 6.0 + ui.measure(&text, &style);
         let x = foot.center_x() - w / 2.0;
@@ -1255,14 +1102,15 @@ pub(super) fn page_arrows(
 fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     let p = &s.printer;
     let t = ui.theme;
-    let (ink, ink_3, accent_ink, inset, line) = (t.ink, t.ink_3, t.accent_ink, t.inset, t.line);
+    let (ink, ink_3, accent_ink, line) = (t.ink, t.ink_3, t.accent_ink, t.line);
     let (bar, card) = content().split_top(48.0, 12.0);
 
     // Presets, then Cool down at the right.
-    let cw = row_button_width(ui, "Cool down", 15.0, 18.0, 13.0);
+    let cool_label = Label::new(ui.tr("Cool down"), 15.0).icon(Icon::Snowflake, 18.0);
+    let cw = cool_label.width(ui) + 2.0;
     let cool = Rect::new(bar.right() - cw, bar.y, cw, 48.0);
     let ready = p.ready();
-    row_button(ui, cool, ButtonKind::Plain, Icon::Snowflake, 18.0, "Cool down", 15.0, 7.0, Act::CoolDown, ready);
+    widgets::button(ui, cool, ButtonKind::Plain, cool_label, ui_act(Act::CoolDown), ready);
     let lw = widgets::section_label(ui, bar.x, bar.center_y() - lh(12.5) / 2.0, ui.tr("Presets"));
     let mut x = bar.x + lw + 4.0 + 8.0;
     if s.presets.is_empty() {
@@ -1349,39 +1197,14 @@ fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
 
         // − target +, the target in an inset box that opens the keypad.
         let (down, up) = steps_for(view, p, object);
-        let plus = Rect::new(row.right() - 16.0 - 56.0, mid - 28.0, 56.0, 56.0);
-        let value = Rect::new(plus.x - 8.0 - 104.0, plus.y, 104.0, 56.0);
-        let minus = Rect::new(value.x - 8.0 - 56.0, plus.y, 56.0, 56.0);
-        widgets::button(
-            ui,
-            minus,
-            ButtonKind::Plain,
-            Label::new(ui.tr("−"), 24.0),
-            ui_act(Act::Target(heater.object.clone(), false)),
-            ready && down.is_some(),
-        );
-        widgets::button(
-            ui,
-            plus,
-            ButtonKind::Plain,
-            Label::new(ui.tr("+"), 24.0),
-            ui_act(Act::Target(heater.object.clone(), true)),
-            ready && up.is_some(),
-        );
-        widgets::rounded(ui, value, 12.0, inset);
         let shown = if on { format!("{}°", heaters::js_round(target)) } else { ui.tr("Off").to_string() };
-        let style = TextStyle::new(26.0, BOLD);
-        let w = ui.measure(&shown, &style);
-        widgets::text(
-            ui,
-            value.center_x() - w / 2.0,
-            value.center_y() - lh(26.0) / 2.0,
-            lh(26.0),
-            &shown,
-            style,
-            if on { ink } else { ink_3 },
-        );
-        let range = range_of(p, object, klipper_target(p, object));
+        let look = StepperLook { button: 56.0, gap: 8.0, radius: 12.0, size: 26.0 };
+        let r = Rect::new(row.right() - 16.0 - 232.0, mid - 28.0, 232.0, 56.0);
+        let side =
+            |sign, up, can| (Label::new(sign, 24.0), ui_act(Act::Target(heater.object.clone(), up)), ready && can);
+        let (down, up) = (side("−", false, down.is_some()), side("+", true, up.is_some()));
+        let value = widgets::stepper(ui, r, look, (&shown, if on { ink } else { ink_3 }), down, up);
+        let range = heaters::range(p, object);
         if !(range.locked && !on) {
             ui.hit(value, ui_act(Act::Keypad(heater.object.clone())));
         }
@@ -1389,30 +1212,12 @@ fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
 
     let screen = crate::screens::frame::screen();
     if let Some(k) = view.keypad.as_ref().filter(|k| k.object != SPEED_KEYPAD) {
-        let name = crate::data::printer::heater_label(&k.object, s.language());
-        let range = range_of(p, &k.object, klipper_target(p, &k.object));
-        let (lo, hi) = keypad_range(range);
-        let title = match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("{name} célértéke"),
-            crate::data::i18n::Language::English => format!("{name} target"),
-            crate::data::i18n::Language::French => format!("Consigne de {name}"),
-            crate::data::i18n::Language::Russian => format!("Цель: {name}"),
-            crate::data::i18n::Language::Chinese => format!("{name} 目标温度"),
-            crate::data::i18n::Language::Japanese => format!("{name} の目標温度"),
-        };
-        let range_text = match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("{lo}–{hi} °C"),
-            crate::data::i18n::Language::English => format!("{lo} to {hi} °C"),
-            crate::data::i18n::Language::French => format!("{lo} à {hi} °C"),
-            crate::data::i18n::Language::Russian => format!("{lo}–{hi} °C"),
-            crate::data::i18n::Language::Chinese => format!("{lo}–{hi} °C"),
-            crate::data::i18n::Language::Japanese => format!("{lo}〜{hi}°"),
-        };
+        let (title, range) = heaters::keypad_text(p, &k.object, s.language());
         let entry = if k.entry == "0" { ui.tr("Off").to_string() } else { k.entry.clone() };
         let look = KeypadLook {
             hint: "",
             title: &title,
-            range: &range_text,
+            range: &range,
             entry: &entry,
             selected: k.fresh,
             error: false,
@@ -1433,43 +1238,14 @@ fn cool_down_ask(ui: &mut Ui<Action>, screen: Rect) {
     ask(ui, screen, "Turn off the heaters?", body, cool, Act::CoolDownNow);
 }
 
-/// A question with a body, Cancel, and a danger button for `yes`, in a card 440 wide over the whole screen.
+/// A question with a body, Cancel, and a danger button for `yes`, in a card 600 wide over the whole screen. Touching
+/// the card does nothing.
 fn ask(ui: &mut Ui<Action>, screen: Rect, title: &str, body: &str, yes: Label, on_yes: Act) {
-    let title = crate::data::i18n::text(ui.locale(), title);
-    let body = crate::data::i18n::text(ui.locale(), body);
-    widgets::dim(ui, screen);
-    ui.hit(screen, ui_act(Act::Dismiss));
-    let body_style = TextStyle::new(16.0, 400);
-    let lines = widgets::wrap(ui, body, &body_style, 560.0, 6);
-    let h = 20.0 + lh(21.0) + 8.0 + lines.len() as f32 * lh(16.0) + 20.0 + 56.0 + 20.0;
-    let r = screen.center(600.0, h);
-    widgets::card(ui, r);
-    ui.hit(r, ui_act(Act::Key(Key::Card)));
-    let inner = r.inset(20.0);
-    let t = ui.theme;
-    let (ink, ink_2) = (t.ink, t.ink_2);
-    widgets::text(ui, inner.x, inner.y, lh(21.0), title, TextStyle::new(21.0, BOLD), ink);
-    for (i, l) in lines.iter().enumerate() {
-        widgets::text(ui, inner.x, inner.y + lh(21.0) + 8.0 + i as f32 * lh(16.0), lh(16.0), l, body_style, ink_2);
-    }
-    let row = Rect::new(inner.x, inner.bottom() - 56.0, inner.w, 56.0);
-    let half = (row.w - 12.0) / 2.0;
-    widgets::button(
-        ui,
-        Rect::new(row.x, row.y, half, 56.0),
-        ButtonKind::Plain,
-        Label::new(ui.tr("Cancel"), 17.0),
-        ui_act(Act::Dismiss),
-        true,
-    );
-    widgets::button(
-        ui,
-        Rect::new(row.x + half + 12.0, row.y, half, 56.0),
-        ButtonKind::Danger,
-        yes,
-        ui_act(on_yes),
-        true,
-    );
+    let (title, body) = (ui.locale().text(title), ui.locale().text(body));
+    let cancel = Label::new(ui.tr("Cancel"), 17.0);
+    let keep = (ui_act(Act::Dismiss), ui_act(Act::Key(Key::Card)));
+    let yes = (yes, ButtonKind::Danger);
+    widgets::confirm_sized(ui, screen, (600.0, 6), title, Some(body), cancel, yes, keep, ui_act(on_yes));
 }
 
 fn draw_fans(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
@@ -1484,8 +1260,7 @@ fn draw_fans(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     if fans.is_empty() && polar.is_none() {
         let msg = ui.tr("Klipper reports no fans Valve Oil sets.");
         let style = TextStyle::new(17.0, SEMIBOLD);
-        let w = ui.measure(msg, &style);
-        widgets::text(ui, card.center_x() - w / 2.0, card.center_y() - lh(17.0) / 2.0, lh(17.0), msg, style, ink_3);
+        widgets::text_center(ui, (card.center_x(), card.center_y() - lh(17.0) / 2.0), lh(17.0), msg, style, ink_3);
     }
     if let (Some(on), Some(&(row, _))) = (polar, rows.get(fans.len())) {
         if !fans.is_empty() {
@@ -1506,20 +1281,12 @@ fn draw_fans(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
         let v = view.fan_percent(p, i, fan);
         let on = v > 0.0;
         let mid = row.center_y();
-        ui.push(Step::Icon {
-            icon: Icon::Fan,
-            x: row.x + 16.0,
-            y: mid - 10.0,
-            size: 20.0,
-            color: if on { accent_ink } else { ink_3 },
-        });
+        widgets::icon(ui, Icon::Fan, (row.x + 16.0, mid), 20.0, if on { accent_ink } else { ink_3 });
         let name_x = row.x + 16.0 + 20.0 + 16.0;
         let name_style = TextStyle::new(19.0, SEMIBOLD);
-        let name_lines = widgets::wrap(ui, crate::data::i18n::text(ui.locale(), fan.name), &name_style, 260.0, 2);
+        let name_lines = widgets::wrap(ui, ui.locale().text(fan.name), &name_style, 260.0, 2);
         let name_y = mid - name_lines.len() as f32 * lh(19.0) / 2.0;
-        for (line, text) in name_lines.iter().enumerate() {
-            widgets::text(ui, name_x, name_y + line as f32 * lh(19.0), lh(19.0), text, name_style, ink);
-        }
+        widgets::lines(ui, (name_x, name_y), lh(19.0), &name_lines, name_style, ink);
         let target = Rect::new(track.x - THUMB / 2.0, row.y, track.w + THUMB, row.h);
         slider::slider(ui, track, (v / 100.0) as f32, target, ui_act(Act::Fan(i)), p.ready());
         let shown = if on { format!("{v:.0}%") } else { ui.tr("Off").to_string() };
@@ -1549,7 +1316,7 @@ fn light_row(ui: &mut Ui<Action>, r: Rect, title: &str, first: bool) -> Rect {
         inner.x,
         inner.center_y() - lh(17.0) / 2.0,
         lh(17.0),
-        crate::data::i18n::text(ui.locale(), title),
+        ui.locale().text(title),
         TextStyle::new(17.0, SEMIBOLD),
         ink,
     );
@@ -1615,27 +1382,17 @@ fn draw_led_strip(ui: &mut Ui<Action>, s: &State, r: Rect, effect: Option<Effect
 }
 
 fn effect_row_button(ui: &mut Ui<Action>, s: &State, st: LightState, right: f32, cy: f32) {
-    let action = ui_act(Act::RgbPicker(true));
     let style = TextStyle::new(16.0, CONTROL);
-    let label = crate::data::i18n::text(s.language(), st.effect_label());
+    let label = s.language().text(st.effect_label());
     let strip_w = 88.0;
     let w = 8.0 + strip_w + 12.0 + ui.measure(label, &style) + 10.0 + 18.0 + 10.0;
     let b = Rect::new(right - w, cy - 21.0, w, 42.0);
-    let t = ui.theme;
-    let fill = if ui.is_pressed(&action) { t.hover_2 } else { t.inset };
-    let (line_strong, ink, ink_3) = (t.line_strong, t.ink, t.ink_3);
-    ui.push(Step::Box { r: b, radius: 10.0, fill, ring: Some(crate::ui::step::Ring::outset(line_strong, 1.0)) });
+    let (ink, ink_3) = (ui.theme.ink, ui.theme.ink_3);
+    widgets::blank_button(ui, b, ButtonKind::Plain, ui_act(Act::RgbPicker(true)), true);
     draw_led_strip(ui, s, Rect::new(b.x + 8.0, b.center_y() - 10.0, strip_w, 20.0), st.effect, st);
     let x = b.x + 8.0 + strip_w + 12.0;
     widgets::text(ui, x, b.center_y() - lh(16.0) / 2.0, lh(16.0), label, style, ink);
-    ui.push(Step::Icon {
-        icon: Icon::ChevronRight,
-        x: b.right() - 10.0 - 18.0,
-        y: b.center_y() - 9.0,
-        size: 18.0,
-        color: ink_3,
-    });
-    ui.hit(b, action);
+    widgets::icon(ui, Icon::ChevronRight, (b.right() - 10.0 - 18.0, b.center_y()), 18.0, ink_3);
 }
 
 fn draw_lights(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
@@ -1687,11 +1444,9 @@ fn draw_lights_cards(ui: &mut Ui<Action>, s: &State, view: &ControlView) -> f32 
         widgets::card(ui, content());
         let msg = ui.tr("Klipper reports no lights Valve Oil controls.");
         let style = TextStyle::new(17.0, SEMIBOLD);
-        let w = ui.measure(msg, &style);
-        widgets::text(
+        widgets::text_center(
             ui,
-            content().center_x() - w / 2.0,
-            content().center_y() - lh(17.0) / 2.0,
+            (content().center_x(), content().center_y() - lh(17.0) / 2.0),
             lh(17.0),
             msg,
             style,
@@ -1758,17 +1513,14 @@ fn draw_lights_cards(ui: &mut Ui<Action>, s: &State, view: &ControlView) -> f32 
             let note = ui.tr("QIDI's own status light. It breathes while idle and fills with the print's progress. Another effect replaces it until you pick Printer status again.");
             let style = TextStyle::new(15.0, 500);
             let line_h = lh(15.0);
-            for (i, line) in widgets::wrap(ui, note, &style, note_row.w - 32.0, 3).into_iter().enumerate() {
-                widgets::text(
-                    ui,
-                    note_row.x + 16.0,
-                    note_row.y + 16.0 + i as f32 * line_h,
-                    line_h,
-                    &line,
-                    style,
-                    ink_2,
-                );
-            }
+            widgets::lines(
+                ui,
+                (note_row.x + 16.0, note_row.y + 16.0),
+                line_h,
+                &widgets::wrap(ui, note, &style, note_row.w - 32.0, 3),
+                style,
+                ink_2,
+            );
             return bottom;
         }
 
@@ -1890,13 +1642,7 @@ fn draw_light_picker(ui: &mut Ui<Action>, s: &State) {
             );
         }
         if chosen {
-            ui.push(Step::Icon {
-                icon: Icon::Check,
-                x: r.right() - 14.0 - 18.0,
-                y: label_y + (lh(17.0) - 18.0) / 2.0,
-                size: 18.0,
-                color: t.accent_ink,
-            });
+            widgets::icon(ui, Icon::Check, (r.right() - 14.0 - 18.0, label_y + lh(17.0) / 2.0), 18.0, t.accent_ink);
         }
         ui.hit(r, action);
     }
@@ -1938,6 +1684,7 @@ pub fn from_fixture(v: &Value) -> ControlView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::screens::testing::frame_of;
     use serde_json::json;
 
     fn max4() -> State {
@@ -2016,14 +1763,10 @@ mod tests {
 
     /// The Control actions a fixture's screen offers, after `edit`.
     fn offered(name: &str, edit: impl Fn(&mut State)) -> Vec<Act> {
-        use crate::gfx::color::Theme;
-        use crate::gfx::text::Fonts;
-        use crate::screens::{build, Look};
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
         let (mut s, v) = crate::fixture::load(&path).unwrap();
         edit(&mut s);
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-        let hits = build(&s, &look, &v, &Fonts::new(), None).hits;
+        let hits = frame_of(&s, &v).hits;
         hits.into_iter().filter_map(|(_, a)| if let Action::Control(a) = a { Some(a) } else { None }).collect()
     }
 
@@ -2177,7 +1920,7 @@ mod tests {
         }
         let k = v.keypad.as_ref().unwrap();
         assert_eq!(k.entry, "25");
-        assert!(keypad_value(&s.printer, k).is_none(), "below the chamber's 30");
+        assert!(!heaters::target_ok(25.0, heaters::range(&s.printer, &k.object)), "below the chamber's 30");
         assert!(act(&mut v, &s, Act::Key(Key::Set), now).is_empty());
         act(&mut v, &s, Act::Key(Key::Delete), now);
         act(&mut v, &s, Act::Key(Key::Digit(0)), now);

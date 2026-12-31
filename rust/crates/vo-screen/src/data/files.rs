@@ -4,6 +4,7 @@
 //! sorting by time, kept for every file until the file changes), its last result from print history, and its
 //! thumbnail decoded at the size it's drawn and kept while it's on the screen or was a screen ago.
 
+use super::i18n::Language;
 use super::job::FileMeta;
 use super::qbox::{Slot, EXTERNAL_SLOT};
 use crate::gfx::color::{Color, Theme};
@@ -57,11 +58,11 @@ pub enum Sort {
 impl Sort {
     pub const ALL: [Sort; 3] = [Sort::Newest, Sort::Name, Sort::Time];
 
-    pub fn label(self, language: super::i18n::Language) -> &'static str {
+    pub fn label(self, language: Language) -> &'static str {
         match self {
-            Sort::Newest => super::i18n::text(language, "Newest"),
-            Sort::Name => super::i18n::text(language, "Name"),
-            Sort::Time => super::i18n::text(language, "Print time"),
+            Sort::Newest => language.text("Newest"),
+            Sort::Name => language.text("Name"),
+            Sort::Time => language.text("Print time"),
         }
     }
 }
@@ -97,21 +98,14 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    pub fn label(self, language: super::i18n::Language) -> String {
+    pub fn label(self, language: Language) -> String {
         match self {
-            Outcome::New => super::i18n::text(language, "New").into(),
-            Outcome::Printed(n) if n > 1 => match language {
-                super::i18n::Language::Hungarian => format!("{n}× nyomtatva"),
-                super::i18n::Language::Chinese => format!("已打印 {n} 次"),
-                super::i18n::Language::Japanese => format!("{n} 回印刷"),
-                super::i18n::Language::English => format!("Printed {n}×"),
-                super::i18n::Language::French => format!("Imprimé {n}×"),
-                super::i18n::Language::Russian => format!("Напечатано {n}×"),
-            },
-            Outcome::Printed(_) => super::i18n::text(language, "Printed").into(),
-            Outcome::Printing => super::i18n::text(language, "Printing").into(),
-            Outcome::Cancelled => super::i18n::text(language, "Cancelled").into(),
-            Outcome::Failed => super::i18n::text(language, "Failed").into(),
+            Outcome::New => language.text("New").into(),
+            Outcome::Printed(n) if n > 1 => say!(language, "app.file.printed_times", n = n),
+            Outcome::Printed(_) => language.text("Printed").into(),
+            Outcome::Printing => language.text("Printing").into(),
+            Outcome::Cancelled => language.text("Cancelled").into(),
+            Outcome::Failed => language.text("Failed").into(),
         }
     }
 }
@@ -703,8 +697,8 @@ mod tests {
             job("a.gcode", 5.0, "error"),
         ];
         assert_eq!(outcome(&h, "a.gcode", 10.0), Outcome::Printed(2));
-        assert_eq!(Outcome::Printed(2).label(crate::data::i18n::Language::English), "Printed 2×");
-        assert_eq!(Outcome::Printed(2).label(crate::data::i18n::Language::Chinese), "已打印 2 次");
+        assert_eq!(Outcome::Printed(2).label(Language::English), "Printed 2×");
+        assert_eq!(Outcome::Printed(2).label(Language::Chinese), "已打印 2 次");
         assert_eq!(outcome(&h, "a.gcode", 25.0), Outcome::Printed(1));
         assert_eq!(outcome(&h, "a.gcode", 40.0), Outcome::New, "replaced since");
         assert_eq!(outcome(&h, "b.gcode", 0.0), Outcome::Cancelled);

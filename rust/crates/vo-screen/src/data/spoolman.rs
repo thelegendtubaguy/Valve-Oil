@@ -2,6 +2,8 @@
 //! passes through, `vo_spool_library`'s spool for each Box slot, and VO UI's search, material filter, sort, and checks before
 //! a spool changes during a print (`ui/src/components/spoolman/spoolman.ts`), ported with the same cases in its tests.
 
+use super::files::natural_cmp;
+use super::format::parse_time;
 use super::printer::Printer;
 use super::spool_library::Place;
 use crate::data::qbox::EXTERNAL_SLOT;
@@ -140,46 +142,6 @@ impl Spool {
     }
 }
 
-/// Spoolman's times, ISO 8601 in UTC (`2026-12-01T10:22:33Z`, or without the zone), as seconds since the epoch.
-pub fn parse_time(s: &str) -> Option<f64> {
-    let s = s.trim();
-    let (date, time) = s.split_once(['T', ' '])?;
-    let mut d = date.splitn(3, '-').map(|p| p.parse::<i64>().ok());
-    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
-    // The zone: Z, +HH:MM, -HH:MM, or none (UTC).
-    let (clock, offset) = match time.find(['Z', '+', '-']) {
-        Some(i) => {
-            let zone = &time[i..];
-            let off = if zone == "Z" {
-                0
-            } else {
-                let sign = if zone.starts_with('-') { -1 } else { 1 };
-                let digits: String = zone[1..].chars().filter(char::is_ascii_digit).collect();
-                let h: i64 = digits.get(..2)?.parse().ok()?;
-                let mm: i64 = digits.get(2..4).map_or(Some(0), |p| p.parse().ok())?;
-                sign * (h * 3600 + mm * 60)
-            };
-            (&time[..i], off)
-        }
-        None => (time, 0),
-    };
-    let mut c = clock.splitn(3, ':');
-    let (hh, mm) = (c.next()?.parse::<i64>().ok()?, c.next()?.parse::<i64>().ok()?);
-    let ss = c.next().map_or(Some(0.0), |p| p.parse::<f64>().ok())?;
-    if !(1..=12).contains(&m) || !(1..=31).contains(&day) {
-        return None;
-    }
-    // Days since 1970-01-01 (Howard Hinnant's days_from_civil).
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    Some((days * 86_400 + hh * 3600 + mm * 60 - offset) as f64 + ss)
-}
-
 /// What Moonraker's proxy answered: the response, or Spoolman's error (`unwrapProxy`).
 pub fn unwrap_proxy(v: &Value) -> Result<&Value, String> {
     if v.get("response").is_some() && v.get("error").is_some() {
@@ -219,8 +181,7 @@ impl SlotSpools {
 }
 
 fn slot_number(v: &Value) -> Option<usize> {
-    let n: usize = v.as_str()?.strip_prefix("slot")?.parse().ok()?;
-    (n <= EXTERNAL_SLOT).then_some(n)
+    super::qbox::slot_number(v).filter(|n| *n <= EXTERNAL_SLOT)
 }
 
 /// The slots' spools in the place in use, or None when Klipper has no `vo_spool_library` (VO UI's `slotSpools`).
@@ -323,41 +284,6 @@ fn key<'a>(s: &'a Spool, k: &str) -> Option<Key<'a>> {
     }
 }
 
-/// VO UI's collator: case- and accent-blind enough for names, with numbers in their order ("Spool 2" before "Spool 10").
-fn collate(a: &str, b: &str) -> Ordering {
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
-    loop {
-        match (x.peek().copied(), y.peek().copied()) {
-            (None, None) => return Ordering::Equal,
-            (None, _) => return Ordering::Less,
-            (_, None) => return Ordering::Greater,
-            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
-                let mut n = String::new();
-                while let Some(c) = x.next_if(char::is_ascii_digit) {
-                    n.push(c);
-                }
-                let mut m = String::new();
-                while let Some(d) = y.next_if(char::is_ascii_digit) {
-                    m.push(d);
-                }
-                let (n, m) = (n.trim_start_matches('0'), m.trim_start_matches('0'));
-                match n.len().cmp(&m.len()).then_with(|| n.cmp(m)) {
-                    Ordering::Equal => {}
-                    o => return o,
-                }
-            }
-            (Some(c), Some(d)) => {
-                let o = c.to_lowercase().cmp(d.to_lowercase());
-                if o != Ordering::Equal {
-                    return o;
-                }
-                x.next();
-                y.next();
-            }
-        }
-    }
-}
-
 /// Sorted by a Fluidd column key; spools without the value, such as never used ones by last used, go last either way.
 pub fn sort(spools: &mut [Spool], order: &SortOrder) {
     spools.sort_by(|a, b| compare(a, b, order));
@@ -374,7 +300,7 @@ fn compare(a: &Spool, b: &Spool, order: &SortOrder) -> Ordering {
     }
     let c = match (ka, kb) {
         (Some(Key::Num(x)), Some(Key::Num(y))) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
-        (Some(Key::Text(x)), Some(Key::Text(y))) => collate(x, y),
+        (Some(Key::Text(x)), Some(Key::Text(y))) => natural_cmp(x, y),
         _ => Ordering::Equal,
     };
     let c = if order.desc { c.reverse() } else { c };
@@ -490,7 +416,7 @@ pub fn materials(spools: &[Spool]) -> Vec<String> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    out.sort_by(|a, b| collate(a, b));
+    out.sort_by(|a, b| natural_cmp(a, b));
     out
 }
 

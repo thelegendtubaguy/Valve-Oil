@@ -21,6 +21,7 @@ use super::{Action, Tab, View};
 use crate::data::box_model::{self as model, cmd, BoxModel};
 use crate::data::commands::{self, Call};
 use crate::data::filaments;
+use crate::data::i18n::Language;
 use crate::data::qbox::{self, EXTERNAL_SLOT};
 use crate::data::state::State;
 use crate::gfx::color::Color;
@@ -121,12 +122,8 @@ pub enum BoxAction {
     // The filament page.
     /// Open a page of choices from the summary.
     Step(Step),
-    /// A material family, such as PLA, and its first type.
-    Family(String),
-    /// A type in the family, such as PLA-CF.
-    Type(String),
-    Brand(String),
-    Filament(String),
+    /// A material, brand, or filament on one of those pages.
+    Pick(edit::PickAct),
     Color(Color),
     /// Same as: another slot's filament and color.
     SameAs(usize),
@@ -169,7 +166,7 @@ pub enum Effect {
     Send(Call),
     /// A Box button's command, which the Box waits for until the printer runs it.
     Box(BoxAction, Call),
-    /// Read the Box heaters' configured limits (`configfile.settings`).
+    /// Read Klipper's settings again, with the Box heaters' limits (`configfile.settings`).
     HeaterSettings,
     /// The tag write's command, whose reply ends the write.
     TagWrite(Call),
@@ -293,90 +290,32 @@ pub fn over(ui: &mut Ui<Action>, s: &State, v: &BoxView) {
 }
 
 /// The top bar's title and back button over a page, or None on the slots.
-pub fn title(v: &BoxView, language: crate::data::i18n::Language) -> Option<String> {
+pub fn title(v: &BoxView, language: Language) -> Option<String> {
     match &v.page {
         Page::Slots => None,
         Page::Spool(p) => spool::page_title(p, language),
-        Page::Edit(Edit { slot, step: Some(step), .. }) => Some(format!(
-            "{} · {}",
-            crate::data::qbox::slot_label(*slot),
-            crate::data::i18n::text(language, step.name())
+        Page::Edit(Edit { slot, pick: edit::FilamentPick { step: Some(step), .. }, .. }) => {
+            Some(format!("{} · {}", crate::data::qbox::slot_label(*slot), language.text(step.name())))
+        }
+        Page::Edit(Edit { slot, blank: Some(_), .. }) => {
+            Some(say!(language, "screen.blank_tag_box", n = slot / 4 + 1, label = crate::data::qbox::slot_label(*slot)))
+        }
+        Page::Edit(e) if e.tag_only => Some(say!(
+            language,
+            "screen.write_tag_box",
+            n = e.slot / 4 + 1,
+            label = crate::data::qbox::slot_label(e.slot)
         )),
-        Page::Edit(Edit { slot, blank: Some(_), .. }) => Some(match language {
-            crate::data::i18n::Language::Hungarian => {
-                format!("Üres címke · Box {} · {}", slot / 4 + 1, crate::data::qbox::slot_label(*slot))
-            }
-            crate::data::i18n::Language::English => {
-                format!("Blank tag · Box {} · {}", slot / 4 + 1, crate::data::qbox::slot_label(*slot))
-            }
-            crate::data::i18n::Language::Chinese => {
-                format!("空白标签 · Box {} · {}", slot / 4 + 1, crate::data::qbox::slot_label(*slot))
-            }
-            crate::data::i18n::Language::Japanese => {
-                format!("空のタグ · Box {} · {}", slot / 4 + 1, crate::data::qbox::slot_label(*slot))
-            }
-            crate::data::i18n::Language::French => {
-                format!("Étiquette vierge · Box {} · {}", slot / 4 + 1, crate::data::qbox::slot_label(*slot))
-            }
-            crate::data::i18n::Language::Russian => {
-                format!("Пустая метка · Box {} · {}", slot / 4 + 1, crate::data::qbox::slot_label(*slot))
-            }
-        }),
-        Page::Edit(e) if e.tag_only => Some(match language {
-            crate::data::i18n::Language::Hungarian => {
-                format!("Címkeírás · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-            crate::data::i18n::Language::English => {
-                format!("Write tag · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-            crate::data::i18n::Language::French => {
-                format!("Écrire l’étiquette · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-            crate::data::i18n::Language::Chinese => {
-                format!("写入标签 · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-            crate::data::i18n::Language::Japanese => {
-                format!("タグに書き込む · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-            crate::data::i18n::Language::Russian => {
-                format!("Запись метки · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-        }),
-        Page::Edit(e) if e.slot == EXTERNAL_SLOT => {
-            Some(crate::data::i18n::text(language, "External spool filament").into())
-        }
-        Page::Edit(e) => Some(match language {
-            crate::data::i18n::Language::Hungarian => {
-                format!("Box {} · {} szál", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-            crate::data::i18n::Language::English => {
-                format!("Box {} · {} filament", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-            crate::data::i18n::Language::French => {
-                format!("Box {} · filament {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-            crate::data::i18n::Language::Chinese => {
-                format!("Box {} · {} 耗材", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-            crate::data::i18n::Language::Japanese => {
-                format!("Box {} · {} のフィラメント", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-            crate::data::i18n::Language::Russian => {
-                format!("Box {} · филамент {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
-            }
-        }),
-        Page::Heater(h) => Some(match language {
-            crate::data::i18n::Language::Hungarian => format!("Box {} fűtése", h.number),
-            crate::data::i18n::Language::English => format!("Box {} heater", h.number),
-            crate::data::i18n::Language::French => format!("Chauffage de la Box {}", h.number),
-            crate::data::i18n::Language::Chinese => format!("Box {} 加热器", h.number),
-            crate::data::i18n::Language::Japanese => format!("Box {} ヒーター", h.number),
-            crate::data::i18n::Language::Russian => format!("Нагрев Box {}", h.number),
-        }),
-        Page::Backup(_) => Some(crate::data::i18n::text(language, "Backups").into()),
-        Page::Jog(i) => {
-            Some(format!("{} · {}", crate::data::qbox::slot_label(*i), crate::data::i18n::text(language, "Jog")))
-        }
+        Page::Edit(e) if e.slot == EXTERNAL_SLOT => Some(language.text("External spool filament").into()),
+        Page::Edit(e) => Some(say!(
+            language,
+            "screen.box_filament",
+            n = e.slot / 4 + 1,
+            label = crate::data::qbox::slot_label(e.slot)
+        )),
+        Page::Heater(h) => Some(say!(language, "box.heater.dialog_title", n = h.number)),
+        Page::Backup(_) => Some(language.text("Backups").into()),
+        Page::Jog(i) => Some(format!("{} · {}", crate::data::qbox::slot_label(*i), language.text("Jog"))),
     }
 }
 
@@ -434,17 +373,6 @@ pub fn on_show(s: &State) -> Vec<Effect> {
         out.push(Effect::SpoolRows);
     }
     out
-}
-
-/// Keeps the Box heaters' sections of `configfile.settings`.
-pub fn take_settings(s: &mut State, result: &Value) {
-    if let Some(settings) = result["status"]["configfile"]["settings"].as_object() {
-        for (k, v) in settings {
-            if k.starts_with("heater_generic heater_box") {
-                s.printer.settings.insert(k.clone(), v.clone());
-            }
-        }
-    }
 }
 
 /// Carries out a Box action: changes what's shown and returns what to send, as VO UI sends it.
@@ -556,7 +484,7 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
         BoxAction::BlankTagSet => {
             let Page::Edit(e) = &v.page else { return Vec::new() };
             let (slot, Some(tag)) = (e.slot, e.blank.clone()) else { return Vec::new() };
-            let (Some(filament), Some(color)) = (e.picked.filament.clone(), e.picked.color) else { return Vec::new() };
+            let Some((filament, color)) = e.complete() else { return Vec::new() };
             let Some(sl) = slot_of(slot).filter(|sl| b.can_answer_blank_tag && model::edit_free(&b, sl)) else {
                 return Vec::new();
             };
@@ -578,7 +506,7 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
         }
         BoxAction::WriteTag => {
             let Page::Edit(e) = &mut v.page else { return Vec::new() };
-            if e.picked.filament.is_none() || e.picked.color.is_none() || b.busy || !b.can_write_tag {
+            if e.complete().is_none() || b.busy || !b.can_write_tag {
                 return Vec::new();
             }
             match e.tag.as_ref().map(|r| &r.phase) {
@@ -590,7 +518,7 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
                 Some(_) => return Vec::new(),
                 None => {}
             }
-            let Some(color) = e.picked.color else { return Vec::new() };
+            let Some(color) = e.color else { return Vec::new() };
             e.tag = Some(tag::TagRun {
                 slot: e.slot,
                 after: 0,
@@ -637,7 +565,7 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
             }
         }
         BoxAction::Back => match &mut v.page {
-            Page::Edit(e) if e.step.is_some() => e.step = None,
+            Page::Edit(e) if e.pick.step.is_some() => e.pick.step = None,
             Page::Spool(p) if p.covered() => {
                 p.back();
             }
@@ -661,13 +589,13 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
         BoxAction::Save => {
             if let Page::Edit(e) = &v.page {
                 let Some(sl) = slot_of(e.slot) else { return Vec::new() };
-                if !model::edit_free(&b, &sl) || e.tag_only || e.blank.is_some() || e.picked.filament.is_none() {
+                if !model::edit_free(&b, &sl) || e.tag_only || e.blank.is_some() || e.pick.filament.is_none() {
                     return Vec::new();
                 }
                 if !b.has_controller || s.filament_db.is_none() {
                     return Vec::new();
                 }
-                let script = filaments::save_script(&sl, &e.picked);
+                let script = filaments::save_script(&sl, &e.picked());
                 v.page = Page::Slots;
                 return script.map(gcode).into_iter().collect();
             }
@@ -701,13 +629,7 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
             v.page = Page::Slots;
             return vec![gcode(format!("VO_BOX_BACKUPS SLOT={source} ORDER={order}"))];
         }
-        a @ (BoxAction::Step(_)
-        | BoxAction::Family(_)
-        | BoxAction::Type(_)
-        | BoxAction::Brand(_)
-        | BoxAction::Filament(_)
-        | BoxAction::Color(_)
-        | BoxAction::SameAs(_)) => {
+        a @ (BoxAction::Step(_) | BoxAction::Pick(_) | BoxAction::Color(_) | BoxAction::SameAs(_)) => {
             if let Page::Edit(e) = &mut v.page {
                 if b.slot(e.slot).is_some_and(|sl| model::edit_free(&b, sl)) {
                     e.apply(s, &b, a);
@@ -781,8 +703,8 @@ pub fn drag(view: &mut View, ui: &Ui<Action>, s: &State, from: (f32, f32), to: (
 /// the last written.
 fn start_tag_write(s: &State, b: &BoxModel, e: &mut Edit, format: crate::data::box_model::TagFormat) -> Vec<Effect> {
     let Some(sl) = b.slot(e.slot).cloned() else { return Vec::new() };
-    let (Some(filament), Some(color)) = (e.picked.filament.clone(), e.picked.color) else { return Vec::new() };
-    let save = filaments::save_script(&sl, &e.picked);
+    let Some((filament, color)) = e.complete() else { return Vec::new() };
+    let save = filaments::save_script(&sl, &e.picked());
     e.tag = Some(tag::TagRun {
         slot: e.slot,
         after: tag::job(&s.printer).map_or(0, |j| j.run),
@@ -824,12 +746,12 @@ pub fn view_from_json(v: &Value, s: &State) -> BoxView {
                     Edit::open(s, &b, &sl)
                 };
                 if let Some(c) = v["color"].as_str().and_then(Color::parse) {
-                    e.picked.color = Some(c);
+                    e.color = Some(c);
                 }
                 if let Some(id) = v["filament"].as_str() {
-                    e.picked.filament = Some(id.to_string());
+                    e.pick.filament = Some(id.to_string());
                 }
-                e.step = match v["step"].as_str() {
+                e.pick.step = match v["step"].as_str() {
                     Some("material") => Some(Step::Material),
                     Some("brand") => Some(Step::Brand),
                     Some("filament") => Some(Step::Filament),
@@ -838,9 +760,9 @@ pub fn view_from_json(v: &Value, s: &State) -> BoxView {
                 };
                 e.same_as_x = v["same_as_x"].as_f64().unwrap_or(0.0) as f32;
                 e.in_use_x = v["in_use_x"].as_f64().unwrap_or(0.0) as f32;
-                e.list_y = v["list_y"].as_f64().unwrap_or(0.0) as f32;
+                e.pick.list_y = v["list_y"].as_f64().unwrap_or(0.0) as f32;
                 let name = edit::picked_name(s, &b, &e);
-                let color = e.picked.color.unwrap_or(Color::WHITE);
+                let color = e.color.unwrap_or(Color::WHITE);
                 e.tag = tag::from_fixture(&v["tag"], i, name, color);
                 view.page = Page::Edit(e);
             }

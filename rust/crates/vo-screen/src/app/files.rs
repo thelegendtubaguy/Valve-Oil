@@ -7,13 +7,12 @@
 //! and only for files on the screen, and a screen's worth more are kept for scrolling back. Leaving Files keeps the print history, the files' times, the metadata of the
 //! files on the screen, and a small folder's listing; answers that come after are dropped.
 
-use super::{App, Event, Req};
+use super::{changed_prints, within, App, Event, Req};
 use crate::data::commands::{self, Call};
 use crate::data::files::{self, match_slots, parse_listing, PastPrint, Sort, HISTORY_JOBS, HISTORY_PAGE};
 use crate::data::job::{split_key, FileMeta};
 use crate::data::print_queue;
 use crate::data::qbox;
-use crate::data::queue_text;
 use crate::data::schedule::{self, When};
 use crate::data::shares::on_share;
 use crate::gfx::image::Image;
@@ -385,14 +384,7 @@ impl App {
             let language = self.state.language();
             let text = match self.files.scheduled_at.take() {
                 Some(at) => schedule::will_start_text(&self.files.start_file, at, self.state.twelve_hour, language),
-                None => match language {
-                    crate::data::i18n::Language::Hungarian => format!("Nyomtatás · {name}"),
-                    crate::data::i18n::Language::Chinese => format!("正在打印 {name}"),
-                    crate::data::i18n::Language::Japanese => format!("{name} を印刷中"),
-                    crate::data::i18n::Language::English => format!("Printing {name}"),
-                    crate::data::i18n::Language::French => format!("Impression de {name}"),
-                    crate::data::i18n::Language::Russian => format!("Печать: {name}"),
-                },
+                None => say!(language, "app.print.started", name = name),
             };
             self.toast(crate::ui::toast::Toast::ok(text, std::time::Instant::now()));
             self.view.setup = None;
@@ -507,7 +499,7 @@ impl App {
             FilesReq::Start(_) => self.next_start_step(),
             FilesReq::Queue(file) => {
                 let name = crate::data::format::display_name(&file);
-                let text = queue_text::text(self.state.language(), "added", &[("name", &name)]);
+                let text = say!(self.state.language(), "queue.added", name = name);
                 self.toast(crate::ui::toast::Toast::ok(text, std::time::Instant::now()));
                 // Back to where the operator came from, unless they left the options meanwhile.
                 if self.view.setup.as_ref().is_some_and(|s| s.filename == file && s.starting) {
@@ -617,17 +609,12 @@ impl App {
     pub(super) fn files_changed(&mut self, params: &Value) {
         let parent = |p: &str| p.rsplit_once('/').map_or("", |(dir, _)| dir).to_string();
         let shown = self.view.files.path.clone();
-        for key in ["item", "source_item"] {
-            let item = &params[0][key];
-            let Some(path) = item["path"].as_str().filter(|_| item["root"].as_str() == Some("gcodes")) else {
-                continue;
-            };
+        for path in changed_prints(params) {
             self.state.files.meta.remove(path);
-            let inside = format!("{path}/");
-            self.state.files.times.retain(|p, _| p != path && !p.starts_with(&inside));
+            self.state.files.times.retain(|file, _| !within(file, path));
             self.state.files.thumbs.retain(|(key, _), _| split_key(key).0 != path);
             // Only a change in the folder shown, or to the folder itself, reads it again.
-            if parent(path) == shown || path == shown || shown.starts_with(&format!("{path}/")) {
+            if parent(path) == shown || within(&shown, path) {
                 self.files.relist = true;
                 self.dirty = true;
             }
@@ -732,17 +719,15 @@ impl App {
             want.push((setup.key(), print_setup::THUMB));
             let meta = setup.meta(&self.state).cloned();
             if let (false, Some(meta)) = (setup.matched, meta) {
-                if !self.loading.contains("filament-list") {
-                    let b = qbox::derive(&self.state.printer);
-                    let mapping = if b.box_count > 0 {
-                        match_slots(&files::file_tools(&meta).0, &b.slots)
-                    } else {
-                        Default::default()
-                    };
-                    if let Some(s) = self.view.setup.as_mut() {
-                        s.mapping = mapping;
-                        s.matched = true;
-                    }
+                let b = qbox::derive(&self.state.printer);
+                let mapping = if b.box_count > 0 {
+                    match_slots(&files::file_tools(&meta).0, &b.slots)
+                } else {
+                    Default::default()
+                };
+                if let Some(s) = self.view.setup.as_mut() {
+                    s.mapping = mapping;
+                    s.matched = true;
                 }
             }
         } else if let Some(file) = queued {
@@ -945,12 +930,12 @@ impl App {
         }
         let (path, size, file) = self.files.thumbs.remove(0);
         self.files.decoding = true;
-        let (tx, run) = (self.tx.clone(), self.files.decodes);
-        let started = std::thread::Builder::new().name("thumbnail".into()).stack_size(256 * 1024).spawn(move || {
+        let run = self.files.decodes;
+        let started = self.spawn("thumbnail", 256, move |tx| {
             let image = files::decode_thumb(&file, size);
             let _ = tx.send(Event::Files(Decoded { path, size, image, run }));
         });
-        if started.is_err() {
+        if !started {
             self.files.decoding = false;
         }
     }

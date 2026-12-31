@@ -6,8 +6,9 @@
 //! the printer, a card above Uninstall offers its installer (mockups `usb-*`, OpenSpec change
 //! `vo-screen-usb-install`), which VO UI doesn't, since the installer asks its questions on the touchscreen.
 
-use super::{open_button, para, row, Act, Choose};
+use super::{open_button, row, Act, Choose};
 use crate::data::format;
+use crate::data::i18n::Language;
 use crate::data::state::State;
 use crate::data::system::Updates;
 use crate::data::vo_status::{self, Progress, Status, UpdateAction};
@@ -166,7 +167,7 @@ fn body(ui: &mut Ui<Action>, s: &State, scroll: f32) -> Option<(Rect, f32)> {
         if let Some((n, text)) = blocked {
             let ink_3 = ui.theme.ink_3;
             let top = button.y - 8.0 - n as f32 * lh(14.0);
-            para(ui, c.x, top, c.w, &text, blocked_style, ink_3, n);
+            widgets::para(ui, (c.x, top, c.w), &text, blocked_style, ink_3, n);
         }
         let label = Label::new(ui.tr("Uninstall Valve Oil"), 16.0);
         let enabled = !u.uninstall_disabled();
@@ -284,7 +285,7 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
         let lines = widgets::wrap(ui, text, &TextStyle::new(16.0, 400), c.w - 32.0, 3);
         let r = Rect::new(c.x, c.y, c.w, 32.0 + lines.len() as f32 * lh(16.0));
         widgets::card(ui, r);
-        para(ui, r.x + 16.0, r.y + 16.0, r.w - 32.0, text, TextStyle::new(16.0, 400), ink_2, 3);
+        widgets::para(ui, (r.x + 16.0, r.y + 16.0, r.w - 32.0), text, TextStyle::new(16.0, 400), ink_2, 3);
         return r;
     };
     let view = st.update_now_view();
@@ -327,23 +328,13 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
             text += &format!(" · {}", format::clock(f, s.twelve_hour, s.language()));
         }
         if !up.step_label.is_empty() {
-            text += &match s.language() {
-                crate::data::i18n::Language::Hungarian => format!(". Itt állt le · {}.", up.step_label),
-                crate::data::i18n::Language::English => format!(". It stopped at: {}.", up.step_label),
-                crate::data::i18n::Language::French => format!(". Elle s’est arrêtée à : {}.", up.step_label),
-                crate::data::i18n::Language::Russian => {
-                    format!(". Остановлено на этапе: {}.", vo_status::progress_step(&up.step_label, s.language()))
-                }
-                crate::data::i18n::Language::Chinese => {
-                    format!("。停在：{}。", vo_status::progress_step(&up.step_label, s.language()))
-                }
-                crate::data::i18n::Language::Japanese => {
-                    format!("。停止した手順：{}。", vo_status::progress_step(&up.step_label, s.language()))
-                }
+            text += &{
+                let step = vo_status::progress_step(&up.step_label, s.language());
+                say!(s.language(), "screen.stopped_at_step", step = step)
             };
         }
         if !up.message.is_empty() {
-            text += &format!(" {}", vo_status::sentence(vo_status::job_message(&up.message, s.language())));
+            text += &format!(" {}", vo_status::sentence(s.language().text(&up.message)));
         }
         if up.can_continue {
             text += ui.tr(" Continue it with Update now or by running the Valve Oil installer.");
@@ -369,16 +360,7 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
             let text = if f.is_empty() {
                 ui.tr("The check for updates didn't finish.").to_string()
             } else {
-                match s.language() {
-                    crate::data::i18n::Language::Hungarian => format!("A frissítéskeresés félbeszakadt. {f}"),
-                    crate::data::i18n::Language::English => format!("The check for updates didn't finish: {f}"),
-                    crate::data::i18n::Language::French => {
-                        format!("La recherche de mises à jour ne s’est pas terminée : {f}")
-                    }
-                    crate::data::i18n::Language::Russian => format!("Проверка обновлений не завершена: {f}"),
-                    crate::data::i18n::Language::Chinese => format!("检查更新未完成：{f}"),
-                    crate::data::i18n::Language::Japanese => format!("アップデートの確認が完了しませんでした：{f}"),
-                }
+                say!(s.language(), "updates.card.check_now_failed_message", message = f)
             };
             notes.push((text, warn, None));
         }
@@ -390,40 +372,12 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
         let text = if m.is_empty() {
             ui.tr("The last check for updates failed.").to_string()
         } else {
-            match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("A legutóbbi keresés sikertelen. {m}"),
-                crate::data::i18n::Language::English => format!("The last check for updates failed: {m}"),
-                crate::data::i18n::Language::French => format!("La dernière recherche de mises à jour a échoué : {m}"),
-                crate::data::i18n::Language::Russian => {
-                    format!("Последняя проверка обновлений завершилась ошибкой: {m}")
-                }
-                crate::data::i18n::Language::Chinese => format!("上次检查更新失败：{m}"),
-                crate::data::i18n::Language::Japanese => format!("前回のアップデートの確認に失敗しました：{m}"),
-            }
+            say!(s.language(), "updates.card.check_failed_message", message = m)
         };
         notes.push((text, warn, None));
     }
     if let Some(target) = st.target_firmware.as_ref().filter(|tf| Some(*tf) != st.firmware.as_ref()) {
-        let text = match s.language() {
-            crate::data::i18n::Language::Hungarian => {
-                format!("Ez a Valve Oil kiadás a QIDI firmware-t is frissíti erre · {target}.")
-            }
-            crate::data::i18n::Language::English => {
-                format!("This Valve Oil release updates the QIDI firmware to {target}.")
-            }
-            crate::data::i18n::Language::French => {
-                format!("Cette version de Valve Oil met le firmware QIDI à jour en {target}.")
-            }
-            crate::data::i18n::Language::Russian => {
-                format!("Эта версия Valve Oil обновляет прошивку QIDI до {target}.")
-            }
-            crate::data::i18n::Language::Chinese => {
-                format!("此 Valve Oil 版本会将 QIDI 固件更新到 {target}。")
-            }
-            crate::data::i18n::Language::Japanese => {
-                format!("この Valve Oil のバージョンは QIDI ファームウェアを {target} にアップデートします。")
-            }
-        };
+        let text = say!(s.language(), "screen.this_valve_oil_release_updates_the", target = target);
         notes.push((text, ink_3, None));
     }
     let head_h = lh(12.5) + lh(22.0) + if st.busy { 0.0 } else { lh(15.0) };
@@ -464,14 +418,7 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
         let note = if dev.is_empty() {
             ui.tr("Dev build").to_string()
         } else {
-            match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("Fejlesztői verzió {dev}"),
-                crate::data::i18n::Language::English => format!("Dev build {dev}"),
-                crate::data::i18n::Language::French => format!("Version de dév. {dev}"),
-                crate::data::i18n::Language::Russian => format!("Версия для разработки {dev}"),
-                crate::data::i18n::Language::Chinese => format!("开发版本 {dev}"),
-                crate::data::i18n::Language::Japanese => format!("開発ビルド {dev}"),
-            }
+            say!(s.language(), "updates.card.dev_build_commit", commit = dev)
         };
         let base = crate::gfx::text::baseline(y, lh(22.0), 22.0);
         widgets::text_runs(ui, inner.x + vw, base, &[(&note, TextStyle::new(14.0, 400), ink_3, 10.0)]);
@@ -480,36 +427,12 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
     let (head, color) = headline(ui, u, st);
     let head = ui.tr(head);
     let line = if checking {
-        match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("{head} · frissítéskeresés…"),
-            crate::data::i18n::Language::English => format!("{head} · checking for updates…"),
-            crate::data::i18n::Language::French => format!("{head} · recherche de mises à jour…"),
-            crate::data::i18n::Language::Russian => format!("{head} · проверка обновлений…"),
-            crate::data::i18n::Language::Chinese => format!("{head} · 正在检查更新…"),
-            crate::data::i18n::Language::Japanese => format!("{head} · アップデートを確認中…"),
-        }
+        say!(s.language(), "screen.checking_for_updates", head = head)
     } else {
         match st.checked_at {
-            Some(at) => match s.language() {
-                crate::data::i18n::Language::Hungarian => {
-                    format!("{head} · ellenőrizve {}", format::ago(at, s.now, s.language()))
-                }
-                crate::data::i18n::Language::English => {
-                    format!("{head} · checked {}", format::ago(at, s.now, s.language()))
-                }
-                crate::data::i18n::Language::French => {
-                    format!("{head} · vérifié {}", format::ago(at, s.now, s.language()))
-                }
-                crate::data::i18n::Language::Russian => {
-                    format!("{head} · проверено {}", format::ago(at, s.now, s.language()))
-                }
-                crate::data::i18n::Language::Chinese => {
-                    format!("{head} · 上次检查更新：{}", format::ago(at, s.now, s.language()))
-                }
-                crate::data::i18n::Language::Japanese => {
-                    format!("{head} · 前回のアップデート確認：{}", format::ago(at, s.now, s.language()))
-                }
-            },
+            Some(at) => {
+                say!(s.language(), "screen.checked_ago", head = head, ago = format::ago(at, s.now, s.language()))
+            }
             None => head.to_string(),
         }
     };
@@ -525,10 +448,7 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
             let action = Action::Settings(Act::DismissResult(id.clone()));
             widgets::button(ui, b, ButtonKind::Plain, Label::new(ui.tr(""), 14.0).icon(Icon::X, 16.0), action, true);
         }
-        for l in lines {
-            widgets::text(ui, inner.x, y, lh(14.0), l, note_style, *color);
-            y += lh(14.0);
-        }
+        y = widgets::lines(ui, (inner.x, y), lh(14.0), lines, note_style, *color);
     }
     // Buttons at the right, centred: Update now over Check now when something can be installed.
     let bx = inner.right() - buttons_w;
@@ -632,10 +552,7 @@ fn usb_card(ui: &mut Ui<Action>, r: Rect, st: &Status, d: &vo_status::UsbDrive, 
     }
     y += lh(20.0);
     let reason_color = if matches!(d.state.as_str(), "older" | "mixed") { warn } else { ink_3 };
-    for l in &reason_lines {
-        widgets::text(ui, x, y, lh(14.0), l, TextStyle::new(14.0, 400), reason_color);
-        y += lh(14.0);
-    }
+    widgets::lines(ui, (x, y), lh(14.0), &reason_lines, TextStyle::new(14.0, 400), reason_color);
     if usb_offered(d) {
         let w = 32.0 + ui.measure(ui.tr(USB_BUTTON), &TextStyle::new(16.0, widgets::CONTROL));
         let b = Rect::new(inner.right() - w, r.center_y() - 26.0, w, 52.0);
@@ -668,7 +585,7 @@ fn usb_job_sheet(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
         let text = if job.message.is_empty() {
             ui.tr("The USB installer stopped before it started.").to_string()
         } else {
-            vo_status::sentence(vo_status::job_message(&job.message, s.language()))
+            vo_status::sentence(s.language().text(&job.message))
         };
         let lines = widgets::wrap(ui, &text, &body_style, w - 40.0, 6);
         let h = 20.0 + lh(21.0) + 12.0 + lines.len() as f32 * lh(16.0) + 20.0 + 56.0 + 20.0;
@@ -687,11 +604,8 @@ fn usb_job_sheet(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
             ink,
             inner.w - 30.0,
         );
-        let mut y = inner.y + lh(21.0) + 12.0;
-        for l in &lines {
-            widgets::text(ui, inner.x, y, lh(16.0), l, body_style, ink_2);
-            y += lh(16.0);
-        }
+        let y = inner.y + lh(21.0) + 12.0;
+        widgets::lines(ui, (inner.x, y), lh(16.0), &lines, body_style, ink_2);
         let b = Rect::new(inner.x, r.bottom() - 20.0 - 56.0, inner.w, 56.0);
         widgets::button(
             ui,
@@ -704,19 +618,9 @@ fn usb_job_sheet(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
         return;
     }
     let release = s.system.updates.status.as_ref().and_then(|st| st.usb_drive.as_ref()).map(|d| d.release.clone());
-    let line = match (s.language(), release.filter(|r| !r.is_empty())) {
-        (crate::data::i18n::Language::Hungarian, Some(r)) => format!("Valve Oil {r} másolása a meghajtóról…"),
-        (crate::data::i18n::Language::English, Some(r)) => format!("Copying Valve Oil {r} from the drive…"),
-        (crate::data::i18n::Language::French, Some(r)) => format!("Copie de Valve Oil {r} depuis la clé…"),
-        (crate::data::i18n::Language::Russian, Some(r)) => format!("Копирование Valve Oil {r} с накопителя…"),
-        (crate::data::i18n::Language::Chinese, Some(r)) => format!("正在从驱动器复制 Valve Oil {r}…"),
-        (crate::data::i18n::Language::Japanese, Some(r)) => format!("ドライブから Valve Oil {r} をコピー中…"),
-        (crate::data::i18n::Language::Hungarian, None) => "Valve Oil másolása a meghajtóról…".to_string(),
-        (crate::data::i18n::Language::English, None) => "Copying Valve Oil from the drive…".to_string(),
-        (crate::data::i18n::Language::French, None) => "Copie de Valve Oil depuis la clé…".to_string(),
-        (crate::data::i18n::Language::Russian, None) => "Копирование Valve Oil с накопителя…".to_string(),
-        (crate::data::i18n::Language::Chinese, None) => "正在从驱动器复制 Valve Oil…".to_string(),
-        (crate::data::i18n::Language::Japanese, None) => "ドライブから Valve Oil をコピー中…".to_string(),
+    let line = match release.filter(|r| !r.is_empty()) {
+        Some(release) => say!(s.language(), "screen.copying_release", release = release),
+        None => say!(s.language(), "screen.copying_valve_oil").into(),
     };
     let h = 24.0 + 36.0 + 12.0 + lh(21.0) + 12.0 + lh(16.0) + 24.0;
     let r = screen.center(w, h);
@@ -744,13 +648,13 @@ fn toggles_card(ui: &mut Ui<Action>, at: Rect, u: &Updates) -> Rect {
             &none
         }
     };
-    let window = st.window.map(|w| match ui.locale() {
-        crate::data::i18n::Language::Hungarian => format!("{:02}:00 és {:02}:00 között", w.start, w.end),
-        crate::data::i18n::Language::English => format!("Between {:02}:00 and {:02}:00", w.start, w.end),
-        crate::data::i18n::Language::French => format!("Entre {:02}:00 et {:02}:00", w.start, w.end),
-        crate::data::i18n::Language::Russian => format!("С {:02}:00 до {:02}:00", w.start, w.end),
-        crate::data::i18n::Language::Chinese => format!("{:02}:00 至 {:02}:00", w.start, w.end),
-        crate::data::i18n::Language::Japanese => format!("{:02}:00〜{:02}:00", w.start, w.end),
+    let window = st.window.map(|w| {
+        say!(
+            ui.locale(),
+            "screen.between_hours",
+            start = format_args!("{:02}", w.start),
+            end = format_args!("{:02}", w.end)
+        )
     });
     let h = at.h;
     let r = Rect::new(at.x, at.y, at.w, 3.0 * h + 2.0);
@@ -789,7 +693,7 @@ fn toggles_card(ui: &mut Ui<Action>, at: Rect, u: &Updates) -> Rect {
 }
 
 /// An install running now, step by step (VO UI's `InstallStepsCard`).
-fn progress_card(ui: &mut Ui<Action>, r: Rect, p: &Progress, now: f64, language: crate::data::i18n::Language) {
+fn progress_card(ui: &mut Ui<Action>, r: Rect, p: &Progress, now: f64, language: Language) {
     let t = ui.theme;
     let (ink, ink_2, ink_3, accent_ink, accent_tint, good, warn) =
         (t.ink, t.ink_2, t.ink_3, t.accent_ink, t.accent_tint, t.good, t.warn);
@@ -801,24 +705,11 @@ fn progress_card(ui: &mut Ui<Action>, r: Rect, p: &Progress, now: f64, language:
     let inner = r.inset(16.0);
     widgets::section_label(ui, inner.x, inner.y, vo_status::origin_text(p.origin.as_deref(), language));
     let mut y = inner.y + lh(12.5) + 4.0;
-    ui.push(Step::Icon {
-        icon: Icon::LoaderCircle,
-        x: inner.x,
-        y: y + (lh(21.0) - 20.0) / 2.0,
-        size: 20.0,
-        color: accent_ink,
-    });
+    widgets::icon(ui, Icon::LoaderCircle, (inner.x, y + lh(21.0) / 2.0), 20.0, accent_ink);
     // Step n of N over the time it has run, at the right.
     let mut right_w: f32 = 0.0;
     if p.index > 0 {
-        let step = match language {
-            crate::data::i18n::Language::Hungarian => format!("{}/{}. lépés", p.index, p.steps.len()),
-            crate::data::i18n::Language::English => format!("Step {} of {}", p.index, p.steps.len()),
-            crate::data::i18n::Language::French => format!("Étape {} sur {}", p.index, p.steps.len()),
-            crate::data::i18n::Language::Russian => format!("Шаг {} из {}", p.index, p.steps.len()),
-            crate::data::i18n::Language::Chinese => format!("第 {} 步，共 {} 步", p.index, p.steps.len()),
-            crate::data::i18n::Language::Japanese => format!("手順 {} / {}", p.index, p.steps.len()),
-        };
+        let step = say!(language, "updates.install.step", n = p.index, total = p.steps.len());
         let x = widgets::text_right(ui, inner.right(), inner.y, lh(14.0), &step, TextStyle::new(14.0, SEMIBOLD), ink_2);
         right_w = right_w.max(inner.right() - x);
     }
@@ -887,14 +778,7 @@ fn progress_card(ui: &mut Ui<Action>, r: Rect, p: &Progress, now: f64, language:
 }
 
 /// An update running without its steps reported (VO UI's `RunningBox`).
-fn running_card(
-    ui: &mut Ui<Action>,
-    at: Rect,
-    kind: &str,
-    step: &str,
-    resumed: bool,
-    language: crate::data::i18n::Language,
-) {
+fn running_card(ui: &mut Ui<Action>, at: Rect, kind: &str, step: &str, resumed: bool, language: Language) {
     let t = ui.theme;
     let (ink, ink_2, ink_3, accent_ink, warn) = (t.ink, t.ink_2, t.ink_3, t.accent_ink, t.warn);
     let title = match kind {
@@ -958,19 +842,11 @@ fn uninstall_card(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
     match job.state.as_str() {
         "failed" => {
             if !job.message.is_empty() {
-                y += para(
-                    ui,
-                    inner.x,
-                    y,
-                    inner.w,
-                    vo_status::job_message(&job.message, s.language()),
-                    body_style,
-                    ink_2,
-                    4,
-                ) + 8.0;
+                y = widgets::para(ui, (inner.x, y, inner.w), s.language().text(&job.message), body_style, ink_2, 4)
+                    + 8.0;
             }
             let text = ui.tr("Its log, under Installer logs in Valve Oil UI's System → Logs, says what went wrong and what state the printer was left in.");
-            para(ui, inner.x, y, inner.w, text, body_style, ink_2, 3);
+            widgets::para(ui, (inner.x, y, inner.w), text, body_style, ink_2, 3);
             let b = Rect::new(inner.x, inner.bottom() - 56.0, 200.0, 56.0);
             widgets::button(
                 ui,
@@ -983,10 +859,10 @@ fn uninstall_card(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
         }
         _ => {
             let text = ui.tr("Don't turn the printer off. Klipper and Moonraker restart during the uninstall, and QIDI's touchscreen app takes this screen back when it's done.");
-            y += para(ui, inner.x, y, inner.w, text, TextStyle::new(16.0, 600), warn, 3) + 8.0;
+            y = widgets::para(ui, (inner.x, y, inner.w), text, TextStyle::new(16.0, 600), warn, 3) + 8.0;
             if !job.message.is_empty() {
-                let message = vo_status::job_message(&job.message, s.language());
-                para(ui, inner.x, y, inner.w, message, TextStyle::new(14.0, 400), ink_2, 3);
+                let message = s.language().text(&job.message);
+                widgets::para(ui, (inner.x, y, inner.w), message, TextStyle::new(14.0, 400), ink_2, 3);
             }
         }
     }
@@ -995,7 +871,6 @@ fn uninstall_card(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::i18n::Language;
     use crate::screens::Look;
 
     fn frame(name: &str, language: Language, scroll: f32) -> crate::ui::frame::Frame<Action> {
@@ -1015,14 +890,7 @@ mod tests {
 
     #[test]
     fn whats_changed_scrolls_between_update_now_and_uninstall() {
-        for language in [
-            Language::English,
-            Language::Russian,
-            Language::Hungarian,
-            Language::Chinese,
-            Language::Japanese,
-            Language::French,
-        ] {
+        for language in Language::ALL {
             let top = frame("settings-updates-notes", language, 0.0);
             let (update, uninstall) = (hit(&top, &Act::UpdateNow).unwrap(), hit(&top, &Act::Uninstall).unwrap());
             for scroll in [0.0, 120.0, 900.0, f32::MAX] {
@@ -1047,7 +915,7 @@ mod tests {
             };
             // At the top: the section, the newest release, and its first changes, above the switches.
             let first = text(&top);
-            let label = crate::data::i18n::text(language, NOTE_TITLE).to_uppercase();
+            let label = language.text(NOTE_TITLE).to_uppercase();
             for line in [
                 label.as_str(),
                 "Valve Oil 26.12.22.1",
@@ -1064,7 +932,7 @@ mod tests {
             }
             assert!(seen.iter().any(|t| t == "Valve Oil 26.12.19.1"), "{language:?}");
             assert!(seen.iter().any(|t| t == "Fix the Box drying timer on the VO screen after a Klipper restart"));
-            assert!(seen.iter().any(|t| t == crate::data::i18n::text(language, NOTE_MORE)), "{language:?}");
+            assert!(seen.iter().any(|t| t == language.text(NOTE_MORE)), "{language:?}");
             let end = frame("settings-updates-notes", language, f32::MAX);
             assert!(hit(&end, &Act::Choose(Some(Choose::CheckHours))).is_some(), "{language:?}");
             assert!(hit(&top, &Act::Choose(Some(Choose::CheckHours))).is_none(), "{language:?}: under the notes");

@@ -94,9 +94,10 @@ readelf --dyn-syms -W /out/vo_klippy.so > /out/vo_klippy.dyn-syms
 
 
 def source_key(repo: Path = REPO_ROOT) -> str:
-    """A hash of every file the build reads: rust/'s files git doesn't ignore, those from outside it, and this
-    script, which names the image and how it builds."""
-    listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "rust"],
+    """A hash of every file the build reads: rust/'s files and VO UI's messages git doesn't ignore, the others from
+    outside rust/, and this script, which names the image and how it builds."""
+    listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "rust",
+                             "ui/src/i18n/locales"],
                             cwd=repo, check=True, capture_output=True).stdout.decode().split("\0")
     names = sorted({*filter(None, listed), *OUTSIDE_SOURCES, str(Path(__file__).resolve().relative_to(repo))})
     digest = hashlib.sha256()

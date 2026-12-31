@@ -14,12 +14,14 @@
 //! nothing while a switch is off shows once that switch is on.
 
 use super::super::{filament_measure, hotend};
-use super::{open_button, row, row_height, stepper, Act, Choose, MeshKeypad};
+use super::{
+    choices_at, choices_width, minutes_choices, open_button, row, row_height, stepper, Act, Choose, MeshKeypad,
+};
 use crate::data::box_model::{runout_mode, RunoutMode};
 use crate::data::control;
 use crate::data::files;
 use crate::data::gcode;
-use crate::data::i18n::{plural, Language};
+use crate::data::i18n::Language;
 use crate::data::lights::CASELIGHT_PIN;
 use crate::data::measured;
 use crate::data::mesh_grid::{self, Field, Grid};
@@ -265,24 +267,12 @@ fn quiet_hours_shown(s: &State, draft: Option<[u32; 2]>) -> [u32; 2] {
 
 /// The Hours row's title, which VO UI words apart from a length of time in Hungarian.
 fn hours_title(ui: &Ui<Action>) -> &'static str {
-    match ui.locale() {
-        Language::Hungarian => "Időszak",
-        Language::Chinese => "时段",
-        Language::Japanese => "時間帯",
-        _ => ui.tr("Hours"),
-    }
+    say!(ui.locale(), "screen.quiet_hours")
 }
 
 /// The word between the start and end hours, VO UI's `window_to`.
 fn hours_to(language: Language) -> &'static str {
-    match language {
-        Language::English => "to",
-        Language::French => "à",
-        Language::Hungarian => "–",
-        Language::Russian => "до",
-        Language::Chinese => "至",
-        Language::Japanese => "〜",
-    }
+    say!(language, "updates.window.to")
 }
 
 /// An hour on the printer's clock (`docs/settings.md#clock`), as VO UI's `fmtHour` shows it.
@@ -370,10 +360,7 @@ fn hours_row(ui: &mut Ui<Action>, s: &State, at: Rect, hours: [u32; 2], ready: b
     let mut y = inner.center_y() - (lh(17.0) + error.len() as f32 * lh(14.0)) / 2.0;
     widgets::text(ui, inner.x, y, lh(17.0), hours_title(ui), TextStyle::new(17.0, SEMIBOLD), ink);
     y += lh(17.0);
-    for l in &error {
-        widgets::text(ui, inner.x, y, lh(14.0), l, TextStyle::new(14.0, 400), bad);
-        y += lh(14.0);
-    }
+    widgets::lines(ui, (inner.x, y), lh(14.0), &error, TextStyle::new(14.0, 400), bad);
     let cy = inner.center_y();
     let pick = |end| Action::Settings(Act::Choose(Some(Choose::QuietHour(end))));
     let end = open_button(ui, inner.right(), cy, &hour_label(s, hours[1]), pick(1), ready);
@@ -412,33 +399,12 @@ fn cutter_text(s: &State) -> Option<String> {
     let language = s.language();
     let ago = |at| crate::data::format::ago(at, s.now, language);
     let (blade, total) = (cuts.blade, cuts.total);
-    let made = match language {
-        Language::English => format!("{blade} {}", if blade == 1 { "cut" } else { "cuts" }),
-        Language::French => format!("{blade} {}", if blade < 2 { "coupe" } else { "coupes" }),
-        Language::Russian => format!("{blade} {}", plural(blade, "рез", "реза", "резов")),
-        Language::Hungarian => format!("{blade} vágás"),
-        Language::Chinese => format!("已切割 {blade} 次"),
-        Language::Japanese => format!("{blade} 回カット"),
-    };
-    let since = |at| match language {
-        Language::English => format!("Counting started {}", ago(at)),
-        Language::French => format!("Comptage commencé {}", ago(at)),
-        Language::Russian => format!("Начало подсчёта: {}", ago(at)),
-        Language::Hungarian => format!("Számlálás kezdete: {}", ago(at)),
-        Language::Chinese => format!("开始计数：{}", ago(at)),
-        Language::Japanese => format!("カウント開始: {}", ago(at)),
-    };
-    let replaced = |at| match language {
-        Language::English => format!("Blade replaced {} · {total} in total", ago(at)),
-        Language::French => format!("Lame remplacée {} · {total} au total", ago(at)),
-        Language::Russian => format!("Замена лезвия: {} · Всего {total}", ago(at)),
-        Language::Hungarian => format!("Pengecsere: {} · Összesen {total}", ago(at)),
-        Language::Chinese => format!("刀片更换：{} · 共 {total} 次", ago(at)),
-        Language::Japanese => format!("刃の交換: {} · 合計 {total} 回", ago(at)),
-    };
+    let made = language.plural("box.cutter.cuts", blade, &[]);
+    let since = |at| say!(language, "box.cutter.started", ago = ago(at));
+    let replaced = |at| say!(language, "screen.blade_replaced_in_total", ago = ago(at), total = total);
     Some(match (cuts.replaced, cuts.since) {
         (Some(at), _) => format!("{made} · {}", replaced(at)),
-        (None, _) if total == 0 => crate::data::i18n::text(language, "No cuts counted yet").to_string(),
+        (None, _) if total == 0 => language.text("No cuts counted yet").to_string(),
         (None, Some(at)) => format!("{made} · {}", since(at)),
         (None, None) => made,
     })
@@ -497,14 +463,7 @@ fn mesh_reset_label(language: Language, f: Field, [x, y]: [f64; 2]) -> String {
         Field::Count => format!("{} × {}", gcode::number(x), gcode::number(y)),
         _ => format!("{}, {} mm", gcode::number(x), gcode::number(y)),
     };
-    match language {
-        Language::Hungarian => format!("Vissza: {value}"),
-        Language::English => format!("Reset to {value}"),
-        Language::French => format!("Remettre à {value}"),
-        Language::Russian => format!("Сбросить: {value}"),
-        Language::Chinese => format!("重置为 {value}"),
-        Language::Japanese => format!("{value} にリセット"),
-    }
+    say!(language, "settings.printer.reset", value = value)
 }
 
 /// The keypad's entry as the value Set saves: a whole number in the range.
@@ -581,14 +540,7 @@ pub fn mesh_keypad(ui: &mut Ui<Action>, s: &State, k: Option<&MeshKeypad>) {
     let (Some(k), Some(grid)) = (k, mesh_grid::read(&s.printer)) else { return };
     let (low, high) = grid.range(k.field, k.axis);
     let unit = if k.field == Field::Count { "" } else { " mm" };
-    let range = match s.language() {
-        Language::Hungarian => format!("{low}–{high}{unit}"),
-        Language::English => format!("{low} to {high}{unit}"),
-        Language::French => format!("{low} à {high}{unit}"),
-        Language::Russian => format!("{low}–{high}{unit}"),
-        Language::Chinese => format!("{low} 至 {high}{unit}"),
-        Language::Japanese => format!("{low}〜{high}{unit}"),
-    };
+    let range = say!(s.language(), "screen.range", low = low, high = high, unit = unit);
     let title = format!("{} {}", ui.tr(mesh_title(k.field)), ["X", "Y"][k.axis]);
     let value = k.entry.parse::<u32>().ok();
     let look = KeypadLook {
@@ -619,15 +571,8 @@ fn control_row(ui: &mut Ui<Action>, card: Rect, title: &'static str) -> Rect {
     }
 }
 
-/// Each choice's value and label, and the width of its button.
-fn choice_widths<T>(ui: &Ui<Action>, choices: &[(T, String)]) -> (Vec<f32>, f32) {
-    let widths: Vec<f32> = choices.iter().map(|(_, l)| 32.0 + ui.measure(l, &TextStyle::new(17.0, CONTROL))).collect();
-    let total = widths.iter().sum::<f32>() + 6.0 * (widths.len() - 1) as f32;
-    (widths, total)
-}
-
 fn choice_row_height<T>(ui: &Ui<Action>, title: &'static str, choices: &[(T, String)]) -> f32 {
-    control_row_height(ui, viewport().w, title, choice_widths(ui, choices).1)
+    control_row_height(ui, viewport().w, title, choices_width(ui, choices.iter().map(|(_, label)| label)))
 }
 
 /// A card titled `title` with a button for each choice at its right, the chosen one on.
@@ -641,40 +586,16 @@ fn choice_row<T: Copy + PartialEq>(
     enabled: bool,
 ) {
     let c = viewport();
-    let (widths, controls_w) = choice_widths(ui, choices);
-    let card = Rect::new(c.x, y, c.w, control_row_height(ui, c.w, title, controls_w));
+    let card = Rect::new(c.x, y, c.w, choice_row_height(ui, title, choices));
     widgets::card(ui, card);
     let r = control_row(ui, card, title);
-    let mut x = r.right() - controls_w;
-    for ((value, label), w) in choices.iter().zip(&widths) {
-        let kind = if *value == chosen { ButtonKind::On } else { ButtonKind::Plain };
-        let b = Rect::new(x, r.center_y() - 22.0, *w, 44.0);
-        widgets::button(ui, b, kind, Label::new(label, 17.0), Action::Settings(act(*value)), enabled);
-        x += w + 6.0;
-    }
+    let choices = choices.iter().map(|(value, label)| (label.as_str(), *value == chosen, act(*value))).collect();
+    choices_at(ui, r.right(), r.center_y(), choices, enabled);
 }
 
 const MOTORS_OFF_TITLE: &str = "Motors off when idle";
 const CHAMBER_AUX_FAN_TITLE: &str = "Auxiliary fan while the chamber heats";
 const TUNE_TITLE: &str = "External spool load tune";
-
-fn motors_off_choices(ui: &Ui<Action>, s: &State) -> Vec<(u32, String)> {
-    MOTORS_OFF_CHOICES
-        .iter()
-        .map(|m| {
-            let label = match (s.language(), *m) {
-                (_, 0) => ui.tr("Never").to_string(),
-                (crate::data::i18n::Language::Hungarian, _) => format!("{m} p"),
-                (crate::data::i18n::Language::English, _) => format!("{m} m"),
-                (crate::data::i18n::Language::French, _) => format!("{m} min"),
-                (crate::data::i18n::Language::Russian, _) => format!("{m} мин"),
-                (crate::data::i18n::Language::Chinese, _) => format!("{m} 分钟"),
-                (crate::data::i18n::Language::Japanese, _) => format!("{m} 分"),
-            };
-            (*m, label)
-        })
-        .collect()
-}
 
 fn runout_choices(ui: &Ui<Action>) -> Vec<(RunoutMode, String)> {
     RunoutMode::ALL
@@ -732,14 +653,7 @@ impl Section {
             Section::Filament => ui.tr("Filament and Box"),
             Section::Hardware => ui.tr("Hardware"),
             // The act of printing, apart from Home's "Printing", which says a print runs.
-            Section::Printing => match ui.locale() {
-                Language::English => "Printing",
-                Language::French => "Impression",
-                Language::Hungarian => "Nyomtatás",
-                Language::Russian => "Печать",
-                Language::Chinese => "打印",
-                Language::Japanese => "印刷",
-            },
+            Section::Printing => say!(ui.locale(), "settings.sections.printing.label"),
         }
     }
 
@@ -809,7 +723,7 @@ fn card_height(ui: &Ui<Action>, s: &State, card: Card, quiet: Option<[u32; 2]>) 
         Card::BedMesh => mesh_grid::read(p).map_or(0.0, |grid| mesh_card_height(ui, &grid)),
         Card::MeasureZOffset => ROW * if measure_z_offset(p) { 2.0 } else { 1.0 },
         Card::ChamberAuxFan => choice_row_height(ui, CHAMBER_AUX_FAN_TITLE, &chamber_aux_fan_choices(ui)),
-        Card::MotorsOff => choice_row_height(ui, MOTORS_OFF_TITLE, &motors_off_choices(ui, s)),
+        Card::MotorsOff => choice_row_height(ui, MOTORS_OFF_TITLE, &minutes_choices(ui, &MOTORS_OFF_CHOICES)),
         Card::FinishLight
         | Card::Timelapse
         | Card::MeasureNewFilaments
@@ -910,7 +824,7 @@ fn draw_card(ui: &mut Ui<Action>, s: &State, card: Card, y: f32, h: f32, quiet: 
             return choice_row(ui, y, CHAMBER_AUX_FAN_TITLE, &speeds, chamber_aux_fan(p), Act::ChamberAuxFan, ready);
         }
         Card::MotorsOff => {
-            let minutes = motors_off_choices(ui, s);
+            let minutes = minutes_choices(ui, &MOTORS_OFF_CHOICES);
             return choice_row(ui, y, MOTORS_OFF_TITLE, &minutes, motors_off_minutes(p), Act::MotorsOff, ready);
         }
         Card::BedMesh => {
@@ -1076,7 +990,7 @@ mod tests {
         }
     }
 
-    fn frame(language: crate::data::i18n::Language, scroll: f32) -> crate::ui::frame::Frame<Action> {
+    fn frame(language: Language, scroll: f32) -> crate::ui::frame::Frame<Action> {
         frame_of("settings-printer.json", language, scroll)
     }
 
@@ -1153,14 +1067,7 @@ mod tests {
     #[test]
     fn quiet_hours_controls_are_reachable_and_only_the_switch_shows_while_off() {
         for name in ["settings-printer-quiet-hours.json", "settings-printer-quiet-hours-off-12-hour.json"] {
-            for language in [
-                Language::English,
-                Language::Russian,
-                Language::Hungarian,
-                Language::Chinese,
-                Language::Japanese,
-                Language::French,
-            ] {
+            for language in Language::ALL {
                 let (top, bottom) = (frame_of(name, language, 0.0), frame_of(name, language, f32::MAX));
                 let hits: Vec<&Action> = top.hits.iter().chain(&bottom.hits).map(|(_, a)| a).collect();
                 let on = name == "settings-printer-quiet-hours.json";
@@ -1232,15 +1139,7 @@ mod tests {
 
     #[test]
     fn printer_scroll_keeps_every_control_reachable_and_clipped() {
-        use crate::data::i18n::Language;
-        for language in [
-            Language::English,
-            Language::Russian,
-            Language::Hungarian,
-            Language::Chinese,
-            Language::Japanese,
-            Language::French,
-        ] {
+        for language in Language::ALL {
             let frames = frames(language);
             let mut expected: Vec<Action> =
                 MOTORS_OFF_CHOICES.iter().map(|m| Action::Settings(Act::MotorsOff(*m))).collect();
@@ -1319,7 +1218,7 @@ mod tests {
 
     #[test]
     fn the_bed_mesh_offers_reset_only_where_a_value_isnt_printer_cfgs() {
-        for language in [crate::data::i18n::Language::English, crate::data::i18n::Language::Russian] {
+        for language in [Language::English, Language::Russian] {
             let (top, bottom) = (frame(language, 0.0), frame(language, f32::MAX));
             let hits: Vec<_> = top.hits.iter().chain(&bottom.hits).collect();
             let resets: Vec<_> = Field::ALL

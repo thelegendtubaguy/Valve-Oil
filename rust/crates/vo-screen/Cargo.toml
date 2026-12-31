@@ -21,5 +21,8 @@ turbojpeg.workspace = true
 vo-common.workspace = true
 vo-moonraker.workspace = true
 
+[build-dependencies]
+serde_json.workspace = true
+
 [lints]
 workspace = true

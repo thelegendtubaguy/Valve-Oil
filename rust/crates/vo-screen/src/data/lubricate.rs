@@ -1,16 +1,13 @@
 //! Oiling the X and Y rods and greasing the Z screws: Valve Oil's Klipper module `vo_lubricate`, as VO UI reads it
 //! (`ui/src/state/lubricate.ts`). `VO_LUBRICATE` gets the printer ready for a job and then makes its moves, one for each
 //! command, and the status has the job, the move that runs and the one that comes next, what each has covered, and when
-//! each was last done and is due. The wording is VO UI's own (`ui/src/i18n/locales/<language>/lubricate.json`), read as
-//! `queue_text` reads the queue's.
+//! each was last done and is due. The wording is VO UI's own.
 
 use super::bed_dry;
 use super::commands::Call;
-use super::i18n::Language;
+use super::i18n::{fill, Language};
 use super::printer::Printer;
-use super::queue_text::{fill, flatten, form, Table};
 use serde_json::{json, Value};
-use std::cell::OnceCell;
 
 /// The Klipper object.
 pub const OBJECT: &str = "vo_lubricate";
@@ -47,8 +44,8 @@ impl Job {
     }
 
     /// The message at `key` for this job, such as `title`.
-    pub fn text(self, language: Language, key: &str) -> String {
-        text(language, &format!("{}.{key}", self.name()), &[])
+    pub fn text(self, language: Language, key: &str) -> &'static str {
+        language.message(&format!("lubricate.{}.{key}", self.name())).unwrap_or_default()
     }
 }
 
@@ -72,14 +69,13 @@ impl Move {
     }
 
     /// Its button's label.
-    pub fn label(self, language: Language) -> String {
-        let key = match self {
-            Move::Ready => "get_ready",
-            Move::Spread => "rods.spread",
-            Move::Down => "screws.down",
-            Move::Up => "screws.up",
-        };
-        text(language, key, &[])
+    pub fn label(self, language: Language) -> &'static str {
+        match self {
+            Move::Ready => say!(language, "lubricate.get_ready"),
+            Move::Spread => say!(language, "lubricate.rods.spread"),
+            Move::Down => say!(language, "lubricate.screws.down"),
+            Move::Up => say!(language, "lubricate.screws.up"),
+        }
     }
 }
 
@@ -205,88 +201,51 @@ pub fn record(job: Job, change: Change) -> Call {
     Call::gcode(format!("VO_LUBRICATE_RECORD JOB={}{change}", job.name()))
 }
 
-fn source(language: Language) -> &'static str {
-    match language {
-        Language::English => include_str!("../../../../../ui/src/i18n/locales/en/lubricate.json"),
-        Language::Russian => include_str!("../../../../../ui/src/i18n/locales/ru/lubricate.json"),
-        Language::Hungarian => include_str!("../../../../../ui/src/i18n/locales/hu/lubricate.json"),
-        Language::Chinese => include_str!("../../../../../ui/src/i18n/locales/zh/lubricate.json"),
-        Language::Japanese => include_str!("../../../../../ui/src/i18n/locales/ja/lubricate.json"),
-        Language::French => include_str!("../../../../../ui/src/i18n/locales/fr/lubricate.json"),
-    }
-}
-
-thread_local! {
-    static TABLES: [OnceCell<Table>; 6] = const { [const { OnceCell::new() }; 6] };
-}
-
-fn with<R>(language: Language, read: impl FnOnce(&Table) -> R) -> R {
-    TABLES.with(|tables| {
-        read(tables[language as usize].get_or_init(|| {
-            let mut table = Table::new();
-            flatten(serde_json::from_str(source(language)).unwrap_or_default(), "", &mut table);
-            table
-        }))
-    })
-}
-
-/// The message at `key`, with its `{{values}}` from `vars`. A key that isn't there shows itself, as in VO UI.
-pub fn text(language: Language, key: &str, vars: &[(&str, &str)]) -> String {
-    with(language, |table| fill(table.get(key).map_or(key, String::as_str), vars))
-}
-
-fn plural(language: Language, key: &str, count: u64) -> String {
-    with(language, |table| {
-        let of = |form: &str| table.get(&format!("{key}_{form}"));
-        let message = of(form(language, count)).or_else(|| of("other"));
-        fill(message.map_or(key, String::as_str), &[("count", &count.to_string())])
-    })
-}
-
 /// How long ago a job was done: today, in days up to two weeks, then in weeks.
 fn age(done: f64, now: f64, language: Language) -> String {
     let days = ((now - done) / 86400.0).floor().max(0.0);
     match days as u64 {
-        0 => text(language, "age.today", &[]),
-        days if days < 14 => plural(language, "age.days", days),
-        _ => plural(language, "age.weeks", (days / 7.0).round() as u64),
+        0 => say!(language, "lubricate.age.today").into(),
+        days if days < 14 => language.plural("lubricate.age.days", days, &[]),
+        _ => language.plural("lubricate.age.weeks", (days / 7.0).round() as u64, &[]),
     }
 }
 
 /// When a job was last done, for the job and Control's tab.
 pub fn last_done(job: Job, record: &Record, now: f64, language: Language) -> String {
     match record.done {
-        Some(done) => text(language, &format!("{}.last", job.name()), &[("age", &age(done, now, language))]),
-        None => text(language, "no_date", &[]),
+        Some(done) => fill(job.text(language, "last"), &[("age", &age(done, now, language))]),
+        None => say!(language, "lubricate.no_date").into(),
     }
 }
 
 /// Home's line for a due job.
 pub fn due_text(job: Job, record: &Record, now: f64, language: Language) -> String {
     match record.done {
-        Some(done) => text(language, &format!("{}.home", job.name()), &[("age", &age(done, now, language))]),
-        None => job.text(language, "due"),
+        Some(done) => fill(job.text(language, "home"), &[("age", &age(done, now, language))]),
+        None => job.text(language, "due").into(),
     }
 }
 
 /// How often a job's reminder comes.
 pub fn every(days: u64, language: Language) -> String {
     match days {
-        0 => super::i18n::text(language, "Never").into(),
-        days if days % 7 == 0 => plural(language, "every_weeks", days / 7),
-        days => plural(language, "every_months", (days as f64 / 30.0).round() as u64),
+        0 => language.text("Never").into(),
+        days if days % 7 == 0 => language.plural("lubricate.every_weeks", days / 7, &[]),
+        days => language.plural("lubricate.every_months", (days as f64 / 30.0).round() as u64, &[]),
     }
 }
 
 /// What a job says while the nozzle or the bed is hot, where hands are about to go.
 pub fn hot_text(p: &Printer, language: Language) -> Option<String> {
-    let says: Vec<String> = [("extruder", "hot_nozzle"), ("heater_bed", "hot_bed")]
-        .into_iter()
-        .filter_map(|(heater, key)| {
-            let temp = p.num(heater, "temperature").map(f64::round).filter(|temp| *temp >= HOT)?;
-            Some(text(language, key, &[("temp", &format!("{temp:.0}"))]))
-        })
-        .collect();
+    let says: Vec<String> =
+        [("extruder", say!(language, "lubricate.hot_nozzle")), ("heater_bed", say!(language, "lubricate.hot_bed"))]
+            .into_iter()
+            .filter_map(|(heater, message)| {
+                let temp = p.num(heater, "temperature").map(f64::round).filter(|temp| *temp >= HOT)?;
+                Some(fill(message, &[("temp", &temp)]))
+            })
+            .collect();
     (!says.is_empty()).then(|| says.join(" "))
 }
 
@@ -362,12 +321,5 @@ mod tests {
             ("Every 4 weeks".into(), "Every 3 months".into(), "Never".into())
         );
         assert_eq!(every(28, Language::Russian), "Каждые 4 недели");
-        for language in
-            [Language::Russian, Language::French, Language::Hungarian, Language::Chinese, Language::Japanese]
-        {
-            for key in ["tab", "get_ready", "plate_yes", "hands", "reminder", "undo", "rods.spread", "screws.how"] {
-                assert_ne!(text(language, key, &[]), key, "{language:?}");
-            }
-        }
     }
 }

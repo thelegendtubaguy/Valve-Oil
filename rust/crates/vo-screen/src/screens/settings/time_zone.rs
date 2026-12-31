@@ -65,7 +65,7 @@ pub fn row(ui: &mut Ui<Action>, s: &State, r: Rect) {
     let (name_w, clock_w) = (ui.measure(&name, &style), ui.measure(&clock, &clock_style));
     let w = 16.0 + name_w + 12.0 + clock_w + 12.0 + 18.0 + 16.0;
     let b = Rect::new(inner.right() - w, r.center_y() - 24.0, w, 48.0);
-    widgets::button(ui, b, ButtonKind::Plain, Label::new(ui.tr(""), 17.0), Action::Settings(Act::TimeZone), true);
+    widgets::blank_button(ui, b, ButtonKind::Plain, Action::Settings(Act::TimeZone), true);
     let top = b.center_y() - lh(17.0) / 2.0;
     let mut x = b.x + 16.0;
     x += widgets::text(ui, x, top, lh(17.0), &name, style, ink) + 12.0;
@@ -112,49 +112,14 @@ pub fn clock_row(ui: &mut Ui<Action>, s: &State, r: Rect) {
     } else {
         let top = inner.center_y() - (lh(17.0) + lh(13.5)) / 2.0;
         widgets::text(ui, inner.x, top, lh(17.0), ui.tr("Clock"), TextStyle::new(17.0, SEMIBOLD), ink);
-        let error = match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("Nincs megadva · {}", tz.clock_error),
-            crate::data::i18n::Language::English => format!("Not set: {}", tz.clock_error),
-            crate::data::i18n::Language::French => format!("Non défini : {}", tz.clock_error),
-            crate::data::i18n::Language::Russian => format!("Не задано: {}", tz.clock_error),
-            crate::data::i18n::Language::Chinese => format!("未设置：{}", tz.clock_error),
-            crate::data::i18n::Language::Japanese => format!("未設定：{}", tz.clock_error),
-        };
+        let error = say!(s.language(), "screen.time_zone_not_set", error = tz.clock_error);
         widgets::text_fit(ui, inner.x, top + lh(17.0), lh(13.5), &error, TextStyle::new(13.5, 400), bad, name_w);
     }
 }
 
 /// The top bar on the page: back, and its name with the printer's refusal under it.
 pub fn title(ui: &mut Ui<Action>, r: Rect, tz: &TimeZone) {
-    let t = ui.theme;
-    let (ink, bad) = (t.ink, t.bad);
-    let back = Rect::new(r.x, r.center_y() - 19.0, 44.0, 38.0);
-    widgets::button(
-        ui,
-        back,
-        ButtonKind::Plain,
-        Label::new(ui.tr(""), 16.0).icon(Icon::ArrowLeft, 20.0),
-        Action::Settings(Act::Back),
-        true,
-    );
-    let x = back.right() + 8.0;
-    let w = r.right() - x;
-    if tz.error.is_empty() {
-        widgets::text_fit(
-            ui,
-            x,
-            r.center_y() - lh(19.0) / 2.0,
-            lh(19.0),
-            ui.tr("Time zone"),
-            TextStyle::new(19.0, BOLD),
-            ink,
-            w,
-        );
-    } else {
-        let top = r.center_y() - (17.0 * 1.25 + lh(13.5)) / 2.0;
-        widgets::text_fit(ui, x, top, 17.0 * 1.25, ui.tr("Time zone"), TextStyle::new(17.0, BOLD), ink, w);
-        widgets::text_fit(ui, x, top + 17.0 * 1.25, lh(13.5), &tz.error, TextStyle::new(13.5, 400), bad, w);
-    }
+    widgets::back_title(ui, r, ui.tr("Time zone"), &tz.error, Action::Settings(Act::Back));
 }
 
 pub(crate) fn list() -> scroll::Rows {
@@ -212,13 +177,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &TimeZonePage) {
         let top_y = inner.center_y() - lh(17.0) / 2.0;
         let check_x = inner.right() - 20.0;
         if on {
-            ui.push(Step::Icon {
-                icon: Icon::Check,
-                x: check_x,
-                y: row.center_y() - 10.0,
-                size: 20.0,
-                color: t.accent_ink,
-            });
+            widgets::icon(ui, Icon::Check, (check_x, row.center_y()), 20.0, t.accent_ink);
         }
         let clock = tz.clock(name, s.now, s.twelve_hour, s.language()).unwrap_or_default();
         let clock_style = TextStyle::new(16.0, 400);

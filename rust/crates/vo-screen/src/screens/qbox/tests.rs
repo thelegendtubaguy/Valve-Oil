@@ -1,8 +1,11 @@
+use super::edit::PickAct;
 use super::*;
 use crate::data::box_model::TagFormat;
+use crate::data::i18n::Language;
 use crate::fixture;
 use crate::gfx::color::Theme;
 use crate::gfx::text::Fonts;
+use crate::screens::testing::{frame_of, offered_in};
 use crate::screens::{build, Look};
 use serde_json::json;
 use std::path::Path;
@@ -25,9 +28,7 @@ fn scripts(effects: &[Effect]) -> Vec<String> {
 
 /// The actions a frame offers, to check what's enabled.
 fn targets(s: &State, v: &View) -> Vec<Action> {
-    let fonts = Fonts::new();
-    let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-    build(s, &look, v, &fonts, None).hits.into_iter().map(|(_, a)| a).collect()
+    offered_in(s, v)
 }
 
 #[test]
@@ -82,7 +83,7 @@ fn the_external_spool_only_blocks_a_box_read_with_filament_in_the_hub() {
 #[test]
 fn a_loaded_path_explains_the_missing_read_in_both_views() {
     let (mut s, mut v) = load("box.json");
-    s.system.prefs.language = crate::data::i18n::Language::Russian;
+    s.system.prefs.language = Language::Russian;
     set_vars(&mut s, &[("last_load_slot", json!("slot0")), ("slot_sync", json!("slot0"))]);
     v.qbox.selected = Some(1);
     let hint = "Чтобы считать метку, выгрузите филамент из 1A.";
@@ -142,10 +143,10 @@ fn filament_page_saves_what_vo_ui_saves() {
     let (mut s, mut v) = load("box.json");
     act(&mut v, &mut s, BoxAction::Edit(1));
     let Page::Edit(e) = &v.qbox.page else { panic!("no filament page") };
-    assert_eq!(e.picked.filament.as_deref(), Some("QFA02"));
+    assert_eq!(e.pick.filament.as_deref(), Some("QFA02"));
     // PETG keeps the brand when it makes PETG.
-    act(&mut v, &mut s, BoxAction::Type("PETG".into()));
-    act(&mut v, &mut s, BoxAction::Brand("Polymaker".into()));
+    act(&mut v, &mut s, BoxAction::Pick(PickAct::Type("PETG".into())));
+    act(&mut v, &mut s, BoxAction::Pick(PickAct::Brand("Polymaker".into())));
     act(&mut v, &mut s, BoxAction::Color(Color::hex(0xE5484D)));
     let sent = scripts(&act(&mut v, &mut s, BoxAction::Save));
     assert_eq!(
@@ -158,7 +159,7 @@ fn filament_page_saves_what_vo_ui_saves() {
     assert!(act(&mut v, &mut s, BoxAction::Save).is_empty());
     // Save waits while the Box is busy.
     act(&mut v, &mut s, BoxAction::Edit(1));
-    act(&mut v, &mut s, BoxAction::Type("PETG".into()));
+    act(&mut v, &mut s, BoxAction::Pick(PickAct::Type("PETG".into())));
     s.printer.merge(&serde_json::json!({"vo_box_motion": {"busy": true}}));
     assert!(act(&mut v, &mut s, BoxAction::Save).is_empty());
 }
@@ -309,7 +310,7 @@ fn a_box_left_out_of_box_cfg_gets_a_tab_with_vo_uis_warning() {
     assert!(shown.contains("Box 1's firmware warning links a prefilled support issue"), "{shown}");
     assert!(!shown.contains("box-firmware.sh"));
     for language in ["fr", "hu", "ru", "zh", "ja"] {
-        s.system.prefs.language = crate::data::i18n::Language::from_value(&json!(language));
+        s.system.prefs.language = Language::from_value(&json!(language));
         let shown = texts(&s, &v).join(" ");
         assert!(shown.contains("QIDI_BOX_V2_1.1.3") && !shown.contains("left out"), "{language}: {shown}");
     }
@@ -385,7 +386,7 @@ fn a_box_without_valve_oils_firmware_keeps_its_slots_to_unload_and_eject() {
         ("ja", "実行してください。", "作成してください。"),
     ];
     for (language, run, support) in ends {
-        s.system.prefs.language = crate::data::i18n::Language::from_value(&json!(language));
+        s.system.prefs.language = Language::from_value(&json!(language));
         s.printer.merge(&warn(&["box_firmware_not_valve_oil_box1"]));
         let shown = texts(&s, &v).join(" ");
         assert!(shown.contains("--box 1") && shown.contains(run), "{language}: {shown}");
@@ -541,15 +542,12 @@ fn openspool_write_says_what_the_box_sets_the_slot_to() {
         tag::sets(&s.printer, TagFormat::Qidi, &run.filament, run.after).as_deref(),
         Some(run.filament.as_str())
     );
-    let english = crate::data::i18n::Language::English;
+    let english = Language::English;
     assert_eq!(
         tag::ended_toast(1, None, true, english),
         "1B’s spool tag was written, but no filament in the library matches it."
     );
-    assert_eq!(
-        tag::ended_toast(1, None, true, crate::data::i18n::Language::Chinese),
-        "1B 的料盘标签已写入，但耗材库中没有匹配的耗材。"
-    );
+    assert_eq!(tag::ended_toast(1, None, true, Language::Chinese), "1B 的料盘标签已写入，但耗材库中没有匹配的耗材。");
 }
 
 fn set_vars(s: &mut State, patch: &[(&str, serde_json::Value)]) {
@@ -599,7 +597,7 @@ fn empty_slot_writes_a_tag_saves_the_slot_and_can_write_again() {
     assert!(act(&mut v, &mut s, BoxAction::WriteTag).is_empty());
 
     // Picking a filament without a color still keeps Write tag disabled; picking a color enables it.
-    act(&mut v, &mut s, BoxAction::Type("PLA".into()));
+    act(&mut v, &mut s, BoxAction::Pick(PickAct::Type("PLA".into())));
     assert!(!targets(&s, &v).contains(&BoxAction::WriteTag.into()));
     act(&mut v, &mut s, BoxAction::Color(Color::hex(0xE5484D)));
     assert!(targets(&s, &v).contains(&BoxAction::WriteTag.into()));
@@ -708,9 +706,7 @@ fn use_qidi_box_switch_saves_enable_box_and_waits_out_prints() {
 
 /// The text a frame draws.
 fn texts(s: &State, v: &View) -> Vec<String> {
-    let fonts = Fonts::new();
-    let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-    build(s, &look, v, &fonts, None)
+    frame_of(s, v)
         .items
         .into_iter()
         .filter_map(|i| match i.step {
@@ -730,7 +726,7 @@ fn edit(v: &View) -> &Edit {
 #[test]
 fn each_pick_returns_to_the_summary() {
     let (mut s, mut v) = load("box-slot-edit.json");
-    assert_eq!(edit(&v).step, None);
+    assert_eq!(edit(&v).pick.step, None);
     let offered = targets(&s, &v);
     for step in [Step::Material, Step::Brand, Step::Filament, Step::Color] {
         assert!(offered.contains(&BoxAction::Step(step).into()), "{step:?}");
@@ -740,19 +736,19 @@ fn each_pick_returns_to_the_summary() {
     // PLA has several types, so picking it stays on Material for the type.
     act(&mut v, &mut s, BoxAction::Step(Step::Material));
     assert!(!targets(&s, &v).contains(&BoxAction::Save.into()), "the step's page has no Save");
-    act(&mut v, &mut s, BoxAction::Family("PLA".into()));
-    assert_eq!(edit(&v).step, Some(Step::Material));
+    act(&mut v, &mut s, BoxAction::Pick(PickAct::Family("PLA".into())));
+    assert_eq!(edit(&v).pick.step, Some(Step::Material));
     for kind in ["PLA", "PLA-CF", "PLA-AERO", "PLA-S"] {
-        assert!(targets(&s, &v).contains(&BoxAction::Type(kind.into()).into()), "{kind}");
+        assert!(targets(&s, &v).contains(&BoxAction::Pick(PickAct::Type(kind.into())).into()), "{kind}");
     }
-    act(&mut v, &mut s, BoxAction::Type("PLA-CF".into()));
-    assert_eq!(edit(&v).step, None);
+    act(&mut v, &mut s, BoxAction::Pick(PickAct::Type("PLA-CF".into())));
+    assert_eq!(edit(&v).pick.step, None);
     act(&mut v, &mut s, BoxAction::Step(Step::Brand));
-    act(&mut v, &mut s, BoxAction::Brand("QIDI".into()));
-    assert_eq!(edit(&v).step, None);
+    act(&mut v, &mut s, BoxAction::Pick(PickAct::Brand("QIDI".into())));
+    assert_eq!(edit(&v).pick.step, None);
     act(&mut v, &mut s, BoxAction::Step(Step::Color));
     act(&mut v, &mut s, BoxAction::Color(Color::hex(0x000000)));
-    assert_eq!(edit(&v).step, None);
+    assert_eq!(edit(&v).pick.step, None);
     let shown = texts(&s, &v);
     for text in ["PLA", "· PLA-CF", "QIDI", "Black"] {
         assert!(shown.iter().any(|t| t == text), "{text} in {shown:?}");
@@ -767,20 +763,20 @@ fn each_pick_returns_to_the_summary() {
     // A family with one type returns at once, keeping no brand that doesn't make it.
     let (mut s, mut v) = load("box-slot-edit.json");
     act(&mut v, &mut s, BoxAction::Step(Step::Material));
-    act(&mut v, &mut s, BoxAction::Family("PVA".into()));
-    assert_eq!(edit(&v).step, None);
-    assert_eq!(edit(&v).picked.filament.as_deref(), Some("QFX26"));
+    act(&mut v, &mut s, BoxAction::Pick(PickAct::Family("PVA".into())));
+    assert_eq!(edit(&v).pick.step, None);
+    assert_eq!(edit(&v).pick.filament.as_deref(), Some("QFX26"));
     // A filament returns too, and Back leaves a page without picking.
     act(&mut v, &mut s, BoxAction::Step(Step::Material));
-    act(&mut v, &mut s, BoxAction::Family("PLA".into()));
-    act(&mut v, &mut s, BoxAction::Type("PLA".into()));
-    act(&mut v, &mut s, BoxAction::Brand("Bambu".into()));
+    act(&mut v, &mut s, BoxAction::Pick(PickAct::Family("PLA".into())));
+    act(&mut v, &mut s, BoxAction::Pick(PickAct::Type("PLA".into())));
+    act(&mut v, &mut s, BoxAction::Pick(PickAct::Brand("Bambu".into())));
     act(&mut v, &mut s, BoxAction::Step(Step::Filament));
-    act(&mut v, &mut s, BoxAction::Filament("QFZ33".into()));
-    assert_eq!((edit(&v).step, edit(&v).picked.filament.as_deref()), (None, Some("QFZ33")));
+    act(&mut v, &mut s, BoxAction::Pick(PickAct::Filament("QFZ33".into())));
+    assert_eq!((edit(&v).pick.step, edit(&v).pick.filament.as_deref()), (None, Some("QFZ33")));
     act(&mut v, &mut s, BoxAction::Step(Step::Brand));
     act(&mut v, &mut s, BoxAction::Back);
-    assert_eq!(edit(&v).step, None, "Back returns to the summary");
+    assert_eq!(edit(&v).pick.step, None, "Back returns to the summary");
     act(&mut v, &mut s, BoxAction::Back);
     assert_eq!(v.qbox.page, Page::Slots);
 }
@@ -796,12 +792,12 @@ fn same_as_lists_the_other_slots_holding_filament_and_copies_one() {
         "every slot holding filament but 1B, in slot order"
     );
     // The edited slot and an empty one copy nothing.
-    let before = edit(&v).picked.clone();
+    let before = edit(&v).picked();
     act(&mut v, &mut s, BoxAction::SameAs(1));
     act(&mut v, &mut s, BoxAction::SameAs(3));
-    assert_eq!(edit(&v).picked, before);
+    assert_eq!(edit(&v).picked(), before);
     act(&mut v, &mut s, BoxAction::SameAs(EXTERNAL_SLOT));
-    assert_eq!(edit(&v).step, None);
+    assert_eq!(edit(&v).pick.step, None);
     assert_eq!(
         scripts(&act(&mut v, &mut s, BoxAction::Save)),
         vec!["SAVE_VARIABLE VARIABLE=filament_slot1 VALUE='\"QFZ27\"'\nSAVE_VARIABLE VARIABLE=color_slot1 VALUE=\"['D9B44A']\""]
@@ -844,7 +840,7 @@ fn in_use_shows_each_color_once_with_every_slot_holding_it() {
     act(&mut v, &mut s, BoxAction::Step(Step::Color));
     assert!(targets(&s, &v).contains(&BoxAction::Color(Color::hex(0x33373D)).into()));
     act(&mut v, &mut s, BoxAction::Color(Color::hex(0xD9B44A)));
-    assert_eq!((edit(&v).step, edit(&v).picked.color), (None, Some(Color::hex(0xD9B44A))));
+    assert_eq!((edit(&v).pick.step, edit(&v).color), (None, Some(Color::hex(0xD9B44A))));
 }
 
 #[test]
@@ -878,12 +874,12 @@ fn a_slot_whose_filament_isnt_in_the_library_shows_unknown_and_takes_a_new_pick(
     assert!(texts(&s, &v).iter().any(|t| t == "Unknown filament"));
     // Its page picks nothing until a library filament is picked, which Save writes as a QF ID.
     act(&mut v, &mut s, BoxAction::Edit(1));
-    assert_eq!(edit(&v).picked.filament, None);
+    assert_eq!(edit(&v).pick.filament, None);
     assert!(scripts(&act(&mut v, &mut s, BoxAction::Save)).is_empty());
     act(&mut v, &mut s, BoxAction::Edit(1));
-    act(&mut v, &mut s, BoxAction::Family("PLA".into()));
+    act(&mut v, &mut s, BoxAction::Pick(PickAct::Family("PLA".into())));
     act(&mut v, &mut s, BoxAction::Color(Color::hex(0xE5484D)));
-    let picked = edit(&v).picked.filament.clone().expect("a PLA");
+    let picked = edit(&v).pick.filament.clone().expect("a PLA");
     assert!(picked.starts_with("QF"));
     assert_eq!(
         scripts(&act(&mut v, &mut s, BoxAction::Save)),
@@ -1151,9 +1147,7 @@ fn scrolling_spools_stops_at_the_fixed_actions_and_the_registration_picker_block
     use spool::SpoolAct::*;
     let (mut s, mut v) = load("spoolman-pick.json");
     s.printer.merge(&json!({"vo_spool_library":{"auto_create":true,"starting_weight":0}}));
-    let fonts = Fonts::new();
-    let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-    let frame = build(&s, &look, &v, &fonts, None);
+    let frame = frame_of(&s, &v);
     let open: Action = Pick(spool::Picker::Registration).into();
     let bar = frame.hits.iter().find(|(_, a)| *a == open).unwrap().0;
     let Page::Spool(p) = &mut v.qbox.page else { unreachable!() };
@@ -1162,7 +1156,7 @@ fn scrolling_spools_stops_at_the_fixed_actions_and_the_registration_picker_block
     spool::press(p, &s, bar.center_x(), bar.y - 64.0);
     assert!(spool::drag(p, &s, (0.0, 300.0), (0.0, -1000.0)));
     let y = p.list_y;
-    let frame = build(&s, &look, &v, &fonts, None);
+    let frame = frame_of(&s, &v);
     assert_eq!(frame.hit_at(bar.center_x(), bar.center_y()), Some(open));
     for (r, action) in &frame.hits {
         if matches!(action, Action::Box(BoxAction::Spool(Choose(Some(_)) | Weigh(_)))) {
@@ -1170,7 +1164,7 @@ fn scrolling_spools_stops_at_the_fixed_actions_and_the_registration_picker_block
         }
     }
     spool_act(&mut v, &mut s, Pick(spool::Picker::Registration));
-    let frame = build(&s, &look, &v, &fonts, None);
+    let frame = frame_of(&s, &v);
     assert_eq!(frame.hit_at(bar.center_x(), bar.center_y()), Some(ClosePicker.into()));
     let Page::Spool(p) = &mut v.qbox.page else { unreachable!() };
     spool::press(p, &s, bar.center_x(), bar.y - 64.0);
@@ -1568,7 +1562,6 @@ fn backup_control_requires_the_live_contract_source_key_and_something_to_edit() 
 
 #[test]
 fn a_saved_backup_order_shows_in_the_slot_details_like_valve_oil_ui() {
-    use crate::data::i18n::Language;
     let (mut s, _) = load("box.json");
     backup_contract(&mut s, &[3, 1], &[3, 1]);
     s.printer.merge(&json!({"vo_box_runout_continue": {"backup_editable": false, "backup_orders": {"0": [3, 1]}}}));
@@ -1649,7 +1642,6 @@ fn a_slot_the_box_stopped_feeding_offers_try_again() {
 
 #[test]
 fn a_slots_warning_shows_in_full_on_every_panel() {
-    use crate::data::i18n::{text, Language};
     use crate::gfx::geom::Scale;
     for (fixture, hint) in [
         ("box-slot-feed-stopped.json", "Check that its spool turns freely, then try again."),
@@ -1658,14 +1650,7 @@ fn a_slots_warning_shows_in_full_on_every_panel() {
         for scale in [Scale::of_800x480(), Scale::of_480x272()] {
             let height = scale.h;
             let renderer = crate::ui::frame::Renderer::with_scale(scale);
-            for language in [
-                Language::English,
-                Language::Russian,
-                Language::Hungarian,
-                Language::Chinese,
-                Language::Japanese,
-                Language::French,
-            ] {
+            for language in Language::ALL {
                 let (mut s, v) = load(fixture);
                 s.system.prefs.language = language;
                 let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
@@ -1680,7 +1665,7 @@ fn a_slots_warning_shows_in_full_on_every_panel() {
                     .concat();
                 let bare = |s: &str| s.replace(' ', "");
                 assert!(
-                    bare(&shown).contains(&bare(text(language, hint))),
+                    bare(&shown).contains(&bare(language.text(hint))),
                     "{fixture} {language:?} at {height}: {shown}"
                 );
             }
@@ -1690,9 +1675,7 @@ fn a_slots_warning_shows_in_full_on_every_panel() {
 
 /// Whether a frame draws a picture, which on these Box pages is only the Valve Tag mark.
 fn images(s: &State, v: &View) -> usize {
-    let fonts = Fonts::new();
-    let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-    let frame = build(s, &look, v, &fonts, None);
+    let frame = frame_of(s, v);
     frame.items.iter().filter(|i| matches!(i.step, crate::ui::step::Step::Image { .. })).count()
 }
 
@@ -1742,12 +1725,12 @@ fn a_blank_tag_is_answered_from_the_filament_page_with_valve_oils_command() {
     v.tab = Tab::Home;
     act(&mut v, &mut s, BoxAction::BlankTag(0));
     assert_eq!(v.tab, Tab::Box);
-    let (slot, blank, picked) = (edit(&v).slot, edit(&v).blank.clone(), edit(&v).picked.clone());
+    let (slot, blank, picked) = (edit(&v).slot, edit(&v).blank.clone(), edit(&v).picked());
     assert_eq!((slot, blank.as_deref()), (0, Some("a1b2c3d4")));
     let b = model::derive(&s);
     let saved = b.slot(0).unwrap();
     assert_eq!((picked.filament.as_ref(), picked.color), (saved.filament_id.as_ref(), saved.color), "prefilled");
-    assert_eq!(title(&v.qbox, crate::data::i18n::Language::English).as_deref(), Some("Blank tag · Box 1 · 1A"));
+    assert_eq!(title(&v.qbox, Language::English).as_deref(), Some("Blank tag · Box 1 · 1A"));
 
     // Set and write tag is the page's only action; Save, Read tag, and Write tag aren't offered.
     let offered = targets(&s, &v);
@@ -1759,7 +1742,7 @@ fn a_blank_tag_is_answered_from_the_filament_page_with_valve_oils_command() {
 
     act(&mut v, &mut s, BoxAction::Step(Step::Color));
     act(&mut v, &mut s, BoxAction::Color(Color::hex(0xE5484D)));
-    let filament = edit(&v).picked.filament.clone().expect("a filament");
+    let filament = edit(&v).pick.filament.clone().expect("a filament");
     let effects = act(&mut v, &mut s, BoxAction::BlankTagSet);
     assert_eq!(v.qbox.page, Page::Slots);
     match &effects[..] {
@@ -1808,7 +1791,7 @@ fn a_blank_tag_answer_keeps_a_multicolor_spools_colors_until_another_is_picked()
     let (mut s, mut v) = load("box-blank-tag.json");
     multicolor(&mut s);
     act(&mut v, &mut s, BoxAction::BlankTag(0));
-    let filament = edit(&v).picked.filament.clone().expect("a filament");
+    let filament = edit(&v).pick.filament.clone().expect("a filament");
     match &act(&mut v, &mut s, BoxAction::BlankTagSet)[..] {
         [Effect::BlankTag(0, _, call)] => assert_eq!(
             call.params["script"],
@@ -1832,10 +1815,8 @@ fn a_blank_tag_answer_keeps_a_multicolor_spools_colors_until_another_is_picked()
 fn a_slot_read_from_a_tag_gets_the_gold_chip_in_its_tiles_corner_and_beside_its_name() {
     use crate::ui::step::Step as Draw;
     let (s, mut v) = load("box-slot-tags.json");
-    let fonts = Fonts::new();
-    let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
     let chips = |v: &View| -> Vec<(f32, f32)> {
-        build(&s, &look, v, &fonts, None)
+        frame_of(&s, v)
             .items
             .iter()
             .filter_map(|i| match &i.step {
@@ -1844,7 +1825,7 @@ fn a_slot_read_from_a_tag_gets_the_gold_chip_in_its_tiles_corner_and_beside_its_
             })
             .collect()
     };
-    let frame = build(&s, &look, &v, &fonts, None);
+    let frame = frame_of(&s, &v);
     // 1A and 1C, in Box 1's tiles. 1D's spool has gone, and 2A is on Box 2's tab.
     let c = crate::screens::frame::content();
     let tile = (c.w - 3.0 * 12.0) / 4.0;
@@ -1899,9 +1880,7 @@ fn stop_goes_while_a_retry_waits() {
 
 /// The color `text` is drawn in, whole or as the end of a line.
 fn ink_of(s: &State, v: &View, text: &str) -> crate::gfx::color::Color {
-    let fonts = Fonts::new();
-    let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-    let frame = crate::screens::build(s, &look, v, &fonts, None);
+    let frame = frame_of(s, v);
     let found = frame.items.iter().find_map(|item| match &item.step {
         crate::ui::step::Step::Text { text: t, color, .. } if t == text => Some(*color),
         _ => None,

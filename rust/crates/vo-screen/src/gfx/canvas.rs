@@ -472,11 +472,6 @@ impl<'a> Canvas<'a> {
         fill_span(self.pixels(), px);
     }
 
-    /// A rectangle in one color, its edges anti-aliased.
-    pub fn fill_rect(&mut self, r: Rect, color: Color) {
-        self.shade_rrect(r, [0.0; 4], None, color);
-    }
-
     /// A rounded rectangle in one color.
     pub fn fill_rrect(&mut self, r: Rect, radius: f32, color: Color) {
         self.shade_rrect(r, [radius; 4], None, color);
@@ -564,14 +559,8 @@ impl<'a> Canvas<'a> {
             return;
         }
         let half = width / 2.0;
-        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-        for &(x, y) in points {
-            x0 = x0.min(x);
-            y0 = y0.min(y);
-            x1 = x1.max(x);
-            y1 = y1.max(y);
-        }
-        let area = Rect::new(x0, y0, x1 - x0, y1 - y0).inset(-(half + 1.0)).outer().intersect(&self.region);
+        let Some(bounds) = Rect::around(points) else { return };
+        let area = bounds.inset(-(half + 1.0)).outer().intersect(&self.region);
         if area.is_empty() {
             return;
         }

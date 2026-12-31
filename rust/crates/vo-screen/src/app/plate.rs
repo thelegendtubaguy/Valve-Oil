@@ -4,7 +4,7 @@
 //! Metadata is read for every queued file and the last print, a few at a time and one while a print runs, and only
 //! again once a file changes. It is let go when the file leaves the queue. Nothing is read while the screen sleeps.
 
-use super::{App, Event, Req};
+use super::{changed_prints, within, App, Event, Req};
 use crate::data::commands::Call;
 use crate::data::files::decode_thumb;
 use crate::data::job::{split_key, Job};
@@ -278,12 +278,11 @@ impl App {
         let Some((key, path)) = next else { return };
         self.queue_files.decoding = Some(key.clone());
         self.queue_files.outdated = false;
-        let tx = self.tx.clone();
-        let started = std::thread::Builder::new().name("thumbnail".into()).stack_size(256 * 1024).spawn(move || {
+        let started = self.spawn("thumbnail", 256, move |tx| {
             let image = decode_thumb(&path, key.1);
             let _ = tx.send(Event::QueuePicture(Decoded { key, image }));
         });
-        if started.is_err() {
+        if !started {
             self.queue_files.decoding = None;
         }
     }
@@ -306,15 +305,9 @@ impl App {
 
     /// Moonraker says a file or a folder changed: what the queue has of it is read again.
     pub(super) fn queue_file_changed(&mut self, params: &Value) {
-        let mut touched = Vec::new();
-        for key in ["item", "source_item"] {
-            let item = &params[0][key];
-            let Some(path) = item["path"].as_str().filter(|_| item["root"].as_str() == Some("gcodes")) else {
-                continue;
-            };
-            let inside = format!("{path}/");
-            touched.extend(self.queue_files.files.iter().filter(|f| *f == path || f.starts_with(&inside)).cloned());
-        }
+        let changed: Vec<&str> = changed_prints(params).collect();
+        let changed = |file: &&String| changed.iter().any(|path| within(file, path));
+        let touched: Vec<String> = self.queue_files.files.iter().filter(changed).cloned().collect();
         if touched.is_empty() {
             return;
         }

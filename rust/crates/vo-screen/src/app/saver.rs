@@ -213,11 +213,10 @@ impl App {
         }
         let Some(path) = self.roots.get("config").map(|c| c.join(saver::IMAGE_FILE)) else { return };
         self.loading.insert("saver-image".into());
-        let tx = self.tx.clone();
-        let spawned = std::thread::Builder::new().name("saver-image".into()).stack_size(256 * 1024).spawn(move || {
+        let spawned = self.spawn("saver-image", 256, move |tx| {
             let _ = tx.send(Event::Saver(Loaded::Image(file, saver::decode_image(&path))));
         });
-        if spawned.is_err() {
+        if !spawned {
             self.loading.remove("saver-image");
         }
     }
@@ -289,36 +288,31 @@ impl App {
         for g in &todo {
             self.loading.insert(format!("saver-picture:{}", g.filename));
         }
-        let tx = self.tx.clone();
         // The timelapse folder is read once for the whole list, not with each slide.
         let photos = self.state.saver.photos.clone().unwrap_or_default();
         let gallery: Vec<(String, f64)> =
             self.state.saver.gallery.iter().map(|g| (g.filename.clone(), g.end_time)).collect();
-        std::thread::Builder::new()
-            .name("saver-pictures".into())
-            .stack_size(512 * 1024)
-            .spawn(move || {
-                let mut photos = photos;
-                let known = todo.iter().all(|g| photos.contains_key(&saver::photo_key(g)));
-                if let (false, Some(dir)) = (known, timelapse.as_deref()) {
-                    let prints: Vec<(&str, f64)> = gallery.iter().map(|(f, t)| (f.as_str(), *t)).collect();
-                    let found = saver::timelapse_pictures(dir, &prints);
-                    let found: Photos =
-                        gallery.iter().zip(found).map(|((f, t), p)| ((f.clone(), t.to_bits()), p)).collect();
-                    photos.extend(found.clone());
-                    if tx.send(Event::Saver(Loaded::Photos(found))).is_err() {
-                        return;
-                    }
+        self.spawn("saver-pictures", 512, move |tx| {
+            let mut photos = photos;
+            let known = todo.iter().all(|g| photos.contains_key(&saver::photo_key(g)));
+            if let (false, Some(dir)) = (known, timelapse.as_deref()) {
+                let prints: Vec<(&str, f64)> = gallery.iter().map(|(f, t)| (f.as_str(), *t)).collect();
+                let found = saver::timelapse_pictures(dir, &prints);
+                let found: Photos =
+                    gallery.iter().zip(found).map(|((f, t), p)| ((f.clone(), t.to_bits()), p)).collect();
+                photos.extend(found.clone());
+                if tx.send(Event::Saver(Loaded::Photos(found))).is_err() {
+                    return;
                 }
-                for g in todo {
-                    let photo = photos.get(&saver::photo_key(&g)).cloned().flatten();
-                    let image = saver::picture(gcodes.as_deref(), photo.as_deref(), &g);
-                    if tx.send(Event::Saver(Loaded::Picture(g.filename, image))).is_err() {
-                        return;
-                    }
+            }
+            for g in todo {
+                let photo = photos.get(&saver::photo_key(&g)).cloned().flatten();
+                let image = saver::picture(gcodes.as_deref(), photo.as_deref(), &g);
+                if tx.send(Event::Saver(Loaded::Picture(g.filename, image))).is_err() {
+                    return;
                 }
-            })
-            .ok();
+            }
+        });
     }
 
     /// Rain's lines, from the last print's file.
@@ -330,14 +324,9 @@ impl App {
         }
         self.state.saver.waiting[Part::Rain as usize] = 1;
         let path: PathBuf = root.join(&job.filename);
-        let tx = self.tx.clone();
-        std::thread::Builder::new()
-            .name("saver-rain".into())
-            .stack_size(256 * 1024)
-            .spawn(move || {
-                let _ = tx.send(Event::Saver(Loaded::Rain(saver::read_rain(&path, &job.filename))));
-            })
-            .ok();
+        self.spawn("saver-rain", 256, move |tx| {
+            let _ = tx.send(Event::Saver(Loaded::Rain(saver::read_rain(&path, &job.filename))));
+        });
     }
 
     /// Makes the screensaver drawings Settings shows whose frames changed, one a pass of the loop and never in the

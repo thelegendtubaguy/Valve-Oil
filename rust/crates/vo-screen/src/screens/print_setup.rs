@@ -20,11 +20,11 @@ use crate::data::files::{
 };
 use crate::data::format;
 use crate::data::hotends;
+use crate::data::i18n::Language;
 use crate::data::job::{print_key, FileMeta};
 use crate::data::other_queues::{self, From, OtherPrint};
 use crate::data::print_queue::{self, Choices, Draft, Place};
 use crate::data::qbox::{self, BoxState, Slot, EXTERNAL_SLOT};
-use crate::data::queue_text;
 use crate::data::schedule::{self, When};
 use crate::data::state::State;
 use crate::gfx::color::Color;
@@ -36,7 +36,7 @@ use crate::ui::frame::Ui;
 use crate::ui::picker::{self, Choice};
 use crate::ui::step::{Ring, Step};
 use crate::ui::toggle;
-use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, CONTROL, SEMIBOLD};
+use crate::ui::widgets::{self, lh, ButtonKind, Label, StepperLook, BOLD, CONTROL, SEMIBOLD};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -193,7 +193,7 @@ pub fn title(s: &State, setup: &Setup) -> String {
     if plate.is_some() || setup.other.is_some() || plates < 2 {
         return print_queue::print_name(&print_key(&setup.filename, plate), s.language());
     }
-    let plates = queue_text::plural(s.language(), "plates", plates as u64, &[]);
+    let plates = s.language().plural("queue.plates", plates as u64, &[]);
     format!("{} · {plates}", format::display_name(&setup.filename))
 }
 
@@ -326,25 +326,11 @@ pub fn over(ui: &mut Ui<Action>, s: &State, setup: &Setup) {
         let profiles = s.files.profiles.clone().unwrap_or_default();
         let mut labels: Vec<(String, String)> = vec![(String::new(), ui.tr("Measure the print’s area").to_string())];
         labels.extend(profiles.iter().map(|p| {
-            let label = match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("Betöltés · {p}"),
-                crate::data::i18n::Language::English => format!("Load {p}"),
-                crate::data::i18n::Language::French => format!("Charger {p}"),
-                crate::data::i18n::Language::Russian => format!("Загрузить {p}"),
-                crate::data::i18n::Language::Chinese => format!("加载 {p}"),
-                crate::data::i18n::Language::Japanese => format!("{p} を読み込む"),
-            };
+            let label = say!(s.language(), "app.print.mesh_load", name = p);
             (p.clone(), label)
         }));
         if !i.chosen.mesh.is_empty() && !profiles.contains(&i.chosen.mesh) {
-            let label = match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("Betöltés · {} (nincs mentve)", i.chosen.mesh),
-                crate::data::i18n::Language::English => format!("Load {} (not saved)", i.chosen.mesh),
-                crate::data::i18n::Language::French => format!("Charger {} (non enregistré)", i.chosen.mesh),
-                crate::data::i18n::Language::Russian => format!("Загрузить {} (не сохранено)", i.chosen.mesh),
-                crate::data::i18n::Language::Chinese => format!("加载 {}（未保存）", i.chosen.mesh),
-                crate::data::i18n::Language::Japanese => format!("{} を読み込む（未保存）", i.chosen.mesh),
-            };
+            let label = say!(s.language(), "app.print.mesh_missing", name = i.chosen.mesh);
             labels.push((i.chosen.mesh.clone(), label));
         }
         let choices: Vec<Choice<Action>> = labels
@@ -387,14 +373,7 @@ fn left_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect) {
         (
             ui.tr("Layer"),
             m.and_then(|m| m.layer_height)
-                .map(|h| match s.language() {
-                    crate::data::i18n::Language::Hungarian => format!("{h:.2} mm"),
-                    crate::data::i18n::Language::English => format!("{h:.2} mm"),
-                    crate::data::i18n::Language::French => format!("{h:.2} mm"),
-                    crate::data::i18n::Language::Russian => format!("{h:.2} мм"),
-                    crate::data::i18n::Language::Chinese => format!("{h:.2} mm"),
-                    crate::data::i18n::Language::Japanese => format!("{h:.2} mm"),
-                })
+                .map(|h| say!(s.language(), "flows.distance", mm = format_args!("{h:.2}")))
                 .unwrap_or_else(dash),
         ),
         (ui.tr("Slicer"), m.and_then(|m| m.slicer.as_deref()).map(slicer_name).unwrap_or_else(dash)),
@@ -403,27 +382,21 @@ fn left_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect) {
     if let Some(from) = &setup.other {
         let y = file_stats(ui, inner.x, pic.bottom() + 12.0, inner.w, &stats[..2]) + 12.0;
         let (ink_2, style) = (t.ink_2, TextStyle::new(15.0, 400));
-        ui.push(Step::Icon {
-            icon: Icon::Printer,
-            x: inner.x,
-            y: y + (lh(15.0) - 16.0) / 2.0,
-            size: 16.0,
-            color: ink_2,
-        });
-        let text = queue_text::text(s.language(), "other.from", &[("name", &from.name)]);
+        widgets::icon(ui, Icon::Printer, (inner.x, y + lh(15.0) / 2.0), 16.0, ink_2);
+        let text = say!(s.language(), "queue.other.from", name = from.name);
         widgets::text_fit(ui, inner.x + 23.0, y, lh(15.0), &text, style, ink_2, inner.w - 23.0);
-        let words = queue_text::text(s.language(), "other.clear_print", &[]);
+        let words = say!(s.language(), "queue.other.clear_print");
         let icon = if setup.starting { Icon::LoaderCircle } else { Icon::Play };
         let action = act(FilesAction::Start);
-        return plate::answer(ui, start, ButtonKind::Primary, (icon, 20.0), &words, 17.0, action, i.can_start);
+        return plate::answer(ui, start, ButtonKind::Primary, (icon, 20.0), words, 17.0, action, i.can_start);
     }
     file_stats(ui, inner.x, pic.bottom() + 8.0, inner.w, &stats);
     if i.queues {
-        let add = queue_text::text(s.language(), "add", &[]);
+        let add = say!(s.language(), "queue.add");
         // The icon goes, and then the text gets smaller, when the label wouldn't keep its padding, as in Russian.
-        let iconed = Label::new(&add, 19.0).icon(Icon::ListPlus, 20.0);
-        let labels = [iconed, Label::new(&add, 19.0), Label::new(&add, 16.0)];
-        let label = labels.into_iter().find(|l| l.width(ui) <= start.w).unwrap_or(Label::new(&add, 15.0));
+        let iconed = Label::new(add, 19.0).icon(Icon::ListPlus, 20.0);
+        let labels = [iconed, Label::new(add, 19.0), Label::new(add, 16.0)];
+        let label = labels.into_iter().find(|l| l.width(ui) <= start.w).unwrap_or(Label::new(add, 15.0));
         widgets::button(ui, start, ButtonKind::Primary, label, act(FilesAction::Start), i.can_start);
         return;
     }
@@ -431,22 +404,16 @@ fn left_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect) {
         let style = TextStyle::new(14.0, SEMIBOLD);
         let lines =
             widgets::wrap(ui, ui.tr("A print is running. Start this one after it finishes."), &style, inner.w, 3);
-        let mut y = start.y - 8.0 - lines.len() as f32 * lh(14.0);
-        for line in lines {
-            widgets::text(ui, inner.x, y, lh(14.0), &line, style, warn);
-            y += lh(14.0);
-        }
+        let y = start.y - 8.0 - lines.len() as f32 * lh(14.0);
+        widgets::lines(ui, (inner.x, y), lh(14.0), &lines, style, warn);
     }
     // While the bed dries Start is hidden, and the line in its place says why.
     if i.drying {
         let style = TextStyle::new(14.0, SEMIBOLD);
         let lines =
             widgets::wrap(ui, ui.tr("Filament is drying on the bed. Stop the dry to print."), &style, inner.w, 3);
-        let mut y = start.bottom() - lines.len() as f32 * lh(14.0);
-        for line in lines {
-            widgets::text(ui, inner.x, y, lh(14.0), &line, style, warn);
-            y += lh(14.0);
-        }
+        let y = start.bottom() - lines.len() as f32 * lh(14.0);
+        widgets::lines(ui, (inner.x, y), lh(14.0), &lines, style, warn);
         return;
     }
     let label = ui.tr(match (setup.later.is_some(), setup.starting) {
@@ -537,11 +504,8 @@ pub(super) fn note(ui: &mut Ui<Action>, x: f32, y: f32, w: f32, text: &str, tone
     if draw {
         ui.push(Step::Box { r: Rect::new(x, y, w, h), radius: 8.0, fill, ring: None });
         ui.push(Step::Icon { icon, x: x + 12.0, y: y + 8.0 + (lh(14.0) - 16.0) / 2.0, size: 16.0, color: icon_color });
-        let mut ly = y + 8.0;
-        for line in lines {
-            widgets::text(ui, x + 12.0 + 16.0 + 8.0, ly, lh(14.0), &line, style, ink);
-            ly += lh(14.0);
-        }
+        let ly = y + 8.0;
+        widgets::lines(ui, (x + 12.0 + 16.0 + 8.0, ly), lh(14.0), &lines, style, ink);
     }
     h
 }
@@ -553,19 +517,15 @@ pub(super) fn nozzle_note(ui: &mut Ui<Action>, s: &State, meta: &FileMeta, r: Re
     let (fill, warn, ink) = (ui.theme.warn_tint, ui.theme.warn, ui.theme.ink);
     let label = Label::new(ui.tr("Change"), 16.0);
     let button_w = (label.width(ui) + 24.0).max(96.0);
-    let text = ui.tr("This file is for a {size} mm nozzle, and the hotend is set to {name}.");
-    let text =
-        text.replace("{size}", &crate::data::gcode::number(nozzle)).replace("{name}", &fitted.label(ui.locale()));
+    let (size, name) = (crate::data::gcode::number(nozzle), fitted.label(ui.locale()));
+    let text = say!(ui.locale(), "tune.hotend.mismatch", size = size, name = name);
     let style = TextStyle::new(14.0, 400);
     let lines = widgets::wrap(ui, &text, &style, r.w - 36.0 - 10.0 - button_w - 8.0, 4);
     let card = Rect::new(r.x, r.y, r.w, (lines.len() as f32 * lh(14.0) + 16.0).max(60.0));
     widgets::rounded(ui, card, 8.0, fill);
-    let (mid, mut y) = (card.center_y(), card.center_y() - lines.len() as f32 * lh(14.0) / 2.0);
+    let (mid, y) = (card.center_y(), card.center_y() - lines.len() as f32 * lh(14.0) / 2.0);
     ui.push(Step::Icon { icon: Icon::TriangleAlert, x: card.x + 12.0, y: mid - 8.0, size: 16.0, color: warn });
-    for line in &lines {
-        widgets::text(ui, card.x + 36.0, y, lh(14.0), line, style, ink);
-        y += lh(14.0);
-    }
+    widgets::lines(ui, (card.x + 36.0, y), lh(14.0), &lines, style, ink);
     let button = Rect::new(card.right() - 8.0 - button_w, mid - 22.0, button_w, 44.0);
     widgets::button(ui, button, ButtonKind::Plain, label, Action::Hotend(hotend::Act::Open(nozzle)), hotends::free(s));
     card.h + GAP
@@ -625,7 +585,7 @@ fn right_column(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect
 fn source_notes(s: &State, i: &Info) -> Vec<(String, Tone)> {
     let toolhead_empty =
         s.printer.get("filament_switch_sensor filament_switch_sensor", "filament_detected").as_bool() == Some(false);
-    let tr = |text| crate::data::i18n::text(s.language(), text).to_string();
+    let tr = |text| s.language().text(text).to_string();
     let mut notes = Vec::new();
     if !i.use_box {
         notes.push((tr("The QIDI Box is off. Turn it on from the Box tab."), Tone::Info));
@@ -730,33 +690,13 @@ pub(super) fn box_card(ui: &mut Ui<Action>, s: &State, card: &SourceCard, r: Rec
                         let msg = if kind.is_empty() {
                             ui.tr("No matching filament is loaded in the Box.").to_string()
                         } else {
-                            match s.language() {
-                                crate::data::i18n::Language::Hungarian => {
-                                    format!("Nincs {kind} szál a Boxban.")
-                                }
-                                crate::data::i18n::Language::English => {
-                                    format!("No {kind} filament is loaded in the Box.")
-                                }
-                                crate::data::i18n::Language::French => {
-                                    format!("Aucun filament {kind} n’est chargé dans la Box.")
-                                }
-                                crate::data::i18n::Language::Russian => format!("В Box не загружен филамент {kind}."),
-                                crate::data::i18n::Language::Chinese => {
-                                    format!("Box 中没有加载 {kind} 耗材。")
-                                }
-                                crate::data::i18n::Language::Japanese => {
-                                    format!("Box に {kind} のフィラメントがロードされていません。")
-                                }
-                            }
+                            say!(s.language(), "app.print.none_of_type", type = kind)
                         };
                         let r = cell(1);
                         let style = TextStyle::new(14.0, 400);
                         let lines = widgets::wrap(ui, &msg, &style, r.w, 2);
-                        let mut ly = r.center_y() - lines.len() as f32 * lh(14.0) / 2.0;
-                        for line in lines {
-                            widgets::text(ui, r.x, ly, lh(14.0), &line, style, ink_3);
-                            ly += lh(14.0);
-                        }
+                        let ly = r.center_y() - lines.len() as f32 * lh(14.0) / 2.0;
+                        widgets::lines(ui, (r.x, ly), lh(14.0), &lines, style, ink_3);
                     }
                 }),
             )
@@ -829,12 +769,8 @@ fn external_choice(
     enabled: bool,
 ) {
     let shown = Slot {
-        label: crate::data::i18n::text(ui.locale(), "External").into(),
-        name: ext
-            .name
-            .clone()
-            .or_else(|| ext.kind.clone())
-            .or_else(|| Some(crate::data::i18n::text(ui.locale(), "Not set").into())),
+        label: ui.locale().text("External").into(),
+        name: ext.name.clone().or_else(|| ext.kind.clone()).or_else(|| Some(ui.locale().text("Not set").into())),
         present: true,
         ..ext.clone()
     };
@@ -845,7 +781,7 @@ fn external_choice(
 fn slot_choice(ui: &mut Ui<Action>, r: Rect, slot: &Slot, left: Option<f32>, on: bool, action: Action, enabled: bool) {
     let t = ui.theme;
     let kind = if on { ButtonKind::On } else { ButtonKind::Plain };
-    widgets::button(ui, r, kind, Label::new(ui.tr(""), 16.0), action, enabled);
+    widgets::blank_button(ui, r, kind, action, enabled);
     let fade = |c: Color| if enabled { c } else { c.with_alpha(0.45) };
     let (label_ink, name_ink) = (fade(if on { t.accent_ink } else { t.ink }), fade(t.ink_2));
     widgets::spool_left(ui, (r.x + 10.0 + 18.0, r.center_y()), 30.0, slot.color, slot.present, false, left);
@@ -861,7 +797,7 @@ fn slot_choice(ui: &mut Ui<Action>, r: Rect, slot: &Slot, left: Option<f32>, on:
 /// The bed mesh and the polar cooler.
 fn options_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect) {
     let t = ui.theme;
-    let (ink, inset, line, line_strong, hover) = (t.ink, t.inset, t.line, t.line_strong, t.hover_2);
+    let (ink, line) = (t.ink, t.line);
     widgets::card(ui, r);
     let x = r.x + 12.0;
     let right = r.right() - 12.0;
@@ -878,44 +814,19 @@ fn options_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect
     let mesh_label = if i.chosen.mesh.is_empty() {
         ui.tr("Measure the print’s area").to_string()
     } else if profiles.contains(&i.chosen.mesh) {
-        match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("Betöltés · {}", i.chosen.mesh),
-            crate::data::i18n::Language::English => format!("Load {}", i.chosen.mesh),
-            crate::data::i18n::Language::French => format!("Charger {}", i.chosen.mesh),
-            crate::data::i18n::Language::Russian => format!("Загрузить {}", i.chosen.mesh),
-            crate::data::i18n::Language::Chinese => format!("加载 {}", i.chosen.mesh),
-            crate::data::i18n::Language::Japanese => format!("{} を読み込む", i.chosen.mesh),
-        }
+        say!(s.language(), "app.print.mesh_load", name = i.chosen.mesh)
     } else {
-        match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("Betöltés · {} (nincs mentve)", i.chosen.mesh),
-            crate::data::i18n::Language::English => format!("Load {} (not saved)", i.chosen.mesh),
-            crate::data::i18n::Language::French => format!("Charger {} (non enregistré)", i.chosen.mesh),
-            crate::data::i18n::Language::Russian => format!("Загрузить {} (не сохранено)", i.chosen.mesh),
-            crate::data::i18n::Language::Chinese => format!("加载 {}（未保存）", i.chosen.mesh),
-            crate::data::i18n::Language::Japanese => format!("{} を読み込む（未保存）", i.chosen.mesh),
-        }
+        say!(s.language(), "app.print.mesh_missing", name = i.chosen.mesh)
     };
     let style = TextStyle::new(16.0, CONTROL);
     let label_room = right - x - ui.measure(ui.tr("Bed mesh"), &TextStyle::new(17.0, BOLD)) - 12.0;
     let w = (12.0 + ui.measure(&mesh_label, &style) + 7.0 + 18.0 + 12.0).clamp(240.0, label_room);
     let b = Rect::new(right - w, r.y + (OPTION_ROW - 48.0) / 2.0, w, 48.0);
-    let action = act(FilesAction::MeshMenu);
     let enabled = !setup.starting;
-    let fill = if enabled && ui.is_pressed(&action) { hover } else { inset };
-    ui.push(Step::Box { r: b, radius: 10.0, fill, ring: Some(Ring::outset(line_strong, 1.0)) });
+    widgets::blank_button(ui, b, ButtonKind::Plain, act(FilesAction::MeshMenu), enabled);
     let text = ui.fit(&mesh_label, &style, b.w - 12.0 - 7.0 - 18.0 - 12.0);
     widgets::text(ui, b.x + 12.0, b.center_y() - lh(16.0) / 2.0, lh(16.0), &text, style, ink);
-    ui.push(Step::Icon {
-        icon: Icon::ChevronDown,
-        x: b.right() - 12.0 - 18.0,
-        y: b.center_y() - 9.0,
-        size: 18.0,
-        color: ink,
-    });
-    if enabled {
-        ui.hit(b, action);
-    }
+    widgets::icon(ui, Icon::ChevronDown, (b.right() - 12.0 - 18.0, b.center_y()), 18.0, ink);
     if let Some(on) = i.chosen.polar_cooler {
         let row = Rect::new(r.x, r.y + OPTION_ROW, r.w, OPTION_ROW);
         ui.push(Step::Box { r: Rect::new(row.x, row.y, row.w, 1.0), radius: 0.0, fill: line, ring: None });
@@ -948,9 +859,9 @@ fn start_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, has_queue: bool, r:
     let label = |ui: &mut Ui<Action>, y: f32, text: &str| {
         widgets::text(ui, x, y + (OPTION_ROW - lh(17.0)) / 2.0, lh(17.0), text, TextStyle::new(17.0, BOLD), ink);
     };
-    let start = s.language().select("Start", "Запуск");
+    let start = say!(s.language(), "app.print.start_when");
     label(ui, r.y, start);
-    let queue = has_queue.then(|| queue_text::text(s.language(), "title", &[]));
+    let queue = has_queue.then(|| say!(s.language(), "queue.title"));
     let queued = has_queue && setup.queue;
     let mut choices = vec![
         (ui.tr("Now"), !queued && setup.later.is_none(), FilesAction::Later(false)),
@@ -958,7 +869,7 @@ fn start_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, has_queue: bool, r:
     ];
     // A scheduled print is of the whole file.
     choices.retain(|(.., action)| setup.plate.is_none() || *action != FilesAction::Later(true));
-    choices.extend(queue.as_deref().map(|queue| (queue, queued, FilesAction::ToQueue)));
+    choices.extend(queue.map(|queue| (queue, queued, FilesAction::ToQueue)));
     // Each as wide as its word needs, and at least 96 while there's room beside the row's label, which French's words
     // leave little of.
     let taken = ui.measure(start, &TextStyle::new(17.0, BOLD)) + 12.0;
@@ -999,7 +910,7 @@ fn start_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, has_queue: bool, r:
     let time_y = date_y + OPTION_ROW;
     divider(ui, time_y);
     // Japanese's 時間 is a length of time, as the file's Time is; a time of day is 時刻.
-    let time = if language == crate::data::i18n::Language::Japanese { "時刻" } else { ui.tr("Time") };
+    let time = if language == Language::Japanese { "時刻" } else { ui.tr("Time") };
     label(ui, time_y, time);
     let cy = time_y + OPTION_ROW / 2.0;
     let minute_x = stepper(
@@ -1033,21 +944,13 @@ fn stepper(
     down: (Action, bool),
     up: (Action, bool),
 ) -> f32 {
-    let top = cy - STEP_BUTTON / 2.0;
-    let plus = Rect::new(right - STEP_BUTTON, top, STEP_BUTTON, STEP_BUTTON);
-    let field = Rect::new(plus.x - 6.0 - field_w, top, field_w, STEP_BUTTON);
-    let minus = Rect::new(field.x - 6.0 - STEP_BUTTON, top, STEP_BUTTON, STEP_BUTTON);
-    let icon = |i| Label::new("", 21.0).icon(i, 20.0);
-    widgets::button(ui, minus, ButtonKind::Plain, icon(Icon::Minus), down.0, down.1);
-    let t = ui.theme;
-    let (inset, ink) = (t.inset, t.ink);
-    ui.push(Step::Box { r: field, radius: 10.0, fill: inset, ring: None });
-    let style = TextStyle::new(17.0, BOLD);
-    let text = ui.fit(value, &style, field_w - 12.0);
-    let w = ui.measure(&text, &style);
-    widgets::text(ui, field.center_x() - w / 2.0, cy - lh(17.0) / 2.0, lh(17.0), &text, style, ink);
-    widgets::button(ui, plus, ButtonKind::Plain, icon(Icon::Plus), up.0, up.1);
-    minus.x
+    let look = StepperLook { button: STEP_BUTTON, gap: 6.0, radius: 10.0, size: 17.0 };
+    let w = field_w + 2.0 * (STEP_BUTTON + look.gap);
+    let r = Rect::new(right - w, cy - STEP_BUTTON / 2.0, w, STEP_BUTTON);
+    let side = |icon, (action, can)| (Label::of(icon, 20.0), action, can);
+    let value = ui.fit(value, &TextStyle::new(17.0, BOLD), field_w - 12.0);
+    widgets::stepper(ui, r, look, (&value, ui.theme.ink), side(Icon::Minus, down), side(Icon::Plus, up));
+    r.x
 }
 
 #[cfg(test)]

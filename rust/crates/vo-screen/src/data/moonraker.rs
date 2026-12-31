@@ -102,7 +102,7 @@ impl Moonraker {
     /// down before the answer, no reply comes: callers re-request after [`Incoming::Connected`].
     pub fn request(&self, method: &str, params: Value) -> u64 {
         let id = self.ids.fetch_add(1, Ordering::Relaxed);
-        let Some(connection) = self.connection.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+        let Some(connection) = vo_common::lock(&self.connection).clone() else {
             return id;
         };
         let params = if params.is_null() { None } else { Some(params) };
@@ -125,13 +125,13 @@ impl Moonraker {
         loop {
             if let Ok(connection) = Connection::connect(&self.path, handler.clone()) {
                 let up = std::time::Instant::now();
-                *self.connection.lock().unwrap_or_else(|e| e.into_inner()) = Some(connection.clone());
+                *vo_common::lock(&self.connection) = Some(connection.clone());
                 (self.deliver)(Incoming::Connected);
                 connection.wait_closed();
                 if up.elapsed() >= STABLE {
                     attempt = 0;
                 }
-                *self.connection.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                *vo_common::lock(&self.connection) = None;
                 (self.deliver)(Incoming::Disconnected);
             }
             thread::sleep(clock::seconds(BACKOFF_SECONDS[attempt.min(BACKOFF_SECONDS.len() - 1)]));

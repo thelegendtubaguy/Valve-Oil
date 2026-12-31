@@ -122,10 +122,10 @@ impl App {
         self.ask_mesh_profiles();
     }
 
-    /// Matches the slots of another printer's print once the Box's filaments are known.
+    /// Matches the slots of another printer's print to the Box.
     pub(super) fn others_match(&mut self) {
         let Some(setup) = self.view.setup.as_mut().filter(|setup| !setup.matched) else { return };
-        let Some(from) = setup.other.clone().filter(|_| !self.loading.contains("filament-list")) else { return };
+        let Some(from) = setup.other.clone() else { return };
         let held = qbox::derive(&self.state.printer);
         setup.mapping = if held.box_count > 0 { from.print.match_slots(&held.slots) } else { Default::default() };
         setup.matched = true;

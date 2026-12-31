@@ -37,7 +37,7 @@ impl App {
                 }
                 let Some(d) = self.view.dry.as_mut() else { return };
                 d.phase = Phase::Preparing;
-                d.step = None;
+                d.pick.step = None;
                 self.dry_waiting = true;
                 let call = commands::bed_dry(d.temp, d.hours);
                 self.request(call.method, call.params, Req::BedDry);
@@ -65,7 +65,7 @@ impl App {
         match self.view.dry.as_mut() {
             Some(d) if d.phase == Phase::Preparing => d.phase = Phase::Ready,
             _ => {
-                let text = crate::data::i18n::text(self.state.language(), "Put the spools on the bed.");
+                let text = self.state.language().text("Put the spools on the bed.");
                 self.toast(Toast::ok(text, Instant::now()));
             }
         }
@@ -285,9 +285,9 @@ mod tests {
         let db = app.state.filament_db.take();
         app.act(Action::Dry(Act::Open));
         let d = app.view.dry.as_ref().unwrap();
-        assert_eq!((d.filament.as_deref(), d.temp, d.hours), (None, 50.0, 12.0));
+        assert_eq!((d.pick.filament.as_deref(), d.temp, d.hours), (None, 50.0, 12.0));
         app.handle(Event::FilamentDb(crate::data::filaments::LibraryRead::Filaments(db.unwrap()), None));
         let d = app.view.dry.as_ref().unwrap();
-        assert_eq!((d.filament.as_deref(), d.temp, d.hours), (Some("QFG03"), 65.0, 12.0));
+        assert_eq!((d.pick.filament.as_deref(), d.temp, d.hours), (Some("QFG03"), 65.0, 12.0));
     }
 }

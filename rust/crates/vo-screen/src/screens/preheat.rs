@@ -7,7 +7,7 @@ use super::control as screen;
 use super::frame::content;
 use super::Action;
 use crate::data::commands::Call;
-use crate::data::control::{self, Fan, Preset, AUX_FAN};
+use crate::data::control::{self, Preset, AUX_FAN};
 use crate::data::heaters::{self, TARGET_STEP};
 use crate::data::printer::Printer;
 use crate::data::state::State;
@@ -16,7 +16,7 @@ use crate::gfx::icons::Icon;
 use crate::gfx::text::TextStyle;
 use crate::ui::frame::Ui;
 use crate::ui::step::Step;
-use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, SEMIBOLD};
+use crate::ui::widgets::{self, lh, ButtonKind, Label, StepperLook, BOLD, SEMIBOLD};
 
 /// The auxiliary fan's object, whose speed a preset can set.
 const AUX_OBJECT: &str = "fan_generic auxiliary_cooling_fan";
@@ -122,13 +122,7 @@ impl Preheat {
         }
         self.values
             .iter()
-            .map(|(o, v)| {
-                if o == AUX_OBJECT {
-                    control::fan_gcode(&Fan { object: o.clone(), name: "Auxiliary fan", p: Some(2) }, *v)
-                } else {
-                    heaters::heater_gcode(o, *v)
-                }
-            })
+            .map(|(o, v)| if o == AUX_OBJECT { control::fan_gcode(Some(2), *v) } else { heaters::heater_gcode(o, *v) })
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -146,7 +140,7 @@ fn steps(s: &State, object: &str, cur: f64) -> (Option<f64>, Option<f64>) {
         let up = (cur < 100.0).then(|| ((cur + AUX_STEP) / AUX_STEP).floor().min(10.0) * AUX_STEP);
         return (down, up);
     }
-    let range = screen::range_of(&s.printer, object, s.printer.num(object, "target").unwrap_or(0.0));
+    let range = heaters::range(&s.printer, object);
     heaters::target_steps(cur, range, TARGET_STEP, heaters::start_target(object))
 }
 
@@ -204,7 +198,7 @@ fn summary(s: &State, preset: &Preset) -> String {
         .into_iter()
         .filter(|(_, v)| *v > 0.0)
         .map(|(o, v)| match o.as_str() {
-            AUX_OBJECT => format!("{} {v:.0}%", crate::data::i18n::text(s.language(), "Aux")),
+            AUX_OBJECT => format!("{} {v:.0}%", s.language().text("Aux")),
             "extruder" | "heater_bed" => format!("{v:.0}°"),
             _ => format!("{} {v:.0}°", crate::data::printer::heater_label(&o, s.language())),
         })
@@ -255,11 +249,15 @@ fn presets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
     let top = r.y + lh(12.5) + 8.0;
     if s.presets.is_empty() {
         let style = TextStyle::new(15.0, 400);
-        let mut y = top;
-        for line in widgets::wrap(ui, ui.tr("No presets yet. Add them in VO UI's Settings."), &style, r.w, 4) {
-            widgets::text(ui, r.x, y, lh(15.0), &line, style, ink_3);
-            y += lh(15.0);
-        }
+        let y = top;
+        widgets::lines(
+            ui,
+            (r.x, y),
+            lh(15.0),
+            &widgets::wrap(ui, ui.tr("No presets yet. Add them in VO UI's Settings."), &style, r.w, 4),
+            style,
+            ink_3,
+        );
         return;
     }
     let n = s.presets.len().clamp(4, MAX_PRESETS) as f32;
@@ -274,13 +272,13 @@ fn presets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
         let (middle, next) = rest.split_right(back.w, 0.0);
         screen::page_arrows(ui, back, next, shown, pages, |to| ui_act(Act::Page(to)));
         let count = format!("{}/{pages}", shown + 1);
-        widgets::centered_label(ui, middle, &Label::new(&count, 17.0), widgets::CONTROL, 0.0, ink_2);
+        widgets::centered_label(ui, middle, &Label::new(&count, 17.0), widgets::CONTROL, ink_2);
     }
     for (row, (i, preset)) in s.presets.iter().enumerate().skip(shown * per_page).take(per_page).enumerate() {
         let b = place(row);
         let on = page.preset == Some(i);
         let kind = if on { ButtonKind::On } else { ButtonKind::Plain };
-        widgets::button(ui, b, kind, Label::new(ui.tr(""), 17.0), ui_act(Act::Preset(i)), true);
+        widgets::blank_button(ui, b, kind, ui_act(Act::Preset(i)), true);
         let name_h = lh(19.0);
         let line_h = lh(14.0);
         let y = b.center_y() - (name_h + line_h) / 2.0;
@@ -295,7 +293,7 @@ fn presets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
 /// The targets card: a row for each with − value +.
 fn targets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
     let t = ui.theme;
-    let (ink, ink_3, accent_ink, line, inset) = (t.ink, t.ink_3, t.accent_ink, t.line, t.inset);
+    let (ink, ink_3, accent_ink, line) = (t.ink, t.ink_3, t.accent_ink, t.line);
     widgets::card(ui, r);
     let n = page.values.len().max(1) as f32;
     let h = r.h / n;
@@ -315,36 +313,16 @@ fn targets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
         };
         widgets::text(ui, row.x + 48.0, cy - lh(19.0) / 2.0, lh(19.0), &name, TextStyle::new(19.0, SEMIBOLD), ink);
         let (down, up) = steps(s, object, *value);
-        let plus = Rect::new(row.right() - 16.0 - 52.0, cy - 26.0, 52.0, 52.0);
-        let field = Rect::new(plus.x - 8.0 - 100.0, cy - 26.0, 100.0, 52.0);
-        let minus = Rect::new(field.x - 8.0 - 52.0, cy - 26.0, 52.0, 52.0);
-        let step = |up| ui_act(Act::Step(object.clone(), up));
-        widgets::button(
-            ui,
-            minus,
-            ButtonKind::Plain,
-            Label::new(ui.tr(""), 22.0).icon(Icon::Minus, 22.0),
-            step(false),
-            down.is_some(),
-        );
-        ui.push(Step::Box { r: field, radius: 12.0, fill: inset, ring: None });
         let text = match (on, object == AUX_OBJECT) {
             (false, _) => ui.tr("Off").to_string(),
             (true, true) => format!("{value:.0}%"),
             (true, false) => format!("{value:.0}°"),
         };
-        let style = TextStyle::new(24.0, BOLD);
-        let w = ui.measure(&text, &style);
-        let color = if on { ink } else { ink_3 };
-        widgets::text(ui, field.center_x() - w / 2.0, cy - lh(24.0) / 2.0, lh(24.0), &text, style, color);
-        widgets::button(
-            ui,
-            plus,
-            ButtonKind::Plain,
-            Label::new(ui.tr(""), 22.0).icon(Icon::Plus, 22.0),
-            step(true),
-            up.is_some(),
-        );
+        let look = StepperLook { button: 52.0, gap: 8.0, radius: 12.0, size: 24.0 };
+        let r = Rect::new(row.right() - 16.0 - 220.0, cy - 26.0, 220.0, 52.0);
+        let side = |icon, up, can| (Label::of(icon, 22.0), ui_act(Act::Step(object.clone(), up)), can);
+        let (down, up) = (side(Icon::Minus, false, down.is_some()), side(Icon::Plus, true, up.is_some()));
+        widgets::stepper(ui, r, look, (&text, if on { ink } else { ink_3 }), down, up);
     }
 }
 
