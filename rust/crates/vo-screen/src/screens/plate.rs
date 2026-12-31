@@ -1124,8 +1124,7 @@ fn clear_start(ui: &mut Ui<Action>, s: &State, view: &PlateView, entry: &Queued,
     let mut y = r.center_y() - rows.iter().map(|(_, style)| style.size * 1.25).sum::<f32>() / 2.0;
     for (text, style) in rows {
         let text = ui.fit(&text, &style, room);
-        let w = ui.measure(&text, &style);
-        widgets::text(ui, r.center_x() - w / 2.0, y, style.size * 1.25, &text, style, ink);
+        widgets::text_center(ui, (r.center_x(), y), style.size * 1.25, &text, style, ink);
         y += style.size * 1.25;
     }
 }

@@ -1122,8 +1122,7 @@ fn draw_extruder(ui: &mut Ui<Action>, s: &State, view: &ControlView, r: Rect) {
         widgets::rounded(ui, field, 10.0, inset);
         let speed = format!("{}", heaters::js_round(view.e_speed));
         let bold = TextStyle::new(17.0, BOLD);
-        let sw = ui.measure(&speed, &bold);
-        widgets::text(ui, field.center_x() - sw / 2.0, foot.center_y() - lh(17.0) / 2.0, lh(17.0), &speed, bold, ink);
+        widgets::text_center(ui, (field.center_x(), foot.center_y() - lh(17.0) / 2.0), lh(17.0), &speed, bold, ink);
         ui.hit(field, ui_act(Act::SpeedKeypad));
         let at_w = ui.measure(ui.tr("at"), &small);
         widgets::text(ui, field.x - 6.0 - at_w, text_y, lh(15.0), ui.tr("at"), small, ink_3);
@@ -1290,11 +1289,9 @@ fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
         widgets::rounded(ui, value, 12.0, inset);
         let shown = if on { format!("{}°", heaters::js_round(target)) } else { ui.tr("Off").to_string() };
         let style = TextStyle::new(26.0, BOLD);
-        let w = ui.measure(&shown, &style);
-        widgets::text(
+        widgets::text_center(
             ui,
-            value.center_x() - w / 2.0,
-            value.center_y() - lh(26.0) / 2.0,
+            (value.center_x(), value.center_y() - lh(26.0) / 2.0),
             lh(26.0),
             &shown,
             style,
@@ -1383,8 +1380,7 @@ fn draw_fans(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     if fans.is_empty() && polar.is_none() {
         let msg = ui.tr("Klipper reports no fans Valve Oil sets.");
         let style = TextStyle::new(17.0, SEMIBOLD);
-        let w = ui.measure(msg, &style);
-        widgets::text(ui, card.center_x() - w / 2.0, card.center_y() - lh(17.0) / 2.0, lh(17.0), msg, style, ink_3);
+        widgets::text_center(ui, (card.center_x(), card.center_y() - lh(17.0) / 2.0), lh(17.0), msg, style, ink_3);
     }
     if let (Some(on), Some(&(row, _))) = (polar, rows.get(fans.len())) {
         if !fans.is_empty() {
@@ -1584,11 +1580,9 @@ fn draw_lights_cards(ui: &mut Ui<Action>, s: &State, view: &ControlView) -> f32 
         widgets::card(ui, content());
         let msg = ui.tr("Klipper reports no lights Valve Oil controls.");
         let style = TextStyle::new(17.0, SEMIBOLD);
-        let w = ui.measure(msg, &style);
-        widgets::text(
+        widgets::text_center(
             ui,
-            content().center_x() - w / 2.0,
-            content().center_y() - lh(17.0) / 2.0,
+            (content().center_x(), content().center_y() - lh(17.0) / 2.0),
             lh(17.0),
             msg,
             style,

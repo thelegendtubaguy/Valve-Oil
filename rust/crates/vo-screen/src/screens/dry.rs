@@ -206,8 +206,7 @@ fn message(ui: &mut Ui<Action>, text: &str, done: bool) {
     let top = c.center_y() - block / 2.0;
     ui.push(Draw::Icon { icon: Icon::Droplets, x: c.center_x() - 20.0, y: top, size: 40.0, color: t.accent_ink });
     let fitted = ui.fit(text, &style, c.w);
-    let w = ui.measure(&fitted, &style);
-    widgets::text(ui, c.center_x() - w / 2.0, top + 56.0, lh(22.0), &fitted, style, t.ink);
+    widgets::text_center(ui, (c.center_x(), top + 56.0), lh(22.0), &fitted, style, t.ink);
     if done {
         let r = Rect::new(c.center_x() - 110.0, top + 56.0 + lh(22.0) + 24.0, 220.0, 56.0);
         let label = Label::new(ui.tr("Done"), 19.0).icon(Icon::Check, 20.0);
@@ -272,8 +271,7 @@ fn stepper(ui: &mut Ui<Action>, r: Rect, value: &str, on: (bool, bool), make: fn
     );
     ui.push(Draw::Box { r: field, radius: 12.0, fill: t.inset, ring: None });
     let style = TextStyle::new(26.0, BOLD);
-    let w = ui.measure(value, &style);
-    widgets::text(ui, field.center_x() - w / 2.0, field.center_y() - lh(26.0) / 2.0, lh(26.0), value, style, t.ink);
+    widgets::text_center(ui, (field.center_x(), field.center_y() - lh(26.0) / 2.0), lh(26.0), value, style, t.ink);
     widgets::button(
         ui,
         plus,

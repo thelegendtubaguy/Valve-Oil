@@ -180,16 +180,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
             let y = y * k;
             let style = TextStyle::new(size, weight);
             let text = ui.fit(text, &style, inner.w);
-            let width = ui.measure(&text, &style);
-            widgets::text(
-                ui,
-                inner.center_x() - width / 2.0,
-                inner.y + y - lh(size) / 2.0,
-                lh(size),
-                &text,
-                style,
-                color,
-            );
+            widgets::text_center(ui, (inner.center_x(), inner.y + y - lh(size) / 2.0), lh(size), &text, style, color);
         };
         let t = ui.theme;
         center(ui, 24.0, title, 22.0, BOLD, t.ink);

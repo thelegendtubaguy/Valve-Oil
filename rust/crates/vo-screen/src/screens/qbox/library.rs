@@ -197,8 +197,7 @@ fn unavailable(ui: &mut Ui<Action>, s: &State, why: Option<&str>) {
     widgets::centered_label(ui, line, &Label::new(ui.tr(title), 21.0), SEMIBOLD, 0.0, ui.theme.ink);
     let mut y = line.bottom();
     for text in &detail {
-        let w = ui.measure(text, &detail_style);
-        widgets::text(ui, v.center_x() - w / 2.0, y, lh(15.0), text, detail_style, ui.theme.ink_2);
+        widgets::text_center(ui, (v.center_x(), y), lh(15.0), text, detail_style, ui.theme.ink_2);
         y += lh(15.0);
     }
     if retry {

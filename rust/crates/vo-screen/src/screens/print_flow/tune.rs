@@ -357,11 +357,9 @@ fn two_line_button(ui: &mut Ui<Action>, r: Rect, title: &str, sub: &str, action:
     let top = r.center_y() - (lh(16.0) + lh(13.5)) / 2.0;
     let title = ui.locale().text(title);
     let fitted = ui.fit(title, &title_style, r.w - 16.0);
-    let w = ui.measure(&fitted, &title_style);
-    widgets::text(ui, r.center_x() - w / 2.0, top, lh(16.0), &fitted, title_style, ink);
+    widgets::text_center(ui, (r.center_x(), top), lh(16.0), &fitted, title_style, ink);
     let fitted = ui.fit(sub, &sub_style, r.w - 16.0);
-    let w = ui.measure(&fitted, &sub_style);
-    widgets::text(ui, r.center_x() - w / 2.0, top + lh(16.0), lh(13.5), &fitted, sub_style, ink_3);
+    widgets::text_center(ui, (r.center_x(), top + lh(16.0)), lh(13.5), &fitted, sub_style, ink_3);
 }
 
 #[cfg(test)]

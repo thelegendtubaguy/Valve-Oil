@@ -453,8 +453,7 @@ fn bed_map(ui: &mut Ui<Action>, area: Rect, screws: &[Screw], cells: &[Cell]) {
     }
     let front = ui.tr("Front").to_uppercase();
     let style = widgets::SECTION_LABEL;
-    let w = ui.measure(&front, &style);
-    widgets::text(ui, bed.center_x() - w / 2.0, bed.bottom() + 4.0, lh(12.5), &front, style, ink_3);
+    widgets::text_center(ui, (bed.center_x(), bed.bottom() + 4.0), lh(12.5), &front, style, ink_3);
     if screws.is_empty() {
         return;
     }

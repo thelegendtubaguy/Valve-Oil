@@ -216,8 +216,8 @@ fn draw_add(ui: &mut Ui<Action>, s: &State, adding: &Adding) {
     widgets::button(ui, more, ButtonKind::Plain, Label::new("+", 24.0), act(Act::Step(true)), adding.size < SIZES.1);
     let value = format!("{} {}", crate::data::gcode::number(f64::from(adding.size) / 100.0), ui.tr("mm"));
     let style = TextStyle::new(19.0, BOLD);
-    let x = (less.right() + more.x) / 2.0 - ui.measure(&value, &style) / 2.0;
-    widgets::text(ui, x, row.center_y() - lh(19.0) / 2.0, lh(19.0), &value, style, ink);
+    let at = ((less.right() + more.x) / 2.0, row.center_y() - lh(19.0) / 2.0);
+    widgets::text_center(ui, at, lh(19.0), &value, style, ink);
 
     let field = Rect::new(row.x, row.y, less.x - 10.0 - row.x, row.h);
     ui.push(Step::Box { r: field, radius: 12.0, fill: inset, ring: Some(Ring::inset(accent, 1.5)) });

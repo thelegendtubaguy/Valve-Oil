@@ -321,8 +321,7 @@ fn hero(ui: &mut Ui<Action>, s: &State, view: &MeasureView, r: Rect, filament: O
         widgets::button(ui, less, ButtonKind::Plain, Label::new("−", 24.0), action(Act::Step(false)), temp > TEMP.0);
         widgets::button(ui, more, ButtonKind::Plain, Label::new("+", 24.0), action(Act::Step(true)), temp < highest(s));
         let (value, style) = (format!("{temp} °C"), TextStyle::new(21.0, BOLD));
-        let at = side.center_x() - ui.measure(&value, &style) / 2.0;
-        widgets::text(ui, at, side.center_y() - lh(21.0) / 2.0, lh(21.0), &value, style, ink);
+        widgets::text_center(ui, (side.center_x(), side.center_y() - lh(21.0) / 2.0), lh(21.0), &value, style, ink);
         right = side.x - GAP;
     }
     if can && filament.key.is_some() {
@@ -417,8 +416,7 @@ fn unmeasured(ui: &mut Ui<Action>, r: Rect, kind: Kind, hint: Option<&str>) {
     charts::ghost(ui, Rect { y, ..chart }, kind == Kind::Flow);
     y += chart.h + 14.0;
     for (text, style, color) in title.iter().map(|l| (l, style, ink)).chain(hint.iter().map(|l| (l, small, ink_2))) {
-        let x = r.center_x() - ui.measure(text, &style) / 2.0;
-        widgets::text(ui, x, y, lh(style.size), text, style, color);
+        widgets::text_center(ui, (r.center_x(), y), lh(style.size), text, style, color);
         y += lh(style.size);
     }
 }

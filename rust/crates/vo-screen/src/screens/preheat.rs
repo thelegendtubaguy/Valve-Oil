@@ -338,9 +338,8 @@ fn targets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
             (true, false) => format!("{value:.0}°"),
         };
         let style = TextStyle::new(24.0, BOLD);
-        let w = ui.measure(&text, &style);
         let color = if on { ink } else { ink_3 };
-        widgets::text(ui, field.center_x() - w / 2.0, cy - lh(24.0) / 2.0, lh(24.0), &text, style, color);
+        widgets::text_center(ui, (field.center_x(), cy - lh(24.0) / 2.0), lh(24.0), &text, style, color);
         widgets::button(
             ui,
             plus,

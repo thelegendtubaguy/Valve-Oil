@@ -232,11 +232,9 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
             widgets::rounded(ui, value, 12.0, inset);
             let text = d.layer.to_string();
             let style = TextStyle::new(21.0, BOLD);
-            let w = ui.measure(&text, &style);
-            widgets::text(
+            widgets::text_center(
                 ui,
-                value.center_x() - w / 2.0,
-                value.center_y() - lh(21.0) / 2.0,
+                (value.center_x(), value.center_y() - lh(21.0) / 2.0),
                 lh(21.0),
                 &text,
                 style,

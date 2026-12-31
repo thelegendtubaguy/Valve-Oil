@@ -153,19 +153,8 @@ fn nothing(ui: &mut Ui<Action>, s: &State) {
         None if h.read => say!(s.language(), "history.jobs.empty").into(),
         None => ui.tr("Loading…").to_string(),
     };
-    let (v, style, ink_3) = (content(), TextStyle::new(17.0, SEMIBOLD), ui.theme.ink_3);
-    let mut y = v.y + 48.0;
-    for line in widgets::wrap(ui, &text, &style, v.w - 48.0, 3) {
-        let w = ui.measure(&line, &style);
-        widgets::text(ui, v.center_x() - w / 2.0, y, lh(17.0), &line, style, ink_3);
-        y += lh(17.0);
-    }
-    if s.connected && matches!(h.fault, Some(Fault::Message(_))) {
-        let label = Label::new(ui.tr("Try again"), 17.0);
-        let w = label.width(ui) + 36.0;
-        let again = Rect::new(v.center_x() - w / 2.0, y + 16.0, w, 48.0);
-        widgets::button(ui, again, ButtonKind::Plain, label, act(HistoryAct::Again), true);
-    }
+    let again = s.connected && matches!(h.fault, Some(Fault::Message(_)));
+    widgets::nothing(ui, content(), &text, again.then(|| act(HistoryAct::Again)));
 }
 
 /// When it started, how long it printed, and the filament it used. A running print's aren't counted yet.

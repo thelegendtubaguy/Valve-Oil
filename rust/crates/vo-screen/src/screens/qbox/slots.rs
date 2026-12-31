@@ -311,8 +311,7 @@ fn tile(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot, on: 
             let fitted = ui.fit(&runs[0].0, &bs, inner.w);
             let mut x = cx - total.min(inner.w) / 2.0;
             if runs.len() == 1 {
-                let bw = ui.measure(&fitted, &bs);
-                widgets::text(ui, cx - bw / 2.0, y, brand_h, &fitted, bs, ink_2);
+                widgets::text_center(ui, (cx, y), brand_h, &fitted, bs, ink_2);
             } else {
                 for ((text, color), w) in runs.iter().zip(&widths) {
                     widgets::text(ui, x, y, brand_h, text, bs, *color);
@@ -323,8 +322,7 @@ fn tile(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot, on: 
             // Too long for both: what's left on the spool wins over the brand.
             let (text, color) = &runs[1];
             let fitted = ui.fit(text, &bs, inner.w);
-            let bw = ui.measure(&fitted, &bs);
-            widgets::text(ui, cx - bw / 2.0, y, brand_h, &fitted, bs, *color);
+            widgets::text_center(ui, (cx, y), brand_h, &fitted, bs, *color);
         }
     }
     y += brand_h + 4.0;
@@ -775,8 +773,7 @@ fn external_card(ui: &mut Ui<Action>, s: &State, b: &BoxModel) {
     let Some(slot) = b.slot(EXTERNAL_SLOT).filter(|_| b.has_controller) else {
         let style = TextStyle::new(17.0, SEMIBOLD);
         let msg = ui.tr("No QIDI Box is connected.");
-        let w = ui.measure(msg, &style);
-        widgets::text(ui, c.center_x() - w / 2.0, c.center_y() - lh(17.0) / 2.0, lh(17.0), msg, style, t.ink_3);
+        widgets::text_center(ui, (c.center_x(), c.center_y() - lh(17.0) / 2.0), lh(17.0), msg, style, t.ink_3);
         return;
     };
     widgets::section_label(ui, inner.x, inner.y, ui.tr("External spool"));

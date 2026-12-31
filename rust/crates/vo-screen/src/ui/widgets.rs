@@ -144,6 +144,19 @@ pub fn text_right<A: Clone + PartialEq>(
     right - w
 }
 
+/// [`text`] with `(cx, top)` at the middle of the line box's top.
+pub fn text_center<A: Clone + PartialEq>(
+    ui: &mut Ui<A>,
+    (cx, top): (f32, f32),
+    line_height: f32,
+    s: &str,
+    style: TextStyle,
+    color: Color,
+) {
+    let x = cx - ui.measure(s, &style) / 2.0;
+    text(ui, x, top, line_height, s, style, color);
+}
+
 /// Runs of text in different styles set on one baseline, as `<span>`s in a line: (text, style, color, gap before).
 pub fn text_runs<A: Clone + PartialEq>(
     ui: &mut Ui<A>,
@@ -289,8 +302,7 @@ pub fn centered_label<A: Clone + PartialEq>(
             y += icon_h;
         }
         for text in lines {
-            let width = ui.measure(&text, &style);
-            self::text(ui, r.center_x() - width / 2.0, y, line, &text, style, color);
+            text_center(ui, (r.center_x(), y), line, &text, style, color);
             y += line;
         }
         return;
@@ -458,6 +470,21 @@ pub fn chip<A: Clone + PartialEq>(ui: &mut Ui<A>, x: f32, mid: f32, s: &str) {
     text(ui, x + 5.0, mid - lh(12.5) / 2.0, lh(12.5), s, TextStyle::new(12.5, SEMIBOLD), t.ink_2);
 }
 
+/// In a list's place at the top of `v`: why there is nothing to show, with Try again under it when that can help.
+pub fn nothing<A: Clone + PartialEq>(ui: &mut Ui<A>, v: Rect, why: &str, again: Option<A>) {
+    let style = TextStyle::new(17.0, SEMIBOLD);
+    let mut y = v.y + 48.0;
+    for line in wrap(ui, why, &style, v.w - 48.0, 3) {
+        text_center(ui, (v.center_x(), y), lh(17.0), &line, style, ui.theme.ink_3);
+        y += lh(17.0);
+    }
+    if let Some(again) = again {
+        let label = Label::new(ui.tr("Try again"), 17.0);
+        let w = label.width(ui) + 36.0;
+        button(ui, Rect::new(v.center_x() - w / 2.0, y + 16.0, w, 48.0), ButtonKind::Plain, label, again, true);
+    }
+}
+
 /// `.rail-item`: an icon over its name, in the accent on its tint when it's the screen shown.
 pub fn rail_item<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, icon: Icon, name: &str, on: bool, action: A) {
     let t = ui.theme;
@@ -479,15 +506,7 @@ pub fn rail_item<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, icon: Icon, name
     let top = r.center_y() - (24.0 + 4.0 + line * lines.len() as f32) / 2.0;
     ui.push(Step::Icon { icon, x: r.center_x() - 12.0, y: top, size: 24.0, color: ink });
     for (row, text) in lines.into_iter().enumerate() {
-        let w = ui.measure(text, &style);
-        ui.push_text(
-            r.center_x() - w / 2.0,
-            baseline(top + 28.0 + row as f32 * line, line, size),
-            text.to_string(),
-            style,
-            ink,
-            w,
-        );
+        text_center(ui, (r.center_x(), top + 28.0 + row as f32 * line), line, text, style, ink);
     }
     ui.hit(r, action);
 }

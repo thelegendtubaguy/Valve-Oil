@@ -347,21 +347,8 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &FilesView) {
         } else {
             ui.tr("This folder is empty.").to_string()
         };
-        let style = TextStyle::new(17.0, widgets::SEMIBOLD);
-        let ink_3 = ui.theme.ink_3;
-        let lines = widgets::wrap(ui, &msg, &style, v.w - 48.0, 3);
-        let mut y = v.y + 48.0;
-        for line in lines {
-            let w = ui.measure(&line, &style);
-            widgets::text(ui, v.center_x() - w / 2.0, y, lh(17.0), &line, style, ink_3);
-            y += lh(17.0);
-        }
-        if on_share && s.files.error.is_some() {
-            let label = Label::new(ui.tr("Try again"), 17.0);
-            let w = label.width(ui) + 36.0;
-            let again = Rect::new(v.center_x() - w / 2.0, y + 16.0, w, 48.0);
-            widgets::button(ui, again, ButtonKind::Plain, label, act(FilesAction::Folder(view.path.clone())), true);
-        }
+        let again = (on_share && s.files.error.is_some()).then(|| act(FilesAction::Folder(view.path.clone())));
+        widgets::nothing(ui, v, &msg, again);
     } else {
         let hits = ui.hit_count();
         match view.layout {

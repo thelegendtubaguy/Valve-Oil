@@ -576,8 +576,7 @@ pub fn stepper(ui: &mut Ui<Action>, right: f32, cy: f32, value: &str, down: Opti
     ui.push(Step::Box { r: field, radius: 10.0, fill: inset, ring: None });
     let style = TextStyle::new(17.0, BOLD);
     let text = ui.fit(value, &style, fw - 12.0);
-    let w = ui.measure(&text, &style);
-    widgets::text(ui, field.center_x() - w / 2.0, cy - lh(17.0) / 2.0, lh(17.0), &text, style, ink);
+    widgets::text_center(ui, (field.center_x(), cy - lh(17.0) / 2.0), lh(17.0), &text, style, ink);
     widgets::button(ui, plus, ButtonKind::Plain, icon(Icon::Plus), up.unwrap_or(none), up_ok);
 }
 

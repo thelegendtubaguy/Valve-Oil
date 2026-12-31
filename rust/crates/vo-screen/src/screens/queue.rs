@@ -347,15 +347,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &QueueView) {
     let scheduled = schedule::scheduled(&s.printer);
     let sections = sections(s, &queue, scheduled.as_ref());
     if sections.is_empty() {
-        let style = TextStyle::new(17.0, widgets::SEMIBOLD);
-        let ink_3 = ui.theme.ink_3;
-        let empty = say!(s.language(), "queue.empty");
-        let mut y = view_area().y + 48.0;
-        for line in widgets::wrap(ui, &empty, &style, view_area().w - 48.0, 3) {
-            let w = ui.measure(&line, &style);
-            widgets::text(ui, view_area().center_x() - w / 2.0, y, lh(17.0), &line, style, ink_3);
-            y += lh(17.0);
-        }
+        widgets::nothing(ui, view_area(), say!(s.language(), "queue.empty"), None);
         return;
     }
     let scroll = view.scroll.clamp(0.0, overflow(&sections));
@@ -531,8 +523,7 @@ fn print_row(ui: &mut Ui<Action>, s: &State, e: &Queued, n: usize, needs: &Queue
     let (cy, tx) = row.start(ui, s.files.thumb(&e.key(), LIST_THUMB));
     let style = TextStyle::new(17.0, BOLD);
     let number = n.to_string();
-    let w = ui.measure(&number, &style);
-    widgets::text(ui, row.number_x() - w / 2.0, cy - lh(17.0) / 2.0, lh(17.0), &number, style, ink_3);
+    widgets::text_center(ui, (row.number_x(), cy - lh(17.0) / 2.0), lh(17.0), &number, style, ink_3);
     let chevron = row.r.right() - 12.0 - 20.0;
     ui.push(Step::Icon { icon: Icon::ChevronRight, x: chevron, y: cy - 10.0, size: 20.0, color: ink_3 });
     let right = slots(ui, s, e, held, chevron - 12.0, cy) - 12.0;
@@ -777,8 +768,7 @@ fn step_row(
     ui.push(Step::Box { r: field, radius: 12.0, fill: inset, ring: None });
     let style = TextStyle::new(19.0, BOLD);
     let value = ui.fit(value, &style, field.w - 8.0);
-    let vw = ui.measure(&value, &style);
-    widgets::text(ui, field.center_x() - vw / 2.0, cy - lh(19.0) / 2.0, lh(19.0), &value, style, ink);
+    widgets::text_center(ui, (field.center_x(), cy - lh(19.0) / 2.0), lh(19.0), &value, style, ink);
     let x = r.x + 12.0;
     let label_style = TextStyle::new(17.0, BOLD);
     widgets::text_fit(ui, x, cy - lh(17.0) / 2.0, lh(17.0), label, label_style, ink, before_r.x - 12.0 - x);

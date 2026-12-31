@@ -116,14 +116,12 @@ pub fn draw_at<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look, dx:
 
     let temps = temperatures(s);
     let style = TextStyle::new(19.0, 400);
-    let w = ui.measure(&temps, &style);
     let temps_top = top + NAME_ROW + 12.0 + CLOCK + 12.0;
-    widgets::text(ui, cx - w / 2.0, temps_top, temps_h, &temps, style, ink_3);
+    widgets::text_center(ui, (cx, temps_top), temps_h, &temps, style, ink_3);
 
     let wake = ui.tr("Tap to wake");
     let style = TextStyle::new(15.0, 400);
-    let w = ui.measure(wake, &style);
-    widgets::text(ui, cx - w / 2.0, temps_top + temps_h + WAKE_GAP, lh(15.0), wake, style, ink_3);
+    widgets::text_center(ui, (cx, temps_top + temps_h + WAKE_GAP), lh(15.0), wake, style, ink_3);
 }
 
 #[cfg(test)]

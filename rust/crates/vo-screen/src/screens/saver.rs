@@ -523,8 +523,7 @@ fn stats<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
         let base = nums_top + 66.0 * 0.8;
         widgets::text_runs(ui, x, base, &[(value, vs, t.ink, 0.0), (unit, us, t.accent, 4.0)]);
         let ws = TextStyle::new(17.0, SEMIBOLD);
-        let ww = ui.measure(what, &ws);
-        widgets::text(ui, cx - ww / 2.0, nums_top + 66.0 + 8.0, lh(17.0), what, ws, t.ink_3);
+        widgets::text_center(ui, (cx, nums_top + 66.0 + 8.0), lh(17.0), what, ws, t.ink_3);
     }
 
     let today = saver::local_day(s.now);
@@ -543,9 +542,8 @@ fn stats<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
         ui.push(Step::Box { r: Rect::new(x, bar_bottom - h, bw, h), radius: 5.0, fill, ring: None });
         let letter = saver::weekday_letter(today - (6 - i as i64), language);
         let ls = TextStyle::new(13.5, SEMIBOLD);
-        let lw = ui.measure(letter, &ls);
         let lc = if is_today { t.accent_ink } else { t.ink_3 };
-        widgets::text(ui, x + bw / 2.0 - lw / 2.0, bar_bottom + 6.0, lh(13.5), letter, ls, lc);
+        widgets::text_center(ui, (x + bw / 2.0, bar_bottom + 6.0), lh(13.5), letter, ls, lc);
     }
     let hours = week.iter().sum::<f64>() / 3600.0;
     let sx = left + bars_w + 16.0;

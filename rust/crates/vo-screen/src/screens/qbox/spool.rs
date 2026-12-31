@@ -978,9 +978,8 @@ fn empty(ui: &mut Ui<Action>, s: &State, p: &SpoolPage, v: Rect) {
     let title = Rect::new(v.x, y + above, v.w, line);
     widgets::centered_label(ui, title, &Label::new(ui.tr(message), 21.0), SEMIBOLD, 0.0, ui.theme.ink);
     for (i, text) in detail.iter().enumerate() {
-        let w = ui.measure(text, &detail_style);
         let y = title.bottom() + 6.0 + i as f32 * lh(15.0);
-        widgets::text(ui, v.center_x() - w / 2.0, y, lh(15.0), text, detail_style, ui.theme.ink_2);
+        widgets::text_center(ui, (v.center_x(), y), lh(15.0), text, detail_style, ui.theme.ink_2);
     }
     let shift = if inline_settings && action.is_some() { (ACTION_W + GAP) / 2.0 } else { 0.0 };
     let top = title.bottom() + details;

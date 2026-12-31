@@ -131,8 +131,7 @@ fn tile_button(
     let top = tile.center_y() - block / 2.0;
     ui.push(Step::Icon { icon, x: tile.center_x() - size / 2.0, y: top, size, color: ink });
     let label = ui.fit(ui.tr(label), &style, tile.w - 12.0);
-    let w = ui.measure(&label, &style);
-    widgets::text(ui, tile.center_x() - w / 2.0, top + size + gap, lh(16.0), &label, style, ink);
+    widgets::text_center(ui, (tile.center_x(), top + size + gap), lh(16.0), &label, style, ink);
 }
 
 /// The mockups' `IdleTile`.
@@ -539,8 +538,7 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, model: &crate::data::box
             });
             let style = TextStyle::new(15.0, SEMIBOLD);
             let label = ui.tr("Choose spool");
-            let w = ui.measure(label, &style);
-            widgets::text(ui, row.center_x() - w / 2.0, row.center_y() - lh(15.0) / 2.0, lh(15.0), label, style, ink_2);
+            widgets::text_center(ui, (row.center_x(), row.center_y() - lh(15.0) / 2.0), lh(15.0), label, style, ink_2);
             y += 32.0 + 12.0;
         }
     }
