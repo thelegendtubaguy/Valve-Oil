@@ -23,6 +23,9 @@ const FBIO_WAITFORVSYNC: u64 = 0x4004_4620;
 /// Rockchip's kernel gives up waiting for a refresh after 100 ms and still answers that one came. The panels refresh
 /// about every 17 ms.
 const NO_REFRESH: Duration = Duration::from_millis(90);
+/// Waits in a row without a refresh before the panel isn't asked again. A busy printer can wake the VO screen late from
+/// one.
+const MISSED_AT_MOST: u8 = 3;
 /// `fb_var_screeninfo.activate`, as u32s in, and the flag that sets the mode now even when it is unchanged.
 const ACTIVATE: usize = 21;
 const FB_ACTIVATE_FORCE: u32 = 128;
@@ -140,8 +143,8 @@ pub struct Framebuffer {
     len: usize,
     file: File,
     path: std::path::PathBuf,
-    /// The display says when it refreshes, as far as is known.
-    refreshes: bool,
+    /// Waits for a refresh in a row that none ended ([`MISSED_AT_MOST`]).
+    missed: u8,
 }
 
 impl Framebuffer {
@@ -166,7 +169,7 @@ impl Framebuffer {
         if map == libc::MAP_FAILED {
             return Err(format!("mmap {}: {}", path.display(), std::io::Error::last_os_error()));
         }
-        Ok(Framebuffer { geometry, scale, map: map as *mut u8, len, file, path: path.to_path_buf(), refreshes: true })
+        Ok(Framebuffer { geometry, scale, map: map as *mut u8, len, file, path: path.to_path_buf(), missed: 0 })
     }
 
     fn memory(&mut self) -> &mut [u8] {
@@ -182,6 +185,15 @@ impl Drop for Framebuffer {
     }
 }
 
+/// The waits in a row that a refresh didn't end, with one more. A panel that refuses to wait is never asked again.
+fn missed(before: u8, answered: bool, took: Duration) -> u8 {
+    match answered {
+        false => MISSED_AT_MOST,
+        true if took < NO_REFRESH => 0,
+        true => before + 1,
+    }
+}
+
 impl Panel for Framebuffer {
     fn write(&mut self, region: IRect, bgra: &[u8]) {
         let g = self.geometry;
@@ -189,12 +201,13 @@ impl Panel for Framebuffer {
     }
 
     fn wait_refresh(&mut self) -> bool {
-        if self.refreshes {
+        if self.missed < MISSED_AT_MOST {
             let asked = Instant::now();
             let waited = device::ioctl(&self.file, &self.path, FBIO_WAITFORVSYNC, &mut [0u8; 4]);
-            self.refreshes = waited.is_ok() && asked.elapsed() < NO_REFRESH;
+            self.missed = missed(self.missed, waited.is_ok(), asked.elapsed());
+            return self.missed == 0;
         }
-        self.refreshes
+        false
     }
 
     fn show(&mut self) -> Result<(), String> {
@@ -444,6 +457,16 @@ mod tests {
         let px = |x: usize, y: usize| &memory[y * 1920 + x * 4..][..4];
         assert_eq!(px(20, 789), &[0, 0, 255, 0], "red at bit 16: B G R X bytes");
         assert_eq!(px(20, 788), &[0, 255, 0, 0]);
+    }
+
+    #[test]
+    fn a_few_late_waits_dont_give_up_on_the_panels_refresh() {
+        let (soon, late) = (Duration::from_millis(17), Duration::from_millis(100));
+        let waits = |answers: &[(bool, Duration)]| answers.iter().fold(0, |n, (ok, took)| missed(n, *ok, *took));
+        assert_eq!(waits(&[(true, late), (true, late)]), 2, "still asked");
+        assert_eq!(waits(&[(true, late), (true, late), (true, soon)]), 0, "a refresh came");
+        assert_eq!(waits(&[(true, late); 3]), MISSED_AT_MOST, "a panel that never tells");
+        assert_eq!(waits(&[(false, soon)]), MISSED_AT_MOST, "a panel that can't");
     }
 
     #[test]
