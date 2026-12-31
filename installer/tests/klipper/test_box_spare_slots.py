@@ -819,11 +819,13 @@ class HubRunTests(unittest.TestCase):
                 printer = Printer(print_state="standby", inlets=(False, True, False, False), variables={"slot1": 3})
                 self.addCleanup(printer.close)
                 rail = self.Rail(outcome)
-                park = printer.inserts.box.values(1)["park_length"]
+                park, runs = printer.inserts.box.values(1)["park_length"], []
+                printer.inserts.box.measure = lambda *run: runs.append(run)
                 with mock.patch.object(printer.motion, "borrow", lambda slot: contextlib.nullcontext(rail)):
                     result = type(printer.inserts).hub_run(printer.inserts, 1)
                 self.assertEqual(result, succeeds)
                 self.assertEqual(rail.moves, [("home", 3000., outcome), ("move", -park)])
+                self.assertEqual(runs, [("run", 1, 3000.)] if succeeds else [])
                 self.assertEqual(printer.variables["slot1"], 1 if succeeds else -1)
                 missed = [r for r in printer.gcode.responses if "QDE_004_001" in r]
                 self.assertEqual(len(missed), 0 if succeeds else 1)

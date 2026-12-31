@@ -427,14 +427,14 @@ With the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), which the inst
 - Creality, Snapmaker, TigerTag, OpenTag3D, and OpenSpool support follows their published formats. The Box and the USB tag reader haven't been tried on real spools of theirs yet. If one doesn't read, [send a report](#spools-that-dont-read).
 - Tags the Box can't read, such as OpenPrintTag, leave the slot's filament as it was.
 - A slot whose spool was read from its tag shows a gold chip in Valve Oil UI and on the VO screen, and the slot's details name the tag's format. The chip goes when the slot's filament comes out, or a read of the slot finds no tag it can use. A spool read on an empty slot's rollers keeps it until filament you feed into the slot comes out again. If you change a spool with the printer off and the Box setting **Detection on startup** is off, the chip stays until the slot is read again or its filament comes out.
-- Each reader serves two slots, 1A with 1B and 1C with 1D. A slot takes only a tag that turns with its own spool. When the other slot is parked with its tag at the reader, the Box first pulls it back 120 mm, out of the way. When the only tag at the reader is the other slot's, the slot keeps its filament and spool, and the console says its tag wasn't read. A spool may need a full turn before it reads.
+- Each reader serves two slots, 1A with 1B and 1C with 1D. A slot takes only a tag that turns with its own spool. When the other slot is parked with its tag at the reader, the Box first pulls it back 120 mm, out of the way. When the only tag at the reader is the other slot's, the slot keeps its filament and spool, and the console says its tag wasn't read. The Box turns the spool up to a full turn to find its tag, and stops once it's read. With less than about 700 mm of tube from the slot to the hub, it turns only as far as the slot still holds the filament.
 - At each Klipper start the Box reads every slot with filament. A slot whose last two reads found no tag is left out while its filament stays in, and the console names it. Pulling the filament out, or a read of the slot that finds a tag, puts it back. If you change that spool with the printer off, read the slot with **Read RFID**.
 - A tag also brings its spool to the slot, from the [spool library](#the-spool-library) or from [Spoolman](spoolman.md#spools-with-tags).
 - The external spool's tag can be read on a [USB tag reader](usb-tag-reader.md).
 
 ### Finding a spool's tag
 
-A slot reads a tag only while it passes the reader, and when you insert filament the spool turns only as far as the filament feeds. To find the tag of a spool that didn't read, take its filament out of the slot, leave the spool on the rollers, and run:
+If a spool's tag didn't read, it may be on the side away from the reader, or the tube to the hub may be too short for a full turn. To check, take its filament out of the slot, leave the spool on the rollers, and run:
 
 ```gcode
 VO_BOX_RFID_SCAN SLOT=6
