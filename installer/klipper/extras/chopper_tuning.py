@@ -76,7 +76,6 @@ REGISTERS_FILE = "registers.json"
 REPORT_PREFIXES = ("tune-", "verify-")
 REPORTS_KEPT = 10
 STEPPERS = ("stepper_x", "stepper_y")
-POLL_SECONDS = .2
 TRAVEL_SPEED = 150.
 Z_SPEED = 10.
 # A standstill recording that measures the accelerometer's sample rate.
@@ -1057,15 +1056,10 @@ class ChopperTuning:
         except OSError as e:
             raise gcmd.error("Valve Oil's analysis program couldn't start"
                              " (%s)." % (e,))
-        deadline = self.reactor.monotonic() + self.timeout
-        while proc.poll() is None:
-            now = self.reactor.monotonic()
-            if now >= deadline:
-                proc.kill()
-                proc.wait()
-                raise gcmd.error("The analysis didn't finish within %.0f s."
-                                 % (self.timeout,))
-            self.reactor.pause(now + POLL_SECONDS)
+        if not accel_capture.wait_for_analysis(self.reactor, proc,
+                                               self.timeout):
+            raise gcmd.error("The analysis didn't finish within %.0f s."
+                             % (self.timeout,))
 
         def last_line(path):
             try:
@@ -1249,8 +1243,8 @@ class ChopperTuning:
         toolhead.wait_moves()
         path = os.path.join(session["folder"],
                             "run-%d.vocc" % (action["run"],))
-        capture = accel_capture.SpooledCapture(
-            path, "chopper_tuning", CAPTURE_FORMAT, VERSION)
+        capture = accel_capture.Capture(
+            path, "chopper_tuning", {}, CAPTURE_FORMAT, VERSION)
         stream = accel_capture.Stream(self.printer, self.chip, capture)
         stream.start()
         try:

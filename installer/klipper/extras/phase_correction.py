@@ -95,7 +95,6 @@ REPORT_PREFIXES = ("calibration-", "verify-")
 REPORTS_KEPT = 10
 VARIABLE = "vo_phase_correction"
 FALSE_WORDS = ("0", "false", "no", "off", "disable", "disabled", "")
-POLL_SECONDS = .2
 IDLE_READ_SECONDS = 5.
 # The corrected motors' step compression tolerance; Klipper's 25 us default
 # would compress most of the correction away.
@@ -2220,15 +2219,10 @@ class PhaseCorrection:
         except OSError as e:
             raise gcmd.error("Valve Oil's analysis program couldn't start"
                              " (%s)." % (e,))
-        deadline = self.reactor.monotonic() + self.timeout
-        while proc.poll() is None:
-            now = self.reactor.monotonic()
-            if now >= deadline:
-                proc.kill()
-                proc.wait()
-                raise gcmd.error("The analysis didn't finish within %.0f s."
-                                 % (self.timeout,))
-            self.reactor.pause(now + POLL_SECONDS)
+        if not accel_capture.wait_for_analysis(self.reactor, proc,
+                                               self.timeout):
+            raise gcmd.error("The analysis didn't finish within %.0f s."
+                             % (self.timeout,))
 
         def last_line(path):
             try:
@@ -2376,8 +2370,8 @@ class PhaseCorrection:
         start_pos = motor.position()
         path = os.path.join(session["folder"],
                             "run-%d.vopc" % (action["run"],))
-        capture = accel_capture.SpooledCapture(
-            path, "phase_correction", CAPTURE_FORMAT, VERSION)
+        capture = accel_capture.Capture(
+            path, "phase_correction", {}, CAPTURE_FORMAT, VERSION)
         stream = accel_capture.Stream(self.printer, self.chip, capture)
         stream.start()
         try:

@@ -379,6 +379,7 @@ def parse_capture(path):
             header = record
         elif record.get("end"):
             ended = True
+            header["params"] = record.get("params", header["params"])
         else:
             size = record["n"] * 32
             values = struct.unpack("<%dd" % (record["n"] * 4), raw[offset:offset + size])
