@@ -174,7 +174,7 @@ fn number(value: &Value) -> Option<f64> {
 }
 
 /// Python's int() of a JSON value.
-fn integer(value: &Value) -> Option<i64> {
+pub fn integer(value: &Value) -> Option<i64> {
     match value {
         Value::Number(number) => number.as_i64().or_else(|| number.as_f64().map(|value| value as i64)),
         Value::Bool(flag) => Some(i64::from(*flag)),

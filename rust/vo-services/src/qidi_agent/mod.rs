@@ -4,7 +4,7 @@
 //! - the Moonraker extension agent QIDI's components call, under the app's own name and QIDI's firmware version,
 //!   answering the app's methods in its result shapes;
 //! - the print state power-loss resume reads, written as the app writes it ([`print_state`]);
-//! - resuming a print after the Klipper errors the app resumes from ([`resume`]);
+//! - restarting Klipper after the errors the app resumes a print from, and offering the resume ([`resume`]);
 //! - saving box_count;
 //! - the error list ([`errors`]), the print file list and statistics and the official filament list ([`files`]), and
 //!   LAN discovery ([`lan`]);
@@ -233,6 +233,7 @@ impl Agent {
     // ---- Moonraker's side --------------------------------------------------------------------------------------
 
     fn status_update(self: &Arc<Self>, inner: &mut Inner, changes: &Map<String, Value>) {
+        let print_before = inner.print_state().map(str::to_string);
         for (name, fields) in changes {
             match fields {
                 Value::Object(fields) => {
@@ -252,7 +253,7 @@ impl Agent {
             }
         }
         print_state::update(self, inner, changes);
-        resume::update(self, inner, changes);
+        resume::update(self, inner, print_before.as_deref(), changes);
         errors::status_update(self, inner, changes);
         camera_keeper::status_update(self, inner, changes);
     }

@@ -123,7 +123,7 @@ Set the heater targets from the print screen. Tap a heater to open the temperatu
 
 ## Resuming after a power cut
 
-After a power cut, or a Klipper stop while a print is paused, Home offers to resume the print as Valve Oil UI does. See [Resuming after a power cut](valve-oil-ui.md#resuming-after-a-power-cut).
+After a power cut, or a Klipper stop from a lost board, a nozzle that didn't heat, or a full move queue, Home offers to resume the print as Valve Oil UI does. See [Resuming after a power cut](valve-oil-ui.md#resuming-after-a-power-cut).
 
 ## If the VO screen keeps stopping
 
