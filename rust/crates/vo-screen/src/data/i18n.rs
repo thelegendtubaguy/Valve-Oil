@@ -58,13 +58,16 @@ impl Language {
     }
 }
 
-/// The emergency stop button and its confirmation, as VO UI's `app.topbar.estop_short`. Hungarian names it apart
-/// from the Stop that ends a Box action.
+/// The emergency stop button and its confirmation, as VO UI's `app.topbar.estop_short`. It's named apart
+/// from Cancel, which ends the print, and from the Stop that ends a Box action.
 pub fn estop(language: Language) -> &'static str {
     match language {
         Language::Hungarian => "Vészstop",
-        Language::French => "Arrêt",
-        _ => text(language, "Stop"),
+        Language::French => "Urgence",
+        Language::Russian => "Аварстоп",
+        Language::Chinese => "急停",
+        Language::Japanese => "緊急停止",
+        Language::English => "E-stop",
     }
 }
 

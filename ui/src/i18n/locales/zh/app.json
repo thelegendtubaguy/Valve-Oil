@@ -59,7 +59,7 @@
   "topbar": {
     "switch_theme": "切换主题",
     "estop": "急停",
-    "estop_short": "停止",
+    "estop_short": "急停",
     "estop_title": "急停：立即停止打印机。之后必须重启 Klipper。",
     "estop_confirm_title": "急停？",
     "estop_confirm_body": "Klipper 会立即停止打印机，之后必须重启。",
