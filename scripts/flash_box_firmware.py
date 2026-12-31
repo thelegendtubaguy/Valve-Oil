@@ -92,16 +92,26 @@ def application_sizes(manifest: dict) -> list[int]:
     return [spec["size"], *sorted({entry["size"] for entry in known_images(spec).values()} - {spec["size"]})]
 
 
-def without_inert_bytes(data: bytes, profile: dict) -> bytes:
-    """The bootloader with each of the profile's inert bytes put back to the build's own value. An inert byte is one
-    the build never reads or runs, such as a vector of an interrupt it never enables, so a board whose bootloader
-    differs from the build only there runs the same code."""
-    restored = bytearray(data)
+def inert_ranges(profile: dict) -> list[tuple[int, bytes]]:
+    """The offset and the build's own bytes of each range the manifest declares inert: `value`, repeated to `length`
+    bytes when the entry gives one. The stack pointer and the reset and fault vectors are never inert."""
+    ranges = []
     for entry in profile.get("inert_bytes", ()):
         offset, value = int(entry["offset"], 0), bytes.fromhex(entry["value"])
-        if len(value) != 1 or not 0 <= offset < BOOTLOADER_BYTES:
-            raise ValueError("Invalid inert bootloader byte in the manifest")
-        restored[offset] = value[0]
+        length = entry.get("length", len(value))
+        if not value or length % len(value) or not 0x40 <= offset < offset + length <= BOOTLOADER_BYTES:
+            raise ValueError("Invalid inert bootloader bytes in the manifest")
+        ranges.append((offset, value * (length // len(value))))
+    return ranges
+
+
+def without_inert_bytes(data: bytes, profile: dict) -> bytes:
+    """The bootloader with the profile's inert bytes put back to the build's own values. An inert byte is one the
+    build never reads or runs, such as a vector of an interrupt it never enables or blank flash after its code, so a
+    board whose bootloader differs from the build only there runs the same code."""
+    restored = bytearray(data)
+    for offset, value in inert_ranges(profile):
+        restored[offset:offset + len(value)] = value
     return bytes(restored)
 
 

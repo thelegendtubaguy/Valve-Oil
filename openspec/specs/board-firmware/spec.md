@@ -46,7 +46,7 @@ The tools SHALL program only the stock or patched application pinned for that bo
 - **THEN** no reset or erase command is sent
 
 #### Scenario: Bootloader differing from a validated build only in inert bytes
-- **WHEN** a bootloader's SHA-256 matches no validated build, but it matches one once the bytes the manifest declares inert for that build (bytes the build never reads or runs) are put back to the build's values
+- **WHEN** a bootloader's SHA-256 matches no validated build, but it matches one once the bytes the manifest declares inert for that build (bytes the build never reads or runs, as the vectors of interrupts it never enables and the blank flash after its code; never the stack pointer or a reset or fault vector) are put back to the build's values
 - **THEN** the board is admitted, flashed, and rescued as that build, its report names the build it matched, and a bootloader with any other byte changed is not admitted
 
 ### Requirement: Earlier Box and mainboard builds are updated from QIDI's stock image

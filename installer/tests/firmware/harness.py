@@ -16,6 +16,7 @@ from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.reporter import create_reporter
 from installer.runtime.sudo import PUBLIC_DEFAULT_SUDO_PASSWORD
 from installer.tests.helpers import REPO_ROOT, build_env, temp_path
+from scripts import flash_box_firmware as protocol
 
 
 class Host:
@@ -238,8 +239,8 @@ def synthetic_manifest(name):
     if "bootloaders" in manifest:
         # The stand-in keeps the inert bytes the manifest's first build with any declares, holding the build's own values.
         inert = next((entry["inert_bytes"] for entry in manifest["bootloaders"] if entry.get("inert_bytes")), [])
-        for entry in inert:
-            boot[int(entry["offset"], 0)] = bytes.fromhex(entry["value"])[0]
+        for offset, value in protocol.inert_ranges({"inert_bytes": inert}):
+            boot[offset:offset + len(value)] = value
         manifest["bootloaders"] = [{"sha256": hashlib.sha256(boot).hexdigest(), "identity_reply": "0112",
                                     **({"inert_bytes": inert} if inert else {})}]
     boot = bytes(boot)
