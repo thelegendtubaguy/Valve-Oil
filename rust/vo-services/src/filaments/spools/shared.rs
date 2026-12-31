@@ -660,20 +660,21 @@ pub fn known_as(transaction: &Work, id: i64, filaments: &dyn Filaments) -> Resul
 }
 
 fn shared_filament(connection: &Connection, row: i64, filaments: &dyn Filaments) -> Result<Value, Failed> {
-    let (library, elsewhere, texts, colors): (Option<String>, Option<String>, [Option<String>; 3], Vec<u8>) =
-        connection
-            .prepare_cached(
-                "SELECT library, (SELECT id FROM elsewhere WHERE filament = f.id), vendor, name, material, colors \
-                 FROM filament f WHERE id = ?1",
-            )?
-            .query_row([row], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    [row.get(2)?, row.get(3)?, row.get(4)?],
-                    row.get(5)?,
-                ))
-            })?;
+    type Kept = (Option<String>, Option<String>, [Option<String>; 3], Vec<u8>, bool);
+    let (library, elsewhere, texts, colors, gradient): Kept = connection
+        .prepare_cached(
+            "SELECT library, (SELECT id FROM elsewhere WHERE filament = f.id), vendor, name, material, colors, \
+             gradient FROM filament f WHERE id = ?1",
+        )?
+        .query_row([row], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                [row.get(2)?, row.get(3)?, row.get(4)?],
+                row.get(5)?,
+                row.get(6)?,
+            ))
+        })?;
     let mut filament = Map::new();
     let id = library.and_then(|library| filaments.shared_id(&library)).or(elsewhere);
     let [vendor, name, material] = texts;
@@ -683,6 +684,9 @@ fn shared_filament(connection: &Connection, row: i64, filaments: &dyn Filaments)
         }
     }
     filament.insert("colors".into(), json!(super::colors_text(&colors)));
+    if gradient {
+        filament.insert("gradient".into(), json!(true));
+    }
     Ok(Value::Object(filament))
 }
 

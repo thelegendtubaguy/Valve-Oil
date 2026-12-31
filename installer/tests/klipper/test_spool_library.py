@@ -722,7 +722,8 @@ class LibraryTests(SlotsTestCase):
         self.quiet()  # a spool that isn't loaded leaves nothing behind
         self.save(last_load_slot="slot1", slot1=2)
         self.ask("start", 1, spool=None, tag=None, filament={
-            "library": "QFA00", "vendor": "QIDI", "name": "PLA Rapido", "material": "PLA", "colors": ["FF0000", "00FF00"]})
+            "library": "QFA00", "vendor": "QIDI", "name": "PLA Rapido", "material": "PLA", "colors": ["FF0000", "00FF00"],
+            "gradient": False})
         self.assertIsNone(self.printer.webhooks.active, "the external spool isn't charged for it")
         self.answer(17)
         self.assertEqual(self.printer.webhooks.active, 17)
@@ -736,9 +737,10 @@ class LibraryTests(SlotsTestCase):
 
     def test_a_slots_filament_from_what_the_printer_has(self):
         for saved, colors, expected in (
-                (11, 2, {"library": None, "vendor": "Generic", "name": "ABS-GF", "material": "ABS", "colors": ["060606"]}),
+                (11, 2, {"library": None, "vendor": "Generic", "name": "ABS-GF", "material": "ABS", "colors": ["060606"],
+                         "gradient": False}),
                 ("QFL70", ["FAFAFA"], {"library": "QFL70", "vendor": None, "name": None, "material": None,
-                                       "colors": ["FAFAFA"]}),
+                                       "colors": ["FAFAFA"], "gradient": False}),
                 ("None", ["FAFAFA"], None)):
             with self.subTest(saved=saved):
                 self.module(slot1=1, filament_slot1=saved, color_slot1=colors)
@@ -766,6 +768,34 @@ class LibraryTests(SlotsTestCase):
         self.ask("find", 16, spool=None)
         self.answer(5)
         self.assertEqual(self.status(module)["spools"], {"slot16": 5})
+
+    def test_a_tag_read_gives_the_slot_back_the_colors_its_spool_was_given(self):
+        """A tag that knows two of a spool's three colors, and not that they blend, would undo what the operator set
+        each time the slot is read."""
+        set_by_hand = ["000000", "A34342", "FFFFFF"]
+        self.module(slot1=2, filament_slot1="QFZ27", color_slot1=set_by_hand, vo_gradient_slot1=set_by_hand,
+                    vo_spool_library_spools={"slot1": 17}, vo_spool_library_tags={"slot1": FIRST})
+        self.quiet()
+        saved = self.printer.save_variables
+        look = lambda: (saved.allVariables["color_slot1"], saved.allVariables["vo_gradient_slot1"])
+        saved.save("color_slot1", ["000000", "A34342"])  # QIDI's read of the tag
+        self.read(1, FIRST, FIRST_UID)
+        self.ask("find", 1)
+        self.answer(17, COLORS="000000,A34342,FFFFFF", GRADIENT=1)
+        self.assertEqual(look(), (set_by_hand, set_by_hand))
+        self.quiet()
+        for case, now, params in (("a tag with another color was rewritten", ["0000FF"], {"GRADIENT": 1}),
+                                  ("an earlier Moonraker component", ["000000", "A34342"], None)):
+            with self.subTest(case):
+                saved.save("color_slot1", now)
+                self.read(1, FIRST, FIRST_UID)
+                self.ask("find", 1)
+                self.answer(17, **({} if params is None else {"COLORS": "000000,A34342,FFFFFF", **params}))
+                self.assertEqual(look()[0], now)
+                self.quiet()
+        # The operator's next choice still reaches the spool.
+        self.save(vo_gradient_slot1=[], color_slot1=set_by_hand)
+        self.assertEqual(self.ask("filament", 1, spool=17)["filament"]["gradient"], False)
 
     def test_a_tag_read_late_goes_to_the_slots_untagged_spool_and_no_other_does(self):
         """A tag the Box missed at first keeps the count begun without it. A spool with another tag never takes a

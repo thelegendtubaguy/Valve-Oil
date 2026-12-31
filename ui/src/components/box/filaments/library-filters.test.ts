@@ -5,7 +5,7 @@ import { filterOptions, foundRows, libraryRows, NONE_PICKED, rowsByFamily, toggl
 
 const filament = (id: string, vendor: string, name: string, type: string, more: { origin?: VoFilamentOrigin; box?: number } = {}) =>
   ({ id, name: `${vendor} ${name}`, origin: more.origin ?? 'valve_oil', inUse: [], entry: { filament_id: id, filament_vendor: vendor, type, box_temperature_range_high: more.box ?? 0 } }) as unknown as VoFilament
-const slot = (index: number, label: string, filamentId: string | null, color: string | null, present = true) => ({ index, label, filamentId, color, present }) as QidiBoxSlot
+const slot = (index: number, label: string, filamentId: string | null, color: string | null, present = true) => ({ index, label, filamentId, colors: color ? [color] : [], gradient: false, present }) as unknown as QidiBoxSlot
 
 const FILAMENTS = [
   filament('QFA01', 'QIDI', 'PLA Basic', 'PLA'),

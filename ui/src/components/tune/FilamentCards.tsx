@@ -29,7 +29,7 @@ function Hero({ status, temp, onTemp, max }: { status: MeasureStatus; temp: numb
   const box = useBox()
   const { filament } = status
   const slot = filament ? box.slots.find((s) => s.index === box.loadedSlot) : undefined
-  const color = slot?.color ?? null
+  const color = slot?.colors[0] ?? null
   return (
     <section className="card relative overflow-hidden" style={color ? { backgroundImage: `radial-gradient(75% 190% at 0% 0%, color-mix(in oklab, ${color} 24%, transparent), transparent 70%)` } : undefined}>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-4">

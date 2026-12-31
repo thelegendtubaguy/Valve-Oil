@@ -26,11 +26,12 @@ WHITE, BLACK = "FAFAFA", "060606"
 
 
 def filaments(**slots):
-    """Saved variables for each slot's filament: slot=(filament ID, color)."""
+    """Saved variables for each slot's filament: slot=(filament ID, color, or a list of them)."""
     variables = {}
     for slot, (filament, color) in slots.items():
         number = slot.removeprefix("slot")
-        variables.update({f"filament_slot{number}": filament, f"color_slot{number}": [color],
+        variables.update({f"filament_slot{number}": filament,
+                          f"color_slot{number}": color if isinstance(color, list) else [color],
                           f"vendor_slot{number}": 1})
     return variables
 
@@ -674,6 +675,29 @@ class RunoutAutoContinueTests(checks.FlowTestCase):
                 checks.assert_no_errors(self, printer)
                 self.assertEqual(printer.status("print_stats")["state"], "complete")
                 self.assertEqual(printer.variables()["value_t0"], picked)
+
+    def test_a_spool_of_several_colors_matches_only_one_with_the_same_ones(self):
+        """Issue 1063: only the first color counted, so a black print went on by itself from a black and red spool.
+        QIDI's modules resolve every color a slot is given, more than the four a tag holds."""
+        red, rainbow = "A34342", ["FF0000", "FF8800", "FFFF00", "00FF00", "0000FF", "8800FF"]
+        cases = {
+            "black isn't black and red": (BLACK, [BLACK, red], [BLACK, red], None),
+            "nor the other way round": ([BLACK, red], BLACK, BLACK, None),
+            "the same two in another order": ([BLACK, red], BLACK, [red, BLACK], "slot2"),
+            "six, and not the first four of them": (rainbow, rainbow[:4], rainbow, "slot2"),
+        }
+        for printer_id in FIRMWARE:
+            for case, (ran, first, second, picked) in cases.items():
+                with self.subTest(case, printer=printer_id):
+                    printer = self.runout(printer_id, slots=filaments(
+                        slot0=(PLA_SILK, ran), slot1=(PLA_SILK, first), slot2=(PLA_SILK, second)),
+                        variables={"vo_box_runout": "type_color"})
+                    if picked is None:
+                        self.assert_paused_with(printer, "No other loaded slot holds PLA in that color.")
+                    else:
+                        checks.assert_no_errors(self, printer)
+                        self.assertEqual(printer.status("print_stats")["state"], "complete")
+                        self.assertEqual(printer.variables()["value_t0"], picked)
 
     def test_a_queued_prints_spool_is_left_for_it_when_another_is_as_good(self):
         """1B is set aside for the next print. Taking it would leave that print without its filament for no reason,

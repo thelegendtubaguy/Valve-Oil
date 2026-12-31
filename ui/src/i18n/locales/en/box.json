@@ -162,6 +162,11 @@
     "support_for": "{{type}} Support",
     "custom_hex": "Custom {{hex}}"
   },
+  "look": {
+    "colors": "Colors",
+    "split": "Side by side",
+    "gradient": "Gradient"
+  },
   "filament_dialog": {
     "read_tag_title": "Read the spool's RFID tag instead",
     "read_tag": "Read the spool’s tag",

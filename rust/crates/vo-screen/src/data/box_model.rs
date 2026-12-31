@@ -5,6 +5,7 @@
 use super::printer::{Klippy, Printer};
 use super::qbox::{self, slot_label, slot_number, BoxState, Climate, Slot, EXTERNAL_SLOT};
 use super::state::State;
+use crate::gfx::color::Look;
 use crate::screens::qbox::BoxAction;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -696,25 +697,21 @@ fn filament_type(kind: Option<&str>) -> Option<String> {
 }
 
 /// Loaded Box slots a runout continues between under `mode`: the same filament type, and for
-/// [`RunoutMode::TypeColor`] the same color.
+/// [`RunoutMode::TypeColor`] the same colors, in any order.
 fn runout_groups(slots: &[Slot], mode: RunoutMode) -> HashMap<usize, Vec<usize>> {
     if mode == RunoutMode::Pause {
         return HashMap::new();
     }
-    let mut keys: Vec<((String, Option<crate::gfx::color::Color>), Vec<usize>)> = Vec::new();
+    let mut keys: Vec<((String, Look), Vec<usize>)> = Vec::new();
     for s in slots.iter().filter(|s| s.index != EXTERNAL_SLOT && s.present) {
         let Some(kind) = filament_type(s.kind.as_deref()) else { continue };
-        let color = match mode {
-            RunoutMode::TypeColor => match s.color {
-                Some(c) => Some(c),
-                None => continue,
-            },
-            _ => None,
-        };
-        let key = (kind, color);
-        match keys.iter_mut().find(|(k, _)| *k == key) {
+        let look = if mode == RunoutMode::TypeColor { s.look } else { Look::default() };
+        if mode == RunoutMode::TypeColor && look.is_empty() {
+            continue;
+        }
+        match keys.iter_mut().find(|((k, l), _)| *k == kind && l.same_colors(&look)) {
             Some((_, m)) => m.push(s.index),
-            None => keys.push((key, vec![s.index])),
+            None => keys.push(((kind, look), vec![s.index])),
         }
     }
     let mut groups = HashMap::new();
@@ -1660,7 +1657,7 @@ mod tests {
     }
 
     fn loaded(index: usize, kind: Option<&str>, color: Option<crate::gfx::color::Color>) -> Slot {
-        Slot { index, present: true, kind: kind.map(String::from), color, ..Slot::default() }
+        Slot { index, present: true, kind: kind.map(String::from), look: color.into(), ..Slot::default() }
     }
 
     #[test]
@@ -1672,7 +1669,7 @@ mod tests {
             loaded(1, Some(" pla "), blue),
             loaded(2, Some("PLA"), red),
             loaded(3, Some("PETG"), red),
-            Slot { index: 4, kind: Some("PLA".into()), color: red, ..Slot::default() },
+            Slot { index: 4, kind: Some("PLA".into()), look: red.into(), ..Slot::default() },
             loaded(5, None, red),
             loaded(6, Some("PLA"), None),
             loaded(EXTERNAL_SLOT, Some("PLA"), red),
@@ -1686,6 +1683,13 @@ mod tests {
         assert_eq!(by_color.get(&0), Some(&vec![0, 2]));
         assert_eq!(by_color.get(&1), None, "no other blue PLA");
         assert_eq!(by_color.get(&6), None, "no color");
+        // A red and blue spool goes only with another, whichever color comes first.
+        let two = |index, colors: [Option<Color>; 2]| Slot {
+            look: Look::new(colors.into_iter().flatten(), false),
+            ..loaded(index, Some("PLA"), None)
+        };
+        let slots = [loaded(0, Some("PLA"), red), two(1, [red, blue]), two(2, [blue, red])];
+        assert_eq!(runout_groups(&slots, RunoutMode::TypeColor), HashMap::from([(1, vec![1, 2]), (2, vec![1, 2])]));
     }
 
     #[test]

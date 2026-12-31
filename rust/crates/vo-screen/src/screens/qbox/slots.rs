@@ -889,7 +889,7 @@ fn spool_button(ui: &mut Ui<Action>, s: &State, r: Rect, slot: &Slot, which: &Sl
     };
     ui.push(Step::Box { r, radius: 12.0, fill, ring: Some(ring) });
     ui.hit(r, BoxAction::OpenSpool(slot.index).into());
-    let full = Spool { color: slot.color, ..Spool::default() };
+    let full = Spool { look: slot.look, ..Spool::default() };
     let spool = match which {
         SlotSpool::Spool(sp) => Some(*sp),
         SlotSpool::Uncounted => Some(&full),

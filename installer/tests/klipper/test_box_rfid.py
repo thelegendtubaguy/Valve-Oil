@@ -1004,6 +1004,16 @@ class BoxRfidTests(unittest.TestCase):
         self.assertIsNone(box_rfid.moved_blank_tag(polls))
         self.assertEqual(box_rfid.moved_blank_tag(polls[:8] + [(None, False)] * 5), "a")
 
+    def test_a_slot_takes_more_colors_than_its_tag_holds(self):
+        tag = Tag("ntag", BLANK_NTAG)
+        self.ask(tag)
+        colors = ["FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF", "00FFFF"]
+        self.printer.commands["VO_BOX_RFID_BLANK_TAG"](Gcmd(SLOT=7, FILAMENT="QFX00", COLORS=",".join(colors)))
+        self.assertEqual(self.printer.save_variables.allVariables["color_slot7"], colors)
+        self.tag_passes(tag, (8, 10))
+        self.read_slot()
+        self.assertEqual(self.rfid.saved, [("slot7", box_rfid.qidi_block("QFX00", colors[:4]))])
+
     def test_answering_sets_the_slot_and_writes_the_tag_as_it_next_comes_past(self):
         """The answer sets the slot's filament and colors at once, and starts QIDI's read of the slot, which feeds its
         filament and turns the spool. The blank tag is written as it comes past, read back, and QIDI's read takes

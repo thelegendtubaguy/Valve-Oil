@@ -411,7 +411,7 @@ const typeKey = (type: string | null) => (type ?? '').replace(/\s+/g, ' ').trim(
 
 /**
  * Loaded Box slots a print continues between when one runs out: those of the same filament type, in any color, or of
- * the same type and color, any brand. None while a runout pauses the print, and none for a slot without a type, or
+ * the same type and colors, any brand. None while a runout pauses the print, and none for a slot without a type, or
  * without a color when the color has to match. A saved backup order for a slot (backupSource) comes before these.
  */
 export function runoutGroups(slots: QidiBoxSlot[], mode: BoxRunoutMode): RunoutGroups {
@@ -419,8 +419,8 @@ export function runoutGroups(slots: QidiBoxSlot[], mode: BoxRunoutMode): RunoutG
   const byKey = new Map<string, number[]>()
   for (const slot of slots) {
     const type = typeKey(slot.type)
-    if (slot.index === QIDI_BOX_EXTERNAL_SLOT || !slot.present || !type || (mode === 'type_color' && !slot.color)) continue
-    const key = mode === 'type' ? type : `${type}\n${slot.color}`
+    if (slot.index === QIDI_BOX_EXTERNAL_SLOT || !slot.present || !type || (mode === 'type_color' && !slot.colors.length)) continue
+    const key = mode === 'type' ? type : `${type}\n${[...new Set(slot.colors)].sort().join()}`
     byKey.set(key, [...(byKey.get(key) ?? []), slot.index])
   }
   const groups: RunoutGroups = {}

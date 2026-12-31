@@ -162,6 +162,11 @@
     "support_for": "{{type}} támasz",
     "custom_hex": "Egyéni {{hex}}"
   },
+  "look": {
+    "colors": "Színek",
+    "split": "Egymás mellett",
+    "gradient": "Színátmenet"
+  },
   "filament_dialog": {
     "read_tag_title": "Tekercs RFID-címkéjének leolvasása",
     "read_tag": "Tekercscímke olvasása",

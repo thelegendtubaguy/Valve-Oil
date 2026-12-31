@@ -21,7 +21,7 @@ pub fn rfid_hint(ui: &mut Ui<Action>, b: &BoxModel, row: Rect) {
     widgets::text(ui, row.x, row.y - 8.0 - h, h, &hint, TextStyle::new(HINT, CONTROL), ui.theme.ink_2);
 }
 
-/// VO UI's `Spool` for a slot, `size` across and centred at (cx, cy): the filament's color and windings, the loaded
+/// VO UI's `Spool` for a slot, `size` across and centred at (cx, cy): the filament's colors and windings, the loaded
 /// ring, the slot's label on the hub when `label`, what's `left` on it, and the dashed orange ring while its tag is read.
 pub fn slot_spool(
     ui: &mut Ui<Action>,
@@ -32,21 +32,21 @@ pub fn slot_spool(
     label: bool,
     left: Option<f32>,
 ) {
-    let loaded = loaded && slot.present && slot.color.is_some();
-    widgets::spool_left(ui, (cx, cy), size, slot.color, slot.present, loaded, left);
+    let loaded = loaded && slot.present && !slot.look.is_empty();
+    widgets::spool_left(ui, (cx, cy), size, slot.look, slot.present, loaded, left);
     spool_label(ui, cx, cy, size, slot, label);
 }
 
 /// The external spool while its filament isn't at the toolhead (`box_model::external_idle`): an empty spool.
 pub fn idle_spool(ui: &mut Ui<Action>, cx: f32, cy: f32, size: f32, slot: &Slot) {
-    widgets::spool(ui, cx, cy, size, slot.color, false, false);
+    widgets::spool(ui, cx, cy, size, slot.look, false, false);
     spool_label(ui, cx, cy, size, slot, false);
 }
 
 fn spool_label(ui: &mut Ui<Action>, cx: f32, cy: f32, size: f32, slot: &Slot, label: bool) {
     let r = size / 2.0;
     if label {
-        let colored = slot.present && slot.color.is_some();
+        let colored = slot.present && !slot.look.is_empty();
         let fs = (r * 0.42).round().max(8.0);
         let (weight, color) = if colored { (BOLD, ui.theme.ink) } else { (650, ui.theme.ink_3) };
         let style = TextStyle::new(fs, weight);

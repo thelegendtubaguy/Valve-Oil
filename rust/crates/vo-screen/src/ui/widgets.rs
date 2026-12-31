@@ -7,7 +7,7 @@
 use super::frame::Ui;
 use super::step::{filament_degrees, Item, Ring, SpoolLook, Step};
 use crate::data::printer::TempLog;
-use crate::gfx::color::Color;
+use crate::gfx::color::{Color, Look};
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
 use crate::gfx::text::{baseline, Fonts, TextStyle, LINE_NORMAL};
@@ -461,17 +461,40 @@ pub fn swatch<A: Clone + PartialEq>(ui: &mut Ui<A>, x: f32, y: f32, color: Color
     ui.push(Step::Box { r: Rect::new(x, y, 4.0, 18.0), radius: 2.0, fill: color, ring: None });
 }
 
+/// A filament's look filling `r`: its colors from left to right, side by side or blending (VO UI's `lookBackground`).
+pub fn look_box<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, radius: f32, look: &Look, ring: Ring) {
+    let fill = |r: Rect, radius: f32, fill: Color| Step::Box { r, radius, fill, ring: None };
+    if let [first, .., last] = look.colors() {
+        // The ends keep the corners, and the colors between them are drawn over both.
+        ui.push(fill(r, radius, *first));
+        ui.push(fill(Rect::new(r.right() - 2.0 * radius, r.y, 2.0 * radius, r.h), radius, *last));
+        let inner = r.inset_xy(radius, 0.0);
+        let steps = if look.gradient() { (inner.w / 2.0).ceil() as usize } else { look.colors().len() };
+        for i in 0..steps {
+            let from = if look.gradient() { inner } else { r };
+            let edge = |i: usize| (from.x + from.w * i as f32 / steps as f32).round().clamp(inner.x, inner.right());
+            let (x, end) = (edge(i), edge(i + 1));
+            if end > x {
+                ui.push(fill(Rect::new(x, r.y, end - x, r.h), 0.0, look.at((i as f32 + 0.5) / steps as f32)));
+            }
+        }
+        ui.push(Step::Box { r, radius, fill: Color::TRANSPARENT, ring: Some(ring) });
+        return;
+    }
+    ui.push(Step::Box { r, radius, fill: look.first().unwrap_or(Color::TRANSPARENT), ring: Some(ring) });
+}
+
 /// A full spool `size` across (VO UI's `Spool`, without the 3 px padding), centred at (cx, cy).
 pub fn spool<A: Clone + PartialEq>(
     ui: &mut Ui<A>,
     cx: f32,
     cy: f32,
     size: f32,
-    color: Option<Color>,
+    look: Look,
     present: bool,
     loaded: bool,
 ) {
-    spool_left(ui, (cx, cy), size, color, present, loaded, None);
+    spool_left(ui, (cx, cy), size, look, present, loaded, None);
 }
 
 /// [`spool`] with what's `left` of its filament, 0 to 1, or None when that isn't known.
@@ -479,7 +502,7 @@ pub fn spool_left<A: Clone + PartialEq>(
     ui: &mut Ui<A>,
     (cx, cy): (f32, f32),
     size: f32,
-    color: Option<Color>,
+    look: Look,
     present: bool,
     loaded: bool,
     left: Option<f32>,
@@ -489,7 +512,7 @@ pub fn spool_left<A: Clone + PartialEq>(
         cx,
         cy,
         r: size / 2.0,
-        color,
+        look,
         present,
         loaded,
         degrees: filament_degrees(left),

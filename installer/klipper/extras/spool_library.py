@@ -24,6 +24,12 @@
 # of each one's tag in vo_spool_library_tags, so a spool with another tag
 # never takes over its count. Nothing is written to the console.
 #
+# A slot whose colors blend along the filament has them in vo_gradient_slot<n>
+# too. That counts only while they are the slot's colors, so whatever sets
+# other colors ends it. A tag may know fewer colors than the operator gave its
+# spool, and never that they blend, so the library's answer to a tag's read
+# has the spool's colors, and the slot gets them back.
+#
 # After a Klipper restart a slot's tag is known by its hash until it's read,
 # and the library needs its UID. A spool the operator starts or gives until
 # then is saved as "owed" the tag, and gets it at the tag's next read in any
@@ -108,6 +114,7 @@ LIBRARY, SPOOLMAN = "library", "spoolman"
 LIBRARY_SPOOLS_VARIABLE = "vo_spool_library_spools"
 LIBRARY_TAGS_VARIABLE = "vo_spool_library_tags"
 LIBRARY_SLOT_METHOD = "vo_spool_library_slot"
+GRADIENT_VARIABLE = "vo_gradient_slot%d"
 LIBRARY_ACTIVE_METHOD = "vo_spool_library_set_active"
 FIND, START, NEW, GIVE, FILAMENT = "find", "start", "new", "give", "filament"
 CHOICES = (NEW, GIVE)  # the operator's, never repeated
@@ -140,6 +147,12 @@ def _slot_number(value):
 
 def _spool_id(value):
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def _hexes(colors):
+    """COLORS as RRGGBB, without what isn't one."""
+    found = [COLOR.fullmatch(str(color).strip()) for color in colors]
+    return [match.group(1).upper() for match in found if match]
 
 
 def _is_uid(uid):
@@ -176,7 +189,7 @@ class LibrarySlots:
         self.owner = owner
         self.printer = owner.printer
         self.seen = {}  # Box slot -> FILLED, EMPTY, or RAN_OUT
-        self.filaments = {}  # slot -> the saved filament and colors its spool has
+        self.filaments = {}  # slot -> what _saved_filament had for its spool
         # The tag last read in each slot since Klipper started, (hash, UID),
         # and the slots whose tag the library hasn't answered for. Never save
         # or log a UID.
@@ -244,12 +257,16 @@ class LibrarySlots:
                 self.owner._save_variable(name, value)
 
     def _saved_filament(self, slot):
+        """(filament ID, colors, whether they blend) as saved for SLOT."""
         variables = self.owner._variables()
-        return variables.get("filament_slot%d" % slot), variables.get("color_slot%d" % slot)
+        colors, blended = variables.get("color_slot%d" % slot), variables.get(GRADIENT_VARIABLE % slot)
+        gradient = (isinstance(colors, list) and isinstance(blended, list) and len(colors) > 1
+                    and _hexes(colors) == _hexes(blended))
+        return variables.get("filament_slot%d" % slot), colors, gradient
 
     def _filament(self, slot):
         """The slot's filament for the library, or None when it has none."""
-        saved, colors = self._saved_filament(slot)
+        saved, colors, gradient = self._saved_filament(slot)
         saved = str(saved if saved is not None else "").strip()
         library = saved if LIBRARY_ID.fullmatch(saved) else None
         if library is None and not (saved.isdigit() and int(saved)):
@@ -265,9 +282,24 @@ class LibrarySlots:
                 logging.exception("vo_spool_library: %s's filament can't be read", slot_label(slot))
         if library is None and not kind:
             return None
-        found = [COLOR.fullmatch(str(value)) for value in (colors if isinstance(colors, list) else [color])]
         return {"library": library, "vendor": vendor or None, "name": name or None, "material": kind or None,
-                "colors": [match.group(1).upper() for match in found if match]}
+                "colors": _hexes(colors if isinstance(colors, list) else color.split(",")), "gradient": gradient}
+
+    def _give_colors(self, slot, colors, gradient):
+        """Give SLOT, whose tag was just read, the colors its spool has in the
+        library, when they are the tag's and more, or blend."""
+        now, was = self._saved_filament(slot)[1:]
+        now = _hexes(now) if isinstance(now, list) else []
+        if len(colors) < 2 or not now or not set(now) <= set(colors) or (now, was) == (colors, gradient):
+            return
+        # First, so the two are never saved as another look between them.
+        if gradient:
+            self.owner._save_variable(GRADIENT_VARIABLE % slot, colors)
+        elif was:
+            self.owner._save_variable(GRADIENT_VARIABLE % slot, [])
+        if now != colors:
+            self.owner._save_variable("color_slot%d" % slot, colors)
+        self.filaments[slot] = self._saved_filament(slot)
 
     # ------------------------------------------------------------ following
     def follow(self):
@@ -377,8 +409,9 @@ class LibrarySlots:
         self.asked[slot] = request
         return True
 
-    def answer(self, slot, read, spool, failed):
-        """Moonraker's answer: the slot's spool, or 0 for none."""
+    def answer(self, slot, read, spool, failed, colors=(), gradient=False):
+        """Moonraker's answer: the slot's spool, or 0 for none, and the
+        spool's colors when it has several."""
         request = self.asked.get(slot)
         if request is None or not read or request.read != read:
             return  # superseded
@@ -392,6 +425,8 @@ class LibrarySlots:
                 self.forget(request.spool)
         else:
             self._take(slot, request, spool)
+            if request.sent == FIND and spool and request.filament == self._saved_filament(slot):
+                self._give_colors(slot, _hexes(colors), gradient)
         del self.asked[slot]
 
     def _take(self, slot, request, spool):
@@ -995,7 +1030,8 @@ class SpoolLibrary:
         if gcmd.get("TAG", None) is None:
             try:
                 self.library.answer(slot, gcmd.get("READ", "").lower(), gcmd.get_int("SPOOL", 0, minval=0),
-                                    gcmd.get_int("CHECK", 0) != 0)
+                                    gcmd.get_int("CHECK", 0) != 0, gcmd.get("COLORS", "").split(","),
+                                    gcmd.get_int("GRADIENT", 0) != 0)
                 self.sync()
             except Exception:
                 # An error here would show on the console, or shut Klipper down.

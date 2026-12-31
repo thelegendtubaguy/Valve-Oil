@@ -454,6 +454,11 @@ fn filament(value: &Value) -> Result<Filament, Failed> {
         }
         Some(_) => return Err(bad("filament.colors must be a list of at most 16 colors.")),
     }
+    let gradient = match object.get("gradient") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(gradient)) => *gradient && colors.len() > 3,
+        Some(_) => return Err(bad("filament.gradient must be true or false.")),
+    };
     Ok(Filament {
         library: text("library")?,
         elsewhere: None,
@@ -461,6 +466,7 @@ fn filament(value: &Value) -> Result<Filament, Failed> {
         name: text("name")?,
         material: text("material")?,
         colors,
+        gradient,
     })
 }
 
@@ -716,6 +722,7 @@ mod tests {
             (&json!("QFJ00"), &json!(1.75))
         );
         assert_eq!(filament["multi_color_hexes"], "00FF00,0000FF");
+        assert_eq!(filament["multi_color_direction"], "coaxial");
         assert!(filament.get("color_hex").is_none());
 
         let (status, spool) = served.call("PUT", "spool/1/use", json!({"use_length": 1000.0}));

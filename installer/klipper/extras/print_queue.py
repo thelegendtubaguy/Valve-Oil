@@ -144,7 +144,8 @@ PROBLEMS = {
 }
 # What QIDI saves for each slot's filament.
 FILAMENT_KEYS = ("filament", "vendor", "color")
-# A slot's filament for showing: its type, name, vendor, and color.
+# A slot's filament for showing: its type, name, vendor, and color, or colors
+# with commas between them.
 NO_FILAMENT = ("", "", "", "")
 
 

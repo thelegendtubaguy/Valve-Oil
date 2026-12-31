@@ -498,6 +498,10 @@ Without a saved order, `vo_box_runout` SHALL decide a Box slot runout: `pause` p
 - **WHEN** slot 1A with black PLA Matte runs out with `type_color`, 1B holds white PLA Silk, and 1C holds black PLA Basic
 - **THEN** the print continues from 1C
 
+#### Scenario: Several colors
+- **WHEN** a slot with black PLA runs out with `type_color`, and the only other PLA is a black and red spool
+- **THEN** the print pauses, and a black and red spool continues only from one with the same two colors, in any order
+
 #### Scenario: Several spools in turn
 - **WHEN** 1A runs out and the print continues from 1B, and later 1B runs out while 1C holds PLA
 - **THEN** the print continues from 1C

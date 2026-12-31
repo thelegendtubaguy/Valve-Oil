@@ -2,7 +2,7 @@
 // material families with their types under them, brands Generic first, filaments named by what sets them apart, the named
 // palette, Same as, and In use, and the filament a slot given a spool holds. The VO screen keeps the same rules
 // in `rust/crates/vo-screen/src/data/filaments.rs`.
-import { QIDI_BOX_EXTERNAL_SLOT, type QidiBoxSlot, type QidiFilament } from '../../qidi/qidi-box'
+import { QIDI_BOX_EXTERNAL_SLOT, type FilamentLook, type QidiBoxSlot, type QidiFilament } from '../../qidi/qidi-box'
 import { t, type MessageKey } from '../../i18n'
 import { FILAMENT_PALETTE } from './filament-palette'
 import { slotByIndex, type BoxState } from '../../state/box-model'
@@ -100,17 +100,26 @@ export function colorLabel(hex: string | null | undefined) {
   return named ? paletteName(named) : t('box.picker.custom_hex', { hex: hex.toUpperCase() })
 }
 
-/**
- * The colors a spool tag starts on for a slot, as #RRGGBB: its saved color_slot variable (a list on a multicolor spool),
- * or else the slot's color, and white when neither is a color.
- */
-export function savedTagColors(saved: unknown, color: string | null): string[] {
-  const found = (Array.isArray(saved) ? saved : [saved, color])
-    .map((c) => String(c ?? '').replace(/^#/, '').toUpperCase())
-    .filter((c) => /^[0-9A-F]{6}$/.test(c))
-    .map((c) => `#${c}`)
-  return found.length ? found.slice(0, 4) : ['#FFFFFF']
+/** A look's name: each of its colors', after Gradient when they blend. */
+export const lookLabel = ({ colors, gradient }: FilamentLook) =>
+  [...(gradient ? [t('box.look.gradient')] : []), ...(colors.length ? colors.map(colorLabel) : [colorLabel(null)])].join(' · ')
+
+export const sameLook = (a: FilamentLook, b: FilamentLook) => a.gradient === b.gradient && a.colors.join().toUpperCase() === b.colors.join().toUpperCase()
+
+/** A look as a CSS background: its colors side by side, or running into each other. */
+export function lookBackground({ colors, gradient }: FilamentLook): string {
+  if (colors.length < 2) return colors[0] ?? 'transparent'
+  const at = (i: number) => `${+((i * 100) / colors.length).toFixed(2)}%`
+  return `linear-gradient(90deg, ${colors.map((c, i) => (gradient ? c : `${c} ${at(i)} ${at(i + 1)}`)).join(', ')})`
 }
+
+/** The most colors a slot can be given here, and a spool tag holds. */
+export const SLOT_COLORS_MAX = 8
+export const TAG_COLORS_MAX = 4
+
+/** The look a slot's spool tag starts on: the slot's, or white when it has no color. */
+export const tagLook = (slot: FilamentLook | null | undefined): FilamentLook =>
+  slot?.colors.length ? { colors: slot.colors, gradient: slot.gradient } : { colors: ['#FFFFFF'], gradient: false }
 
 // ---- Same as and In use ----
 
@@ -126,11 +135,12 @@ export type InUseColor = { hex: string; slots: string[] }
 export function inUseColors(slots: readonly QidiBoxSlot[], edited: number): InUseColor[] {
   const out = new Map<string, InUseColor>()
   for (const s of [...slots].sort((a, b) => a.index - b.index)) {
-    if (!s.color || (s.index !== edited && !holdsFilament(s))) continue
-    const hex = s.color.toUpperCase()
-    const group = out.get(hex) ?? { hex, slots: [] }
-    group.slots.push(s.label)
-    out.set(hex, group)
+    if (s.index !== edited && !holdsFilament(s)) continue
+    for (const hex of new Set(s.colors)) {
+      const group = out.get(hex) ?? { hex, slots: [] }
+      group.slots.push(s.label)
+      out.set(hex, group)
+    }
   }
   return [...out.values()]
 }
@@ -140,17 +150,33 @@ export const slotTitle = (slot: Pick<QidiBoxSlot, 'index' | 'label'>) => (slot.i
 
 // ---- saving ----
 
-export type SlotChoice = { filament: string | null; color: string | null }
+export type SlotChoice = { filament: string | null; look: FilamentLook }
 
-const colorsLine = (index: number, colors: readonly string[]) => `SAVE_VARIABLE VARIABLE=color_slot${index} VALUE="[${colors.map((c) => `'${c.slice(1).toUpperCase()}'`).join(',')}]"`
+const colorsLine = (variable: string, colors: readonly string[]) => `SAVE_VARIABLE VARIABLE=${variable} VALUE="[${colors.map((c) => `'${c.slice(1).toUpperCase()}'`).join(',')}]"`
 
-/** The SAVE_VARIABLE lines that save a slot's choice, only for what changed: its QF filament ID and a one-element RGB list. */
+/** A look as it's saved: a color added and never changed from the one beside it is left out. */
+export function savedLook({ colors, gradient }: FilamentLook): FilamentLook {
+  const kept = colors.map((c) => c.toUpperCase()).filter((c, i, all) => c !== all[i - 1])
+  return { colors: kept, gradient: gradient && kept.length > 1 }
+}
+
+/** The line that saves whether a slot's colors blend, which names them, or none when that's saved already. */
+export function gradientLines(index: number, look: FilamentLook, saved: FilamentLook): string[] {
+  const { colors, gradient } = savedLook(look)
+  if (gradient ? sameLook({ colors, gradient }, saved) : !saved.gradient) return []
+  return [colorsLine(`vo_gradient_slot${index}`, gradient ? colors : [])]
+}
+
+/** The SAVE_VARIABLE lines that save a slot's choice, only for what changed: its QF filament ID, and its RGB colors after whether they blend. */
 export function slotSaveLines(index: number, choice: SlotChoice, saved: SlotChoice) {
-  const { filament, color } = choice
+  const { filament } = choice
+  const { colors } = savedLook(choice.look)
   const lines: string[] = []
   if (filament == null) return lines
   if (filament !== saved.filament) lines.push(`SAVE_VARIABLE VARIABLE=filament_slot${index} VALUE='"${filament}"'`)
-  if (color != null && !sameColor(color, saved.color)) lines.push(colorsLine(index, [color]))
+  if (!colors.length) return lines
+  lines.push(...gradientLines(index, choice.look, saved.look))
+  if (colors.join() !== saved.look.colors.join()) lines.push(colorsLine(`color_slot${index}`, colors))
   return lines
 }
 
@@ -158,11 +184,15 @@ export function slotSaveLines(index: number, choice: SlotChoice, saved: SlotChoi
 
 const sameText = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
-const hexColor = (color: string | undefined) => (color && /^#[0-9a-f]{6}/i.test(color) ? color.slice(0, 7).toUpperCase() : null)
+/** A spool's look. Spoolman can keep a color's opacity after it, and calls colors along the filament longitudinal. */
+export function spoolLook(spool: Spool | null | undefined): FilamentLook {
+  const colors = (spool?.filament.colors ?? []).filter((c) => /^#[0-9a-f]{6}/i.test(c)).map((c) => c.slice(0, 7).toUpperCase())
+  return { colors, gradient: colors.length > 1 && spool?.filament.multi_color_direction === 'longitudinal' }
+}
 
 /**
  * What a slot given a Spoolman spool holds, from the filaments `database` offers: a filament of the spool's material,
- * and the spool's color. The filament is the one the spool's vendor and name make, else the slot's own when it's that
+ * and the spool's colors. The filament is the one the spool's vendor and name make, else the slot's own when it's that
  * material from that vendor, else the vendor's first of that material, else the material's as a type choice lands on
  * it. Null when the spool has no material or none in the database is it, so the slot keeps what it has. Names compare
  * whatever their case. A spool from the printer's library (`library`) names its filament by ID, which finds one renamed
@@ -170,9 +200,9 @@ const hexColor = (color: string | undefined) => (color && /^#[0-9a-f]{6}/i.test(
  */
 export function spoolFilament(database: readonly QidiFilament[], slot: Pick<QidiBoxSlot, 'filamentId'>, spool: Spool, library = false): SlotChoice | null {
   const f = spool.filament
-  const color = hexColor(f.colors?.[0])
+  const look = spoolLook(spool)
   const byId = library ? libraryFilament(database, f.external_id) : undefined
-  if (byId) return { filament: byId.id, color }
+  if (byId) return { filament: byId.id, look }
   const material = f.material?.trim()
   const vendor = f.vendor?.name?.trim() || null
   const name = f.name?.trim() || null
@@ -184,21 +214,16 @@ export function spoolFilament(database: readonly QidiFilament[], slot: Pick<Qidi
   const named = name != null ? ofMaterial.find((d) => byVendor(d) && [d.name, shortName(d), productLabel(d)].some((n) => sameText(n, name))) : undefined
   const own = ofMaterial.find((d) => (vendor == null || byVendor(d)) && d.id === slot.filamentId)
   const filament = named ?? own ?? ofMaterial.find(byVendor) ?? filamentForType(database, ofMaterial[0].type, null)
-  return filament ? { filament: filament.id, color } : null
+  return filament ? { filament: filament.id, look } : null
 }
 
 /**
  * The lines that set slot `index`'s filament from `spool`, as its Save would, or none when the slot can't be edited now,
- * the library has none of the spool's material, or nothing changes. A spool from the printer's library (`library`) gives
- * the slot all its colors, since the library takes a slot's colors back when they change.
+ * the library has none of the spool's material, or nothing changes.
  */
 export function spoolSlotLines(box: BoxState, database: readonly QidiFilament[], index: number | null, spool: Spool | null, library = false): string[] {
   const slot = slotByIndex(box, index)
   if (!slot || !spool || !box.canEditFilament || (box.busy && !box.spareSlots.includes(slot.index))) return []
   const choice = spoolFilament(database, slot, spool, library)
-  if (!choice) return []
-  const saved = { filament: slot.filamentId, color: slot.color }
-  const colors = (spool.filament.colors ?? []).map(hexColor).filter((c) => c != null)
-  if (!library || !colors.length) return slotSaveLines(slot.index, choice, saved)
-  return [...slotSaveLines(slot.index, { ...choice, color: null }, saved), colorsLine(slot.index, colors)]
+  return choice ? slotSaveLines(slot.index, choice, { filament: slot.filamentId, look: slot }) : []
 }

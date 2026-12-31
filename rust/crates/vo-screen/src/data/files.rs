@@ -404,8 +404,8 @@ fn color_distance(a: Option<Color>, b: Option<Color>) -> i64 {
     }
 }
 
-/// `matchQidiBoxSlots`: each tool in order gets the unused slot of its type nearest its color; a tool left without
-/// one stays unmatched.
+/// `matchQidiBoxSlots`: each tool in order gets the unused slot of its type with the color nearest its own, a spool of
+/// one color before a spool of several; a tool left without one stays unmatched.
 pub fn match_slots(tools: &[FileTool], slots: &[Slot]) -> BTreeMap<u32, usize> {
     let mut used: Vec<usize> = Vec::new();
     let mut out = BTreeMap::new();
@@ -413,7 +413,11 @@ pub fn match_slots(tools: &[FileTool], slots: &[Slot]) -> BTreeMap<u32, usize> {
         let mut options: Vec<&Slot> =
             slots_for_tool(tool, slots).into_iter().filter(|s| !used.contains(&s.index)).collect();
         // A stable sort keeps slot order between equally near colors, as VO UI's does.
-        options.sort_by_key(|s| color_distance(tool.color, s.color));
+        options.sort_by_key(|s| {
+            let colors = s.look.colors();
+            let nearest = colors.iter().map(|c| color_distance(tool.color, Some(*c))).min();
+            (nearest.unwrap_or(i64::MAX), colors.len())
+        });
         if let Some(slot) = options.first() {
             out.insert(tool.tool, slot.index);
             used.push(slot.index);
@@ -711,6 +715,17 @@ mod tests {
         assert_eq!(outcome(&[job("c.gcode", 1.0, "klippy_shutdown")], "c.gcode", 0.0), Outcome::Failed);
     }
 
+    #[test]
+    fn a_tool_goes_by_a_spools_nearest_color_and_takes_a_spool_of_one_color_first() {
+        use crate::gfx::color::Look;
+        let (black, red) = (Color::hex(0), Color::hex(0xa34342));
+        let two = Slot { look: Look::new([black, red], false), ..slot(0, "PLA", 0, true) };
+        let slots = [two, slot(1, "PLA", 0, true)];
+        let tool = |color| [FileTool { tool: 0, kind: "PLA".into(), color: Some(color) }];
+        assert_eq!(match_slots(&tool(black), &slots), BTreeMap::from([(0, 1)]));
+        assert_eq!(match_slots(&tool(red), &slots), BTreeMap::from([(0, 0)]));
+    }
+
     fn slot(index: usize, kind: &str, color: u32, present: bool) -> Slot {
         Slot {
             index,
@@ -719,8 +734,7 @@ mod tests {
             name: None,
             kind: Some(kind.into()),
             vendor: None,
-            color: Some(Color::hex(color)),
-
+            look: Color::hex(color).into(),
             ..Slot::default()
         }
     }

@@ -3,7 +3,6 @@
 //! slots' spools and those pages are ever held, whatever the library holds.
 
 use super::i18n::Language;
-use super::qbox;
 use super::spoolman::{LoadedOn, Spool, StartedOn};
 use super::state::State;
 use serde_json::Value;
@@ -212,13 +211,9 @@ impl SpoolPages {
 }
 
 impl Spool {
-    /// One of the library's spools: Spoolman's shape, with the filament library's ID and every color.
+    /// One of the library's spools: Spoolman's shape, with the filament library's ID.
     pub fn of_library(v: &Value) -> Option<Spool> {
         let f = &v["filament"];
-        let hexes = f["multi_color_hexes"].as_str().or_else(|| f["color_hex"].as_str()).unwrap_or("");
-        // Four are what a slot keeps.
-        let colors =
-            hexes.split(',').take(4).filter_map(|h| crate::gfx::color::Color::parse(&format!("#{h}"))).collect();
         let filament_id = f["external_id"].as_str().map(String::from);
         let from = &v["started_on"];
         let started_on = from["spool"].as_u64().map(|spool| {
@@ -243,7 +238,7 @@ impl Spool {
         } else {
             Spool::parse(v)
         };
-        let mut spool = Spool { filament_id, colors, started_on, loaded_on, ..parsed? };
+        let mut spool = Spool { filament_id, started_on, loaded_on, ..parsed? };
         // The brand and name as one, unless the name starts with the brand ("QIDI PLA Basic").
         if let (Some(vendor), Some(name)) = (&spool.vendor, &spool.filament) {
             let has = name.to_lowercase().starts_with(&vendor.to_lowercase());
@@ -292,13 +287,7 @@ pub fn filament_lines(s: &State, slot: usize, spool: &Spool) -> Option<String> {
         Some(id) => Some(id),
         None => super::filaments::spool_filament(offered, &sl, spool).and_then(|p| p.filament),
     }?;
-    let saved = qbox::colors(s.printer.variable(&format!("color_slot{slot}")));
-    let picked = super::filaments::Picked { filament: Some(filament), color: None };
-    let mut lines: Vec<String> = super::filaments::save_script(&sl, &picked).into_iter().collect();
-    if !spool.colors.is_empty() && spool.colors != saved {
-        lines.push(super::filaments::save_colors(slot, &spool.colors));
-    }
-    (!lines.is_empty()).then(|| lines.join("\n"))
+    super::filaments::save_script(&sl, &super::filaments::Picked { filament: Some(filament), look: spool.look })
 }
 
 #[cfg(test)]

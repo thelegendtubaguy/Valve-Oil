@@ -61,7 +61,7 @@ describe('tangledSlots', () => {
 })
 
 describe('Resume after a runout', () => {
-  const slot = (index: number, present: boolean): QidiBoxSlot => ({ index, label: qidiBoxSlotLabel(index), present, filamentId: null, name: null, type: null, vendor: null, color: null, minTemp: null, maxTemp: null, boxMaxTemp: null, reading: false })
+  const slot = (index: number, present: boolean): QidiBoxSlot => ({ index, label: qidiBoxSlotLabel(index), present, filamentId: null, name: null, type: null, vendor: null, colors: [], gradient: false, minTemp: null, maxTemp: null, boxMaxTemp: null, reading: false })
   /** The Box with filament at the given inlets, T2 on `t2`, and `loaded` at the toolhead. */
   const box = (present: number[], t2: number, loaded: number | null = null): ResumeBox => ({
     slots: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => slot(i, present.includes(i))),

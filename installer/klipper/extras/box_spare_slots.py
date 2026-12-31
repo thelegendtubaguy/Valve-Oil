@@ -75,6 +75,7 @@ import logging
 import re
 
 from .vo_box_motion import SlotMover, slot_label, toolhead_timing
+from .vo_box_runout_continue import same_colors
 from .vo_box_spool_roll import box_busy, status
 
 GRAB_DISTANCE = 50.
@@ -505,11 +506,11 @@ class BoxSpareSlots:
                                       slot_label(slot))
             if info is None:
                 color = variables.get("color_slot%d" % slot)
-                if isinstance(color, list):
-                    color = color[0] if color else ""
+                if not isinstance(color, list):
+                    color = [color]
                 info = ("", _text(variables.get("filament_slot%d" % slot)),
                         _text(variables.get("vendor_slot%d" % slot)),
-                        _text(color).upper())
+                        ",".join(_text(c).upper() for c in color))
             result[slot] = info
         return result
 
@@ -539,7 +540,7 @@ class BoxSpareSlots:
                 for other in loaded:
                     theirs = filaments[other]
                     if _same(mine[0], theirs[0]) and (
-                            mode == "type" or (mine[3] and mine[3] == theirs[3])):
+                            mode == "type" or same_colors(mine[3], theirs[3])):
                         used.add(other)
         if runout is not None:
             orders = runout.orders()

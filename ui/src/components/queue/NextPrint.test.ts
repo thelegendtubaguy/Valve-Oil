@@ -33,10 +33,10 @@ const { client, printer } = await import('../../state/printer')
 const { PrintCard } = await import('../../screens/Home')
 
 type Fields = Record<string, unknown>
-const slot = (index: number, type: string, vendor = 'Polymaker') => ({ index, label: `1${'ABCD'[index]}`, present: true, filamentId: null, name: type, type, vendor, color: '#f2803a', minTemp: null, maxTemp: null, boxMaxTemp: null, reading: false })
+const slot = (index: number, type: string, vendor = 'Polymaker') => ({ index, label: `1${'ABCD'[index]}`, present: true, filamentId: null, name: type, type, vendor, colors: ['#F2803A'], gradient: false, minTemp: null, maxTemp: null, boxMaxTemp: null, reading: false })
 const entry = (id: string, file: string, slotIndex: number, more: Fields = {}) => ({
   id, file, copies: 1, slots: { 0: slotIndex }, missing: [], problem: '', mesh_profile: null, polar_cooler: null,
-  filaments: { 0: { type: 'PETG', name: 'PETG', vendor: 'Polymaker', color: '#f2803a' } },
+  filaments: { 0: { type: 'PETG', name: 'PETG', vendor: 'Polymaker', colors: ['#F2803A'] } },
   ...more,
 })
 const STAND = entry('a', 'stand.gcode', 2)

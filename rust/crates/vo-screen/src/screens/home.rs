@@ -518,9 +518,9 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, model: &crate::data::box
             color: t.accent_ink,
         });
     }
-    let (color, present) = slot.map_or((None, false), |sl| (sl.color, sl.present));
+    let (look, present) = slot.map_or((crate::gfx::color::Look::default(), false), |sl| (sl.look, sl.present));
     let left = spool.and_then(|sp| sp.left()).map(|left| left as f32);
-    widgets::spool_left(ui, (inner.x + 27.0, row_y + 27.0), 54.0, color, present, false, left);
+    widgets::spool_left(ui, (inner.x + 27.0, row_y + 27.0), 54.0, look, present, false, left);
     let text_x = inner.x + 54.0 + 12.0;
     let text_w = inner.right() - text_x;
     let name = match slot {
