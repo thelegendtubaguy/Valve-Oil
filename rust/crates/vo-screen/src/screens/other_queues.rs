@@ -165,7 +165,7 @@ pub fn home_card(ui: &mut Ui<Action>, s: &State, r: Rect) -> bool {
     widgets::text_fit(ui, x, y + label + lh(19.0), lh(14.0), &facts(print, language), small, ink_2, room);
     let here = say!(language, "queue.other.print_here");
     let action = Action::Queue(QueueAct::PrintHere(printer.printer.id.clone(), print.id.clone()));
-    plate::answer(ui, button(bottom), ButtonKind::Primary, (Icon::Play, 17.0), &here, 15.0, action, true);
+    plate::answer(ui, button(bottom), ButtonKind::Primary, (Icon::Play, 17.0), here, 15.0, action, true);
     true
 }
 

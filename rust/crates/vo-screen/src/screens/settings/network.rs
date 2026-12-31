@@ -150,7 +150,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
         y += 8.0;
         for (lines, color, close) in &wrapped {
             let h = lines.len() as f32 * lh(14.0);
-            widgets::lines(ui, (list.x + 16.0, y + 4.0), lh(14.0), &lines, note_style, *color);
+            widgets::lines(ui, (list.x + 16.0, y + 4.0), lh(14.0), lines, note_style, *color);
             if *close {
                 let b = Rect::new(list.right() - 16.0 - 36.0, y + 4.0 + h / 2.0 - 16.0, 36.0, 32.0);
                 let label = Label::new(ui.tr(""), 14.0).icon(Icon::X, 16.0);

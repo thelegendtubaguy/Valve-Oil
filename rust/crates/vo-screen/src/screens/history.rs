@@ -286,8 +286,8 @@ fn facts_card(ui: &mut Ui<Action>, s: &State, job: &Past, r: Rect) -> f32 {
     let mut room = inner.w;
     if !job.exists {
         let gone = say!(language, "history.job.file_deleted");
-        let w = widgets::chip_width(ui, &gone);
-        widgets::chip(ui, inner.right() - w, inner.y + lh(14.0) / 2.0, &gone);
+        let w = widgets::chip_width(ui, gone);
+        widgets::chip(ui, inner.right() - w, inner.y + lh(14.0) / 2.0, gone);
         room -= w + 10.0;
     }
     widgets::text_fit(ui, inner.x, inner.y, lh(14.0), &job.filename, TextStyle::new(14.0, REGULAR), ink_3, room);
@@ -312,7 +312,7 @@ fn file_card(ui: &mut Ui<Action>, s: &State, details: &Details, r: Rect) -> f32 
     widgets::card(ui, Rect::new(r.x, r.y, r.w, h));
     let (ink, ink_2, line) = (ui.theme.ink, ui.theme.ink_2, ui.theme.line);
     let (x, right) = (r.x + PAD, r.right() - PAD);
-    widgets::section_label(ui, x, r.y + PAD, &say!(language, "history.job.file"));
+    widgets::section_label(ui, x, r.y + PAD, say!(language, "history.job.file"));
     for (row, (i, value)) in details.lines.iter().enumerate() {
         let y = r.y + head + row as f32 * LINE_H;
         // Off the screen, as most lines of a long list are.
@@ -325,7 +325,7 @@ fn file_card(ui: &mut Ui<Action>, s: &State, details: &Details, r: Rect) -> f32 
         let (_, label, kind) = DETAILS[*i];
         let label = language.message(label).unwrap_or_default();
         let ty = y + (LINE_H - lh(15.0)) / 2.0;
-        let w = widgets::text_fit(ui, x, ty, lh(15.0), &label, TextStyle::new(15.0, REGULAR), ink_2, 270.0);
+        let w = widgets::text_fit(ui, x, ty, lh(15.0), label, TextStyle::new(15.0, REGULAR), ink_2, 270.0);
         match value {
             Detail::Colors(colors) => {
                 for (n, color) in colors.iter().take(12).rev().enumerate() {
@@ -358,7 +358,7 @@ pub fn over(ui: &mut Ui<Action>, s: &State, item: &Item) {
     widgets::confirm(
         ui,
         crate::screens::frame::screen(),
-        &question,
+        question,
         Some(&body),
         keep,
         (delete, ButtonKind::Danger),

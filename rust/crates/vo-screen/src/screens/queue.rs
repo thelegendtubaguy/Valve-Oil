@@ -453,7 +453,7 @@ fn away_row(ui: &mut Ui<Action>, s: &State, view: &QueueView, away: &Away, row: 
     let (cy, tx) = row.start(ui, s.files.thumb(&away.print, LIST_THUMB));
     let back = say!(s.language(), "queue.other.take_back");
     let enabled = s.printer.ready() && view.returning.as_ref() != Some(&away.take);
-    let right = row_button(ui, row, Icon::Undo2, &back, act(QueueAct::TakeBack(away.take.clone())), enabled);
+    let right = row_button(ui, row, Icon::Undo2, back, act(QueueAct::TakeBack(away.take.clone())), enabled);
     let (top, room) = (text_top(cy), right - 12.0 - tx);
     let name = print_queue::print_name(&away.print, s.language());
     widgets::text_fit(ui, tx, top, lh(17.0), &name, TextStyle::new(17.0, BOLD), ink, room);
@@ -467,7 +467,7 @@ fn other_row(ui: &mut Ui<Action>, s: &State, printer: &Paired, print: &OtherPrin
     let (cy, tx) = row.start(ui, s.others.pictures.get(&picture_key(printer, print)));
     let here = say!(s.language(), "queue.other.print_here");
     let action = act(QueueAct::PrintHere(printer.printer.id.clone(), print.id.clone()));
-    let button = row_button(ui, row, Icon::Play, &here, action, true);
+    let button = row_button(ui, row, Icon::Play, here, action, true);
     let mut filaments: Vec<(String, Option<Color>)> = Vec::new();
     for tool in print.tools() {
         if !filaments.contains(&(tool.kind.clone(), tool.color)) {
@@ -744,7 +744,7 @@ fn steps_card(ui: &mut Ui<Action>, s: &State, shown: &Shown, enabled: bool, r: R
     let copies = shown.entry.copies;
     let fewer = (Icon::Minus, act(QueueAct::Copies(false)), enabled && copies > 1);
     let more = (Icon::Plus, act(QueueAct::Copies(true)), enabled && copies < MAX_COPIES);
-    step_row(ui, row, &say!(language, "queue.copies"), &copies.to_string(), fewer, more);
+    step_row(ui, row, say!(language, "queue.copies"), &copies.to_string(), fewer, more);
     h
 }
 

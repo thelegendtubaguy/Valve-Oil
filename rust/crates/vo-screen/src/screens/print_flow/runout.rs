@@ -380,7 +380,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
     };
     if let Some(lines) = &tangle_hint {
         let style = TextStyle::new(15.0, CONTROL);
-        widgets::lines(ui, (header.x, header.y + 29.0), 18.0, &lines, style, t.ink_2);
+        widgets::lines(ui, (header.x, header.y + 29.0), 18.0, lines, style, t.ink_2);
     } else if message.is_empty() {
         let color = r.color.filter(|_| r.no_slot.is_some());
         let indent = color.map_or(0.0, |_| 12.0);

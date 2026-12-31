@@ -388,15 +388,15 @@ fn left_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect) {
         let words = say!(s.language(), "queue.other.clear_print");
         let icon = if setup.starting { Icon::LoaderCircle } else { Icon::Play };
         let action = act(FilesAction::Start);
-        return plate::answer(ui, start, ButtonKind::Primary, (icon, 20.0), &words, 17.0, action, i.can_start);
+        return plate::answer(ui, start, ButtonKind::Primary, (icon, 20.0), words, 17.0, action, i.can_start);
     }
     file_stats(ui, inner.x, pic.bottom() + 8.0, inner.w, &stats);
     if i.queues {
         let add = say!(s.language(), "queue.add");
         // The icon goes, and then the text gets smaller, when the label wouldn't keep its padding, as in Russian.
-        let iconed = Label::new(&add, 19.0).icon(Icon::ListPlus, 20.0);
-        let labels = [iconed, Label::new(&add, 19.0), Label::new(&add, 16.0)];
-        let label = labels.into_iter().find(|l| l.width(ui) <= start.w).unwrap_or(Label::new(&add, 15.0));
+        let iconed = Label::new(add, 19.0).icon(Icon::ListPlus, 20.0);
+        let labels = [iconed, Label::new(add, 19.0), Label::new(add, 16.0)];
+        let label = labels.into_iter().find(|l| l.width(ui) <= start.w).unwrap_or(Label::new(add, 15.0));
         widgets::button(ui, start, ButtonKind::Primary, label, act(FilesAction::Start), i.can_start);
         return;
     }
@@ -869,7 +869,7 @@ fn start_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, has_queue: bool, r:
     ];
     // A scheduled print is of the whole file.
     choices.retain(|(.., action)| setup.plate.is_none() || *action != FilesAction::Later(true));
-    choices.extend(queue.as_deref().map(|queue| (queue, queued, FilesAction::ToQueue)));
+    choices.extend(queue.map(|queue| (queue, queued, FilesAction::ToQueue)));
     // Each as wide as its word needs, and at least 96 while there's room beside the row's label, which French's words
     // leave little of.
     let taken = ui.measure(start, &TextStyle::new(17.0, BOLD)) + 12.0;

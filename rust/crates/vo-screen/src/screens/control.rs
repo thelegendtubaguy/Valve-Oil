@@ -746,7 +746,7 @@ pub fn title(ui: &mut Ui<Action>, s: &State, view: &ControlView, x: f32) {
     let lubricate = say!(ui.locale(), "lubricate.tab");
     if lubricate::offered(&s.printer) {
         options.push(Segment {
-            label: Label::new(&lubricate, 16.0).icon(Icon::Droplet, 17.0),
+            label: Label::new(lubricate, 16.0).icon(Icon::Droplet, 17.0),
             ..tab(Icon::Droplet, "", Sub::Lubricate)
         });
     }

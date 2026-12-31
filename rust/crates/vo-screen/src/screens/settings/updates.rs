@@ -448,7 +448,7 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
             let action = Action::Settings(Act::DismissResult(id.clone()));
             widgets::button(ui, b, ButtonKind::Plain, Label::new(ui.tr(""), 14.0).icon(Icon::X, 16.0), action, true);
         }
-        y = widgets::lines(ui, (inner.x, y), lh(14.0), &lines, note_style, *color);
+        y = widgets::lines(ui, (inner.x, y), lh(14.0), lines, note_style, *color);
     }
     // Buttons at the right, centred: Update now over Check now when something can be installed.
     let bx = inner.right() - buttons_w;

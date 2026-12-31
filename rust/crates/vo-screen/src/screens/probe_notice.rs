@@ -180,7 +180,7 @@ pub fn draw(ui: &mut Ui<Action>, notice: &Notice, ack: &Ack) {
             y += GAP;
         }
         let color = if i + 1 == blocks.len() { t.ink } else { t.ink_2 };
-        y = widgets::lines(ui, (inner.x, y), lh(BODY_SIZE), &lines, *style, color);
+        y = widgets::lines(ui, (inner.x, y), lh(BODY_SIZE), lines, *style, color);
     }
 
     let button = Rect::new(inner.x, inner.bottom() - BUTTON_H, inner.w, BUTTON_H);

@@ -432,16 +432,16 @@ fn ask(ui: &mut Ui<Action>, s: &State, view: &PlateView, job: &Job, queue: &Queu
     let (head, body) = content().split_top(48.0, GAP);
     let ink = ui.theme.ink;
     let not_now = say!(s.language(), "queue.plate.not_now");
-    let label = Label::new(&not_now, 17.0);
+    let label = Label::new(not_now, 17.0);
     let w = (label.width(ui) + 16.0).max(112.0);
     let button = Rect::new(head.right() - w, head.y, w, head.h);
     widgets::button(ui, button, ButtonKind::Plain, label, PlateAct::NotNow.into(), true);
     let title = say!(s.language(), "queue.plate.title");
     let room = button.x - GAP - head.x - 4.0;
-    let size = [24.0, 21.0, 18.0].into_iter().find(|size| ui.measure(&title, &TextStyle::new(*size, BOLD)) <= room);
+    let size = [24.0, 21.0, 18.0].into_iter().find(|size| ui.measure(title, &TextStyle::new(*size, BOLD)) <= room);
     let size = size.unwrap_or(18.0);
     let top = head.center_y() - lh(size) / 2.0;
-    widgets::text_fit(ui, head.x + 4.0, top, lh(size), &title, TextStyle::new(size, BOLD), ink, room);
+    widgets::text_fit(ui, head.x + 4.0, top, lh(size), title, TextStyle::new(size, BOLD), ink, room);
 
     let Some(first) = queue.entries.first() else { return };
     match ended_print(s, job, queue) {
@@ -463,7 +463,7 @@ fn next_print(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue, f
     picture(ui, s, pic, &first.key(), NEXT_PICTURE);
     let x = pic.right() + 16.0;
     let w = inner.right() - x;
-    widgets::section_label(ui, x, inner.y, &say!(s.language(), "queue.next_print"));
+    widgets::section_label(ui, x, inner.y, say!(s.language(), "queue.next_print"));
     let mut y = inner.y + lh(12.5) + 4.0;
     name(ui, s, (x, y), first, 21.0, w);
     y += lh(21.0);
@@ -489,7 +489,7 @@ fn next_print(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue, f
             button,
             ButtonKind::Primary,
             (icon, 20.0),
-            &say!(s.language(), "queue.plate.start_next"),
+            say!(s.language(), "queue.plate.start_next"),
             17.0,
             start,
             enabled,
@@ -843,10 +843,10 @@ fn video(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue) {
     let x = pic.right() + 16.0;
     let w = inner.right() - x;
     let waits = TextStyle::new(16.0, REGULAR);
-    let lines = widgets::wrap(ui, &say!(s.language(), "queue.video.waits"), &waits, w, 2);
+    let lines = widgets::wrap(ui, say!(s.language(), "queue.video.waits"), &waits, w, 2);
     let line = if lines.len() > 1 { 16.0 * 1.25 } else { lh(16.0) };
     let mut y = pic.center_y() - (lh(12.5) + lh(21.0) + lines.len() as f32 * line) / 2.0;
-    widgets::section_label(ui, x, y, &say!(s.language(), "queue.next_print"));
+    widgets::section_label(ui, x, y, say!(s.language(), "queue.next_print"));
     y += lh(12.5);
     widgets::text_fit(
         ui,
@@ -894,7 +894,7 @@ fn video(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue) {
         right,
         ButtonKind::Plain,
         (Icon::Play, 19.0),
-        &say!(s.language(), "queue.video.skip"),
+        say!(s.language(), "queue.video.skip"),
         16.0,
         skip,
         ready && !stopping,
@@ -971,7 +971,7 @@ fn backups(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue, slot
         let card = Rect::new(backups_area().x, y, backups_area().w, source.candidates.len() as f32 * BACKUP_ROW);
         widgets::card(ui, card);
         let use_it = say!(language, "queue.backup.use");
-        let button_w = Label::new(&use_it, 17.0).width(ui) + 16.0;
+        let button_w = Label::new(use_it, 17.0).width(ui) + 16.0;
         let first = source.candidates.iter().copied().find(|n| Some(*n) != takes_over);
         for (i, n) in source.candidates.iter().copied().enumerate() {
             let row = Rect::new(card.x, y, card.w, BACKUP_ROW);
@@ -993,7 +993,7 @@ fn backups(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue, slot
                 let button = Rect::new(right - button_w, cy - 24.0, button_w, 48.0);
                 let kind = if Some(n) == first { ButtonKind::Primary } else { ButtonKind::Plain };
                 let action = PlateAct::UseBackup(slot, n).into();
-                widgets::button(ui, button, kind, Label::new(&use_it, 17.0), action, s.printer.ready());
+                widgets::button(ui, button, kind, Label::new(use_it, 17.0), action, s.printer.ready());
                 right = button.x - GAP;
             }
             let (bold, plain) = (TextStyle::new(19.0, BOLD), TextStyle::new(19.0, 500));
@@ -1084,7 +1084,7 @@ pub fn home_card(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue
     match &cant {
         Some((_, true)) => {
             let words = choose_text(first, s.language());
-            let label = Label::new(&words, 17.0);
+            let label = Label::new(words, 17.0);
             let w = if start.is_some() { (label.width(ui) + 8.0).min(row.w * 0.45) } else { row.w };
             let (left, right) = row.split_left(w, 8.0);
             let choose = Action::Queue(QueueAct::Choose(first.id.clone()));
@@ -1110,13 +1110,13 @@ fn clear_start(ui: &mut Ui<Action>, s: &State, view: &PlateView, entry: &Queued,
     let enabled = free(s, view);
     if !other {
         let icon = sending(view, &entry.id, Icon::Play);
-        return answer(ui, r, ButtonKind::Primary, (icon, 18.0), &words, 16.0, action, enabled);
+        return answer(ui, r, ButtonKind::Primary, (icon, 18.0), words, 16.0, action, enabled);
     }
     widgets::blank_button(ui, r, ButtonKind::Primary, action, enabled);
     let ink = ui.theme.on_accent;
     let ink = if enabled { ink } else { ink.with_alpha(0.45) };
     let room = r.w - 24.0;
-    let size = [15.0, 14.0, 13.0].into_iter().find(|size| ui.measure(&words, &TextStyle::new(*size, CONTROL)) <= room);
+    let size = [15.0, 14.0, 13.0].into_iter().find(|size| ui.measure(words, &TextStyle::new(*size, CONTROL)) <= room);
     let rows = [
         (words.to_string(), TextStyle::new(size.unwrap_or(13.0), CONTROL)),
         (entry.name(s.language()), TextStyle::new(14.0, 500)),
@@ -1139,7 +1139,7 @@ fn queue_link(ui: &mut Ui<Action>, s: &State, queue: &Queue, r: Rect) {
     // The chevron's own margin reaches past the edge.
     let mut x = r.right() + 4.0 - w;
     if ui.measure(&next.to_uppercase(), &widgets::SECTION_LABEL) + 12.0 + w <= r.w {
-        widgets::section_label(ui, r.x, r.y, &next);
+        widgets::section_label(ui, r.x, r.y, next);
     } else {
         x = r.x;
     }
@@ -1206,7 +1206,7 @@ pub fn scheduled_and_next(
         ((_, None), Some((_, true))) => {
             let choose = Action::Queue(QueueAct::Choose(first.id.clone()));
             let words = choose_text(first, s.language());
-            widgets::button(ui, button, ButtonKind::Plain, Label::new(&words, 16.0), choose, s.printer.ready());
+            widgets::button(ui, button, ButtonKind::Plain, Label::new(words, 16.0), choose, s.printer.ready());
         }
         ((_, Some(other)), Some(_)) => clear_start(ui, s, view, other, true, button),
         (_, None) => clear_start(ui, s, view, first, false, button),

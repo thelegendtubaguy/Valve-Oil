@@ -336,7 +336,7 @@ fn card(ui: &mut Ui<Action>, peers: &Peers, pairing: &Pairing, sending: bool) {
 
     let mut y = left.bottom() - tail_h;
     for (lines, style, height, ink) in paragraphs {
-        y = widgets::lines(ui, (left.x, y), height, &lines, style, ink);
+        y = widgets::lines(ui, (left.x, y), height, lines, style, ink);
         y += 6.0;
     }
 
