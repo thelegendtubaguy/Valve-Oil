@@ -1,5 +1,5 @@
-//! A fast hash for frame diffs and caches (Firefox's and rustc's FxHash). Not for anything an attacker controls the
-//! keys of: frames and cache keys come from this program.
+//! A fast hash for frame diffs and caches: Firefox's and rustc's FxHash, with each product's high half folded in. Not
+//! for anything an attacker controls the keys of: frames and cache keys come from this program.
 
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -13,7 +13,10 @@ pub struct FxHasher {
 impl FxHasher {
     #[inline]
     fn add(&mut self, word: u64) {
-        self.hash = (self.hash.rotate_left(5) ^ word).wrapping_mul(SEED);
+        // Without the fold, a word's last byte reaches only the product's top bits, where the next word's first byte
+        // can cancel it: "Layer 106" and "Layer 189" hashed alike, and the caches compare nothing but the hash.
+        let product = (self.hash.rotate_left(5) ^ word) as u128 * SEED as u128;
+        self.hash = product as u64 ^ (product >> 64) as u64;
     }
 }
 
@@ -83,5 +86,30 @@ mod tests {
         assert_ne!(hash_of("41°"), hash_of("42°"));
         assert_ne!(hash_of("ab"), hash_of("ab\0"));
         assert_ne!(hash_of(&(1u32, 2u32)), hash_of(&(2u32, 1u32)));
+    }
+
+    #[test]
+    fn a_prints_numbers_hash_apart_in_every_language() {
+        // The shaped line cache tells lines apart by their hash alone (`Fonts::shaped`).
+        let labels: [fn(u32) -> String; 9] = [
+            |n| format!("{n}. réteg"),
+            |n| format!("Layer {n}"),
+            |n| format!("Couche {n}"),
+            |n| format!("Слой {n}"),
+            |n| format!("第 {n} 层"),
+            |n| format!("レイヤー {n}"),
+            |n| format!("/ {n}"),
+            |n| format!("Spool {n}"),
+            |n| format!("{:09}", n * 7919),
+        ];
+        let mut seen = FxHashMap::default();
+        for label in labels {
+            for n in 0..20_000 {
+                let text = label(n);
+                if let Some(other) = seen.insert(hash_of(text.as_str()), text.clone()) {
+                    panic!("{other:?} and {text:?} hash alike");
+                }
+            }
+        }
     }
 }
