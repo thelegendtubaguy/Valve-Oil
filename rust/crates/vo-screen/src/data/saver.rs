@@ -315,17 +315,12 @@ pub fn read_rain(path: &Path, file: &str) -> Option<Rain> {
     (lines.len() >= 20).then(|| Rain { file: file.to_string(), lines })
 }
 
-/// The timelapse picture Moonraker's timelapse wrote for a print, in `dir`, written within [`TIMELAPSE_AFTER`] of the
-/// print's end. The newest such picture wins. Moonraker's timelapse, QIDI's and moonraker-timelapse alike, names it
-/// `timelapse_<file>_<date>.jpg` with the file's whole name (`timelapse_stand.gcode.3mf_20261205_1430.jpg`), beside
-/// the `.mp4`. A picture named for the file without its `.gcode` or `.gcode.3mf` (`timelapse_stand_20261205_1430.jpg`)
-/// is taken too. The date, `%Y%m%d_%H%M` unless set otherwise, holds no dot, which tells `stand.gcode`'s pictures from
-/// `stand_2.gcode`'s.
-pub fn timelapse_picture(dir: &Path, filename: &str, end_time: f64) -> Option<std::path::PathBuf> {
-    timelapse_pictures(dir, &[(filename, end_time)]).pop().flatten()
-}
-
-/// [`timelapse_picture`] for each of `prints` (file name, end time), in order, from one read of `dir`.
+/// The timelapse picture Moonraker's timelapse wrote for each of `prints` (file name, end time), in order, from one read
+/// of `dir`, written within [`TIMELAPSE_AFTER`] of the print's end. The newest such picture wins. Moonraker's timelapse,
+/// QIDI's and moonraker-timelapse alike, names it `timelapse_<file>_<date>.jpg` with the file's whole name
+/// (`timelapse_stand.gcode.3mf_20261205_1430.jpg`), beside the `.mp4`. A picture named for the file without its `.gcode`
+/// or `.gcode.3mf` (`timelapse_stand_20261205_1430.jpg`) is taken too. The date, `%Y%m%d_%H%M` unless set otherwise,
+/// holds no dot, which tells `stand.gcode`'s pictures from `stand_2.gcode`'s.
 pub fn timelapse_pictures(dir: &Path, prints: &[(&str, f64)]) -> Vec<Option<PathBuf>> {
     let names: Vec<(String, String)> = prints
         .iter()
@@ -644,6 +639,8 @@ mod tests {
 
     #[test]
     fn a_print_takes_its_timelapse_picture_written_after_it_ended() {
+        let timelapse_picture =
+            |dir: &Path, name: &str, end: f64| timelapse_pictures(dir, &[(name, end)]).pop().flatten();
         let dir = std::env::temp_dir().join(format!("vo-saver-timelapse-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         // A 64 by 36 frame, mid grey.

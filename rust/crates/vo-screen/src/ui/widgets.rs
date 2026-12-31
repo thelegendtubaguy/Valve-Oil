@@ -10,7 +10,7 @@ use crate::data::printer::TempLog;
 use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
-use crate::gfx::text::{baseline, Fonts, TextStyle, LINE_NORMAL};
+use crate::gfx::text::{baseline, Fonts, TextStyle};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -55,11 +55,6 @@ pub fn fitting<A: Clone + PartialEq>(ui: &Ui<A>, s: &str, style: TextStyle, widt
 /// and the mockups inherit. Classes such as `leading-tight` (1.25) and `leading-none` (1) set their own.
 pub const fn lh(size: f32) -> f32 {
     1.5 * size
-}
-
-/// The height of a line with CSS `line-height: normal` (Montserrat's ascender plus descender).
-pub fn lh_normal(size: f32) -> f32 {
-    LINE_NORMAL * size
 }
 
 /// Text in a line box `line_height` tall at `top`, from `x`. Returns its width.

@@ -227,13 +227,9 @@ pub fn next_slide(s: &State, now: f64) -> Option<&GalleryItem> {
 }
 
 fn gallery<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
-    let items = &s.saver.gallery;
-    if items.is_empty() {
-        return;
-    }
+    let (items, Some(item)) = (&s.saver.gallery, slide_at(s, s.now)) else { return };
     let t = ui.theme;
     let slide = (s.now / SLIDE).floor() as u64;
-    let item: &GalleryItem = &items[(slide % items.len() as u64) as usize];
     // Each print takes the other side from the last, a little higher or lower, and the whole drifts.
     let right = slide % 2 == 1;
     let jitter = spread(slide);

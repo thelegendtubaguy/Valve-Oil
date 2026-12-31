@@ -184,16 +184,13 @@ pub fn make(
     icons: &crate::gfx::icons::Icons,
 ) -> (Option<Rc<Image>>, Option<Rc<Image>>) {
     use crate::gfx::canvas::Canvas;
-    use crate::gfx::geom::IRect;
     use crate::gfx::image::Shrink;
-    use crate::ui::frame::{band_rows, SCREEN};
+    use crate::ui::frame::{band_rows, bands, SCREEN};
     let (w, h) = (SCREEN.w as usize, SCREEN.h as usize);
     let shrink = |size: (usize, usize)| (size, Shrink::new(w, h, size));
     let mut shrinks = [card.then(|| shrink(preview_size())), row.then(|| shrink(ROW_PREVIEW))];
-    let rows = band_rows(SCREEN.w);
-    let mut data = vec![0u32; (rows * SCREEN.w) as usize];
-    for y in (0..SCREEN.h).step_by(rows as usize) {
-        let band = IRect::new(0, y, SCREEN.w, rows.min(SCREEN.h - y));
+    let mut data = vec![0u32; (band_rows(SCREEN.w) * SCREEN.w) as usize];
+    for band in bands(SCREEN) {
         let data = &mut data[..(band.w * band.h) as usize];
         let mut canvas = Canvas::new(data, band, fonts, icons);
         canvas.clear(Color::BLACK);
