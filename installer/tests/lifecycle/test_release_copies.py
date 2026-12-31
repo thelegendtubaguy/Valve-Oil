@@ -93,6 +93,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body) if length is None else length))
         if self.server.keep:
             self.send_header("X-VO-Keep", "1")
+        if status == 200 and self.path.startswith("/release/"):
+            self.send_header("X-VO-From", json.dumps("Büro Max 4"))
         self.end_headers()
         with contextlib.suppress(ConnectionError):
             half = len(body) // 2 if self.path.startswith("/release/") else 0
@@ -340,6 +342,20 @@ class ReleaseCopyTests(unittest.TestCase):
         self.assertEqual((self.paths.bundle_root / "release").read_text(encoding="utf-8"), "old")
         self.assertNotIn("/github.tar.gz", self.server.asked)
         self.assertEqual(self.kept_files(), [])
+
+    def test_update_now_names_the_printer_it_copies_from(self):
+        labels = []
+        done, _found = self.during_the_copy(lambda: labels.append(self.last_run().step_label))
+        self.assertTrue(done, self.output.getvalue())
+        self.assertEqual(labels, ["Copying the latest Valve Oil release from Büro Max 4"])
+        self.assertIn(labels[0], self.output.getvalue())
+        self.assertNotIn(update_now.DOWNLOADING, self.output.getvalue())
+
+    def test_update_now_says_it_downloads_after_a_copy_that_failed(self):
+        self.server.answers = [(200, ARCHIVE[: 1 << 20], len(ARCHIVE))]
+        done, _clock = self.update_now()
+        self.assertTrue(done, self.output.getvalue())
+        self.assertIn(update_now.DOWNLOADING, self.output.getvalue())
 
     def test_an_install_by_hand_during_the_copy_ends_it(self):
         done, found = self.during_the_copy(

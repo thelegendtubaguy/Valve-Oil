@@ -557,7 +557,7 @@ class ReleaseCase(PeersCase):
         self.pair(one, other)
         self.keep(one)
         status, headers, archive = self.get(other)
-        self.assertEqual((status, headers["X-VO-Keep"]), (200, "1"))
+        self.assertEqual((status, headers["X-VO-Keep"], headers["X-VO-From"]), (200, "1", '"Max 4"'))
         self.assertEqual(archive, self.ARCHIVE)
         # What went over the network doesn't show it.
         self.assertNotIn(self.ARCHIVE[:256], b"".join(answer for *_, answer in self.network.passed))
