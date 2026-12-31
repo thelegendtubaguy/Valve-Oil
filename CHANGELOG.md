@@ -3,6 +3,12 @@
 ## 26.12.30.1
 - When **Update now** copies a release from a paired printer, Valve Oil UI and the VO screen now say which printer it copies from.
 
+## 26.12.28.2
+- The force of wiping the nozzle no longer counts toward the limit when a filament's pressure advance or max flow is measured. On a Q2, it could end the measurement with `the extruder slips or presses too hard above 4 mm3/s` while the filament itself stayed under the limit.
+- Telegram no longer refuses a notification because a file name, the printer's name, or an error has a `<` in it. In emails, such text and line breaks now show as they should.
+- The support bundle now says which kinds of notification service are set up and why the last message to each failed, including a test message. It leaves out their tokens, addresses, and the names you gave them.
+- With nothing loaded, the Spoolman card in Valve Oil UI no longer shows the external spool as loaded. **Change spool** is hidden then while a slot has a spool, since it moved the spool you picked from its Box slot to the external spool. Tap a slot on the card to choose its spool.
+
 ## 26.12.28.1
 - Prints can now wait in a queue, each with its own QIDI Box slots, bed mesh, polar cooler, and number of copies. Add them before or during a print, in Valve Oil UI's print dialog or the VO screen's print options. When a print ends, Valve Oil UI and the VO screen ask whether the build plate is clear, and the next print starts only once you say it is. See [Queue prints](docs/print-start.md#queue-prints).
 - The question also offers to print the last one again, after a cancelled or failed print too.
