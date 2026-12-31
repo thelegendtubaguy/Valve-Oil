@@ -28,8 +28,7 @@ impl App {
         match g {
             Gesture::Press(x, y) => self.pressed = hit(&self.hits, x, y),
             Gesture::Tap(x, y) => {
-                self.pressed = None;
-                if let Some(action @ Action::ProbeNotice(_)) = hit(&self.hits, x, y) {
+                if let Some(action @ Action::ProbeNotice(_)) = self.tapped(x, y) {
                     self.act(action);
                 }
             }

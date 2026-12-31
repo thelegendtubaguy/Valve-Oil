@@ -896,17 +896,17 @@ impl App {
                 self.files_drag_end();
             }
             Gesture::Tap(x, y) => {
-                self.pressed = None;
                 self.dirty = true;
-                if self.slide((x, y), (x, y), true) {
-                    return;
-                }
-                if let Some(action) = hit(&self.hits, x, y) {
-                    self.act(action);
+                match self.tapped(x, y) {
+                    Some(Action::Settings(screens::settings::Act::Brightness)) => {
+                        self.slide((x, y), (x, y), true);
+                    }
+                    Some(action) => self.act(action),
+                    None => {}
                 }
             }
             Gesture::Hold(x, y) => {
-                if let Some(action) = hit(&self.hits, x, y) {
+                if let Some(action) = hit(&self.hits, x, y).filter(|action| self.pressed.as_ref() == Some(action)) {
                     self.held(action);
                 }
             }
@@ -944,6 +944,16 @@ impl App {
                 self.files_drag_end();
             }
         }
+    }
+
+    /// What a tap at (x, y) acts on: what the finger went down on, while it's still there. A page that changed under the
+    /// finger does nothing, so a tap never starts another print or presses another button than the one touched. A switch
+    /// names the state it turns to, so one that the printer turned meanwhile still takes the state the operator asked for.
+    pub(super) fn tapped(&mut self, x: f32, y: f32) -> Option<Action> {
+        let pressed = self.pressed.take()?;
+        let (_, there) = self.hits.iter().rev().find(|(r, _)| r.contains(x, y))?;
+        let switch = |a: &Action| format!("{a:?}").replace("true", "false");
+        (*there == pressed || switch(there) == switch(&pressed)).then_some(pressed)
     }
 
     /// The press decides which Box list, strip or backup handle owns a drag.
@@ -2202,6 +2212,44 @@ mod tests {
 
     fn metadata_asked(app: &App) -> usize {
         app.pending.values().filter(|r| matches!(r, Req::Meta(_))).count()
+    }
+
+    #[test]
+    fn a_tap_acts_only_on_what_the_finger_went_down_on() {
+        use crate::screens::plate::PlateAct;
+        use crate::screens::settings::Act;
+        let r = Rect::new(100.0, 100.0, 80.0, 56.0);
+        let tap = |app: &mut App, down: Action, up: Action| {
+            app.hits = vec![(r, down)];
+            app.gesture(Gesture::Press(120.0, 120.0));
+            app.hits = vec![(r, up)];
+            app.gesture(Gesture::Tap(120.0, 120.0));
+        };
+        let mut app = app();
+        tap(&mut app, Action::Tab(Tab::Files), Action::Tab(Tab::Settings));
+        assert_eq!(app.view.tab, Tab::Home, "the page changed under the finger");
+        let start = |id: &str| Action::Plate(PlateAct::Start(id.into()));
+        app.hits = vec![(r, start("1"))];
+        app.gesture(Gesture::Press(120.0, 120.0));
+        app.hits = vec![(r, start("2"))];
+        assert_eq!(app.tapped(120.0, 120.0), None, "another print is next now");
+        app.gesture(Gesture::Tap(120.0, 120.0));
+        assert_eq!(app.view.tab, Tab::Home, "and a tap with nothing pressed does nothing");
+        tap(&mut app, Action::Tab(Tab::Files), Action::Tab(Tab::Files));
+        assert_eq!(app.view.tab, Tab::Files);
+        // A switch that turned meanwhile takes the state asked for.
+        let during = |on| Action::Settings(Act::SleepDuringPrint(on));
+        tap(&mut app, during(true), during(false));
+        assert!(app.state.system.prefs.sleep_during_print);
+        // Cancel that comes up under a held finger isn't held.
+        app.hits = vec![(r, Action::Tune)];
+        app.gesture(Gesture::Press(120.0, 120.0));
+        app.hits = vec![(r, Action::Cancel)];
+        app.gesture(Gesture::Hold(120.0, 120.0));
+        assert_eq!(app.view.print.cancel_hold, None);
+        app.gesture(Gesture::Press(120.0, 120.0));
+        app.gesture(Gesture::Hold(120.0, 120.0));
+        assert!(app.view.print.cancel_hold.is_some());
     }
 
     #[test]

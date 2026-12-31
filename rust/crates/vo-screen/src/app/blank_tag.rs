@@ -27,9 +27,8 @@ impl App {
         let hit = self.hits.iter().rev().find(|(r, _)| r.contains(at.0, at.1)).map(|(_, a)| a.clone());
         match g {
             Gesture::Press(..) => self.pressed = hit,
-            Gesture::Tap(..) => {
-                self.pressed = None;
-                if let Some(action @ (Action::BlankTag(_) | Action::DismissToast)) = hit {
+            Gesture::Tap(x, y) => {
+                if let Some(action @ (Action::BlankTag(_) | Action::DismissToast)) = self.tapped(*x, *y) {
                     self.act(action);
                 }
             }
