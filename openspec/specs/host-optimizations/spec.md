@@ -185,6 +185,20 @@ The installer SHALL install the package's Moonraker fixes module into QIDI's Moo
 - **THEN** it removes the path file, then the module, and restarts Moonraker, leaving QIDI's virtualenv as it was
 - **AND** a file changed after install is preserved and reported
 
+#### Scenario: Moonraker answers during long file work
+- **WHEN** a print start copies its file, or a timelapse's frames are saved as a zip
+- **THEN** Moonraker keeps answering other requests and sending updates
+- **AND** a second start waits for the first, and is refused once that one prints, so the file being copied stays in place
+- **AND** a file that can't be copied fails the start with the same errors as without Valve Oil
+
+#### Scenario: Moonraker's statistics
+- **WHEN** Moonraker sends its once-a-second statistics
+- **THEN** they hold the same fields in the same units as without Valve Oil
+
+#### Scenario: Another version of a Moonraker component
+- **WHEN** a component the module changes isn't one it was reviewed with
+- **THEN** Moonraker runs that component as it is
+
 ### Requirement: Moonraker speedup packages
 The installer SHALL make the `msgspec` and `uvloop` packages that QIDI's Moonraker already uses when importable available to it, and the same packages to QIDI's Klipper for Valve Oil's status encoding, from pinned, checksum-verified wheels in the release bundle, without replacing anything in QIDI's Moonraker or Klipper virtualenv, and SHALL keep the change reversible.
 
