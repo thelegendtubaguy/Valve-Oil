@@ -93,7 +93,7 @@ Browsers don't offer to install it as an app, because the printer serves it over
 
 Valve Oil's [saved settings](settings.md#saved-settings) are in **Settings**, on **Printing**, **Filament and Box**, **Hardware**, and **Alerts**. The sweeping resonance test is in **Tune → Motion**, and the Box link monitor is in **System → Diagnostics**. Each is saved on the printer as soon as you change it, as `SAVE_VARIABLE` does, so it applies to every browser and the touchscreen. It takes effect at once unless it says it waits for Klipper to restart.
 
-- Settings the printer has no use for aren't shown. The X/Y homing guard, step-loss, and [hotend and mainboard fan](tools.md#max-4-fans) settings are only on the Max 4, and the QIDI Box settings need a Box. The circulation fan and heater switching settings need a USB Box, and the fans' heating plate temperatures show once a fan is set below 100%.
+- Settings the printer has no use for aren't shown. The X/Y homing guard, step-loss, [quiet Z motors](tools.md#max-4-z-motors), and [hotend and mainboard fan](tools.md#max-4-fans) settings are only on the Max 4, and the QIDI Box settings need a Box. The circulation fan and heater switching settings need a USB Box, and the fans' heating plate temperatures show once a fan is set below 100%.
 - A setting that does nothing while another is off shows once that one is on, such as the hours of **Quiet hours**.
 - Settings few people need are under **Advanced**. Press it to open them.
 - Turning on **Correct the position after a slip** turns the step-loss monitor on too, and the monitor stays on until it's turned off.

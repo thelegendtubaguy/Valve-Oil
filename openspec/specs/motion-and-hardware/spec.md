@@ -541,6 +541,17 @@ On the Max 4, Valve Oil's configuration SHALL let the saved variable `vo_board_f
 - **WHEN** `vo_board_fan_speed` was applied and is then removed
 - **THEN** the fan goes back to `printer.cfg`'s speed
 
+### Requirement: Max 4 Z motors stay quiet while printing
+On the Max 4, both Z motor drivers SHALL stay in the quiet StealthChop mode `printer.cfg` sets while a print runs, where QIDI switches them to the louder SpreadCycle. The saved variable `vo_quiet_z_motors` set to `0` SHALL bring QIDI's switch back, taking effect at the next print start or resume. Both drivers SHALL always be in the same mode. Valve Oil UI's Settings and the VO screen's Settings → Printer SHALL show the setting on the Max 4 only, on while nothing is saved.
+
+#### Scenario: Unset
+- **WHEN** a Max 4 print starts, pauses, and resumes with `vo_quiet_z_motors` unset
+- **THEN** both Z drivers stay in StealthChop throughout
+
+#### Scenario: Turned off
+- **WHEN** `vo_quiet_z_motors` is `0` and a Max 4 print starts, pauses, and resumes
+- **THEN** both Z drivers run in SpreadCycle while it prints and in StealthChop while it's paused
+
 ### Requirement: Q2 motion follows its own hardware
 On the Q2, Valve Oil's macros SHALL use QIDI's Q2 homing sequence, positions, wiper, and scrape moves, and QIDI's Q2 cutter and waste-chute positions, under the same macro names as on the other printers, at QIDI's Q2 speeds and accelerations except in the common moves, which keep their own speeds and accelerations up to the Q2's top speed, QIDI's fastest Q2 travel speed, and SHALL issue no QIDI closed-loop driver command.
 

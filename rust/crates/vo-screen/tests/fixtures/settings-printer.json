@@ -10,6 +10,7 @@
     "fan_generic auxiliary_cooling_fan",
     "save_variables",
     "output_pin polar_cooler",
+    "closed_loop x",
     "vo_motors_off",
     "vo_bed_mesh_grid",
     "vo_measure_z_offset",

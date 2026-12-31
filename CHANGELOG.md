@@ -1,6 +1,7 @@
 # Changelog
 
 ## 26.12.30.1
+- The Max 4's Z motors are now quieter while it prints. QIDI switches them to a louder mode for every print, which it doesn't do on its other printers. To go back to it, turn off **Quiet Z motors while printing** in Valve Oil UI's **Settings → Hardware** or on the VO screen's **Settings → Printer**. See [Max 4 Z motors](docs/tools.md#max-4-z-motors).
 - Settings in Valve Oil UI are now on fewer pages, sorted by what they're for, such as **Printing**, **Filament and Box**, **Hardware**, and **Alerts**. Settings that few people need are under **Advanced**, and one that does nothing while another is off shows once that one is on. See [Settings](docs/valve-oil-ui.md#settings).
 - Valve Oil UI can search Settings by name, description, or common terms and take you to a match. See [Find a setting](docs/valve-oil-ui.md#find-a-setting).
 - **Updates** in Valve Oil UI is now a tab of **System**, which shows a dot while an update waits or runs. The installer's logs are with the other logs.

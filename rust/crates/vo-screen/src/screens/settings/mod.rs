@@ -336,6 +336,8 @@ pub enum Act {
     MeasureNewFilaments(bool),
     /// Polar cooler attached.
     PolarCoolerAttached(bool),
+    /// Keep the Z motors in their quiet mode while printing.
+    QuietZMotors(bool),
     /// Ask whether the cutter's blade was replaced.
     BladeReplaced,
     /// What a Box slot runout does.

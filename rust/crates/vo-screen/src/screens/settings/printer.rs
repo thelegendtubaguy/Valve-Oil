@@ -6,11 +6,12 @@
 //! The load alert's tune opens a list, as VO UI's `<select>`, with Play beside it, and its light is a switch, as is the
 //! light when a print finishes. Skew correction opens a list of Off and the skew profiles, which VO UI's Tune → Skew adds,
 //! once there is one. The bed mesh's area and probe points (`vo_bed_mesh_grid`) are a card of their own, each X and Y a
-//! value that opens the number keypad. Polar cooler attached is a switch on printers with the cooler's pin, the filament
-//! cutter's cuts are counted with Blade replaced beside them, and the fitted hotend and measuring new filaments during
-//! prints show on those that measure. Quiet hours are a card of their own: the switch and, while it's on, the start and end
-//! hours each opening a grid of the day's hours, the print speed and exhaust fan limit as − value +, and the lights and
-//! beeper switches. As in VO UI, a row that does nothing while a switch is off shows once that switch is on.
+//! value that opens the number keypad. Polar cooler attached is a switch on printers with the cooler's pin, as is
+//! Quiet Z motors while printing on the Max 4, the filament cutter's cuts are counted with Blade replaced beside them,
+//! and the fitted hotend and measuring new filaments during prints show on those that measure. Quiet hours are a card
+//! of their own: the switch and, while it's on, the start and end hours each opening a grid of the day's hours, the
+//! print speed and exhaust fan limit as − value +, and the lights and beeper switches. As in VO UI, a row that does
+//! nothing while a switch is off shows once that switch is on.
 
 use super::super::{filament_measure, hotend};
 use super::{open_button, row, row_height, stepper, Act, Choose, MeshKeypad};
@@ -390,6 +391,18 @@ fn polar_cooler_row(p: &Printer) -> bool {
 
 const POLAR_COOLER_TITLE: &str = "Polar cooler attached";
 
+/// Whether the Max 4's Z motors stay in their quiet mode while it prints: on unless saved off.
+pub fn quiet_z_motors(p: &Printer) -> bool {
+    switch(p, "vo_quiet_z_motors", true)
+}
+
+/// The Z motors' row shows with QIDI's closed-loop X/Y drivers, which only the Max 4 has (VO UI's `when`).
+fn quiet_z_motors_row(p: &Printer) -> bool {
+    p.has("closed_loop x")
+}
+
+const QUIET_Z_MOTORS_TITLE: &str = "Quiet Z motors while printing";
+
 const CUTTER_TITLE: &str = "Filament cutter";
 const BLADE_REPLACED: &str = "Blade replaced";
 
@@ -735,7 +748,9 @@ impl Section {
             Section::Alerts => &[Card::LoadAlert, Card::FinishLight, Card::QuietHours],
             Section::Camera => &[Card::Timelapse],
             Section::Filament => &[Card::Runout, Card::MeasureNewFilaments],
-            Section::Hardware => &[Card::Hotend, Card::PolarCooler, Card::Cutter, Card::Skew, Card::BedMesh],
+            Section::Hardware => {
+                &[Card::Hotend, Card::PolarCooler, Card::QuietZMotors, Card::Cutter, Card::Skew, Card::BedMesh]
+            }
             Section::Printing => &[Card::MeasureZOffset, Card::ChamberAuxFan, Card::MotorsOff],
         }
     }
@@ -751,6 +766,7 @@ enum Card {
     MeasureNewFilaments,
     Hotend,
     PolarCooler,
+    QuietZMotors,
     Cutter,
     Skew,
     BedMesh,
@@ -771,6 +787,7 @@ fn shows(s: &State, card: Card) -> bool {
         Card::MeasureNewFilaments => measured::known(p) && filament_measure::supported(s),
         Card::Hotend => measured::known(p),
         Card::PolarCooler => polar_cooler_row(p),
+        Card::QuietZMotors => quiet_z_motors_row(p),
         Card::Cutter => control::cut_count(p).is_some(),
         Card::Skew => !skew::profiles(p).is_empty(),
         Card::BedMesh => mesh_grid::read(p).is_some(),
@@ -793,7 +810,12 @@ fn card_height(ui: &Ui<Action>, s: &State, card: Card, quiet: Option<[u32; 2]>) 
         Card::MeasureZOffset => ROW * if measure_z_offset(p) { 2.0 } else { 1.0 },
         Card::ChamberAuxFan => choice_row_height(ui, CHAMBER_AUX_FAN_TITLE, &chamber_aux_fan_choices(ui)),
         Card::MotorsOff => choice_row_height(ui, MOTORS_OFF_TITLE, &motors_off_choices(ui, s)),
-        Card::FinishLight | Card::Timelapse | Card::MeasureNewFilaments | Card::Hotend | Card::PolarCooler => ROW,
+        Card::FinishLight
+        | Card::Timelapse
+        | Card::MeasureNewFilaments
+        | Card::Hotend
+        | Card::PolarCooler
+        | Card::QuietZMotors => ROW,
     }
 }
 
@@ -933,6 +955,10 @@ fn draw_card(ui: &mut Ui<Action>, s: &State, card: Card, y: f32, quiet: Option<[
         Card::PolarCooler => {
             let on = files::polar_cooler_attached(p);
             switch_row(ui, s, at, POLAR_COOLER_TITLE, None, on, Act::PolarCoolerAttached(!on));
+        }
+        Card::QuietZMotors => {
+            let on = quiet_z_motors(p);
+            switch_row(ui, s, at, QUIET_Z_MOTORS_TITLE, None, on, Act::QuietZMotors(!on));
         }
         Card::Cutter => {
             let r = row(ui, at, CUTTER_TITLE, cutter_text(s).as_deref(), true);
@@ -1217,6 +1243,7 @@ mod tests {
             expected.push(Action::Settings(Act::MeasureZOffset(true)));
             expected.push(Action::Settings(Act::MeasureNewFilaments(true)));
             expected.push(Action::Settings(Act::PolarCoolerAttached(false)));
+            expected.push(Action::Settings(Act::QuietZMotors(false)));
             expected.push(Action::Settings(Act::BladeReplaced));
             expected.extend(RunoutMode::ALL.map(|m| Action::Settings(Act::BoxRunout(m))));
             expected.extend([
@@ -1366,6 +1393,20 @@ mod tests {
         assert!(finish_light_row(&p));
         p.set_objects(&json!({"objects": ["neopixel RGB"]}));
         assert!(!finish_light_row(&p), "no module");
+    }
+
+    #[test]
+    fn reads_the_quiet_z_motors_as_vo_ui_does() {
+        let mut p = Printer::default();
+        p.set_objects(&json!({"objects": ["save_variables"]}));
+        assert!(!quiet_z_motors_row(&p), "not a Max 4");
+        p.set_objects(&json!({"objects": ["save_variables", "closed_loop x"]}));
+        assert!(quiet_z_motors_row(&p));
+        assert!(quiet_z_motors(&p), "unsaved");
+        for (saved, on) in [(json!(0), false), (json!(1), true)] {
+            p.merge(&json!({"save_variables": {"variables": {"vo_quiet_z_motors": saved}}}));
+            assert_eq!(quiet_z_motors(&p), on, "{saved}");
+        }
     }
 
     #[test]
