@@ -29,6 +29,8 @@ DATA = Path("/home/qidi/printer_data")
 PRINTER, NEAR, FAR = "192.168.1.50", "192.168.1.20", "203.0.113.9"
 DIFFERS = ("modified", "time", "eventtime", "size", "uuid", "last_seen", "job_id", "uid",
            "print_start_time", "vo_3mf_extractor")
+# Fields of a file that later Moonrakers than QIDI's have too
+LATER = {"file_processors", "filament_colors", "extruder_colors", "filament_temps", "referenced_tools"}
 # How the two colors lie in the spools of these slots
 DIRECTIONS = {4: "longitudinal", 5: "coaxial"}
 READ = "a" * 16  # one tag read, as Klipper names it
@@ -295,8 +297,9 @@ def answers(klipper: Klipper) -> dict[str, object]:
     found["told of files"] = sorted((event[0]["action"], event[0]["item"]["path"])
                                     for event in client.events("notify_filelist_changed"))
     folder = ask("GET", "/server/files/directory?path=gcodes&extended=true")[1]["result"]
-    found["a folder with its metadata"] = folder["root_info"], [entry for entry in folder["files"]
-                                                                if entry["filename"] in ("up.gcode", "up.3mf")]
+    found["a folder with its metadata"] = folder["root_info"], [
+        {key: value for key, value in entry.items() if key not in LATER} for entry in folder["files"]
+        if entry["filename"] in ("up.gcode", "up.3mf")]
     for name in ("up.gcode", "sub/in.gcode", "up.3mf", "slicer.gcode"):
         step(f"delete {name}", "DELETE", f"/server/files/gcodes/{name}")
     step("delete a folder", "DELETE", "/server/files/directory?path=gcodes/sub&force=true")
