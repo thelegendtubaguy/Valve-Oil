@@ -17,7 +17,7 @@
 - [Valve Oil UI](valve-oil-ui.md): this project's own web interface, at the printer's address, with everything Fluidd does on these printers, Valve Oil's settings, and its updates. Fluidd is at `/fluidd/`.
 - [The VO screen](vo-screen.md): Valve Oil's touchscreen app in place of QIDI's, its settings, and what happens when it can't run
 - [Valve Oil's Klipper](klipper.md): upstream Klipper v0.14 with QIDI's changes, run in place of QIDI's Klipper, and adding your own Klipper modules
-- [Trying Moonruster](moonruster.md): a Moonraker server written in Rust in place of QIDI's, for testers
+- [Moonruster](moonruster.md): the Moonraker server that runs in place of QIDI's, and how to keep QIDI's
 - [Tools](tools.md): pressure advance and max flow, load-cell check, probe and bed screw helpers, external spool runout sensor, input shaper calibration, Shake&Tune, bed soak test, saving without a restart, reloading macros
 - [Settings and commands](settings.md): everything you can change, in one table
 

@@ -719,6 +719,8 @@ def moonraker_urlopen(
             return _JsonResponse({"result": "ok"})
         if "/printer/info" in url:
             return _JsonResponse({"result": {"state": "ready", "process_id": process["pid"]}})
+        if url.endswith("/server/info"):
+            return _JsonResponse({"result": {"klippy_connected": True, "klippy_state": "ready"}})
         heater_status = _heater_status(url, heater_targets, state)
         if heater_status is not None:
             return _JsonResponse(heater_status)

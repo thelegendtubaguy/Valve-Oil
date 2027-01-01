@@ -5,11 +5,12 @@ printers' Debian and Python. Klipper is a stand-in on its socket.
 
 Each server writes a print's history, settings, and QIDI's record of a print for a power loss, and the other reads and
 changes them, on the one database, and reads no file again that the other has read. Each also has to give the printer's
-clients the same answers (scripts/moonruster_clients.py). Moonruster is then stopped from answering and killed, and has
-to give way to QIDI's Moonraker by itself. It also checks Moonruster's memory against the limit the launcher gives it, and that the license
+clients the same answers (scripts/moonruster_clients.py). An install's last part turns Moonruster on by itself, keeps
+QIDI's Moonraker where it has to, and puts it back when a program doesn't run. Moonruster is then stopped from answering
+and killed, and has to give way to QIDI's Moonraker by itself. It also checks Moonruster's memory against the limit the launcher gives it, and that the license
 notices are for the pinned source (scripts/rust_licenses.py).
 
-Needs Docker, and takes about five minutes once Moonruster (scripts/build_moonruster.py) and the image are built, most of it
+Needs Docker, and takes about seven minutes once Moonruster (scripts/build_moonruster.py) and the image are built, most of it
 waiting for systemd's watchdog.
 """
 from __future__ import annotations
@@ -23,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import traceback
 import zipfile
@@ -76,6 +78,21 @@ upstream apiserver { ip_hash; server 127.0.0.1:7125; }
 upstream mjpgstreamer1 { ip_hash; server 127.0.0.1:8080; }
 """ + "".join(f"upstream mjpgstreamer{number} {{ server 127.0.0.1:{8078 + number}; }}\n" for number in (2, 3, 4))
 SERVICE = "[Service]\nExecStart=/bin/sleep infinity\n"
+# What an install does about Moonraker (installer/runtime/runner.py), once "changed" its files.
+INSTALL = """
+import os, sys
+from pathlib import Path
+from installer.runtime import moonruster, sudo, system_optimizations
+from installer.runtime.cli import resolve_runtime_paths
+from installer.runtime.reporter import PlainReporter
+environ, reporter = dict(os.environ), PlainReporter(sys.stdout)
+paths = resolve_runtime_paths(bundle_root=Path.cwd(), environ=environ)
+if "changed" in sys.argv:
+    system_optimizations._ServiceRestarts(
+        paths=paths, root=Path("/"), run=moonruster.subprocess.run, urlopen=moonruster.urllib.request.urlopen,
+        sudo_password=sudo.PUBLIC_DEFAULT_SUDO_PASSWORD)._restart_moonraker(required=True)
+moonruster.settle(paths=paths, reporter=reporter, environ=environ)
+"""
 
 
 def qidi_moonraker() -> Path:
@@ -174,8 +191,35 @@ def moonruster(action: str) -> str:
     done = subprocess.run(["runuser", "-u", "qidi", "--", str(HOME / "valve-oil/moonruster.sh"), action],
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
     print(done.stdout, end="", flush=True)
-    assert done.returncode == 0 and "isn't running" not in done.stdout, journal()
+    assert done.returncode == 0 and "doesn't answer" not in done.stdout, journal()
     return done.stdout
+
+
+def install(what: str, *arguments: str) -> str:
+    """An install's part, as the printer's user. Prints how long it took, and how long nothing answered."""
+    answered, gap, done = time.monotonic(), 0.0, False
+
+    def watch() -> None:
+        nonlocal answered, gap
+        while not done:
+            try:
+                request("GET", "/server/info")
+                gap, answered = max(gap, time.monotonic() - answered), time.monotonic()
+            except (OSError, AssertionError, http.client.HTTPException):
+                pass
+            time.sleep(0.02)
+
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
+    started = time.monotonic()
+    said = subprocess.run(["runuser", "-u", "qidi", "--", f"{HOME}/moonraker-env/bin/python", "-c", INSTALL, *arguments],
+                          cwd=HOME / "valve-oil", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True, check=False)
+    took, done = time.monotonic() - started, True
+    watcher.join()
+    print(f"{said.stdout}an install with {what} took {took:.1f} s more, and nothing answered for {gap:.1f} s", flush=True)
+    assert said.returncode == 0, journal()
+    return said.stdout
 
 
 def history() -> list[tuple]:
@@ -235,24 +279,52 @@ class Check:
         answers = self.clients("qidi")  # its prints end the record of one the power ended
         self.write("qidi")
         assert "Moonruster is off" in moonruster("status")
-        moonruster("on")
+        install("nothing installed before")
+        self.read("moonruster")
+        _, pid = running()
+        install("the same release")
+        assert running() == ("moonruster", pid)
+        install("changes to QIDI's Moonraker", "changed")
         self.read("moonruster")
         assert "is on and runs" in moonruster("status")
         self.write("moonruster")
         moonruster("off")
         self.read("qidi")
         assert not DROPIN.exists() and not NOTE.exists() and COPY.exists()
+        install("Moonruster turned off")
         self.write("qidi")
         moonruster("on")
         self.clients("moonruster", answers)
         self.write("moonruster")
         self.memory()
+        self.installs()
         self.gives_way()
         self.write("qidi")
         moonruster("on")
         self.read("moonruster")
         moonruster("off")
         self.read("qidi")
+
+    def installs(self) -> None:
+        """Installs that have to keep QIDI's Moonraker, and one after each that may run Moonruster again."""
+        conf = DATA / "config/moonraker.conf"
+        text = conf.read_text()
+        conf.write_text(text + "\n[notifier phone]\nurl: tgram://1/2\n")
+        assert "can't use [notifier phone]" in install("a section added")
+        self.read("qidi")
+        conf.write_text(text)
+        install("the section gone")
+        self.read("moonruster")
+        program = HOME / "valve-oil/installer/system/moonruster/moonruster"
+        for what, does in (("a program that stops at once", "exit 1"), ("a program that never answers", "exec sleep 600")):
+            program.write_text(f'#!/bin/sh\n[ "$1" = --unsupported ] && exit 0\n{does}\n')
+            assert "so QIDI's Moonraker runs" in install(what)
+            self.read("qidi")
+            assert not DROPIN.exists() and "runs since" in moonruster("status")
+            assert install("that program again").strip() == ""
+        shutil.copy("/moonruster", program)
+        install("a program that runs again")
+        self.read("moonruster")
 
     def clients(self, server: str, expected: dict | None = None) -> dict:
         """What the printer's clients get from this server, and whether it's `expected`."""

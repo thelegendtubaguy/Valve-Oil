@@ -376,6 +376,7 @@ class HostCommands:
             raise CalledProcessError(result.returncode, argv, result.stdout, result.stderr)
         return result
 
+    unsupported_sections = ""
     # Set while the run being tested started as root, as through systemd-run, so sudo asks for no password.
     as_root = False
 
@@ -409,6 +410,8 @@ class HostCommands:
         """One command, without sudo. Returns its result, or raises _Failed or OSError for a failure."""
         if argv in (["-v"], ["-k", "-v"]):
             return _result(argv, binary=binary)
+        if argv[1:2] == ["--unsupported"]:
+            return _result(argv, stdout=self.unsupported_sections)  # Moonruster, asked what of moonraker.conf it has nothing for
         name = argv[0] if argv else ""
         handler: Callable | None = self.HANDLERS.get(name)
         if handler is None and name.startswith("/etc/init.d/"):
@@ -963,7 +966,23 @@ class HostCommands:
         from installer.tests.helpers import touchscreen_may_start
         from installer.runtime import touchscreen as screen
 
-        if verb == "disable":
+        from installer.tests.host import moonraker_unit
+
+        if units[-1:] == [moonraker_unit.SERVICE] and verb in ("start", "stop", "restart") \
+                and (self.root / "etc/systemd/system" / moonraker_unit.SERVICE).is_file():
+            # Its changes are the launcher's own, not systemctl's.
+            previous = self.recorder._command, self.recorder._site
+            self.recorder._command, self.recorder._site = (), None
+            try:
+                if verb != "start":
+                    moonraker_unit.stop(self.root)
+                if verb == "restart" or verb == "start" and moonraker_unit.server(self.root) is None:
+                    moonraker_unit.start(self.root)
+            except moonraker_unit.CannotStart as exc:
+                raise _Failed(str(exc)) from exc
+            finally:
+                self.recorder._command, self.recorder._site = previous
+        elif verb == "disable":
             for service in units:
                 state = self.service_state(service)
                 links = unit_links(self.root, service)
