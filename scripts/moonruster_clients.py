@@ -194,9 +194,10 @@ def upload(name: str, data: bytes, to: str = "/server/files/upload", **fields) -
 class WebSocket:
     """A client that keeps what it is told, and answers what it is asked as an agent."""
 
-    def __init__(self, source: str = NEAR) -> None:
+    def __init__(self, source: str = NEAR, headers: dict | None = None) -> None:
         plain = socket.create_connection((PRINTER, 80), timeout=30, source_address=(source, 0))
-        self.socket = connect(f"ws://{PRINTER}/websocket", sock=plain, origin=f"http://{PRINTER}")
+        self.socket = connect(f"ws://{PRINTER}/websocket", sock=plain, origin=f"http://{PRINTER}",
+                              additional_headers=headers)
         self.told: list[dict] = []
         self.asked: list[dict] = []
         self.answers: dict[int, dict] = {}
@@ -272,6 +273,11 @@ def answers(klipper: Klipper) -> dict[str, object]:
     step("from elsewhere", "GET", "/server/info", source=FAR)
     step("from elsewhere, claiming to be near", "GET", "/server/info", source=FAR,
          headers={"X-Forwarded-For": NEAR, "X-Real-IP": NEAR})
+    # OrcaSlicer may send a wrong key, over HTTP and as it opens its websocket
+    wrong = {"X-Api-Key": "0" * 32}
+    for where, source in (("near", NEAR), ("elsewhere", FAR)):
+        found[f"from {where} with a wrong API key"] = ask("GET", "/api/version", source=source, headers=wrong)[0]
+    found["a websocket with a wrong API key"] = type(WebSocket(headers=wrong).call("server.info").get("klippy_state")).__name__
     try:
         found["a websocket from elsewhere"] = WebSocket(FAR).call("server.info")
     except Exception as error:  # noqa: BLE001 - refused
