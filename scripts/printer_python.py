@@ -6,8 +6,9 @@ An arm64 Linux machine whose Python is 3.9 with installer/tests/printer-requirem
 else it runs in a container, from Python's Debian 11 image pinned by digest, in a local image named for its recipe.
 Docker runs that natively on an Apple silicon Mac or an arm64 Linux runner, and through emulation elsewhere.
 
-In the container the checkout is read-only at /repo apart from build/, and QIDI's modules are at /qidi-modules
-(installer/tests/gcode_flow/qidi_modules.py downloads them).
+In the container the checkout is read-only at /repo apart from build/, QIDI's modules are at /qidi-modules
+(installer/tests/gcode_flow/qidi_modules.py downloads them), and VO_KLIPPY_LIB names Valve Oil's vo_klippy.so, built from
+the checkout (scripts/build_vo_services.py).
 """
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ QIDI_MODULES = REPO_ROOT / "installer/tests/gcode_flow/qidi_modules.py"
 BASE_IMAGE = "python:3.9-slim-bullseye@sha256:b9e06687fbfc57f6fe563e94e4c8751e39513dde89afc120dc6f56afe5ffc761"
 PLATFORM = "linux/arm64"
 MODULES_ENV = "VO_QIDI_MODULES"
+LIBRARY_ENV = "VO_KLIPPY_LIB"
 
 
 def requirements() -> list[str]:
@@ -56,6 +58,14 @@ def fetch_modules() -> Path:
     return module.fetch()
 
 
+def fetch_library() -> Path:
+    """Valve Oil's Klipper library for the printers, built when this machine doesn't have it yet."""
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from scripts import build_vo_services
+    return build_vo_services.library()
+
+
 def build_image() -> str:
     """The local image, named for its recipe, built when it isn't there yet."""
     recipe = dockerfile()
@@ -72,19 +82,20 @@ def command(argv: list[str], tree: Path = REPO_ROOT) -> list[str]:
     TREE, this checkout or another under the home folder. Relative paths in ARGV are read from there."""
     if is_printers():
         fetch_modules()
-        return [sys.executable, *argv]
+        return ["env", f"{LIBRARY_ENV}={fetch_library()}", sys.executable, *argv]
     if shutil.which("docker") is None:
         raise SystemExit("These tests run QIDI's compiled Klipper modules, which need arm64 Linux with Python 3.9. "
                          "Install Docker (https://docs.docker.com/get-docker/), which runs them in a container.")
     if subprocess.run(["docker", "info"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
         raise SystemExit("These tests run in a Docker container, and Docker isn't running. Start it and run this again.")
-    modules = fetch_modules()
+    modules, library = fetch_modules(), fetch_library()
     image = build_image()
     (tree / "build").mkdir(exist_ok=True)
     return ["docker", "run", "--rm", "--init", "--platform", PLATFORM,
             "--user", f"{os.getuid()}:{os.getgid()}", "--workdir", "/repo",
             "-v", f"{tree}:/repo:ro", "-v", f"{tree / 'build'}:/repo/build",
             "-v", f"{modules}:/qidi-modules:ro", "-e", f"{MODULES_ENV}=/qidi-modules",
+            "-v", f"{library}:/vo_klippy.so:ro", "-e", f"{LIBRARY_ENV}=/vo_klippy.so",
             # Compiled Python is kept for the run's other workers, outside the checkout.
             "-e", "HOME=/tmp", "-e", "PYTHONPYCACHEPREFIX=/tmp/pycache",
             image, "python", *argv]
