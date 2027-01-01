@@ -3,7 +3,7 @@
 # It replaces QIDI's compiled closed_loop.so. QIDI's cl_interface.so still
 # owns the bus to the drivers. It sends one request at a time, frees the bus
 # 0.5 s after a request nothing answered, and raises each reply as the event
-# "cl:x" or "cl:y". QIDI's upgrade_motor.so still sends driver firmware.
+# "cl:x" or "cl:y".
 #
 # A driver can boot on settings other than printer.cfg's, so each driver is
 # set up and read back in klippy:connect, before Klipper is ready, and checked
@@ -43,7 +43,6 @@ FIRST_POLL = 5.        # after ready
 MIN_QUERY_CYCLE = 2.
 MISSED_LIMIT = 4       # status requests in a row until "not connect"
 FAULT_READS = 3        # one a poll, for a driver that may not have them
-AFTER_UPDATE = 3.      # until a driver with new firmware is asked again
 
 # On this firmware a driver keeps its motor off after an overcurrent until it
 # reboots, though it reads idle once the motor is disabled. Its main loop has
@@ -89,9 +88,6 @@ STATES.update((code, fault[0]) for code, fault in FAULTS.items())
 # Why a home stops before X or Y moves.
 HOME_SILENT = ("The %s motor's driver isn't answering, so homing stopped"
                " before moving. Check that motor's cable, then home again.")
-HOME_UPDATING = ("The %s motor's driver is getting new firmware, so homing"
-                 " stopped before moving. Home again once the update has"
-                 " finished.")
 HOME_HELD_OFF = ("The %s motor's driver keeps its motor off, as it does after"
                  " an overcurrent, so homing stopped before moving. Turn the"
                  " printer off, check that motor's cable, then turn the"
@@ -158,6 +154,9 @@ COMMANDS = {
 }
 PULSE_DUTY = 0x87
 PULSE_DUTIES = {0: 0, 4: 1, 20: 2, 40: 3}
+# QIDI's commands that write a driver's firmware. Its own Klipper, which stays
+# on the printer, still has them.
+UPDATES = ("UPGRADE_MOTOR", "UPGRADE_MOTOR_V13")
 # What a driver stores in its flash, its live run current along with it.
 SETTERS = frozenset((0x4b, HOMING_TRIGGER, 0x82, 0x83, 0x84, PULSE_DUTY, 0x88,
                      0x89, 0x93, 0xa0, 0xa4))
@@ -243,8 +242,6 @@ class ClosedLoop:
         # hangs on when a command sends 0x55 and doesn't wait
         self.working = False
         self.leaving = self.state_unanswered = False
-        # Firmware updates
-        self.upgrading = self.updated = False
         # X and Y homes running, which homing.py counts. A reply from the
         # homing driver can end its touch early.
         self.homes = 0
@@ -260,7 +257,6 @@ class ClosedLoop:
         self.cl = self.printer.load_object(config, "cl_interface")
         self.cl.register_closedloop_addr(self.addr, self.name)
         self.cl.register_closedloop_name(self.addr, self.name)
-        self.cl.upgrade_helper.register_gcode(self.gcode, self.name)
         self.printer.load_object(config, "heaters").register_monitor(config)
         self.status = None
         self._publish()
@@ -275,8 +271,6 @@ class ClosedLoop:
 
     # Status
     def _state(self):
-        if self.upgrading:
-            return "upgrading"
         if self.missed >= MISSED_LIMIT:
             return "not connect"
         if self.version is None and self.code not in FAULTS:
@@ -295,23 +289,11 @@ class ClosedLoop:
                                    % (hardware >> 4, hardware & 0x0f)),
             "version_ok": (self.version is not None
                            and self.missed < MISSED_LIMIT),
-            "upgrade_status": dict(
-                self.cl.upgrade_helper.get_upgrade_status(self.addr)),
             "temperature": self.temperature,
             "stored_faults": self.stored_faults,
         }
         if status != self.status:
             self.status = status
-    def _note_update(self):
-        """Follow a firmware update, which nothing tells the module about."""
-        upgrading = self.cl.is_upgrading(self.addr)
-        if not upgrading and not self.upgrading:
-            return
-        if upgrading and not self.upgrading:
-            self.missed = 0
-            self._forget()
-        self.upgrading = upgrading
-        self._publish()
     def _forget(self):
         # The driver may come back with anything, apart from its version,
         # which stays shown until it's asked again.
@@ -319,11 +301,10 @@ class ClosedLoop:
         self.code = self.temperature = self.stored_faults = None
         self.ask_version, self.fault_reads = True, FAULT_READS
     def get_status(self, eventtime=None):
-        self._note_update()
         return self.status
     def is_set_up(self):
         """Whether the driver has its settings, or said it won't take them."""
-        return self.set_up and not self.cl.is_upgrading(self.addr)
+        return self.set_up
 
     # Requests
     def _send(self, code, data=b""):
@@ -365,7 +346,7 @@ class ClosedLoop:
                 self.waiting = None
     def _blocked(self, now):
         return (self.batch or self.printer.is_shutdown()
-                or now < self.quiet_until or self.cl.is_any_upgrading())
+                or now < self.quiet_until)
     def _wake(self, reply=None):
         waiting, self.waiting = self.waiting, None
         if waiting is not None:
@@ -424,22 +405,6 @@ class ClosedLoop:
             and waiting[1] in (None, length)):
             self._wake(data)
     def _status_reply(self, code):
-        helper = self.cl.upgrade_helper
-        if (self.cl.is_upgrading(self.addr)
-            and helper.get_upgrade_status(self.addr)["status"]
-            == "await_motor_status"):
-            # The update ends only when the module says the driver is back
-            logging.info("closed_loop %s: answers after its firmware update",
-                         self.name)
-            helper.complete_upgrade(self.addr)
-            self._note_update()
-            self._forget()
-            self.version = self.hardware = self.has_settings_reply = None
-            self.updated = True
-            self._publish()
-            self.reactor.update_timer(
-                self.poll_timer, self.reactor.monotonic() + AFTER_UPDATE)
-            return
         self.code = code
         self._publish()
         if (code in FAULTS and not self.starting
@@ -457,7 +422,7 @@ class ClosedLoop:
                       " %d.%d" % (self.name, version, hardware >> 4,
                                   hardware & 0x0f))
         self.version, self.hardware = version, hardware
-        self.ask_version = self.updated = False
+        self.ask_version = False
         self._publish()
         for name, value in (("version", version), ("hd_version", hardware),
                             ("version_ok", True)):
@@ -631,7 +596,7 @@ class ClosedLoop:
         if self.batch:
             return
         # vo-actor: nothing, since it only asks. It skips its turn during an X
-        # or Y home and a driver firmware update, and ends at a shutdown.
+        # or Y home and ends at a shutdown.
         self.poll_timer = self.reactor.register_timer(
             self._poll, self.reactor.monotonic() + FIRST_POLL)
 
@@ -643,11 +608,10 @@ class ClosedLoop:
             logging.exception("closed_loop %s: poll failed", self.name)
         if self.printer.is_shutdown():
             return self.reactor.NEVER
-        return eventtime + (1. if self.updated else self.query_cycle)
+        return eventtime + self.query_cycle
     def _skips_poll(self):
         return self.homes or self._blocked(self.reactor.monotonic())
     def _ask_regular(self):
-        self._note_update()
         if self._skips_poll():
             return
         if self._ask(READ_STATUS, polling=True) is None:
@@ -675,7 +639,6 @@ class ClosedLoop:
             logging.info("closed_loop %s: no answer to %d status requests in a"
                          " row", self.name, self.missed)
         if self.missed == MISSED_LIMIT:
-            self.updated = False
             self._forget()
         self._publish()
 
@@ -686,10 +649,6 @@ class ClosedLoop:
         home."""
         if self.batch:
             return
-        for _, driver in self.printer.lookup_objects("closed_loop"):
-            if self.cl.is_upgrading(driver.addr):
-                raise self.printer.command_error(
-                    HOME_UPDATING % (driver.motor,))
         self.printer.lookup_object("toolhead").wait_moves()
         self._wait_reboot()
         self._check_settings()
@@ -805,16 +764,11 @@ class ClosedLoop:
                  "Reboot the driver")
         register("SET_QUERY_CYCLE", self.cmd_SET_QUERY_CYCLE,
                  "Seconds between status requests")
-    def _may_send(self, gcmd):
-        if self.cl.is_any_upgrading():
-            gcmd.respond_info("%s wasn't sent, since a motor driver is getting"
-                              " new firmware." % (gcmd.get_command(),))
-            return False
-        self._wait_reboot()
-        return True
+        for command in UPDATES:
+            register(command, self.cmd_UPGRADE_MOTOR,
+                     "Not in Valve Oil's Klipper")
     def _command_frame(self, gcmd, code, data, setting=None):
-        if not self._may_send(gcmd):
-            return False
+        self._wait_reboot()
         restore = False
         if code in SETTERS and not self.working and not self.batch:
             restore = setting != "run_current"
@@ -857,9 +811,15 @@ class ClosedLoop:
             gcmd.respond_info("SET_MINIMUM_PULSE_DUTY %s to %d"
                               % (self.name, value))
     def cmd_SET_RESET_MOTOR(self, gcmd):
-        if self._may_send(gcmd):
-            self._begin()
-            self._reboot()
+        self._wait_reboot()
+        self._begin()
+        self._reboot()
+    def cmd_UPGRADE_MOTOR(self, gcmd):
+        # Not an error, so that an installer that sends it sees it refused
+        # and not a transfer that failed
+        gcmd.respond_info("The %s motor's driver was sent nothing. Valve Oil's"
+                          " Klipper doesn't write motor driver firmware."
+                          % (self.motor,))
     def cmd_SET_QUERY_CYCLE(self, gcmd):
         value = gcmd.get_float("VALUE")
         if value < MIN_QUERY_CYCLE:

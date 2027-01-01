@@ -304,15 +304,6 @@ class ClosedLoopHomingTest(unittest.TestCase):
                 printer.gcode("G28 X Y")
                 self.assert_homed(printer, ["x", "x", "y", "y"])
 
-    def test_a_home_during_an_update_is_refused_and_sends_nothing(self) -> None:
-        for guard in (True, False):
-            for axis in ADDRS:
-                printer = started(guard=guard)
-                printer.bus.mark_upgrading(ADDRS[axis])
-                since = printer.reactor.now
-                self.refused(printer, "G28 X", "The %s motor's driver is getting new firmware" % axis.upper())
-                self.assertEqual(printer.bus.functions(since=since), [])
-
     def test_drivers_without_the_long_settings_reply(self) -> None:
         for guard in (True, False):
             for version in (VERSION_15, VERSION_13):

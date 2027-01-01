@@ -17,7 +17,7 @@
 # handled as on the Max 4.
 #
 # This module asks each driver for its position error (function 0x39, the only
-# query it sends) through QIDI's cl_interface queue, one request at a time,
+# query it sends) through the cl_interface queue, one request at a time,
 # while X and Y are homed and enabled. It records a baseline per motor at rest
 # after each home, and reports a slip when two reads in a row sit at least
 # three quarters of a cycle from it. The slip shows in the console and in
@@ -342,10 +342,8 @@ class StepLossMonitor:
         return True
 
     def _busy(self):
-        if self.homing or getattr(self.homing_override, "in_script", False):
-            return True
-        upgrading = getattr(self.cl, "is_any_upgrading", None)
-        return callable(upgrading) and bool(upgrading())
+        return self.homing or getattr(self.homing_override, "in_script",
+                                      False)
 
     def _in_strike(self, eventtime):
         if self.striking:
