@@ -711,9 +711,13 @@ defs_vo_klippy = """
 
     struct vo_exact_home {
         double cycle[2];
+        double turn[2];
         double at[2];
         double learned[2];
         double seen[20][2];
+        int32_t whole[2];
+        uint32_t since;
+        uint32_t held;
         uint32_t known;
         uint32_t count;
         int32_t action;

@@ -23,7 +23,7 @@ class Motor:
         self.steps = 0
         self.stepper = self
         self.fails = None
-        self.cycles = 1
+        self.cycles, self.counts_from = 1, 0
         toolhead.motors[name] = self
 
     def get_name(self):
@@ -54,7 +54,7 @@ class Motor:
         return self.steps, self.sign * self.steps * 8 % 1024
 
     def read_place(self):
-        return self.steps, self.sign * self.steps * 8 % (1024 * self.cycles)
+        return self.steps, (self.sign * self.steps * 8 + self.counts_from) % (1024 * self.cycles)
 
 
 class Toolhead:
@@ -110,8 +110,9 @@ class Printer:
         self.shift = Shift()
         self.start()
 
-    def start(self):
+    def start(self, boot="before"):
         self.module = exact_home.ExactHome(self, self.shift)
+        self.module.boot = boot
 
     def _save(self, params):
         self.saves.append(params)
@@ -170,6 +171,17 @@ class ExactHomeTests(unittest.TestCase):
         self.assertEqual(printer.toolhead.sets, 56)
         for axis in zip(*spots[4:]):
             self.assertLess(max(axis) - min(axis), 1.5 * STEP)
+        # A power cut, after which the drivers count from another cycle
+        for motor, cycles in zip(printer.toolhead.motors.values(), (3, -23)):
+            motor.counts_from = 1024 * cycles
+        printer.objects["print_stats"] = types.SimpleNamespace(state="printing")
+        printer.start(boot="after")
+        again = [printer.home([self.random.uniform(-.2, .2), self.random.uniform(-.35, .35)]) for _ in range(5)]
+        for axis, before in zip(zip(*again), zip(*spots[4:])):
+            self.assertLess(max(axis) - min(axis), 1.5 * STEP)
+            self.assertLess(abs(axis[0] - before[0]), 1.5 * STEP)
+        self.assertEqual(printer.variables.allVariables[exact_home.VARIABLE]["whole"], [-3, 23])
+        self.assertEqual(printer.variables.allVariables[exact_home.VARIABLE]["since"], 5)
 
     def test_the_first_homes_stay_as_they_are(self):
         printer = Printer()

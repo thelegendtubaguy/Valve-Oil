@@ -6,7 +6,9 @@
 # position less the motor's place in its cycle is the same after every home
 # that was right. The Max 4's motors slip against the frame, which left Y up
 # to 1.1 mm off, and its encoders know a motor's place in the whole turn,
-# 39 mm of belt. vo_klippy.so (rust/crates/vo-klippy/src/exact_home.rs)
+# 39 mm of belt. They count from where the driver was switched on, so a power
+# cut moves that place by some whole cycles, and the homes after it find by how
+# many. vo_klippy.so (rust/crates/vo-klippy/src/exact_home.rs)
 # learns what it is on this printer from the first homes and then says how far
 # off a home was. Klipper's position is corrected by that. Nothing moves.
 #
@@ -18,10 +20,11 @@
 
 import logging
 
-from .vo_printer_state import save_variable, saved_variables
+from .vo_printer_state import print_active, save_variable, saved_variables
 
 VARIABLE = "vo_exact_home"
 MOTORS = ("stepper_x", "stepper_y")
+BOOT_ID = "/proc/sys/kernel/random/boot_id"
 # struct vo_exact_home's action
 LEARNING, RIGHT, UNCLEAR = range(3)
 
@@ -35,6 +38,11 @@ class ExactHome:
         self.shift = shift
         # Why the motors can't be read, once it's logged
         self.reason = None
+        try:
+            with open(BOOT_ID) as f:
+                self.boot = f.read().strip()
+        except OSError:
+            self.boot = ""
 
     def cmd_EXACT_HOME(self, gcmd):
         if not {"x", "y"} <= self.shift.homed:
@@ -78,23 +86,25 @@ class ExactHome:
             steps, counter = (source.read_place() if source.cycles > 1
                               else source.read())
             stepper = source.stepper
-            home.cycle[place] = (source.cycles * source.phases()
-                                 * stepper.get_step_dist())
+            home.cycle[place] = source.phases() * stepper.get_step_dist()
+            home.turn[place] = source.cycles * home.cycle[place]
             home.at[place] = (stepper.mcu_to_commanded_position(steps)
                               - source.dir_sign() * counter
                               / (1024. * source.cycles)
-                              * home.cycle[place])
+                              * home.turn[place])
             # What was learned holds only for these
-            printer += [round(home.cycle[place], 6), source.dir_sign(),
+            printer += [round(home.turn[place], 6), source.dir_sign(),
                         kin.rails[place].get_homing_info().position_endstop]
         self._recall(home, printer)
+        home.held = print_active(self.printer)
         if lib.vo_exact_home(home):
             logging.info("vo_exact_home: no home has these numbers: %s",
                          list(home.at))
             return
         learned = [round(v, 4) for v in home.learned] if home.known else []
         save_variable(self.printer, VARIABLE, {
-            "printer": printer, "learned": learned,
+            "printer": printer, "learned": learned, "boot": self.boot,
+            "whole": list(home.whole), "since": home.since,
             "seen": [[round(v, 4) for v in home.seen[i]]
                      for i in range(home.count)]})
         # The toolhead's X and Y for what each motor is off
@@ -129,10 +139,16 @@ class ExactHome:
                 return
             seen = [[float(v) for v in values] for values in saved["seen"]]
             learned = [float(v) for v in saved["learned"]]
-            if any(len(v) != 2 for v in seen) or len(learned) not in (0, 2):
+            whole = [int(v) for v in saved.get("whole", (0, 0))]
+            since = max(0, min(int(saved.get("since", 0)), 1000))
+            if (any(len(v) != 2 for v in seen) or len(learned) not in (0, 2)
+                    or len(whole) != 2):
                 return
         except (TypeError, KeyError, ValueError):
             return
+        home.whole = whole
+        if self.boot and saved.get("boot") == self.boot:
+            home.since = since
         seen = seen[-len(home.seen):]
         home.count = len(seen)
         for place, values in enumerate(seen):

@@ -842,6 +842,12 @@ A home ends where the motor's stall is noticed, up to 0.1 mm early or late, whil
 - **THEN** where it stands is read in its whole turn, 39 mm of belt, from its driver's encoder, without the cycles the driver's position error keeps
 - **AND** X and Y are corrected for the lost cycles too
 
+#### Scenario: A power cut moves where a Max 4's encoders count from
+- **WHEN** X and Y home for the first time after the printer was off, which moves each encoder's count by some whole cycles
+- **THEN** each motor's place is taken to be the whole cycle nearest to the one learned, with X within 0.2 mm
+- **AND** every home of a print uses the same one
+- **AND** with no print running, the middle of the homes since then decides after three of them, and for good after five
+
 #### Scenario: The first homes
 - **WHEN** fewer than five homes since Valve Oil first ran, or since the axes' end positions or the motors' steps changed, agree on where the motors stand
 - **THEN** a home stays as it ended, and where the motors stand is saved with Klipper's variables
@@ -856,7 +862,7 @@ A home ends where the motor's stall is noticed, up to 0.1 mm early or late, whil
 - **THEN** the home stays as it ended, and both logs say so
 
 #### Scenario: The belts were tightened
-- **WHEN** the last 20 homes agree on a place further than 0.2 of a cycle from the one learned, or 0.4 mm of belt on the Max 4
+- **WHEN** the last 20 homes agree on a place further than 0.2 of a cycle from the one learned, or 0.6 mm of belt on the Max 4
 - **THEN** the homes after them are corrected to the new one
 
 #### Scenario: A motor's angle can't be read

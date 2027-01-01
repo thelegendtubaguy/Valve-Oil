@@ -226,10 +226,14 @@ int32_t vo_zh_next(struct vo_zh_check *check, double height);
 
 ```c
 struct vo_exact_home {
-    double cycle[2];      // each motor's electrical cycle, or its turn with an encoder, mm of its belt
-    double at[2];         // Klipper's position for each motor less its place in its cycle
+    double cycle[2];      // each motor's electrical cycle, mm of its belt
+    double turn[2];       // what its place is known over, its turn with an encoder
+    double at[2];         // Klipper's position for each motor less its place in its turn
     double learned[2];    // what `at` should be, once `known` isn't 0
-    double seen[20][2];   // the last homes' `at`, the oldest first
+    double seen[20][2];   // the last homes' `at` less `whole` cycles, the oldest first
+    int32_t whole[2];     // the cycles the last power cut moved each encoder's count by
+    uint32_t since;       // the homes since it, 1000 once `whole` is settled
+    uint32_t held;        // not 0 while a print runs, which `whole` stays as it is for
     uint32_t known, count;
     int32_t action;       // 0 still learning, 1 `off` is known, 2 too far off to tell
     double off[2];

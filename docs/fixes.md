@@ -138,7 +138,7 @@ After each X or Y home, on every supported printer, `klippy.log` says how far th
 
 Homing notices the frame up to 0.1 mm early or late. The motors can only stand every 0.78 mm of belt, so after each home Klipper compares where they stand with where they stood after the printer's first five homes, and corrects X and Y by the difference. Nothing moves. The log then has a line such as `X and Y put right by -0.031 and -0.013 mm`. A home more than about 0.2 mm off stays as it is, since it could be off either way.
 
-On the Max 4 the motors also slip against the frame, and its homes end up to about 1 mm apart in Y. Its motors have encoders, so Klipper can put right a home there that's off by more than 1 mm.
+On the Max 4 the motors also slip against the frame, and its homes end up to about 1 mm apart in Y. Its motors have encoders, so Klipper can put right a home there that's off by more than 1 mm. The encoders start counting anew when the printer is switched on, so for the first few homes after that, Y can end up 0.8 mm from where it was before. The homes within a print still agree.
 
 ## Unknown Box filaments shutting Klipper down
 

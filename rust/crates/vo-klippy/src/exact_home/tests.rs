@@ -6,9 +6,13 @@ const CYCLE: f64 = 0.78;
 fn new() -> ExactHome {
     ExactHome {
         cycle: [CYCLE; 2],
+        turn: [CYCLE; 2],
         at: [0.0; 2],
         learned: [0.0; 2],
         seen: [[0.0; 2]; KEPT],
+        whole: [0; 2],
+        since: 0,
+        held: 0,
         known: 0,
         count: 0,
         action: -1,
@@ -82,11 +86,10 @@ fn an_encoder_puts_homes_a_cycle_apart_on_one_spot() {
     for _ in 0..200 {
         let place = [19.0 * rng.within(1.0), 19.0 * rng.within(1.0)];
         let mut state = new();
-        state.cycle = [39.0; 2];
+        state.turn = [39.0; 2];
         let mut spots: Vec<[f64; 2]> = Vec::new();
         for n in 0..60 {
-            // A Max 4's homes were up to 0.45 mm apart on each motor, in 6 homes
-            let off = [0.4 * rng.within(1.0), 0.4 * rng.within(1.0)];
+            let off = max4(&mut rng);
             let action = home(&mut state, place, off, 0.0);
             assert_eq!(action, if n < 4 { LEARNING } else { RIGHT });
             if n >= 4 {
@@ -99,8 +102,88 @@ fn an_encoder_puts_homes_a_cycle_apart_on_one_spot() {
             }
         }
         // Against something on the way
-        assert_eq!(home(&mut state, place, [1.9, 0.0], 0.0), UNCLEAR);
+        assert_eq!(home(&mut state, place, [2.6, 0.0], 0.0), UNCLEAR);
     }
+}
+
+/// How far off on each motor the Max 4's homes are, which lose cycles against each other and hardly move X.
+fn max4(rng: &mut Rng) -> [f64; 2] {
+    let x = 0.15 * (rng.within(1.0) + rng.within(1.0)) / 2.0;
+    let y = 0.6 * (rng.within(1.0) + rng.within(1.0)) / 2.0;
+    [x + y, x - y]
+}
+
+#[test]
+fn a_power_cut_moves_the_places_by_whole_cycles() {
+    let mut rng = Rng(23);
+    let (mut first, mut later, mut last) = (0, 0, 0);
+    for _ in 0..300 {
+        let place = [19.0 * rng.within(1.0), 19.0 * rng.within(1.0)];
+        let mut state = new();
+        state.turn = [39.0; 2];
+        for _ in 0..8 {
+            let off = max4(&mut rng);
+            home(&mut state, place, off, 0.0);
+        }
+        let learned = state.learned;
+        // Three cycles on one motor and 23 on the other, as on the printer
+        let moved = [place[0] - 3.0 * CYCLE, place[1] + 23.0 * CYCLE];
+        state.since = 0;
+        state.held = 1;
+        let mut spots = Vec::new();
+        for _ in 0..6 {
+            let off = max4(&mut rng);
+            assert_eq!(home(&mut state, moved, off, 0.0), RIGHT);
+            spots.push([off[0] - state.off[0], off[1] - state.off[1]]);
+        }
+        // A print's homes agree, whether the first one was told right or not
+        for spot in &spots {
+            assert!(
+                size(spot[0] - spots[0][0]) < 1e-9 && size(spot[1] - spots[0][1]) < 1e-9,
+                "{spots:?}"
+            );
+        }
+        first += u32::from(state.whole == [-3, 23]);
+        state.held = 0;
+        let off = max4(&mut rng);
+        home(&mut state, moved, off, 0.0);
+        assert_eq!(state.since, SETTLED);
+        later += u32::from(state.whole == [-3, 23]);
+        for _ in 0..40 {
+            let off = max4(&mut rng);
+            home(&mut state, moved, off, 0.0);
+        }
+        last += u32::from(state.whole == [-3, 23]);
+        assert_eq!(state.learned, learned);
+    }
+    assert!(first > 240 && later > 285 && last > 297, "{first} {later} {last}");
+}
+
+#[test]
+fn a_home_against_something_says_nothing_of_the_places() {
+    let mut state = new();
+    state.turn = [39.0; 2];
+    for _ in 0..8 {
+        home(&mut state, [4.0, -7.0], [0.0; 2], 0.0);
+    }
+    assert_eq!(home(&mut state, [4.0, -7.0], [12.0, 12.0], 0.0), UNCLEAR);
+    assert_eq!(home(&mut state, [4.0, -7.0], [0.1, -0.1], 0.0), RIGHT);
+    assert_eq!(state.whole, [0, 0]);
+    assert!(size(state.off[0] - 0.1) < 1e-9 && size(state.off[1] + 0.1) < 1e-9);
+}
+
+#[test]
+fn a_power_cut_before_it_is_learned_starts_over() {
+    let mut state = new();
+    state.turn = [39.0; 2];
+    for _ in 0..3 {
+        home(&mut state, [4.0, -7.0], [0.0; 2], 0.0);
+    }
+    state.since = 0;
+    for _ in 0..4 {
+        assert_eq!(home(&mut state, [4.0 - 2.34, -7.0], [0.0; 2], 0.0), LEARNING);
+    }
+    assert_eq!(home(&mut state, [4.0 - 2.34, -7.0], [0.0; 2], 0.0), RIGHT);
 }
 
 #[test]
