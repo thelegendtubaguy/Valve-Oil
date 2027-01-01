@@ -1520,23 +1520,25 @@ class BoxHardware:
 
 
 class Rs485Box:
-    """QIDI's RS-485 Box on its USB adapter, as pyserial's Serial opens it for QIDI's box485. No such Box has been seen
+    """QIDI's RS-485 Box on its USB adapter, as pyserial's Serial opens it for Klipper. No such Box has been seen
     on a printer. The frames, command numbers, and answers are what box485_multicolor.so sends and accepts (harness,
     2026-12-31; openspec/observations/qidi-box/rs485-stack.md): a Box answers discovery with its chip ID and the address
     it is given, and acknowledges the rest. Its status and temperatures aren't simulated, so QIDI's software takes
-    it for offline now and then. With answers=False the adapter is some other device's, which stays silent."""
+    it for offline now and then. With answers=False the adapter is some other device's, which stays silent. KIND is what
+    the device says it is, a buffer or a rack rather than a Box."""
 
     PORT = "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"
     CHIP_ID = bytes(range(0xB0, 0xBC))
     GET_UUID, UUID_ACK, SET_ADDRESS, ADDRESS_ACK, ACK = 1, 2, 3, 4, 16
-    MULTICOLOR = 1
+    MULTICOLOR, BUFFER, RACK = 1, 2, 3
 
-    def __init__(self, *, answers=True):
+    def __init__(self, *, answers=True, kind=MULTICOLOR):
         self.answers = answers
+        self.kind = kind
         self.plugged = True
-        # Each port QIDI's software tried to open, and the commands it sent, by number.
+        # Each port the software tried to open, and the frames it sent.
         self.opened: list[str] = []
-        self.commands: list[int] = []
+        self.sent: list[bytes] = []
         self.incoming = bytearray()
 
     def open(self, port=None, *args, **kwargs):
@@ -1579,9 +1581,9 @@ class Rs485Box:
     def write(self, data):
         self._connected()
         address, command, payload = data[2], data[3], bytes(data[5:-2])
-        self.commands.append(command)
+        self.sent.append(bytes(data))
         if self.answers and command == self.GET_UUID:
-            self.incoming += self.frame(0, self.UUID_ACK, self.CHIP_ID + bytes([self.MULTICOLOR]))
+            self.incoming += self.frame(0, self.UUID_ACK, self.CHIP_ID + bytes([self.kind]))
         elif self.answers and command == self.SET_ADDRESS:
             self.incoming += self.frame(payload[-1], self.ADDRESS_ACK, payload)
         elif self.answers and address:

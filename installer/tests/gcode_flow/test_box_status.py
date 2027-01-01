@@ -9,7 +9,7 @@ import contextlib
 import json
 import re
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from installer.tests.gcode_flow import slicer
 from installer.tests.gcode_flow.checks import FlowTestCase
@@ -353,8 +353,10 @@ class BoxStatusTests(FlowTestCase):
         self.assertSameStatus(printer, "once it works")
 
     def test_without_the_library_clients_get_an_empty_status(self):
-        import vo_klippy
-        with patch.object(vo_klippy, "get_lib", return_value=None), self.assertLogs(level="ERROR"):
+        from extras import multi_color_controller
+        # The simulated boards need the library too, so only this module finds none.
+        with patch.object(multi_color_controller, "vo_klippy", Mock(get_lib=lambda: None)), \
+                self.assertLogs(level="ERROR"):
             printer = FlowPrinter("max4", box=BoxSetup(boxes=1, enable_box=1), filament_detected=False)
             printer.idle()
         self.assertEqual(printer.vendor.controller.get_status()["box"], {})

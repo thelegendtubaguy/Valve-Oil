@@ -38,17 +38,29 @@ SOURCES = {
     Q2_FIRMWARE: ("Qidi-Q2-Defaults", "3bc54e2c31fe43ead9a0c1f14b2e07d06875fbdb"),
 }
 URL = "https://raw.githubusercontent.com/thelegendtubaguy/{repository}/{commit}/klipper/klippy/{path}"
-# QIDI's modules Valve Oil's Klipper has its own of, by firmware. The printers don't run them, and only the tests that
-# compare Valve Oil's with them do.
+# QIDI's modules Valve Oil's Klipper has its own of, by firmware, with those that only the replaced ones load. The
+# printers don't run them. Only the tests that compare Valve Oil's with them, or run an uninstalled printer, do.
 REPLACED = {firmware: {
     "extras/aht20_f.so": "370e737caad9aee2af97cc90c5217da93d2fb91bef1370128140abfe6b75014b",
     "extras/box_rfid.so": "6a196c69b79a70fe97eabfaeec84be9fbbd061a6bb7618fe773853f9a890fe78",
     "extras/multi_color_controller.so": "f87e3141e1d4a6cc393b3fd6bc09f185490dd2cc641ac385eac74d91426d40a0",
+    "extras/box2base.so": "cc1988bd7370f6980b9176d321355dbec15e1d97c14a48711feb72a68174f99f",
+    "extras/box485_multicolor.so": "e5c297a63300a181898daad85934ee1f9bd25c7909b871f1674aaa88b326e78c",
+    "extras/box485_buffer.so": "59122be32cd1a4214cf4074ab5199e63ef499c8ffd96f6ced381876822f2e221",
+    "extras/box485_rack.so": "eadce035974c9e6aac4d409eaaf9698b4439181eb916c111b5212bb51c66804f",
+    "extras/box_device.so": "160926f2d87e9ac983fc06d11cf73515189c7bf1474048274415e7066edd3e07",
+    "extras/box_protocol.so": "9b5d18ac2b151317b2daed7abe79dc100d522c5fb16892ea41750172140efcf9",
 } for firmware in SOURCES}
 REPLACED["smart5-01.01.02.01"] = {
     "extras/aht20_f.so": "43b24623c3a9628a7222f94a93e5ccb02e8c5540c5c99120125ea6aea5edfca1",
     "extras/box_rfid.so": "ee9b9ac2304cb6502ea5fdf1ec039e3fe2bce23d40ca716858d5c40a3724ddbc",
     "extras/multi_color_controller.so": "caee552ffb7734e7ef3fd3b861ef5bad6f22e2bdacdf34a586de21fdaf316370",
+    "extras/box2base.so": "6891ffd77e987e3f40548793623a64ca71aca80139ccd81a192af7bb933297e2",
+    "extras/box485_multicolor.so": "ea6b8b8eb8830e431cbbc2d1ebcf1508d599a62fa9edde1ff57bd6a31e74bd9f",
+    "extras/box485_buffer.so": "3ab69377125b05af0ff716a5461fbbaf255eac50d174ac41f1d1926f1fef888f",
+    "extras/box485_rack.so": "a44eacbcc0d08c33e4eaad551acf483924e3822800a01a2be1fa32e0e7b50d84",
+    "extras/box_device.so": "06e94b877eb3b86774273f438f7ea3351226354f37106995eb8bf2f7490fbada",
+    "extras/box_protocol.so": "e737641579b9a0a7b402dc08f8269dc4fc1665700c584aaea67fdcf8dd828add",
 }
 # Where the modules are, set for the container the tests run in.
 FOLDER_ENV = "VO_QIDI_MODULES"
@@ -112,7 +124,10 @@ def fetch() -> Path:
 
 
 # Python modules in klippy/extras that import QIDI's by name, so each firmware needs its own import of them.
-IMPORTS_QIDIS = ("box_config", "box485")
+IMPORTS_QIDIS = ("box_config",)
+# The replaced modules that import others of them. Two take what an old tag's numbers mean from the status module.
+IMPORTS = {"box_rfid": ("multi_color_controller",), "box2base": ("multi_color_controller",), "box_device": ("box_protocol",),
+           "box485_multicolor": ("box_protocol", "box_device", "box485_rack", "box485_buffer")}
 BOX_MODULES = ("box",)
 
 
@@ -173,11 +188,19 @@ class Modules:
             loader = importlib.machinery.ExtensionFileLoader(f"extras.{name}", str(self.path / f"{name}.so"))
             module = importlib.util.module_from_spec(importlib.util.spec_from_file_location(
                 loader.name, loader.path, loader=loader))
-            # QIDI's box_rfid takes what an old tag's numbers mean from QIDI's status module.
-            imports = {"multi_color_controller": self.load_replaced("multi_color_controller")} if name == "box_rfid" else {}
-            with patch.dict(sys.modules, {"extras." + other: found for other, found in imports.items()}), \
-                    patch.multiple("extras", create=True, **imports) if imports else contextlib.nullcontext():
-                loader.exec_module(module)
+            imports = {other: self.load_replaced(other) for other in IMPORTS.get(name, ())}
+            # A compiled module puts itself in sys.modules as it runs, where Klipper's own has to stay.
+            names = ["extras." + other for other in (name, *imports)]
+            kept = {other: sys.modules.get(other) for other in names}
+            sys.modules.update({"extras." + other: found for other, found in imports.items()})
+            try:
+                with patch.multiple("extras", create=True, **imports) if imports else contextlib.nullcontext():
+                    loader.exec_module(module)
+            finally:
+                for other, found in kept.items():
+                    sys.modules.pop(other, None)
+                    if found is not None:
+                        sys.modules[other] = found
             self.replaced[name] = module
         return self.replaced[name]
 

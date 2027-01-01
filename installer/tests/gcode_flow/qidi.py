@@ -12,6 +12,7 @@ import functools
 import importlib
 import re
 import sys
+import types
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -134,8 +135,10 @@ klipper_stepper.PrinterStepper = _slot_motor
 
 # The config sections whose modules QIDI compiled, and Klipper's own that work with them: box_config, which builds each
 # Box's slots, and multi_color_controller, the Box's status.
-SECTIONS = ("box_extras", "box_config", "box2base", "box485", "box_autofeed")
+SECTIONS = ("box_extras", "box_config", "box_autofeed")
 STATUS = "multi_color_controller"
+# QIDI's RS-485 Box, for which Klipper has small modules of its own.
+RS485 = ("box2base", "box485")
 
 
 class Vendor:
@@ -192,9 +195,14 @@ class Vendor:
                 printer.register_event_handler(
                     "klippy:ready", lambda: reactor.pause(reactor.monotonic() + printer.slow_ready))
             return True
-        if module not in SECTIONS:
+        if module in RS485 and not self.stock:
+            loaded = importlib.import_module("extras." + module)
+        elif module in RS485:
+            loaded = self.qidis_rs485(module)
+        elif module in SECTIONS:
+            loaded = self.modules.load(module)
+        else:
             return False
-        loaded = self.modules.load(module)
         handlers = dict(self.gcode.ready_gcode_handlers)
         init = getattr(loaded, "load_config_prefix" if len(section.split()) > 1 else "load_config")
         loading = init(config.getsection(section))
@@ -207,6 +215,12 @@ class Vendor:
         elif module == "box_config":
             self._added_box()
         return True
+
+    def qidis_rs485(self, name):
+        if name == "box485":
+            # QIDI's box485.py is one line that makes the manager.
+            return types.SimpleNamespace(load_config=self.modules.load_replaced("box485_multicolor").Box485Manager)
+        return self.modules.load_replaced(name)
 
     def _added_box(self):
         for name, stepper in self.printer.lookup_objects("box_stepper"):

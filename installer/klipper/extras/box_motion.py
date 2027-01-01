@@ -1732,10 +1732,7 @@ GUARDED_QIDI_COMMANDS = ("EXTRUSION_AND_FLUSH",)
 # QIDI's own console commands that raise an unexpected error without a value
 # they need, or on USB Boxes. Each fails instead of shutting Klipper down, with
 # a print or without. test_qidi_commands.py sends every command QIDI registers.
-FAILING_QIDI_COMMANDS = (
-    "GET_BUFFER_HALL", "MCB_AUTO_START", "MCB_CONFIG", "START_HALL_LOG",
-    "TEST_0810", "TEST_HALL",
-)
+FAILING_QIDI_COMMANDS = ("MCB_AUTO_START", "MCB_CONFIG")
 # The print file's commands whose unexpected error pauses the print, since any
 # other failed command of the file ends it.
 PAUSE_ON_ERROR = ("BOX_PRINT_START", "T_MANAGER")

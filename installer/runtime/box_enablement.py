@@ -934,7 +934,7 @@ def _usb_box_configured(paths: RuntimePaths) -> bool:
 
 
 def rs485_box_connected(paths: RuntimePaths, *, urlopen: UrlOpenFn = urllib.request.urlopen) -> bool:
-    """Whether QIDI's software counts an RS-485 Box, which it does once one has answered it. False when Klipper can't
+    """Whether Klipper counts an RS-485 Box, which QIDI's does too once one has answered it. False when Klipper can't
     say, as on QIDI firmware from before the RS-485 Box."""
     try:
         with urlopen(_moonraker_objects_url(paths.moonraker_url, "box485=box_count"), timeout=10) as response:

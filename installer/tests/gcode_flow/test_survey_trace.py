@@ -3,6 +3,7 @@ logs commands nested under what ran them, QIDI's calls, positions, and status ch
 printer does."""
 from __future__ import annotations
 
+import sys
 import types
 from unittest.mock import patch
 
@@ -54,7 +55,11 @@ class SurveyTraceTests(checks.FlowTestCase):
         untraced.trace.clear()
         untraced.command("UNLOAD_FILAMENT_CONTROL SLOT=0 COLD=0")
 
-        printer, trace, log = self.traced(printer=self.stock_printer())
+        stock = self.stock_printer()
+        # Where Python has it on that printer, and the tracer looks.
+        qidis = qidi_modules.Modules(FIRMWARE["max4"]).load_replaced("multi_color_controller")
+        with patch.dict(sys.modules, {"extras.multi_color_controller": qidis}):
+            printer, trace, log = self.traced(printer=stock)
         printer.trace.clear()
         printer.command("UNLOAD_FILAMENT_CONTROL SLOT=0 COLD=0")
         printer.reactor.advance(printer.reactor.monotonic() + 2.)

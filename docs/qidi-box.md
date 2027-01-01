@@ -716,7 +716,3 @@ A new install asks `Install without the RS-485 Box?` before it changes anything.
 
 If you have one, open a [GitHub issue](https://github.com/thelegendtubaguy/valve-oil/issues) and attach a [support bundle](troubleshooting.md#reporting-a-problem), which says what was found. To use the Box in the meantime, [uninstall](install.md#uninstall) Valve Oil.
 
-QIDI's `Can not find 485 device` line in `klippy.log` is normal without one.
-
-> [!WARNING]
-> Don't put a USB Box's id from `box.cfg` into `[box485] serial_port` in `printer.cfg`. It stops the `Can not find 485 device` lines, but QIDI's RS-485 code then takes that Box's connection and the Box drops. Set `serial_port` back to `/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0`.

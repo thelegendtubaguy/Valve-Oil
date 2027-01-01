@@ -17,6 +17,7 @@ The first two give the same status on every printer for the same saved variables
 | Caller | What it uses |
 |---|---|
 | `box_extras` | `controller.box_adapter.get_save_vars_filament_id(<variable>)` and `.get_save_vars_color_str(<variable>)` for each slot, and `controller.fila_json.get_filament_info_by_id(<id>)` and `.get_filament_name_by_id(<id>)`. |
+| `box_extras` | Imports `DEFAULT_RFID_FILAMENT_ID` and `DEFAULT_RFID_COLOR` from it, and doesn't load without them. |
 | `box_extras`, `box_stepper` | `controller.task_queue_manager` and `box_adapter` in the loads, unloads, and retries that Valve Oil runs itself (**static-recovered**). |
 | `box2base` | `controller.fila_json`, for an RS-485 Box. |
 | `box_rfid` | Imports `LEGACY_RFID_FILAMENT_ID_MAP`, `LEGACY_RFID_COLOR_MAP`, `DEFAULT_RFID_FILAMENT_ID`, and `DEFAULT_RFID_COLOR` from it. |

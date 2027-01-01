@@ -391,7 +391,7 @@ Printer details SHALL give the firmware the mainboard, the THR, and each USB Box
 - **THEN** its printer details say the boards' firmware is unknown
 
 ### Requirement: The support bundle names an RS-485 Box
-The support bundle's printer details SHALL have one line about QIDI's RS-485 Box when one answered QIDI's software, when the saved variables hold the ID of one that answered earlier, or when a device is at the address QIDI's software looks for its adapter at. The line SHALL say which of these it was, and SHALL NOT call the adapter alone a Box. Without any of them there SHALL be no line. Making the bundle SHALL NOT open, configure, or write to a serial port.
+The support bundle's printer details SHALL have one line about QIDI's RS-485 Box when one answered Klipper, when the saved variables hold the ID of one that answered QIDI's software earlier, or when a device is at the address its adapter has. The line SHALL say which of these it was, and SHALL NOT call the adapter alone a Box. Without any of them there SHALL be no line. Making the bundle SHALL NOT open, configure, or write to a serial port.
 
 #### Scenario: A Box answers
 - **WHEN** an operator downloads a support bundle while an RS-485 Box is connected

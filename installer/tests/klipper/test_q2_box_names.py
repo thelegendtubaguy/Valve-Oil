@@ -38,9 +38,8 @@ LINK_STATS = tuple("mcu mcu_box1.last_stats." + field for field in (
 # when present that this build lacks, and attributes the fixture can't show.
 HOOKS = {
     "save_variables_fast": {
-        "methods": ("box_extras.BoxExtras.save_variable", "box2base.boxbase.save_variable",
-                    "box485_multicolor.Box485Manager._save_variable"),
-        "unproven": ("save_variables", "sv"),
+        "methods": ("box_extras.BoxExtras.save_variable",),
+        "unproven": ("save_variables",),
     },
     "box_slot_jog": {"status": ("print_stats.state",)},
     "box_loaded_slot": {"status": ("multi_color_controller.box.b_endstop_state",)},

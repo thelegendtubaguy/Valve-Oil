@@ -13,10 +13,10 @@
 # error, go to QIDI's handler unchanged.
 #
 # QIDI's Box modules save their own variables the same slow way, without
-# SAVE_VARIABLE: box_extras and box2base through save_variable, box485 through
-# _save_variable. Box print start saves about 20 variables, most of them
-# unchanged, which held Klipper's main loop for 1.3 s, and every tool change
-# saves about 8 more. Those methods get the same treatment. They write a name
+# SAVE_VARIABLE, through box_extras' save_variable. Box print start saves about
+# 20 variables, most of them unchanged, which held Klipper's main loop for
+# 1.3 s, and every tool change saves about 8 more. That method gets the same
+# treatment. It writes a name
 # as given and let the file lowercase it, so a name whose lowercase form is
 # already saved keeps the saved value and moves to where the name sorts; the
 # faster save reproduces that, and falls back to QIDI's method for anything
@@ -50,10 +50,6 @@ import re
 
 NAME = re.compile(r"[a-z0-9_]+\Z")
 VENDOR_NAME = re.compile(r"[A-Za-z0-9_]+\Z")
-# Box modules: object name, save method, attribute holding save_variables.
-VENDOR_SAVES = (("box_extras", "save_variable", "save_variables"),
-                ("box2base", "save_variable", "save_variables"),
-                ("box485", "_save_variable", "sv"))
 _SCALARS = (str, int, bool, type(None))
 # Saved for a "%". Text gets two of them, so a name saved with one of its own
 # reads back unchanged. pressure_curve.py saves one, and refuses names with it.
@@ -285,23 +281,20 @@ class SaveVariablesFast:
 
     # ------------------------------------------------------------ Box saves
     def _patch_vendor_saves(self):
-        for obj_name, method, attr in VENDOR_SAVES:
-            owner = self.printer.lookup_object(obj_name, None)
-            original = getattr(owner, method, None)
-            if owner is None or not callable(original):
-                continue
-            if getattr(original, "_vo_save_variables_fast", False):
-                continue
-            try:
-                setattr(owner, method, self._vendor_save(owner, attr, original))
-            except (AttributeError, TypeError):
-                logging.info("vo_save_variables_fast: %s.%s can't be "
-                             "replaced; its saves are unchanged",
-                             obj_name, method)
+        owner = self.printer.lookup_object("box_extras", None)
+        original = getattr(owner, "save_variable", None)
+        if not callable(original) \
+                or getattr(original, "_vo_save_variables_fast", False):
+            return
+        try:
+            owner.save_variable = self._vendor_save(owner, original)
+        except (AttributeError, TypeError):
+            logging.info("vo_save_variables_fast: box_extras.save_variable "
+                         "can't be replaced; its saves are unchanged")
 
-    def _vendor_save(self, owner, attr, original):
+    def _vendor_save(self, owner, original):
         def save_variable(varname, value):
-            if getattr(owner, attr, None) is not self.save_vars \
+            if getattr(owner, "save_variables", None) is not self.save_vars \
                     or not self._save_vendor_value(varname, value):
                 return original(varname, value)
         save_variable._vo_save_variables_fast = True

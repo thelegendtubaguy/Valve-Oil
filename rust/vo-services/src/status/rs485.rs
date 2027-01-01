@@ -1,8 +1,9 @@
 //! The support bundle's line about QIDI's RS-485 Box, which Valve Oil doesn't support and nobody has reported yet.
 //!
-//! It connects through a USB-to-RS-485 adapter rather than running Klipper over USB. QIDI's own module, `box485`, talks
-//! to it, so what it counted or saved is proof. The adapter alone isn't, as its chip is in many other USB devices. Reads
-//! Klipper's status, saved_variables.cfg, and the adapter's name, and never opens a serial port.
+//! It connects through a USB-to-RS-485 adapter rather than running Klipper over USB. Klipper's `box485` asks it who it is,
+//! and QIDI's own saved its ID, so what the one counted or the other saved is proof. The adapter alone isn't, as its chip
+//! is in many other USB devices. Reads Klipper's status, saved_variables.cfg, and the adapter's name, and never opens a
+//! serial port.
 
 use std::fs;
 
@@ -51,7 +52,7 @@ fn devices(count: usize) -> String {
     format!("{count} device{}", if count == 1 { "" } else { "s" })
 }
 
-/// What answered QIDI's `box485`, by its status; None when nothing has.
+/// What answered Klipper's `box485`, by its status; None when nothing has.
 fn connected(status: &Value) -> Option<String> {
     let boxes = status["box_count"].as_u64().unwrap_or(0);
     let buffer = status["buffer"].as_object().is_some_and(|buffer| !buffer.is_empty());
@@ -62,7 +63,7 @@ fn connected(status: &Value) -> Option<String> {
     if buffer {
         found.push("a buffer".to_string());
     }
-    (!found.is_empty()).then(|| format!("{} answered QIDI's software", found.join(" and ")))
+    (!found.is_empty()).then(|| format!("{} answered", found.join(" and ")))
 }
 
 /// How many RS-485 devices' chip IDs QIDI's `box485` saved, `box0_mcu_id` to `box3_mcu_id`, which it does once a device
@@ -103,7 +104,7 @@ mod tests {
         let box_and_buffer = connected(&json!({"box_count": 2, "boxes": [], "buffer": {"online": true}}));
         assert_eq!(
             describe(box_and_buffer, 2, true).unwrap(),
-            "connected, not supported by Valve Oil; 2 Boxes and a buffer answered QIDI's software"
+            "connected, not supported by Valve Oil; 2 Boxes and a buffer answered"
         );
         let saved = saved_devices("[Variables]\nbox0_mcu_id = 'b0b1b2b3b4b5b6b7b8b9babb'\n");
         assert_eq!(

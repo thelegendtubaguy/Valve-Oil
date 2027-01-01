@@ -490,7 +490,7 @@ class Jobs(StatusCase):
 
         self.installed()
         self.start()
-        # What QIDI's software reports and saves on a printer that never had one.
+        # What Klipper reports and QIDI's software saved on a printer that never had one.
         self.moonraker.objects["box485"] = {"box_count": 0, "boxes": [], "buffer": {}}
         self.printer.write("/home/qidi/printer_data/config/saved_variables.cfg",
                            "[Variables]\nbox0_mcu_id = '0'\nbox_count = 1\n")
@@ -500,7 +500,7 @@ class Jobs(StatusCase):
         self.assertIn("not confirmed", line)
         self.assertIn("many other USB devices have that chip", line)
         self.moonraker.objects["box485"] = {"box_count": 1, "boxes": [{"addr": 1}], "buffer": {}}
-        self.assertEqual(found(), ["RS-485 QIDI Box: connected, not supported by Valve Oil; 1 Box answered QIDI's software"])
+        self.assertEqual(found(), ["RS-485 QIDI Box: connected, not supported by Valve Oil; 1 Box answered"])
         # Klipper stopped, and the ID QIDI's software saved when the Box answered.
         self.moonraker.routes["GET /printer/objects/query"] = (503, {"error": {"code": 503,
                                                                                "message": "Klippy Disconnected"}})

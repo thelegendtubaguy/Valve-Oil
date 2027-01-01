@@ -26,7 +26,7 @@ class QidiCommandTests(checks.FlowTestCase):
             return printer
         printer = built()
         commands = sorted({*printer.vendor.registered, *STATUS_COMMANDS})
-        self.assertGreater(len(commands), 60)
+        self.assertGreater(len(commands), 30)
         for command in commands:
             for line in (command, command + " SLOT=0", command + " SLOT=slot0"):
                 with self.subTest(line=line):

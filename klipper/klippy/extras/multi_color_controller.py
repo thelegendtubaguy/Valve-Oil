@@ -42,23 +42,8 @@ SPOOL_NAMES = [
 TEMP_STEP = .1
 # A nozzle temperature that suits a filament the library doesn't know
 UNKNOWN_TOP = 240
-# QIDI's box_rfid.so imports these, and goes with them. An old spool tag has a
-# number for its filament and one for its color.
+# QIDI's box_extras.so imports both, for a slot with nothing saved
 DEFAULT_RFID_FILAMENT_ID, DEFAULT_RFID_COLOR = DEFAULT_FILAMENT, "#FAFAFA"
-LEGACY_RFID_FILAMENT_ID_MAP = {
-    1: "QFA02", 2: "QFA01", 3: "QFA04", 4: "QFA05", 5: "QFA50", 6: "QFA16",
-    7: "QFA00", 8: "QFA03", 11: "QFB54", 12: "QFB50", 13: "QFB55",
-    14: "QFB53", 15: "QFU02", 18: "QFB01", 19: "QFB02", 20: "QFB51",
-    24: "QFN20", 25: "QFN05", 26: "QFN21", 27: "QFN12", 30: "QFN04",
-    31: "QFN14", 32: "QFS03", 33: "QFS01", 34: "QFC02", 36: "QFU03",
-    37: "QFT01", 38: "QFT02", 39: "QFG00", 40: "QFG03", 41: "QFG02",
-    42: "QFG50", 43: "QFG51", 44: "QFP01", 45: "QFG04", 46: "QFP02",
-    49: "QFU00", 50: "QFU01"}
-LEGACY_RFID_COLOR_MAP = {
-    number: "#" + color for number, color in enumerate(
-        "FAFAFA 060606 D9E3ED 5CF30F 63E492 2850FF FE98FE DFD628 228332"
-        " 99DEFF 1714B0 CEC0FE CADE4B 1353AB 5EA9FD A878FF FE717A FF362D"
-        " E2DFCD 898F9B 6E3812 CAC59F F28636 B87F2B".split(), 1)}
 # What the status holds before the first one is made, as QIDI's did
 EMPTY = {
     "task": {}, "box": {}, "box_warning_info": [], "extra": {},
@@ -274,9 +259,12 @@ class MultiColorController:
         if self.shown is None:
             native.start()
         if variables is not self.shown_saved or self.shown is None:
-            native.set_saved(json.dumps(
-                {name: variables[name] for name in SHOWN if name in variables},
-                default=str).encode())
+            shown = {name: variables[name] for name in SHOWN
+                     if name in variables}
+            if self.box_extras is None:
+                # QIDI's printers had their RS-485 Boxes counted in it too
+                shown.pop("box_count", None)
+            native.set_saved(json.dumps(shown, default=str).encode())
         if library is not self.shown_library or self.shown is None:
             native.set_library(self.fila_json.text().encode(), len(library))
         into = native.input

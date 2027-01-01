@@ -258,20 +258,28 @@ The optional QIDI Box link monitor SHALL stay inert until its saved variable ena
 - **THEN** no monitor log is written and printing is unaffected
 
 ### Requirement: QIDI's RS-485 Box isn't supported
-Valve Oil SHALL treat a printer whose only QIDI Box connects through an RS-485 adapter as one with no Box. Klipper starts, and prints use the external spool. Once an RS-485 Box, buffer, or filament rack answers QIDI's software, a printer warning SHALL say it isn't supported and how to report it. A USB serial adapter that nothing answers on SHALL NOT raise the warning, since other USB devices have the same chip.
+Valve Oil SHALL treat a printer whose only QIDI Box connects through an RS-485 adapter as one with no Box. Klipper starts, and prints use the external spool. Once an RS-485 Box, buffer, or filament rack answers Klipper, a printer warning SHALL say it isn't supported and how to report it. A USB serial adapter that nothing answers on SHALL NOT raise the warning, since other USB devices have the same chip.
 
 #### Scenario: Print with only an RS-485 Box
 - **WHEN** a print starts with **Use QIDI Box** on and the only Box is an RS-485 one
 - **THEN** the console says no USB QIDI Box is attached, **Use QIDI Box** turns off, and the print uses the external spool
 
 #### Scenario: An RS-485 Box answers
-- **WHEN** an RS-485 Box answers QIDI's software after Klipper starts, or is connected later
-- **THEN** Valve Oil UI, the VO screen, and Fluidd show the warning until it is gone and Klipper has restarted
+- **WHEN** an RS-485 Box answers after Klipper starts, or is connected later
+- **THEN** Valve Oil UI, the VO screen, and Fluidd show the warning until its adapter is unplugged
 - **AND** a USB Box on the same printer works as it does without it
 
+#### Scenario: Klipper starts with QIDI's RS-485 sections
+- **WHEN** `printer.cfg` has QIDI's `[box485]` and `[box2base]`, with any options, or an operator removed them
+- **THEN** Klipper starts, and runs none of QIDI's RS-485 modules
+
+#### Scenario: Looking for an RS-485 Box
+- **WHEN** a USB serial adapter is where `[box485]` says
+- **THEN** Klipper asks who is on it every 30 seconds until something answers, and sends nothing else
+
 #### Scenario: An RS-485 Box fails during a print
-- **WHEN** an RS-485 Box that answered is unplugged or reports an error during a print
-- **THEN** the print goes on, although QIDI's software would pause it
+- **WHEN** an RS-485 Box that answered is unplugged or stops answering during a print, or looking for one fails
+- **THEN** the print goes on
 
 #### Scenario: Automatic update on a printer with an RS-485 Box
 - **WHEN** an automatic update runs on a printer whose Valve Oil or QIDI software has an RS-485 Box connected
@@ -284,19 +292,12 @@ On a printer with an RS-485 Box, a new install SHALL ask whether to go on withou
 - **WHEN** a new install finds that QIDI's software counts an RS-485 Box
 - **THEN** it says the Box won't be used and asks `Install without the RS-485 Box?`, and a run that can't ask installs nothing
 
-### Requirement: QIDI RS-485 code stays off Klipper MCU ports
-Valve Oil's configuration SHALL keep QIDI's RS-485 code from opening a serial port that belongs to a Klipper MCU, and SHALL say in the console how to fix `[box485] serial_port`.
+### Requirement: The look for an RS-485 Box stays off Klipper MCU ports
+Klipper SHALL NOT open a serial port that belongs to one of its MCUs to look for an RS-485 Box.
 
 #### Scenario: `[box485]` points at a Klipper MCU
 - **WHEN** `[box485] serial_port` resolves to the port of a configured `[mcu]` or names a Klipper USB device
-- **THEN** QIDI's RS-485 code never opens it, Klipper keeps that MCU's connection, and the console names the MCU and the stock `serial_port` value
-
-### Requirement: Missing RS-485 adapter is logged hourly
-QIDI's `Can not find 485 device` SHALL reach `klippy.log` at most once an hour, with the number of lines held back since the last one.
-
-#### Scenario: No RS-485 adapter is attached
-- **WHEN** QIDI's RS-485 code looks for its adapter every 2 seconds and doesn't find it
-- **THEN** `klippy.log` gains one `Can not find 485 device` line an hour, the later ones with a repeat count
+- **THEN** no RS-485 Box is looked for, and Klipper keeps that MCU's connection
 
 ### Requirement: QIDI Box heater refresh
 Valve Oil's configuration SHALL give each USB QIDI Box heater QIDI's 5 s heater limit on the Box MCU, and SHALL make it resend an unchanged output at most about one second after the last one it sent, so that a Klipper main-loop stall of up to about three seconds does not let that limit expire. Other heaters, their limits, and heater verification SHALL be unchanged.

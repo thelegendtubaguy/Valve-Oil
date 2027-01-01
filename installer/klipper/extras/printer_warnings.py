@@ -49,8 +49,7 @@
 # firmware, by its number and USB product, and each gets a warning.
 #
 # Also says when QIDI's RS-485 Box is connected, which Valve Oil doesn't
-# support, from vo_box485_monitor (installer/klipper/extras/
-# box485_monitor.py).
+# support, from Klipper's box485 (klipper/klippy/extras/box485.py).
 #
 # Also says when a Box in box.cfg isn't on the Valve Oil Box firmware, so
 # Valve Oil leaves it out of loads and feeding, from vo_box_motion
@@ -442,8 +441,8 @@ class PrinterWarnings:
             if callable(warnings) else []
 
     def _rs485_box(self):
-        monitor = self.printer.lookup_object("vo_box485_monitor", None)
-        if monitor is None or not monitor.connected():
+        rs485 = self.printer.lookup_object("box485", None)
+        if rs485 is None or not rs485.is_connected():
             return []
         return [{
             "id": "rs485_box_unsupported",

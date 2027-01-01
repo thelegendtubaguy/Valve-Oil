@@ -708,7 +708,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
             with self.subTest(section=section):
                 text = (config / "vo-macros/filament.cfg").read_text(encoding="utf-8")
                 self.assertNotIn("_CG28", klipper_cfg.resolve_unique_section(text, section).text)
-        self.assertLessEqual({"box_rfid.cfg", "box485_monitor.cfg", "macro_status.cfg", "spool_library.cfg",
+        self.assertLessEqual({"box_rfid.cfg", "macro_status.cfg", "spool_library.cfg",
                               "klipper_fixes.cfg", "klipper_health.cfg",
                               "box_watch.cfg", "box_motion.cfg", "box_heater_refresh.cfg",
                               "save_variables_fast.cfg", "box_link_monitor.cfg", "box_mcu_temperature.cfg",
