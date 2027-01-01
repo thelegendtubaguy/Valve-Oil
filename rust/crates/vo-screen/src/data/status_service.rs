@@ -98,6 +98,8 @@ mod tests {
         assert_eq!(answer.unwrap().body, json!({"ok": true}));
         assert!(sent.starts_with("POST /api/check-now HTTP/1.1\r\n"));
         assert!(sent.to_lowercase().contains("x-valve-oil: status\r\n"));
+        // The services refuse a POST without it.
+        assert!(sent.to_lowercase().contains("content-type: application/json\r\n"), "{sent}");
         assert!(sent.ends_with("\r\n\r\n{}"));
     }
 
