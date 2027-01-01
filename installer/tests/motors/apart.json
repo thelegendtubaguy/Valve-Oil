@@ -444,15 +444,15 @@
  },
  "stall_comes_at_once": {
   "seen": [
-   "steps[0].took: 28.40907 -> 2.18128",
-   "steps[0].error: \"SECOND_HOME: retries over limit[10], fail\" -> \"Error during homing stepper_x: the motor looked stalled twice in a row as soon as it began to move, so homing stopped. Check that the toolhead moves freely and that the motor's cable is in, then home again\"",
-   "steps[0].position[0]: \"48.0\" -> \"278.5\"",
-   "steps[0].steps[0]: 164100 -> 8205",
-   "steps[0].steps[1]: 164100 -> 8205",
-   "steps[0].toolhead[0]: 1149.984375 -> 199.999219",
-   "steps[0].triggers: [[1.21461, 1], [2.62265, 1], [4.03069, 1], [5.43869, 1], [6.84669, 1], [8.2547, 1], [9.6627, 1], [11.0707, 1], [12.4787, 1], [13.88671, 1], [15.29471, 1], [16.70271, 1], [18.11071, 1], [19.51871, 1], [20.92672, 1], [22.33472, 1], [23.74272, 1], [25.15072, 1], [26.55872, 1], [27.96673, 1]] -> [[1.21461, 1], [2.62265, 1]]"
+   "steps[0].took: 4.85804 -> 2.18128",
+   "steps[0].error: \"Error during homing stepper_x: the motor looked stalled twice before the toolhead was back at the end of the axis, so homing stopped. Check that the toolhead moves freely and that nothing is in its way.\" -> \"Error during homing stepper_x: the motor looked stalled twice in a row as soon as it began to move, so homing stopped. Check that the toolhead moves freely and that the motor's cable is in, then home again\"",
+   "steps[0].position[0]: \"-2.0\" -> \"278.5\"",
+   "steps[0].steps[0]: 16410 -> 8205",
+   "steps[0].steps[1]: 16410 -> 8205",
+   "steps[0].toolhead[0]: 249.998438 -> 199.999219",
+   "steps[0].triggers: [[1.21461, 1], [2.62265, 1], [3.51868, 1], [4.92669, 1]] -> [[1.21461, 1], [2.62265, 1]]"
   ],
-  "all": "7ee264422b07ed7d7d923933c67fc6f909154f3559eea77eb6c2449d08d5e108"
+  "all": "05beaabece2add891c500e86711d259a187e1ca6aa901265c7e08607d63093fd"
  },
  "stall_at_once_around_a_failed_home": {
   "seen": [

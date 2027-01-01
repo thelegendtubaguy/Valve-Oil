@@ -408,6 +408,16 @@ def stall_comes_at_once(run):
 
 
 @smart5
+def stall_comes_soon(run):
+    """The motor looks stalled a tenth of a second into every touch, as QIDI's detector does when X and Y home faster."""
+    run.board.stalled = lambda axis, when: any(
+        home.axis == axis and when > home.begin + .1 for home in run.board.homes.values() if home.armed_at is not None)
+    run.step("G28 X")
+    run.wait(.1)
+    run.note(currents=run.board.currents)
+
+
+@smart5
 def stall_already_at_the_end(run):
     """X homes from its end, where it homed just now."""
     run.step("G28 X")

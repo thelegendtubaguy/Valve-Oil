@@ -547,6 +547,11 @@ On the Smart 5, an X or Y touch SHALL end where the mainboard saw the motor stal
 - **THEN** the home fails after the second one, with an error that says the motor looks stalled as soon as it turns
 - **AND** the toolhead isn't moved away for another try
 
+#### Scenario: Touches keep ending in the middle of the bed
+- **WHEN** the touch that checks another, on the Smart 5 or the Max 4, ends less than halfway back to where that one ended, twice in one home
+- **THEN** the home fails with an error that says the motor looked stalled before the toolhead was back at the end of the axis
+- **AND** the toolhead isn't moved away after either of them
+
 #### Scenario: The mainboard's connection is lost during a touch
 - **WHEN** the mainboard hears nothing from Klipper during a touch
 - **THEN** it stops the motors by itself

@@ -34,7 +34,7 @@
 - On the Max 4, a garbled reply from an X or Y motor driver no longer shuts Klipper down and ends the print.
 - A home that fails with no print running no longer leaves Klipper with positions it never found. The next load, cut, or move to the waste chute homes first. Before, it moved from the wrong place and could push the toolhead into the frame.
 - X and Y now end at the same spot after every home. Homing notices the frame up to 0.1 mm early or late, and on the Max 4 the motors also slip against the frame, which left Y up to about 1 mm off from one home to the next. Klipper now corrects its position for both by where the motors stand. The first five homes teach it where that is on your printer. `vo_homes.log` has each correction.
-- On the Smart 5, homing now stops with an error when X or Y looks stalled as soon as it moves. Before, it pushed the toolhead away up to ten times first. A home also fails when the mainboard's answer about it is missing or can't be right.
+- On the Smart 5, homing now stops with an error when X or Y looks stalled as soon as it moves. On the Smart 5 and the Max 4, it also stops when its touches end twice in the middle of the bed. Before, it pushed the toolhead away up to ten times first, also against the other end of the axis. A home also fails when the mainboard's answer about it is missing or can't be right.
 - On the Smart 5, an X or Y home that fails no longer leaves both motors on about a third of their current until the next good home, so moves without homing don't skip steps.
 - `SET_CUC_CURRENT` on the Smart 5 now refuses a current outside 0.1 to 2.0625 A, and its messages are in English.
 - `UPGRADE_MOTOR` on the Max 4 no longer writes the X and Y motor drivers' firmware. QIDI's firmware updates do that.

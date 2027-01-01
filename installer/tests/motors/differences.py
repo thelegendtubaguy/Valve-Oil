@@ -38,8 +38,8 @@ THRESHOLD = (
 ACCOUNT = (
     "QIDI's takes the touch for good when the mainboard's account of it can't be true. Valve Oil's fails the home.")
 AT_ONCE = (
-    "QIDI's pushes the toolhead away for every one of ten retries, a meter in all. Valve Oil's ends the home after the "
-    "second touch in a row that ended as it began.")
+    "QIDI's pushes the toolhead away once more before homing.py ends the home. Valve Oil's ends it after the second touch "
+    "in a row that ended as it began.")
 
 REASONS = {
     "The reset waits until the queued moves are done, and then until the drivers have it, since a driver drops its "

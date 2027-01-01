@@ -515,7 +515,7 @@ class Homing:
         touch_startpos[axis] = homepos[axis] - home_dir * min(
             full_d, position_max - position_min + VO_TOUCH_MARGIN)
 
-        retry_count = 0
+        retry_count = short_touches = 0
         while True:
             retry_count += 1
             self.toolhead.set_position(touch_startpos)
@@ -584,11 +584,27 @@ class Homing:
                 logging.info(f"SECOND_HOME[{retry_count}]: axis_diff[{axis_diff}] < second_homing_tolerance[{hi.tolerance}], success")
                 break
 
+            # Valve Oil: a touch that ended less than halfway back to where
+            # the last one did ended in the middle of the bed. Backing off
+            # after each of these pushed the toolhead into the other end of
+            # the axis, up to homing_retries times.
+            stopped_short = abs(second_homing_dist) < abs(retract_dist) / 2.
+            if stopped_short:
+                short_touches += 1
+                if short_touches >= 2:
+                    raise self.printer.command_error(
+                        "Error during homing %s: the motor looked stalled"
+                        " twice before the toolhead was back at the end of"
+                        " the axis, so homing stopped. Check that the"
+                        " toolhead moves freely and that nothing is in its"
+                        " way." % (rails[0].get_name(),))
+
             # 再次抬起
-            lift = self._fill_coord(homepos_axis)
-            lift[axis] += retract_dist
-            self.toolhead.manual_move(lift, hi.retract_speed)
-            self.gcode.run_script_from_command("M400")
+            if not stopped_short:
+                lift = self._fill_coord(homepos_axis)
+                lift[axis] += retract_dist
+                self.toolhead.manual_move(lift, hi.retract_speed)
+                self.gcode.run_script_from_command("M400")
 
             for mcu_endstop1, _ in endstops:
                 mcu_endstop1.home_zero()

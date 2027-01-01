@@ -716,6 +716,17 @@ class GuardedHomingTest(unittest.TestCase):
         printer = home([25, 369, 20, 20])
         self.assertEqual(len(printer.touches), 4)
 
+    def test_touches_that_keep_ending_in_the_middle_of_the_bed_stop_homing(self) -> None:
+        # Each retry backed off once more, so the toolhead ended against the other end of the axis.
+        with self.assertRaisesRegex(CommandError, "stalled twice before the toolhead was back at the end of the axis"):
+            home([5, 5] * 20)
+        self.assertEqual(len(HomingMove.touches), 4)
+        self.assertEqual(len(HomingMove.printer.toolhead.moves), 2)
+        # One that reaches the end in between is homed on.
+        self.assertEqual(len(home([5, 5, 200, 20]).touches), 4)
+        # One that ends a little short at the end is backed off from and homed again, as before.
+        self.assertEqual(len(home([200, 15] * 4 + [200, 20]).touches), 10)
+
     def test_stopped_touch_backs_off_and_homes_again(self) -> None:
         printer = home(["guard", 20, 20])
         self.assertEqual(len(printer.touches), 3)
