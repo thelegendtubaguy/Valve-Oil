@@ -362,7 +362,7 @@
       "journal_moonraker": "Moonraker のサービスログ",
       "journal_vo_status": "Valve Oil のステータスサービス（アップデート、Wi-Fi、診断）",
       "journal_vo_screen": "VO screen（タッチスクリーンアプリ）",
-      "journal_vo_box_monitor": "Box の RS-485 接続を監視",
+      "journal_vo_box_monitor": "USB 接続の Box の接続と取り外しを監視",
       "journal_vo_qidi_agent": "QIDI のクラウドエージェントの代わりとなる Valve Oil のサービス",
       "status_services": "Klipper と Moonraker が動作しているか",
       "failed": "失敗したサービス",

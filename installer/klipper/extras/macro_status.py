@@ -9,8 +9,8 @@
 # motor moves allow only 50 ms for Klipper to keep their endstops in sync.
 #
 # This module gives macros the same answers from a status of a few bytes:
-#   box_available  a USB Box is configured, or T_MANAGER is registered
-#                  with an RS-485 or multi_color_controller Box counted
+#   box_available  a USB Box is configured. QIDI's RS-485 Box isn't
+#                  supported, so with only one of those there is no Box
 #   vendor_flow    the Box tool change, T_MANAGER, is registered
 #   loaded_slot    the slot multi_color_controller reports as loaded, or ""
 #                  without it
@@ -77,17 +77,7 @@ class MacroStatus:
         return VENDOR_TOOL_CHANGE in commands
 
     def box_available(self, eventtime):
-        if self.printer.lookup_object("box_extras", None) is not None:
-            return True
-        if not self.vendor_flow():
-            return False
-        for name in ("box485", "multi_color_controller"):
-            try:
-                if int(self._status(name, eventtime).get("box_count", 0)) > 0:
-                    return True
-            except (TypeError, ValueError):
-                pass
-        return False
+        return self.printer.lookup_object("box_extras", None) is not None
 
     def loaded_slot(self, eventtime):
         box = self._status("multi_color_controller", eventtime).get("box")

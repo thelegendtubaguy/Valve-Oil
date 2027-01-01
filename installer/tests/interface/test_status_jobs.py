@@ -481,6 +481,35 @@ class Jobs(StatusCase):
         self.moonraker.objects["vo_toolhead_supply"] = {"volts": 4.09}
         self.assertEqual(supply(), ["Toolhead board's 3.3 V supply: 4.09 V"])
 
+    def test_the_support_bundle_names_an_rs485_box_and_not_another_device_with_its_adapters_chip(self) -> None:
+        def found() -> list[str]:
+            status, _headers, data = self.call("GET", "/api/support-bundle")
+            self.assertEqual(status, 200)
+            details = zipfile.ZipFile(io.BytesIO(data)).read("printer-details.txt").decode()
+            return [line for line in details.splitlines() if "RS-485" in line]
+
+        self.installed()
+        self.start()
+        # What QIDI's software reports and saves on a printer that never had one.
+        self.moonraker.objects["box485"] = {"box_count": 0, "boxes": [], "buffer": {}}
+        self.printer.write("/home/qidi/printer_data/config/saved_variables.cfg",
+                           "[Variables]\nbox0_mcu_id = '0'\nbox_count = 1\n")
+        self.assertEqual(found(), [])
+        self.printer.write("/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0", "")
+        line, = found()
+        self.assertIn("not confirmed", line)
+        self.assertIn("many other USB devices have that chip", line)
+        self.moonraker.objects["box485"] = {"box_count": 1, "boxes": [{"addr": 1}], "buffer": {}}
+        self.assertEqual(found(), ["RS-485 QIDI Box: connected, not supported by Valve Oil; 1 Box answered QIDI's software"])
+        # Klipper stopped, and the ID QIDI's software saved when the Box answered.
+        self.moonraker.routes["GET /printer/objects/query"] = (503, {"error": {"code": 503,
+                                                                               "message": "Klippy Disconnected"}})
+        self.printer.write("/home/qidi/printer_data/config/saved_variables.cfg",
+                           "[Variables]\nbox0_mcu_id = 'b0b1b2b3b4b5b6b7b8b9babb'\n")
+        line, = found()
+        self.assertIn("seen earlier", line)
+        self.assertNotIn("b0b1b2b3", line)
+
     def test_the_support_bundle_holds_the_newest_part_of_each_log(self) -> None:
         self.installed()
         self.write_json(MANIFEST, {"SOC": {"version": "01.01.06.02"}})

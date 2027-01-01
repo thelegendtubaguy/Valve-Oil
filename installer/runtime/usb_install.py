@@ -274,7 +274,13 @@ class Session:
 
     def confirm_without_boxes(self, admission) -> bool:
         """Whether to install without the Boxes this release doesn't support. No ends on the screen that reports one."""
-        title, text = install_flow.without_boxes_text(admission)
+        return self._confirm_without(*install_flow.without_boxes_text(admission))
+
+    def confirm_without_rs485_box(self) -> bool:
+        """Whether to install without QIDI's RS-485 Box."""
+        return self._confirm_without(*install_flow.without_rs485_box_text())
+
+    def _confirm_without(self, title, text) -> bool:
         try:
             return self._ask_screen("confirm", ("back", "ok"), title=title, text=text, ok_label="Install anyway") == "ok"
         except _Idle:

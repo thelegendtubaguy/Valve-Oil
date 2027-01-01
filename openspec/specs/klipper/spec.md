@@ -456,12 +456,8 @@ Valve Oil's macros SHALL NOT read `printer.configfile`, `printer.gcode`, `printe
 - **WHEN** a print's filament change and its temperature wait run
 - **THEN** the macros reach the same branches as before without copying the Box or configuration status
 
-#### Scenario: RS-485 Box
-- **WHEN** no `box_extras` exists and `T_MANAGER` is registered with a Box counted by `box485` or `multi_color_controller`
-- **THEN** the Box is available and the loaded slot is `multi_color_controller`'s `box.loaded_slot`
-
-#### Scenario: No Box
-- **WHEN** no `box_extras` exists and neither `box485` nor `multi_color_controller` counts a Box, or `T_MANAGER` is not registered
+#### Scenario: No USB Box
+- **WHEN** no `box_extras` exists, whether or not QIDI's software counts an RS-485 Box
 - **THEN** no Box is available, and without `multi_color_controller` the loaded slot is empty
 
 ### Requirement: Light status copies

@@ -1,364 +1,34 @@
-# QIDI RS-485 device monitor for Valve Oil.
+# QIDI's RS-485 Box, for Valve Oil, which doesn't support it.
 #
-# Firmware 01.01.07.01 loads QIDI's RS-485 stack (`[box485]`, `[box2base]`) for
-# Boxes, buffers, and filament racks that connect through a USB-to-RS-485
-# adapter instead of running Klipper over USB. This project has not seen that
-# hardware, so this module detects it and records what it does:
-#
-# - Detection: box485 opening its port, RS-485 devices registering, traffic
-#   on its port, and USB serial adapters that are not Klipper MCUs. RS-485 Box
-#   ids and leases in saved variables go in the report, but don't start the
-#   recording on their own: printers that have never had RS-485 hardware turn
-#   up with them, and the adapter they would need is what counts.
-# - Once detected: every frame box485 sends and receives, QIDI's RS-485 log
-#   lines, and status changes go to printer_data/logs/vo_box485.log, and a
-#   shareable summary to vo_box485_report.json. Device chip ids and adapter
-#   serial numbers are replaced with salted hashes in both. Bytes that fail
-#   their CRC or don't form a frame are recorded by length only, since a
-#   damaged reply can hold a chip id where nothing here can recognize it.
-#
-# Without RS-485 hardware it writes nothing. It also:
+# QIDI's config has `[box485]` and `[box2base]` on every printer, for a Box
+# that connects through a USB-to-RS-485 adapter instead of running Klipper over
+# USB. QIDI's multi_color_controller needs both sections, so their modules load
+# although this project has never seen that Box. This module
+# - says whether one is connected, which QIDI's box485 knows once a device has
+#   answered it. vo_printer_warnings warns about it then, and the support
+#   bundle names it. Reading it costs a look at an object, with no timer;
+# - keeps that Box from pausing a print. QIDI's code pauses one when the Box
+#   drops off or reports an error or a tangle, although the print doesn't use
+#   the Box;
 # - keeps box485 from opening a Klipper MCU's serial port. box485 polls its
 #   port for reads, so pointed at a Box's Klipper port it takes that MCU's
 #   replies and the Box drops;
 # - lets QIDI's "Can not find 485 device", logged every 2 s while no adapter
 #   is attached, into klippy.log once an hour with a repeat count (01.01.07.02
 #   logs it once per outage, with a suffix, which this leaves alone);
-# - while no RS-485 hardware has been seen, makes QIDI look for its adapter
-#   every 30 s instead of every 2 s, and looks for RS-485 hardware itself
-#   every minute instead of every 10 s, to keep Klipper's main loop free.
+# - makes QIDI look for its adapter every 30 s instead of every 2 s while its
+#   port doesn't exist, to keep Klipper's main loop free.
 #
-# The report is rewritten every 10 minutes while recording, and when
-# VO_RS_BOX_REPORT asks for it. Klipper's main loop only reads the printer
-# objects for it; the kernel log, the hashes of QIDI's modules, the JSON, and
-# the file are handled by a worker thread, which VO_RS_BOX_REPORT waits for
-# while Klipper's main loop runs on. The hashes are kept until a module file
-# changes, and the kernel log and USB details until the USB serial devices
-# change, though VO_RS_BOX_REPORT reads the kernel log again.
-# Done in the main loop each time, they held it for about 0.45 s, longer
-# than the steps Valve Oil's Klipper kept queued in 26.11.29.1, and the Max
-# 4's X/Y motors slipped (issue #479).
+#   connected  an RS-485 Box, buffer, or filament rack answers QIDI's software
 
-import hashlib
-import json
 import logging
 import os
-import re
-import subprocess
-import threading
 import time
-
-from .vo_printer_state import saved_variables
-
-OUTPUT_NAME = "vo_box485.log"
-ROTATED_NAME = "vo_box485.log.1"
-REPORT_NAME = "vo_box485_report.json"
-SALT_NAME = ".vo_box485_salt"
-FIRMWARE_MANIFEST = "/home/qidi/update/firmware_manifest.json"
-ISSUES_URL = "https://github.com/thelegendtubaguy/valve-oil/issues"
 
 SPAM_MESSAGE = "Can not find 485 device"
 SPAM_SUMMARY_INTERVAL = 3600.0
-SAMPLE_INTERVAL = 10.0
-# Before any RS-485 hardware is seen: how often to look for it, and how often
-# QIDI's box485 retries opening an adapter that isn't there.
-IDLE_SAMPLE_INTERVAL = 60.0
-IDLE_RECONNECT_INTERVAL = 30.0
-REPORT_INTERVAL = 600.0
-# Identical frames for one address and command are written once, then again
-# with a repeat count when the payload changes or after this many seconds.
-FRAME_REPEAT_INTERVAL = 60.0
-# Characters of the report redacted in one piece.
-REDACT_PIECE = 4096
-# How often VO_RS_BOX_REPORT looks whether the worker has written the report.
-REPORT_WAIT_INTERVAL = 0.05
-VENDOR_HISTORY = 200
-
-# QIDI's modules are compiled with Cython, so a log record names the Python
-# code that called into them, not the module that logged. RS-485 lines are
-# recognized by their markers instead; Box lines in general only once RS-485
-# is detected, since USB Boxes log them too.
-RS485_LINE = re.compile(
-    r"(?<![\d.])485(?!\d)|\u3010(\u901a\u4fe1|send_wait_respond|Hall)"
-    r"|\u6362\u6599\u67b6|\u7f13\u51b2\u5668|_ACK\b|STATUS_REPORT|UUID"
-    r"|uuid|[Rr]ack|[Bb]uffer")
-# Every RS485_LINE match contains one of these. Klipper logs every record through the handler here, and these substring
-# tests turn away the lines that can't match several times faster than the
-# regex, whose leading lookbehind keeps it from scanning for a literal.
-RS485_HINTS = ("485", "\u3010", "\u6362\u6599\u67b6", "\u7f13\u51b2\u5668",
-               "_ACK", "STATUS_REPORT", "UUID", "uuid", "Rack", "rack",
-               "Buffer", "buffer")
-BOX_LINE = re.compile(
-    r"(?i)box|slot|T_MANAGER|filament|rfid|dry|\u6599\u76d2|\u8fdb\u6599"
-    r"|\u9000\u6599")
-IGNORED_LINES = ("Stats ", "vo_box485_monitor", SPAM_MESSAGE)
-VENDOR_FILES = ("box485.py", "box485_multicolor.so", "box485_buffer.so",
-                "box485_rack.so", "box_protocol.so", "box2base.so",
-                "multi_color_controller.so")
-
-# Frame: AA 55, address, command, payload length, payload, CRC-16/ARC of
-# everything before it, big-endian.
-FRAME_HEADER = b"\xaa\x55"
-FRAME_OVERHEAD = 7
-MAX_PENDING = 4096
-UUID_ACK = 2
-CHIP_ID_BYTES = 12
-BOX_COMMAND = re.compile(r"BOX|485|RACK|BUFFER|HALL|^T_|FILAMENT|UUID|VERSION")
-SAVED_ID_VARIABLE = re.compile(r"^box\d+_mcu_id$")
-SAVED_RS485_VARIABLES = ("box485_leases",)
-HEX_ID = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{24}(?![0-9A-Fa-f])")
-BY_ID_SERIAL = re.compile(r"^(usb-.+_)([0-9A-Za-z]{8,})(-if\d+.*)$")
-# The same name inside other text, such as QIDI's line about a port it
-# couldn't open.
-BY_ID_SERIAL_IN_TEXT = re.compile(
-    r"(usb-[^\s/'\"]+_)([0-9A-Za-z]{8,})(-if\d+)")
-USB_TTY = re.compile(r"^tty(USB|ACM)\d+$")
-USB_ATTRIBUTES = ("idVendor", "idProduct", "manufacturer", "product",
-                  "bcdDevice", "speed")
-DMESG_WORDS = ("ch341", "ch343", "cp210", "ftdi", "pl2303", "ttyusb",
-               "usb-serial", "usbserial")
-
-
-def _crc16_arc_table():
-    table = []
-    for byte in range(256):
-        crc = byte
-        for _ in range(8):
-            crc = (crc >> 1) ^ 0xA001 if crc & 1 else crc >> 1
-        table.append(crc)
-    return tuple(table)
-
-
-CRC16_ARC_TABLE = _crc16_arc_table()
-
-
-def _crc16_arc(data):
-    crc = 0
-    table = CRC16_ARC_TABLE
-    for byte in data:
-        crc = (crc >> 8) ^ table[(crc ^ byte) & 0xFF]
-    return crc
-
-
-def _rs485_line(message):
-    """RS485_LINE.search(message), testing for its text first."""
-    for hint in RS485_HINTS:
-        if hint in message:
-            return RS485_LINE.search(message) is not None
-    return False
-
-
-def _sha256(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def _jsonable(value, depth=0):
-    if depth > 6:
-        return repr(value)
-    if isinstance(value, dict):
-        return {str(key): _jsonable(item, depth + 1)
-                for key, item in value.items()}
-    if isinstance(value, (list, tuple, set, frozenset)):
-        return [_jsonable(item, depth + 1) for item in value]
-    if isinstance(value, (bytes, bytearray)):
-        return bytes(value).hex()
-    if value is None or isinstance(value, (bool, int, float, str)):
-        return value
-    attributes = getattr(value, "__dict__", None)
-    if isinstance(attributes, dict):
-        return {"type": type(value).__name__,
-                "attributes": {key: _jsonable(item, depth + 1)
-                               for key, item in attributes.items()
-                               if not key.startswith("_")
-                               and not callable(item)
-                               and key not in ("printer", "reactor", "gcode",
-                                               "manager")}}
-    return repr(value)
-
-
-class Redactor:
-    """Replaces device chip ids and adapter serial numbers with hashes that
-    stay the same on this printer but cannot be reversed without its salt."""
-
-    def __init__(self, salt_path):
-        self.salt_path = salt_path
-        self._salt = None
-        self._ids = {}
-
-    def _salt_bytes(self):
-        if self._salt is None:
-            try:
-                with open(self.salt_path, "r", encoding="utf-8") as handle:
-                    self._salt = bytes.fromhex(handle.read().strip())
-            except (OSError, ValueError):
-                self._salt = os.urandom(16)
-                try:
-                    fd = os.open(self.salt_path,
-                                 os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                        handle.write(self._salt.hex() + "\n")
-                except OSError:
-                    pass
-        return self._salt
-
-    def label(self, raw):
-        digest = hashlib.sha256(self._salt_bytes() + raw.lower().encode())
-        return "<id:%s>" % digest.hexdigest()[:10]
-
-    def add(self, raw):
-        if isinstance(raw, (bytes, bytearray)):
-            raw = bytes(raw).hex()
-        raw = str(raw).strip().strip("'\"").lower()
-        if len(raw) >= 8 and raw not in self._ids:
-            self._ids[raw] = self.label(raw)
-
-    def lines(self, value):
-        """text() for a long multi-line value, such as the report, a few
-        thousand characters at a time. No id or serial number spans lines, so
-        the result is the same, and the report's worker thread lets Klipper's
-        main loop run between the pieces instead of holding the GIL for the
-        whole report in one regex call."""
-        pieces, piece, size = [], [], 0
-        for line in str(value).split("\n"):
-            piece.append(line)
-            size += len(line) + 1
-            if size >= REDACT_PIECE:
-                pieces.append(self.text("\n".join(piece)))
-                piece, size = [], 0
-        if piece or not pieces:
-            pieces.append(self.text("\n".join(piece)))
-        return "\n".join(pieces)
-
-    def text(self, value):
-        value = str(value)
-        # A copy: the main loop may add an id while the report's worker thread
-        # redacts.
-        for raw, label in list(self._ids.items()):
-            value = re.sub(re.escape(raw), label, value, flags=re.IGNORECASE)
-        value = BY_ID_SERIAL_IN_TEXT.sub(
-            lambda match: (match.group(1) + self.label(match.group(2))
-                           + match.group(3)), value)
-        return HEX_ID.sub(lambda match: self.label(match.group(0)), value)
-
-    def device_name(self, name):
-        match = BY_ID_SERIAL.match(name)
-        if not match:
-            return self.text(name)
-        return match.group(1) + self.label(match.group(2)) + match.group(3)
-
-    def path(self, path):
-        if not path:
-            return path
-        head, name = os.path.split(str(path))
-        return os.path.join(head, self.device_name(name))
-
-
-def _start_thread(target, *args):
-    thread = threading.Thread(target=target, args=args,
-                              name="vo_box485_report", daemon=True)
-    thread.start()
-    return thread
-
-
-class FrameDecoder:
-    def __init__(self):
-        self.pending = bytearray()
-
-    def feed(self, data):
-        """Returns (frames, junk): frames as (address, command, payload,
-        crc_ok); junk as byte strings that are not part of a frame."""
-        self.pending += data
-        frames = []
-        junk = []
-        while True:
-            start = self.pending.find(FRAME_HEADER)
-            if start < 0:
-                keep = 1 if self.pending.endswith(FRAME_HEADER[:1]) else 0
-                cut = len(self.pending) - keep
-                if cut:
-                    junk.append(bytes(self.pending[:cut]))
-                    del self.pending[:cut]
-                break
-            if start:
-                junk.append(bytes(self.pending[:start]))
-                del self.pending[:start]
-            if len(self.pending) < 5:
-                break
-            total = FRAME_OVERHEAD + self.pending[4]
-            if len(self.pending) < total:
-                if len(self.pending) > MAX_PENDING:
-                    junk.append(bytes(self.pending))
-                    del self.pending[:]
-                break
-            frame = bytes(self.pending[:total])
-            crc_ok = (_crc16_arc(frame[:-2])
-                      == int.from_bytes(frame[-2:], "big"))
-            if not crc_ok:
-                # Resynchronize on the next header rather than trusting the
-                # length byte of a damaged frame.
-                junk.append(frame[:2])
-                del self.pending[:2]
-                frames.append((frame[2], frame[3], frame[5:-2], False))
-                continue
-            frames.append((frame[2], frame[3], frame[5:-2], True))
-            del self.pending[:total]
-        return frames, junk
-
-
-class SerialTap:
-    """Delegates to box485's pyserial port and reports the bytes it moves."""
-
-    def __init__(self, serial_port, sink):
-        object.__setattr__(self, "_vo_serial", serial_port)
-        object.__setattr__(self, "_vo_sink", sink)
-
-    def _vo_report(self, direction, data):
-        if data:
-            try:
-                self._vo_sink.on_bytes(direction, bytes(data))
-            except Exception:
-                logging.exception("vo_box485_monitor: frame capture failed")
-
-    def read(self, *args, **kwargs):
-        data = self._vo_serial.read(*args, **kwargs)
-        self._vo_report("rx", data)
-        return data
-
-    def read_all(self, *args, **kwargs):
-        data = self._vo_serial.read_all(*args, **kwargs)
-        self._vo_report("rx", data)
-        return data
-
-    def read_until(self, *args, **kwargs):
-        data = self._vo_serial.read_until(*args, **kwargs)
-        self._vo_report("rx", data)
-        return data
-
-    def readline(self, *args, **kwargs):
-        data = self._vo_serial.readline(*args, **kwargs)
-        self._vo_report("rx", data)
-        return data
-
-    def write(self, data, *args, **kwargs):
-        result = self._vo_serial.write(data, *args, **kwargs)
-        self._vo_report("tx", data)
-        return result
-
-    def __getattr__(self, name):
-        return getattr(self._vo_serial, name)
-
-    def __setattr__(self, name, value):
-        setattr(self._vo_serial, name, value)
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        return self._vo_serial.__exit__(*args)
+# How often QIDI's box485 retries opening an adapter that isn't there.
+MISSING_RECONNECT_INTERVAL = 30.0
 
 
 class RepeatSummaryFilter(logging.Filter):
@@ -388,26 +58,10 @@ class RepeatSummaryFilter(logging.Filter):
         return True
 
 
-class VendorLogHandler(logging.Handler):
-    def __init__(self):
-        logging.Handler.__init__(self)
-        self._busy = threading.local()
-
-    def emit(self, record):
-        monitor = _STATE["monitor"]
-        if monitor is None or getattr(self._busy, "value", False):
-            return
-        self._busy.value = True
-        try:
-            monitor.on_vendor_record(record)
-        finally:
-            self._busy.value = False
-
-
 # Klipper's RESTART builds new printer objects in the same process, so the
-# class patch, logging filter, and handler are installed once and always
-# report to the latest monitor.
-_STATE = {"monitor": None, "filter": None, "handler": None}
+# class patch and logging filter are installed once and always ask the latest
+# monitor.
+_STATE = {"monitor": None, "filter": None}
 PATCH_MARKER = "_vo_box485_monitor"
 
 
@@ -423,21 +77,13 @@ def _patch_manager(cls):
         monitor = _STATE["monitor"]
         if monitor is not None and monitor.refuse_port(self):
             return None
-        try:
-            return original_connect(self, *args, **kwargs)
-        finally:
-            if monitor is not None:
-                monitor.tap(self)
+        return original_connect(self, *args, **kwargs)
 
     def _on_reconnect_timer(self, eventtime, *args, **kwargs):
         monitor = _STATE["monitor"]
         if monitor is not None and monitor.refuse_port(self):
             return self.reactor.NEVER
-        try:
-            waketime = original_reconnect(self, eventtime, *args, **kwargs)
-        finally:
-            if monitor is not None:
-                monitor.tap(self)
+        waketime = original_reconnect(self, eventtime, *args, **kwargs)
         if monitor is not None:
             waketime = monitor.reconnect_time(self, eventtime, waketime)
         return waketime
@@ -448,18 +94,61 @@ def _patch_manager(cls):
     return original_connect
 
 
+class _Passthrough:
+    """Another object with some of its methods replaced."""
+
+    def __init__(self, target, **replaced):
+        self._target = target
+        self.__dict__.update(replaced)
+
+    def __getattr__(self, name):
+        return getattr(self._target, name)
+
+
+def _keep_from_pausing(device):
+    """QIDI's BoxDevice pauses with its printer's pause_resume and then a
+    PAUSE script, which has the cut and the move to the chute before it for a
+    tangle."""
+    printer, gcode = device.printer, device.gcode
+
+    def lookup_object(name, *args, **kwargs):
+        found = printer.lookup_object(name, *args, **kwargs)
+        if name != "pause_resume" or not hasattr(found, "send_pause_command"):
+            return found
+        return _Passthrough(found, send_pause_command=lambda: None)
+
+    def without_pause(run):
+        def run_script(script):
+            if "PAUSE" not in script.split():
+                return run(script)
+            logging.info("vo_box485_monitor: an RS-485 Box that prints don't"
+                         " use asked for a pause, which was left out: %r",
+                         script)
+        return run_script
+
+    device.printer = _Passthrough(printer, lookup_object=lookup_object)
+    device.gcode = _Passthrough(
+        gcode, run_script=without_pause(gcode.run_script),
+        run_script_from_command=without_pause(gcode.run_script_from_command))
+
+
+def _patch_device(cls):
+    if getattr(cls, PATCH_MARKER, False):
+        return
+    original_init = cls.__init__
+
+    def __init__(self, *args, **kwargs):
+        original_init(self, *args, **kwargs)
+        _keep_from_pausing(self)
+
+    cls.__init__ = __init__
+    setattr(cls, PATCH_MARKER, True)
+
+
 class Box485Monitor:
     def __init__(self, config):
         self.printer = config.get_printer()
-        self.reactor = self.printer.get_reactor()
-        self.max_log_bytes = config.getint(
-            "max_log_bytes", 4 * 1024 * 1024, minval=256 * 1024)
-        self.log_dir = self._log_dir()
-        self.path = os.path.join(self.log_dir, OUTPUT_NAME)
-        self.report_path = os.path.join(self.log_dir, REPORT_NAME)
-        self.redactor = Redactor(os.path.join(
-            os.path.dirname(self.log_dir), SALT_NAME))
-        self.extras_dir = os.path.dirname(os.path.abspath(__file__))
+        self.gcode = self.printer.lookup_object("gcode")
         self.mcu_serials = []
         for section in config.get_prefix_sections("mcu"):
             name = section.get_name()
@@ -468,78 +157,28 @@ class Box485Monitor:
             serial_port = section.get("serial", None)
             if serial_port:
                 self.mcu_serials.append((name, serial_port))
-        self.has_box485 = config.has_section("box485")
-        self.patch = None
-        self.patch_error = None
-        self._lock = threading.Lock()
-        self._handle = None
-        self._active = False
-        self._signals = {}
-        self._conflict = None
         self._conflict_reported = False
-        self._notified = False
-        self._decoders = {"rx": FrameDecoder(), "tx": FrameDecoder()}
-        self._frame_counts = {}
-        self._last_frames = {}
-        self._byte_counts = {"rx": 0, "tx": 0}
-        self._crc_errors = {"rx": 0, "tx": 0}
-        self._junk_bytes = {"rx": 0, "tx": 0}
-        self._vendor_history = []
-        self._last_status = {}
-        self._last_report = 0.0
-        self._report_lock = threading.Lock()
-        self._report_thread = None
-        self._vendor_hashes = {}
-        self._usb_devices = (None, [])
-        self._kernel_lines = (None, [])
-        self._commands = (None, [])
-        self._names = self._command_names()
-        self.gcode = self.printer.lookup_object("gcode")
-        self.gcode.register_command(
-            "VO_RS_BOX_REPORT", self.cmd_VO_RS_BOX_REPORT,
-            desc="Write the QIDI RS-485 device report")
         _STATE["monitor"] = self
-        self._install_logging()
-        if self.has_box485:
-            self._install_patch()
-        self.printer.register_event_handler("klippy:ready", self._handle_ready)
-        self.printer.register_event_handler("klippy:shutdown",
-                                            self._handle_shutdown)
-        self.printer.register_event_handler("klippy:disconnect",
-                                            self._handle_disconnect)
-
-    # --------------------------------------------------------------- set up
-    def _log_dir(self):
-        log_file = self.printer.get_start_args().get("log_file")
-        if log_file:
-            return os.path.dirname(os.path.abspath(log_file))
-        return os.getcwd()
-
-    def _install_logging(self):
-        root = logging.getLogger()
         if _STATE["filter"] is None:
             _STATE["filter"] = RepeatSummaryFilter()
-            root.addFilter(_STATE["filter"])
-        if _STATE["handler"] is None:
-            _STATE["handler"] = VendorLogHandler()
-            root.addHandler(_STATE["handler"])
+            logging.getLogger().addFilter(_STATE["filter"])
+        if config.has_section("box485"):
+            self._install_patch()
 
     def _install_patch(self):
         try:
-            from . import box485_multicolor
+            from . import box485_multicolor, box_device
             cls = box485_multicolor.Box485Manager
+            _patch_device(box_device.BoxDevice)
         except Exception as exc:
-            self.patch_error = "box485_multicolor unavailable: %s" % exc
-            logging.warning("vo_box485_monitor: %s", self.patch_error)
+            logging.warning("vo_box485_monitor: box485_multicolor"
+                            " unavailable: %s", exc)
             return
         original_connect = _patch_manager(cls)
         if original_connect is None:
-            self.patch_error = ("Box485Manager has no connect or"
-                                " _on_reconnect_timer")
-            logging.warning("vo_box485_monitor: %s; port guard and frame"
-                            " capture are off", self.patch_error)
+            logging.warning("vo_box485_monitor: Box485Manager has no connect"
+                            " or _on_reconnect_timer; the port guard is off")
             return
-        self.patch = cls
         # A [box485] section loaded before this one bound the original
         # connect as its klippy:ready handler.
         handlers = getattr(self.printer, "event_handlers", {})
@@ -551,14 +190,6 @@ class Box485Monitor:
                     is original_connect):
                 ready[index] = owner.connect
 
-    def _command_names(self):
-        try:
-            from . import box_protocol
-            return {int(key): str(value)
-                    for key, value in box_protocol.REV_SLAVE_CMD.items()}
-        except Exception:
-            return {}
-
     # ----------------------------------------------------------------- guard
     def _port_owner(self, port):
         name = os.path.basename(str(port))
@@ -567,579 +198,48 @@ class Box485Monitor:
             if mcu_port == port or os.path.realpath(mcu_port) == real:
                 return mcu_name
         if name.startswith("usb-Klipper_"):
-            return "a Klipper MCU (%s)" % self.redactor.device_name(name)
+            return "a Klipper MCU (%s)" % name
         return None
 
     def refuse_port(self, manager):
         port = getattr(manager, "port", None)
-        if not port:
-            return False
-        owner = self._port_owner(port)
+        owner = self._port_owner(port) if port else None
         if owner is None:
-            self._conflict = None
             return False
-        self._conflict = {"port": self.redactor.path(port), "owner": owner}
         if not self._conflict_reported:
             self._conflict_reported = True
             logging.warning(
                 "vo_box485_monitor: [box485] serial_port %s is the serial"
-                " port of %s; keeping box485 from opening it",
-                self.redactor.path(port), owner)
-            self._activate("box485 serial_port is a Klipper MCU port")
+                " port of %s; keeping box485 from opening it", port, owner)
+            self.gcode.respond_raw(
+                "!! [box485] serial_port in printer.cfg is the serial port of"
+                " %s. QIDI's RS-485 code would read that MCU's messages and"
+                " break its connection, so it stays closed. Set serial_port"
+                " back to /dev/serial/by-id/usb-1a86_USB_Serial-if00-port0."
+                " The QIDI Box ids in box.cfg belong in [mcu mcu_boxN], not"
+                " [box485]." % owner)
         return True
-
-    def _conflict_message(self):
-        return (
-            "!! [box485] serial_port in printer.cfg is the serial port of %s."
-            " QIDI's RS-485 code would read that MCU's messages and break its"
-            " connection, so it stays closed. Set serial_port back to"
-            " /dev/serial/by-id/usb-1a86_USB_Serial-if00-port0. The QIDI Box"
-            " ids in box.cfg belong in [mcu mcu_boxN], not [box485]."
-            % self._conflict["owner"])
 
     def reconnect_time(self, manager, eventtime, waketime):
         """When box485 should next try its adapter: QIDI's 2 s, or 30 s while
-        no RS-485 hardware has been seen and its port doesn't exist."""
-        if self._active or getattr(manager, "ser", None) is not None:
-            return waketime
-        try:
-            if waketime >= eventtime + IDLE_RECONNECT_INTERVAL:
-                return waketime
-        except TypeError:
-            return waketime
+        its port doesn't exist."""
+        later = eventtime + MISSING_RECONNECT_INTERVAL
         port = getattr(manager, "port", None)
-        if not port or os.path.exists(str(port)):
+        if getattr(manager, "ser", None) is not None or not port \
+                or os.path.exists(str(port)):
             return waketime
-        return eventtime + IDLE_RECONNECT_INTERVAL
+        return max(waketime, later)
 
-    # ------------------------------------------------------------- capture
-    def tap(self, manager):
-        serial_port = getattr(manager, "ser", None)
-        if serial_port is None or isinstance(serial_port, SerialTap):
-            return
-        manager.ser = SerialTap(serial_port, self)
-        self._activate("box485 opened %s"
-                       % self.redactor.path(getattr(manager, "port", "")))
-
-    def on_bytes(self, direction, data):
-        self._byte_counts[direction] += len(data)
-        frames, junk = self._decoders[direction].feed(data)
-        now = self.reactor.monotonic()
-        # Only the length of bytes outside a frame: after a damaged frame they
-        # are that frame again, chip id and all.
-        for chunk in junk:
-            self._junk_bytes[direction] += len(chunk)
-            self._write("%s t=%.3f junk len=%d" % (direction, now, len(chunk)))
-        for address, command, payload, crc_ok in frames:
-            self._frame(direction, now, address, command, payload, crc_ok)
-
-    def _frame(self, direction, now, address, command, payload, crc_ok):
-        name = self._names.get(command, "cmd%d" % command)
-        count_key = "%s %s" % (direction, name)
-        self._frame_counts[count_key] = self._frame_counts.get(count_key, 0) + 1
-        if not crc_ok:
-            # Any byte of a damaged frame may be wrong, its command and length
-            # too, so where a chip id sits in it is unknown: no payload.
-            self._crc_errors[direction] += 1
-            self._write("%s t=%.3f addr=%d %s(%d) len=%d crc=bad" % (
-                direction, now, address, name, command, len(payload)))
-            return
-        if (command == UUID_ACK and direction == "rx"
-                and len(payload) >= CHIP_ID_BYTES):
-            self.redactor.add(payload[:CHIP_ID_BYTES])
-        key = (direction, address, command)
-        last = self._last_frames.get(key)
-        if (last is not None and last[0] == payload
-                and now - last[1] < FRAME_REPEAT_INTERVAL):
-            last[2] += 1
-            return
-        repeats = last[2] if last is not None else 0
-        self._last_frames[key] = [payload, now, 0]
-        self._write("%s t=%.3f addr=%d %s(%d) len=%d %s%s" % (
-            direction, now, address, name, command, len(payload),
-            self.redactor.text(payload.hex()) or "-",
-            " (previous frame repeated %d times)" % repeats if repeats else ""))
-
-    def on_vendor_record(self, record):
-        if str(record.msg).startswith(IGNORED_LINES):
-            return
-        try:
-            message = record.getMessage()
-        except Exception:
-            message = str(record.msg)
-        if message.startswith(IGNORED_LINES):
-            return
-        if not _rs485_line(message) and not (
-                self._active and BOX_LINE.search(message)):
-            return
-        line = "%s %s: %s" % (
-            time.strftime("%H:%M:%S", time.localtime(record.created)),
-            record.levelname, message)
-        if record.exc_info and record.exc_info[1] is not None:
-            line += " [%s: %s]" % (type(record.exc_info[1]).__name__,
-                                   record.exc_info[1])
-        with self._lock:
-            self._vendor_history.append(line)
-            del self._vendor_history[:-VENDOR_HISTORY]
-        if self._active:
-            self._write("log %s" % self.redactor.text(line))
-
-    # --------------------------------------------------------------- files
-    def _write(self, message, durable=False):
-        if not self._active:
-            return
-        with self._lock:
-            try:
-                if self._handle is None:
-                    self._rotate()
-                    self._handle = open(self.path, "a", encoding="utf-8")
-                stamp = time.strftime("%Y-%m-%d %H:%M:%S")
-                self._handle.write("%s %s\n" % (stamp, message))
-                self._handle.flush()
-                if durable:
-                    os.fsync(self._handle.fileno())
-                if self._handle.tell() >= self.max_log_bytes:
-                    self._handle.close()
-                    self._handle = None
-            except Exception:
-                logging.exception("vo_box485_monitor: write failed")
-                self._handle = None
-
-    def _rotate(self):
-        try:
-            if os.path.getsize(self.path) >= self.max_log_bytes:
-                os.replace(self.path, os.path.join(self.log_dir, ROTATED_NAME))
-        except OSError:
-            pass
-
-    def _close(self):
-        with self._lock:
-            if self._handle is not None:
-                try:
-                    self._handle.close()
-                except Exception:
-                    pass
-                self._handle = None
-
-    def _write_report(self, background=False, statuses=None, wait=False):
-        """Reads the printer objects for the report here, in Klipper's main
-        loop, and leaves the rest to _finish_report: in a worker thread with
-        `background`; in a worker thread that Klipper's main loop runs on
-        beside until it is done with `wait`, as for VO_RS_BOX_REPORT; or
-        before returning, at shutdown and disconnect, where the report must
-        be there when this returns."""
-        report = self._report(statuses)
-        nodes = report.pop("_serial_nodes")
-        # The salt file is made at most once, here rather than in the worker.
-        self.redactor._salt_bytes()
-        self._last_report = self.reactor.monotonic()
-        thread = self._report_thread
-        if wait:
-            # A report the worker is still writing would land after this one.
-            # Nothing else starts a worker between this wait's end and the
-            # next line, and samples meanwhile find this one running.
-            self._wait_for(thread)
-            thread = self._report_thread = _start_thread(
-                self._finish_report, report, nodes, True)
-            self._wait_for(thread)
-            return
-        if not background:
-            # A report the worker is still writing would land after this one.
-            if thread is not None:
-                thread.join()
-            self._finish_report(report, nodes, refresh=True)
-            return
-        if thread is not None and thread.is_alive():
-            # The next sample writes a newer one.
-            return
-        self._report_thread = _start_thread(
-            self._finish_report, report, nodes, False)
-
-    def _wait_for(self, thread):
-        while thread is not None and thread.is_alive():
-            self.reactor.pause(self.reactor.monotonic() + REPORT_WAIT_INTERVAL)
-
-    def _finish_report(self, report, nodes, refresh):
-        with self._report_lock:
-            try:
-                report["vendor_files_sha256"] = self._vendor_files()
-                report["dmesg_usb_serial"] = self._dmesg(nodes, refresh)
-                text = self.redactor.lines(json.dumps(
-                    report, indent=2, sort_keys=True, default=repr))
-                temporary = self.report_path + ".tmp"
-                with open(temporary, "w", encoding="utf-8") as handle:
-                    handle.write(text + "\n")
-                os.replace(temporary, self.report_path)
-            except Exception:
-                logging.exception("vo_box485_monitor: report write failed")
-
-    # ------------------------------------------------------------ evidence
-    def _manager(self):
-        return self.printer.lookup_object("box485", None)
-
-    def _status(self, name):
-        obj = self.printer.lookup_object(name, None)
-        if obj is None or not hasattr(obj, "get_status"):
-            return None
-        try:
-            return _jsonable(obj.get_status(self.reactor.monotonic()))
-        except Exception as exc:
-            return {"error": repr(exc)}
-
-    def _serial_nodes(self):
-        """Returns (by-id name or None, /dev node, is a Klipper MCU) for every
-        USB serial device, with names unredacted."""
-        nodes = []
-        mcu_paths = set(os.path.realpath(port) for _, port in self.mcu_serials)
-        by_id = "/dev/serial/by-id"
-        try:
-            names = sorted(os.listdir(by_id))
-        except OSError:
-            names = []
-        listed = set()
-        for name in names:
-            real = os.path.realpath(os.path.join(by_id, name))
-            listed.add(os.path.basename(real))
-            nodes.append((name, os.path.basename(real),
-                          real in mcu_paths or name.startswith("usb-Klipper_")))
-        try:
-            entries = sorted(os.listdir("/dev"))
-        except OSError:
-            entries = []
-        for node in entries:
-            if USB_TTY.match(node) and node not in listed:
-                nodes.append((None, node, False))
-        return nodes
-
-    def _usb_serial_devices(self, nodes):
-        """The USB serial devices with their sysfs details, read again only
-        when the devices change."""
-        if self._usb_devices[0] == nodes:
-            return [dict(device) for device in self._usb_devices[1]]
-        devices = []
-        for name, node, klipper_mcu in nodes:
-            device = {"by_id": self.redactor.device_name(name) if name
-                      else None, "node": node, "klipper_mcu": klipper_mcu}
-            device.update(self._usb_attributes(node))
-            devices.append(device)
-        self._usb_devices = (nodes, devices)
-        return [dict(device) for device in devices]
-
-    def _usb_attributes(self, node):
-        info = {}
-        base = os.path.join("/sys/class/tty", node, "device")
-        try:
-            info["driver"] = os.path.basename(
-                os.path.realpath(os.path.join(base, "driver")))
-        except OSError:
-            pass
-        path = os.path.realpath(base)
-        for _ in range(4):
-            if os.path.exists(os.path.join(path, "idVendor")):
-                for attribute in USB_ATTRIBUTES:
-                    try:
-                        with open(os.path.join(path, attribute), "r",
-                                  encoding="utf-8") as handle:
-                            info[attribute] = handle.read().strip()
-                    except OSError:
-                        pass
-                info["usb_path"] = os.path.basename(path)
-                break
-            path = os.path.dirname(path)
-        return info
-
-    def _detect(self):
-        signals = {}
-        manager = self._manager()
-        if manager is not None and self._conflict is None:
-            if getattr(manager, "ser", None) is not None:
-                signals["port_open"] = self.redactor.path(
-                    getattr(manager, "port", ""))
-            status = self._status("box485") or {}
-            if (status.get("box_count") or status.get("boxes")
-                    or status.get("buffer")
-                    or getattr(manager, "addr_to_dev", None)
-                    or getattr(manager, "unassigned_multicolor_boxes", None)):
-                signals["devices"] = True
-        if sum(self._byte_counts.values()):
-            signals["traffic"] = True
-        # RS-485 Box ids and leases in saved variables are no sign: printers
-        # that have only had USB Boxes turn up with them (issue #479). The
-        # report lists them.
-        adapters = [self.redactor.device_name(name) if name else node
-                    for name, node, klipper_mcu in self._serial_nodes()
-                    if not klipper_mcu]
-        if adapters:
-            signals["usb_serial_adapter"] = adapters
-        # multi_color_controller's box identity is no signal: QIDI picks its
-        # RS-485 adapter (box_v2) on every printer without a USB Box.
-        return signals
-
-    def _register_ids(self):
-        for key, value in saved_variables(self.printer).items():
-            if SAVED_ID_VARIABLE.match(key) and value:
-                self.redactor.add(value)
-            elif key in SAVED_RS485_VARIABLES and value:
-                # QIDI's code can address a leased device by its id before
-                # the device has answered discovery in this session.
-                for raw in HEX_ID.findall(json.dumps(value, default=repr)):
-                    self.redactor.add(raw)
-        manager = self._manager()
-        rack_uuid = getattr(manager, "rack_uuid", None) if manager else None
-        if rack_uuid:
-            self.redactor.add(re.sub(r"[^0-9A-Fa-f]", "", str(rack_uuid)))
-
-    def _manager_state(self, manager):
-        state = {}
-        for name in ("port", "baud", "timeout", "serial_online", "addr_min",
-                     "addr_max", "box_list", "slots", "leases",
-                     "unassigned_multicolor_boxes", "buffer_addr",
-                     "rack_addr", "rack_status", "rack_uuid", "current_channel",
-                     "aht20_temp", "aht20_humidity", "ntc0", "ntc1",
-                     "server_status", "hello_pending", "extrude_length",
-                     "extrude_timeout", "_hall_value", "_detect_pin_enabled"):
-            if hasattr(manager, name):
-                state[name] = _jsonable(getattr(manager, name))
-        state["port"] = self.redactor.path(state.get("port"))
-        devices = getattr(manager, "addr_to_dev", None)
-        if isinstance(devices, dict):
-            state["devices"] = {str(address): _jsonable(device)
-                                for address, device in devices.items()}
-        state["serial_type"] = type(getattr(manager, "ser", None)).__name__
-        return state
-
-    def _firmware_versions(self):
-        try:
-            with open(FIRMWARE_MANIFEST, "r", encoding="utf-8") as handle:
-                manifest = json.load(handle)
-        except (OSError, ValueError):
-            return None
-        if not isinstance(manifest, dict):
-            return None
-        return {key: (value.get("version") if isinstance(value, dict)
-                      else value)
-                for key, value in manifest.items()}
-
-    def _vendor_files(self):
-        """QIDI's RS-485 modules' hashes. QIDI's modules are about 27 MB
-        together, so each is hashed again only when its file changes."""
-        files = {}
-        for name in VENDOR_FILES:
-            path = os.path.join(self.extras_dir, name)
-            try:
-                info = os.stat(path)
-            except OSError:
-                files[name] = None
-                continue
-            key = (info.st_ino, info.st_size, info.st_mtime_ns)
-            cached = self._vendor_hashes.get(name)
-            if cached is None or cached[0] != key:
-                try:
-                    cached = (key, _sha256(path))
-                except OSError:
-                    files[name] = None
-                    continue
-                self._vendor_hashes[name] = cached
-            files[name] = cached[1]
-        return files
-
-    def _dmesg(self, nodes, refresh):
-        """The kernel's USB serial lines, read again only when the USB serial
-        devices have changed or `refresh` asks for it: dmesg prints the whole
-        kernel log, hundreds of lines, to find a few."""
-        if not refresh and self._kernel_lines[0] == nodes:
-            return list(self._kernel_lines[1])
-        try:
-            result = subprocess.run(
-                ["dmesg"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                timeout=3.0)
-        except Exception as exc:
-            return ["capture failed: %s" % exc]
-        lines = result.stdout.decode("utf-8", "replace").splitlines()
-        lines = [line.strip() for line in lines
-                 if any(word in line.lower() for word in DMESG_WORDS)][-40:]
-        self._kernel_lines = (nodes, lines)
-        return list(lines)
-
-    def _box_commands(self):
-        """Klipper's Box commands. Hundreds of commands are registered, and
-        rarely any after startup, so the list is kept until their number
-        changes."""
-        handlers = getattr(self.gcode, "ready_gcode_handlers", {})
-        if self._commands[0] != len(handlers):
-            self._commands = (len(handlers), sorted(
-                name for name in list(handlers) if BOX_COMMAND.search(name)))
-        return list(self._commands[1])
-
-    def _report(self, statuses=None):
-        """The report, but for the parts _finish_report adds. `statuses` are
-        box485's and multi_color_controller's, when the caller has just read
-        them."""
-        statuses = statuses or {}
-        self._register_ids()
-        manager = self._manager()
-        variables = saved_variables(self.printer)
-        globals_status = self._status("gcode_macro _vo_globals")
-        objects = sorted(name for name, _ in self.printer.lookup_objects())
-        commands = self._box_commands()
-        state_message, state = self.printer.get_state_message()
-        nodes = tuple(self._serial_nodes())
-        with self._lock:
-            history = list(self._vendor_history)
-        return {
-            "_serial_nodes": nodes,
-            "generated": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "package_version": (globals_status or {}).get("package_version"),
-            "firmware": self._firmware_versions(),
-            "klippy_state": state,
-            "klippy_state_message": state_message,
-            "detected": self._active,
-            "signals": dict(self._signals),
-            "port_conflict": self._conflict,
-            "box485_configured": self.has_box485,
-            "capture": {
-                "patched": self.patch is not None,
-                "patch_error": self.patch_error,
-                "bytes": dict(self._byte_counts),
-                "crc_errors": dict(self._crc_errors),
-                "junk_bytes": dict(self._junk_bytes),
-                "frames": dict(sorted(self._frame_counts.items())),
-            },
-            "box485": self._manager_state(manager) if manager else None,
-            "box485_status": statuses["box485"] if "box485" in statuses
-            else self._status("box485"),
-            "multi_color_controller_status": (
-                statuses["multi_color_controller"]
-                if "multi_color_controller" in statuses
-                else self._status("multi_color_controller")),
-            "saved_variables": {
-                key: _jsonable(value) for key, value in variables.items()
-                if re.search(r"box|485|slot|rack|buffer|filament|color|vendor",
-                             key)},
-            "usb_serial_devices": self._usb_serial_devices(nodes),
-            "mcu_serials": {name: self.redactor.path(port)
-                            for name, port in self.mcu_serials},
-            "printer_objects": objects,
-            "box_commands": commands,
-            "recent_rs485_log": history,
-        }
-
-    # ------------------------------------------------------------- control
-    def _activate(self, reason):
-        first = not self._active
-        self._active = True
-        self._register_ids()
-        if first:
-            self._write("detected: %s; vo_box485_monitor is recording"
-                        % reason, durable=True)
-            with self._lock:
-                history = list(self._vendor_history)
-            for line in history:
-                self._write("log (before detection) %s"
-                            % self.redactor.text(line))
-            self._notify(reason)
-        else:
-            self._write("signal: %s" % reason)
-
-    def _notify(self, reason):
-        if self._notified or self.printer.get_state_message()[1] != "ready":
-            return
-        self._notified = True
-        if self._conflict is not None:
-            self.gcode.respond_raw(self._conflict_message())
-            return
-        if set(self._signals) == set(["usb_serial_adapter"]):
-            found = ("A USB serial adapter that isn't a Klipper MCU is"
-                     " connected (%s). If it belongs to a QIDI RS-485 Box,"
-                     " buffer, or rack, please" % reason)
-        else:
-            found = ("QIDI RS-485 hardware detected (%s). Valve Oil has"
-                     " not been tested with RS-485 Boxes, buffers, or racks"
-                     " yet, so it is recording what they do. Please" % reason)
-        self.gcode.respond_info(
-            "%s open an issue at %s and attach vo_box485_report.json and"
-            " vo_box485.log from Logs on Valve Oil UI's System screen." % (found, ISSUES_URL))
-
-    def _handle_ready(self):
-        self.reactor.register_timer(self._sample, self.reactor.NOW)
-
-    def _handle_shutdown(self):
-        if self._active:
-            self._write("klippy shutdown: %s"
-                        % self.printer.get_state_message()[0], durable=True)
-            self._write_report()
-
-    def _handle_disconnect(self):
-        if self._active:
-            self._write_report()
-        self._close()
-
-    def _check(self, eventtime):
-        """Looks for RS-485 hardware: starts recording when a sign of it
-        appears, and records what changes after that."""
-        signals = self._detect()
-        if signals != self._signals:
-            added = sorted(set(signals) - set(self._signals))
-            removed = sorted(set(self._signals) - set(signals))
-            self._signals = signals
-            if signals:
-                reason = ", ".join(
-                    "%s=%s" % (key, signals[key]) for key in sorted(signals))
-                if added or not self._active:
-                    self._activate(self.redactor.text(reason))
-                else:
-                    self._write("signals: %s" % self.redactor.text(reason))
-            if removed and self._active:
-                self._write("signals gone: %s" % ", ".join(removed))
-            if self._active:
-                self._write_report(background=True)
-        if self._active:
-            statuses = {}
-            for name in ("box485", "multi_color_controller"):
-                status = statuses[name] = self._status(name)
-                if status != self._last_status.get(name):
-                    self._last_status[name] = status
-                    self._write("status %s %s" % (
-                        name, self.redactor.text(json.dumps(
-                            status, sort_keys=True, default=repr))))
-            if eventtime - self._last_report >= REPORT_INTERVAL:
-                self._write_report(background=True, statuses=statuses)
-
-    def _sample(self, eventtime):
-        try:
-            self._check(eventtime)
-        except Exception:
-            logging.exception("vo_box485_monitor: sample failed")
-        if self._active:
-            return eventtime + SAMPLE_INTERVAL
-        return eventtime + IDLE_SAMPLE_INTERVAL
-
-    def cmd_VO_RS_BOX_REPORT(self, gcmd):
-        # The same check as a sample, so signs of hardware found here start
-        # the recording as they would at the next sample.
-        try:
-            self._check(self.reactor.monotonic())
-        except Exception:
-            logging.exception("vo_box485_monitor: check failed")
-        self._write_report(wait=True)
-        if self._conflict is not None:
-            gcmd.respond_raw(self._conflict_message())
-        if self._signals or self._active:
-            gcmd.respond_info(
-                "RS-485 signals: %s. Report written to %s; recording to %s."
-                % (self.redactor.text(", ".join(
-                    "%s=%s" % (key, self._signals[key])
-                    for key in sorted(self._signals))) or "none now",
-                   self.report_path, self.path))
-        else:
-            gcmd.respond_info(
-                "No QIDI RS-485 hardware detected. Report written to %s."
-                % self.report_path)
+    # ------------------------------------------------------------- the Box
+    def connected(self):
+        """Whether an RS-485 device has answered QIDI's box485. An adapter
+        alone doesn't count, since other USB devices have the same chip."""
+        manager = self.printer.lookup_object("box485", None)
+        return bool(getattr(manager, "addr_to_dev", None)
+                    or getattr(manager, "unassigned_multicolor_boxes", None))
 
     def get_status(self, eventtime):
-        return {"detected": self._active,
-                "signals": sorted(self._signals),
-                "port_conflict": self._conflict is not None}
+        return {"connected": self.connected()}
 
 
 def load_config(config):

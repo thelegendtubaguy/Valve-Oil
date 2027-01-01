@@ -56,7 +56,7 @@ If filament from a Box slot is still at the hub, for example after a load that f
 
 A print on one tool that has no slot on your connected USB Boxes prints from the external spool. With one Box that's T4 and up, and a tool mapped to the external spool counts too. Print start turns **Use QIDI Box** off for that print. A normal print end turns it back on. After a cancelled or failed print, the next print that starts on a Box slot turns it back on, unless you set **Use QIDI Box** yourself in between. The same goes for a print whose tools are all mapped to the external spool. A print that uses several tools [asks for a slot](#tools-with-no-box-slot) instead.
 
-With no Box attached, USB or RS-485, print start turns **Use QIDI Box** off and prints from the external spool. Without this, QIDI's code paused the print with `QDE_004_029`, `Unable to recognize the loaded filament`. It stays off after the print. When you attach a Box, turn **Use QIDI Box** on again on the touchscreen, in Fluidd, or in Valve Oil UI.
+With no USB Box attached, print start turns **Use QIDI Box** off and prints from the external spool. Without this, QIDI's code paused the print with `QDE_004_029`, `Unable to recognize the loaded filament`. It stays off after the print. When you attach a Box, turn **Use QIDI Box** on again on the touchscreen, in Fluidd, or in Valve Oil UI.
 
 ## Tools with no Box slot
 
@@ -111,7 +111,7 @@ SAVE_VARIABLE VARIABLE=vo_box_heater_pwm_cycle_time VALUE=0.02
 FIRMWARE_RESTART
 ```
 
-Values from `0.01` to `0.1` work, and anything else keeps `0.1`. If you've shortened `pwm_cycle_time` for the bed or chamber, the same value is a good start. To go back, save `0.1` and restart Klipper. RS-485 Boxes aren't changed.
+Values from `0.01` to `0.1` work, and anything else keeps `0.1`. If you've shortened `pwm_cycle_time` for the bed or chamber, the same value is a good start. To go back, save `0.1` and restart Klipper.
 
 ### Turning spools while the Box heats
 
@@ -130,7 +130,7 @@ A slower fan gets faster on its own as its side of the heating plate gets hot, f
 - If a fan whines or buzzes at every speed below 100%, try another [PWM frequency](tools.md#fan-pwm-frequency).
 - A slower fan can make the Box take longer to heat. If the heating plate passes 110 °C, Valve Oil holds the heater back.
 
-From the console, `SAVE_VARIABLE VARIABLE=vo_box1_left_fan_speed VALUE=60` sets the left fan of Box 1 to 60%. The others are in [Saved settings](settings.md#saved-settings). RS-485 Boxes are unchanged.
+From the console, `SAVE_VARIABLE VARIABLE=vo_box1_left_fan_speed VALUE=60` sets the left fan of Box 1 to 60%. The others are in [Saved settings](settings.md#saved-settings).
 
 ### Box fans on a warm printer
 
@@ -141,7 +141,7 @@ On a printer whose chamber keeps the Box warm, or in a warm room, a higher tempe
 - `SAVE_VARIABLE VARIABLE=vo_box_fan_threshold VALUE=40` starts the fans above 40 °C. From `35` to `45`. Some filaments soften in a warmer Box with no air moving.
 - `SAVE_VARIABLE VARIABLE=vo_box_fan_hysteresis VALUE=1` keeps them running until the air is 1 °C below that. From `0`, QIDI's behaviour, to `2`.
 
-Heating and slot motors still run the fans. RS-485 Boxes are unchanged.
+Heating and slot motors still run the fans.
 
 Don't change the temperature in `box.cfg`. Valve Oil stops updating an edited `box.cfg` when you connect or disconnect a Box. If you changed it there, the next install or update moves your temperature to this setting, or `45` if yours was higher, and puts `box.cfg` back.
 
@@ -710,11 +710,13 @@ See [Fixes](fixes.md#qidi-box-disconnects) for what this project changes, and [T
 
 ## RS-485 Boxes
 
-Max 4 firmware `01.01.07.01` and later, Plus 5 and Smart 5 firmware `01.01.02.01` and later, and Q2 firmware `01.01.03.04` support Boxes, buffers, and filament racks that connect over RS-485 through a USB adapter. This project hasn't been tested with RS-485 hardware yet, so it watches for it, on the Q2 too:
+Valve Oil doesn't support a QIDI Box, buffer, or filament rack that connects through a USB-to-RS-485 adapter. The printer works without it. Prints use the external spool, or a USB Box if you have one, and the warning `Your RS-485 QIDI Box isn't supported.` shows while it's connected.
 
-- **If you have RS-485 hardware,** the console asks you to open a [GitHub issue](https://github.com/thelegendtubaguy/valve-oil/issues) once per Klipper start. Attach `vo_box485_report.json` and `vo_box485.log` from **Logs** on Valve Oil UI's System screen. Chip ids and USB serial numbers are replaced with codes that can't be traced back to your hardware. Nothing about how the hardware works is changed.
-- **To write the report yourself,** run `VO_RS_BOX_REPORT`.
-- **Without RS-485 hardware,** nothing is written. QIDI's `Can not find 485 device` log line is normal with USB Boxes. A newly connected adapter can take up to 30 seconds to be found.
+A new install asks `Install without the RS-485 Box?` before it changes anything. If filament from that Box is in the toolhead, unload it before you say yes. If you say no, or the installer can't ask, such as with `--yes`, nothing is installed. An update doesn't ask.
+
+If you have one, open a [GitHub issue](https://github.com/thelegendtubaguy/valve-oil/issues) and attach a [support bundle](troubleshooting.md#reporting-a-problem), which says what was found. To use the Box in the meantime, [uninstall](install.md#uninstall) Valve Oil.
+
+QIDI's `Can not find 485 device` line in `klippy.log` is normal without one.
 
 > [!WARNING]
 > Don't put a USB Box's id from `box.cfg` into `[box485] serial_port` in `printer.cfg`. It stops the `Can not find 485 device` lines, but QIDI's RS-485 code then takes that Box's connection and the Box drops. Set `serial_port` back to `/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0`.

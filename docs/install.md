@@ -85,6 +85,7 @@ Valve Oil only flashes board bootloader and firmware builds it recognizes. When 
 - **On an update**, an unsupported THR or mainboard keeps its firmware, and so does the other one of the two. Everything else updates, except the QIDI firmware. A printer warning, such as `The THR can't get Valve Oil's firmware yet.`, links to the prefilled issue. Once a release supports the board, the next install or automatic update flashes it.
 - **An unsupported Smart 5 mainboard** keeps its firmware, with the same warning, on a new install too, and everything else goes ahead. The [step-loss monitor](tools.md#xy-step-loss-monitor) then doesn't run.
 - **An unsupported USB Box** keeps its firmware, and Valve Oil [leaves it out](qidi-box.md#a-box-thats-left-out) until a release supports it, so you can't print from it. A new install shows the link to the support issue and asks `Install without Box 1?`. If filament from that Box is in the toolhead, unload it before you say yes. If you say no, or the installer can't ask, such as with `--yes`, nothing is installed. An update doesn't ask. The rest of it goes ahead, with the warning `Box N can't get the Valve Oil Box firmware yet.` See [QIDI Box firmware](firmware.md#qidi-box-firmware).
+- **An RS-485 Box**, which connects through a USB adapter, isn't used, and has no firmware for Valve Oil to read. A new install asks `Install without the RS-485 Box?`, and an update goes ahead. See [RS-485 Boxes](qidi-box.md#rs-485-boxes).
 
 An install after an uninstall counts as new.
 

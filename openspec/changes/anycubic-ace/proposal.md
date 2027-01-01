@@ -41,11 +41,11 @@ Left out, each until someone needs it:
 
 ### Modified Capabilities
 
-- `qidi-box-heat-and-spools`: an ACE's USB adapter isn't taken for QIDI RS-485 hardware.
+None.
 
 ## Impact
 
-- **Klipper modules** (`installer/klipper/extras/`): new modules for the ACE's protocols, connection, and moves. `box_motion*.py` calls the unit's moves through one interface. `macro_status.py`, `box_runout_continue.py`, `box_loaded_slot.py`, `box_flow_recovery.py`, `box_heat.py`, `spoolman.py`, `printer_warnings.py`, and `box485_monitor.py` read slots, inlets, and the shared tube from it.
+- **Klipper modules** (`installer/klipper/extras/`): new modules for the ACE's protocols, connection, and moves. `box_motion*.py` calls the unit's moves through one interface. `macro_status.py`, `box_runout_continue.py`, `box_loaded_slot.py`, `box_flow_recovery.py`, `box_heat.py`, `spoolman.py`, and `printer_warnings.py` read slots, inlets, and the shared tube from it.
 - **Macros** (`installer/klipper/macros/filament.cfg`): the slot count comes from Valve Oil's status rather than QIDI's saved `box_count`.
 - **Installer**: the new modules in `installer/package.yaml`, the new settings, and what uninstall leaves in saved variables.
 - **Valve Oil UI and the VO screen**: the slot count, slot presence, climate, and unit name, in every language.

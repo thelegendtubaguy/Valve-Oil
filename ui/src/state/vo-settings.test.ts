@@ -169,7 +169,7 @@ describe('Valve Oil settings', () => {
     // With four Boxes.
     const max4 = shown({ closedLoop: true, box: true, meshGrid: true, measuresFilament: true, boxFanSlowed: true, objects: [...[1, 2, 3, 4].flatMap((n) => [`box_heater_fan heater_fan_a_box${n}`, `box_heater_fan heater_fan_b_box${n}`]), 'heater_generic chamber', 'fan_generic auxiliary_cooling_fan', 'fan_generic chamber_circulation_fan', 'output_pin caselight', 'output_pin polar_cooler', 'vo_pause_timeout', 'vo_bed_mesh_fade', 'vo_box_humidity', 'vo_resonance_sweep', 'vo_box_link_monitor', 'vo_load_alert', 'vo_finish_light', 'neopixel RGB', 'vo_motors_off', 'vo_max4_fans', 'vo_box_runout_continue', 'vo_quiet_hours', 'vo_beeper', 'vo_measure_z_offset'] })
     expect(max4).toHaveLength(VO_SETTINGS.length)
-    // An RS-485 Box has no fans or heater in Klipper for the USB Box settings to change.
+    // Without a USB Box, Klipper has no fans or heater for the USB Box settings to change.
     expect(shown({ closedLoop: false, box: true, objects: [] }).filter((name) => /^vo_box_(fan|heater)_/.test(name))).toEqual([])
     const plus5NoBox = shown({ closedLoop: false, box: false, objects: ['heater_generic chamber', 'fan_generic auxiliary_cooling_fan', 'vo_pause_timeout', 'vo_bed_mesh_fade', 'vo_resonance_sweep', 'vo_motors_off'] })
     expect(plus5NoBox).toEqual(['vo_start_bed_mesh_profile', 'vo_staggered_start_heating', 'vo_staggered_start_heating_dwell_seconds', 'vo_chamber_heat_aux_fan', 'vo_pause_timeout_hours', 'vo_bed_mesh_fade_end', 'vo_motors_off_minutes', 'vo_resonance_sweep'])

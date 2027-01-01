@@ -14,7 +14,6 @@ Start from `origin/dev` once PR #857 is merged.
 - [ ] 2.1 Add `ace_protocol.py` for both units, adapted from Kobra-S1/ACEPRO with its notices and an entry in `THIRD_PARTY_NOTICES.md`, and verify unit tests cover frames, checksums, split and damaged data, and that no command outside the spec's list can be built
 - [ ] 2.2 Add an ACE stand-in to `installer/tests/` that speaks both protocols over a pseudo-terminal (D13), and verify tests cover identification, slot states, feeds, assist, the dryer, tags, resets, and coming back under a new name
 - [ ] 2.3 Add `ace_link.py`'s thread to find, open, poll, and reopen the port (D7), and verify tests cover an adapter that isn't an ACE, unplugging during each kind of command, damaged answers, no answer, a klippy disconnect, and no port work on the reactor
-- [ ] 2.4 Make `box485_monitor.py` skip the ACE's adapter, and verify tests cover an ACE and QIDI's own adapter
 
 ## 3. Flows on an ACE
 
