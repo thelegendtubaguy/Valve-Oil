@@ -73,9 +73,9 @@ SECOND = BootloaderProfile(
     reset_hook=0x08000130, tick=0x08001bfc, startup_ticks=4000,
     session_ticks=10000, exit_ticks=1000, after_session=RESTARTS,
 )
-# The Smart 5's: FIRST's code with one more call in main, which sends the identity reply once at startup, unasked; every
-# hook and buffer below that call keeps FIRST's address. It identifies as bootloader 1.3, and its startup window is
-# half of FIRST's.
+# The Smart 5's and some Q2s': FIRST's code with one more call in main, which sends the identity reply once at startup,
+# unasked; every hook and buffer below that call keeps FIRST's address. It identifies as bootloader 1.3, and its startup
+# window is half of FIRST's.
 THIRD = replace(FIRST, sha256="a21a3019004a4a3e50ec2e07882b8b39b7ff028161e692e83191144c14da7342",
                 identity_reply=bytes.fromhex("01020103"), startup_ticks=5000)
 # SECOND with one byte changed, at 0x0133: the first instruction of its reset code (0x08000130), SECOND's `dsb sy`, is an
