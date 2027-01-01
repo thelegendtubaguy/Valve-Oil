@@ -404,6 +404,18 @@ defs_vo_klippy = """
     int32_t vo_lc_touch(void *state, const struct vo_lc_run *run
         , uint32_t reason, uint64_t start, uint64_t now, uint64_t *trigger);
     const char *vo_lc_message(int32_t code);
+
+    struct vo_zh_check {
+        int32_t action;
+        uint32_t zero;
+        uint32_t lifts;
+        uint32_t count;
+        uint32_t failed;
+        double lift;
+        double heights[3];
+        char text[320];
+    };
+    int32_t vo_zh_next(struct vo_zh_check *check, double height);
 """
 
 defs_all = [

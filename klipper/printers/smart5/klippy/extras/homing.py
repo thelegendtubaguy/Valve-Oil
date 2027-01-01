@@ -8,10 +8,6 @@ import logging, math
 HOMING_START_DELAY = 0.001
 ENDSTOP_SAMPLE_TIME = .000015
 ENDSTOP_SAMPLE_COUNT = 4
-# Valve Oil: QIDI's Z homing touches the bed twice and tries again for as long
-# as the two touches disagree, so a bed sensor that never settles kept Z
-# probing forever. It now stops after this many disagreeing pairs.
-VO_Z_CHECKS = 10
 
 # Return a completion that completes when all completions in a list complete
 def multi_complete(printer, completions):
@@ -302,36 +298,12 @@ class Homing:
         startpos = [rp - ad * retract_r
                         for rp, ad in zip(retractpos, axes_d)]
         self.toolhead.set_position(startpos)
-        hmove = HomingMove(self.printer, endstops)
-        probexy = self.toolhead.get_position()[:2]
-        retry_count = 0
-        #进入probe探点模式
-        while 1:
-            epos = hmove.homing_move(homepos, hi.second_homing_speed, True)
-            self.toolhead.manual_move(probexy + [epos[2] + 1.5], hi.second_homing_speed)
-            epos1 = hmove.homing_move(homepos, hi.second_homing_speed, True)
-            self.toolhead.manual_move(probexy + [epos[2] + 1.5], hi.second_homing_speed)
-            z_diff = abs(epos[2] - epos1[2])
-            # 讲道理这里需要重新设置一下坐标，这样甚至可以不需要再来一次homing second, 避免
-            # 第二次出现意外导致回零不正常，但是需要做一下验证！！！！，暂时保留！
-            logging.info("WEIGHT: second homing epos:%s, %s, %.3f", epos, epos1, z_diff)
-            if z_diff < 0.03:
-                break
-            retry_count = retry_count + 1
-            if retry_count >= VO_Z_CHECKS:
-                raise self.printer.command_error(
-                    "Z homing stopped because the nozzle's two checking touches"
-                    " on the bed disagreed by more than 0.03 mm %d times in a"
-                    " row, the last by %.3f mm. Check that the nozzle and the"
-                    " bed are clean and that nothing is on the bed, then home"
-                    " again." % (retry_count, z_diff))
-            if retry_count > 2:
-                logging.info("WEIGHT:run home_second_genera retry!")
-                # 重新做一次清零
-                for mcu_endstop1, name in endstops:
-                    mcu_endstop1.home_zero() 
-        #正常走回零确定坐标
-        hmove.homing_move(homepos, hi.second_homing_speed)
+        # Valve Oil: QIDI made two touches it compared and a last one it didn't,
+        # which set Z 0. All three have to agree now.
+        import vo_z_home
+        vo_z_home.home_z(self.printer, self.toolhead,
+                         HomingMove(self.printer, endstops), homepos,
+                         hi.second_homing_speed)
 
     # 闭环电机-XY二次回零/回零校准
     def xy_home_second_genera(self, rails, forcepos, movepos, hi, endstops, mcu_endstop):

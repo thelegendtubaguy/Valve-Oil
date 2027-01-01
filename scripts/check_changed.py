@@ -113,11 +113,8 @@ CHECKS = (
                  "klipper/klippy/extras/aht20_f.py", "klipper/klippy/extras/heaters.py",
                  "klipper/klippy/extras/verify_heater.py", "installer/klipper/extras/box_heater_refresh.py",
                  "installer/tests/klipper/box_sensor.py", "installer/tests/klipper/aht20_f_recording.json",
-                 "installer/tests/klipper/test_*_native.py",
-                 # The probe, against what QIDI's modules did on the toolhead firmware
-                 "klipper/klippy/extras/probe_air.py", "klipper/klippy/extras/probe.py",
-                 "klipper/klippy/extras/homing.py", "klipper/klippy/mcu.py", "klipper/printers/",
-                 "installer/tests/load_cell/", "scripts/check_open_thr_firmware.py",
+                 "installer/tests/klipper/test_*_native.py", "klipper/klippy/vo_z_home.py",
+                 "klipper/klippy/extras/homing.py", "klipper/printers/smart5/klippy/extras/homing.py",
                  "LICENSES/vo-services-crates.txt",
                  # Built into the VO screen.
                  "scripts/fonts/Montserrat-VF.ttf", "scripts/fonts/NotoSansSC-VF.ttf", "scripts/fonts/MPLUS1-VF.ttf", "ui/public/favicon.svg",
@@ -129,6 +126,15 @@ CHECKS = (
     Check("shares", (PY, "scripts/check_shares.py"),
           paths=("rust/crates/vo-share/", "rust/vo-services/src/shares/", "scripts/check_shares.py"),
           ignore=("*.md",), lane="rust", real_time=True),
+    # The load-cell probe and the Z home, ours and QIDI's, on the toolhead board's firmware in an emulator. They need the
+    # printers' vo_klippy.so, so CI runs them where it builds that.
+    Check("load-cell", (PY, "scripts/check_load_cell.py"),
+          paths=("rust/crates/vo-klippy/", "klipper/klippy/vo_klippy.py", "klipper/klippy/vo_z_home.py",
+                 "klipper/klippy/mcu.py", "klipper/klippy/chelper/", "klipper/klippy/extras/probe_air.py",
+                 "klipper/klippy/extras/probe.py", "klipper/klippy/extras/homing.py", "klipper/printers/",
+                 "firmware/thr-open/", "installer/tests/load_cell/", "scripts/check_open_thr_firmware.py",
+                 "scripts/check_load_cell.py"),
+          ignore=("*.md",), lane="rust"),
     # Moonruster in place of QIDI's Moonraker, both under systemd, and Moonruster's license notices. It runs where CI builds
     # the program, as the network share's check does.
     Check("moonruster", (PY, "scripts/check_moonruster.py"),

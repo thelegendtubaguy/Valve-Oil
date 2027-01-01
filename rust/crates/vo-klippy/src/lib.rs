@@ -1,11 +1,14 @@
-//! Klippy's accelerometer decoding, resonance test moves, and QIDI Box sensor, moved out of Python.
+//! Klippy's accelerometer decoding, resonance test moves, QIDI Box sensor, load-cell probe, and Z home's last touches,
+//! moved out of Python.
 //!
 //! Klipper's serial thread hands each `sensor_bulk_data` block to `vo_bulk_ring_sink`, which keeps its sequence and
 //! data in a ring in memory Klippy owns. Klippy's main thread then calls `vo_bulk_decode` once per batch, which does
 //! what `FixedFreqReader.pull_samples` and `LIS2DW._convert_samples` did (Klipper 0.14) and gives the same doubles.
 //!
 //! The `vo_sweep_` functions (`sweep.rs`) plan the resonance test's moves and append them to the toolhead's trapq. The
-//! `vo_aht20_` functions (`aht20.rs`) read a QIDI Box's temperature and humidity sensor.
+//! `vo_aht20_` functions (`aht20.rs`) read a QIDI Box's temperature and humidity sensor. The `vo_lc_` functions
+//! (`load_cell.rs`) are Klippy's side of the toolhead's load cell, and `vo_zh_next` (`z_home.rs`) decides which touches
+//! of a Z home set Z 0.
 //!
 //! The library uses `core` alone, so it calls nothing from the C library of the process that loads it. Its release
 //! build is `no_std`. Builds that unwind (the workspace's checks) link `std` but use none of it, since a `no_std`
@@ -17,6 +20,8 @@ pub mod aht20;
 pub mod load_cell;
 mod round;
 pub mod sweep;
+mod text;
+pub mod z_home;
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};

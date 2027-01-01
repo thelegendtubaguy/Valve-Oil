@@ -163,6 +163,25 @@ const char *vo_lc_message(int32_t code);
   stopped watching, at a clock between the start of the touch and now.
 - The threshold is whole microvolts from 1 to 20,000. 0 would turn the board's trigger off.
 
+## Z home
+
+`vo_zh_next` (`src/z_home.rs`) decides the last touches of a Z home. `klippy/vo_z_home.py` zeroes a struct, calls it with
+where each touch made contact, and does what `action` says.
+
+```c
+struct vo_zh_check {
+    int32_t action;        /* 1 touch, 2 the touch that sets Z 0, 3 done, 4 failed */
+    uint32_t zero;         /* zero the load cell before the touch, once the nozzle is up */
+    uint32_t lifts;        /* lift to `lift` first */
+    uint32_t count, failed; double lift, heights[3]; /* mm */
+    char text[320];        /* for the log, or the error */
+};
+int32_t vo_zh_next(struct vo_zh_check *check, double height);
+```
+
+- Two checking touches and the last one have to be within 0.03 mm of each other. QIDI compares only the first two.
+- After a check fails, each touch starts from a zero of its own. After 10 in a row the home fails.
+
 ## Tests
 
 `cargo test -p vo-klippy` in `rust/` runs its tests, which feed it blocks encoded as Klipper encodes them and compare

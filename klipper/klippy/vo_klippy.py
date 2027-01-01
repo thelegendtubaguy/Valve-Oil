@@ -1,8 +1,8 @@
 # Valve Oil: loads vo_klippy.so, Valve Oil's Rust library for the toolhead
-# load cell (extras/probe_air.py), a QIDI Box's temperature sensor
-# (extras/aht20_f.py) and Klippy's busiest paths, such as decoding
-# accelerometer data off the serial thread and making and planning the
-# resonance test's moves.
+# load cell (extras/probe_air.py), the touches of a Z home (vo_z_home.py), a
+# QIDI Box's temperature sensor (extras/aht20_f.py) and Klippy's busiest
+# paths, such as decoding accelerometer data off the serial thread and making
+# and planning the resonance test's moves.
 # The busiest paths have Python ones for a Klippy without the library, as
 # QIDI's own Klipper runs. The Box's sensor has none, so a Box doesn't heat
 # then. The load cell has none, so Klippy doesn't start then on a printer
@@ -25,7 +25,7 @@ SYMBOLS = ("vo_bulk_ring_bytes", "vo_bulk_ring_init", "vo_bulk_ring_sink",
            "vo_sweep_stop", "vo_sweep_generate",
            "vo_lc_threshold", "vo_lc_millivolts", "vo_lc_bytes",
            "vo_lc_init", "vo_lc_mailbox", "vo_lc_sink", "vo_lc_next",
-           "vo_lc_touch", "vo_lc_message")
+           "vo_lc_touch", "vo_lc_message", "vo_zh_next")
 
 _tried = False
 _loaded = None

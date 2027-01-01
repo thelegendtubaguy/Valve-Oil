@@ -46,7 +46,7 @@
 
 These are in `homing.py`, `probe.py` and the kinematics, not in QIDI's modules, and this change leaves them.
 
-- After the two checking touches agree, `homing.py` makes one more touch that nothing checks, and that one is Z 0. With a rest that drifts by 4,000 counts a second, it homed 0.72 mm above the bed. [run]
+- After the two checking touches agree, QIDI's `homing.py` makes one more touch that nothing checks, and that one is Z 0. Valve Oil's checks it since (`openspec/specs/motion-and-hardware/spec.md`). With a rest that drifts by 4,000 counts a second, it homed 0.72 mm above the bed. [run]
 - `PROBE` leaves the nozzle on the bed. Another `PROBE` right after it zeroes the load cell while it's pressed, so the touch after the first lift triggers in the air. The samples' tolerance catches that and it zeroes again. `PROBE_ACCURACY` right after `PROBE` has no such check and reported a range of 9 mm. [run]
 - One reading far off ends a touch in the air. The samples' tolerance catches that too. [run]
 - A Z home that finds nothing is tried again up to five times. [run]

@@ -26,6 +26,7 @@
 - **Preheat**, **Tune**, the heater chart, **Pause at layer**, and **Leave out** on the VO screen are off while Klipper isn't ready, as in Valve Oil UI.
 - The USB tab in **Files** on the VO screen no longer disappears for a moment.
 - A Z home or probe that loses the toolhead board's answer no longer leaves Z standing still for the moves after it, with the nozzle on the bed.
+- A Z home no longer sets Z 0 in the air when the load cell drifts while it homes, such as on a nozzle that is still warming up. The touch that sets Z 0 now has to agree with the two before it. When it doesn't, homing checks again, and it stops with an error if the touches never agree.
 - A QIDI Box whose temperature sensor stops answering no longer shuts Klipper down and ends the print. The Box's heater turns off within about a second, and if the sensor doesn't come back within a few seconds, the heat ends and the console says why.
 - An update now refuses a config with QIDI's `[motion_accuracy_calibration]`, `[heater_feng]`, or `[heater_air]`, which no printer uses as shipped and Valve Oil's Klipper no longer has. Remove that section, then update again.
 - When an automatic update or **Update now** can't install Valve Oil's Klipper, Valve Oil UI now says why.

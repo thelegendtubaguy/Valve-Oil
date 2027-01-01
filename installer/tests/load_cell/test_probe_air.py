@@ -1,26 +1,18 @@
 """Valve Oil's probe_air.py does what QIDI's compiled modules did in recording.json. In the scenarios compare.py lists
 in DIFFERENCES, with their reasons, it does what recording.json has of its own.
 
-It needs a build of vo_klippy.so for the machine it runs on, which has to be arm64 Linux, as the C helper is the
-printers'. The Rust check (scripts/check_vo_services.py) runs it on CI's. On a Mac, give the printers' container one:
-
-    VO_KLIPPY_LIB=build/<a build>/vo_klippy.so VO_LOAD_CELL_ALL=1 \\
-        python3 scripts/run_installer_core_tests.py installer/tests/load_cell/test_probe_air.py
+scripts/check_load_cell.py runs it.
 """
 from __future__ import annotations
 
-import os
-import platform
-import sys
 import unittest
 
 from installer.tests.load_cell import compare, printer, run
 
 RECORDING = compare.recording()
-CAN_RUN = bool(os.environ.get(printer.LIBRARY_ENV)) and sys.platform == "linux" and platform.machine() == "aarch64"
 
 
-@unittest.skipUnless(CAN_RUN, f"needs {printer.LIBRARY_ENV} on arm64 Linux")
+@unittest.skipUnless(compare.CAN_RUN, compare.NEEDS)
 class ProbeAirTests(unittest.TestCase):
     maxDiff = None
 

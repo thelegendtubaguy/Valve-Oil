@@ -28,7 +28,7 @@ LIBRARY_ENV = "VO_KLIPPY_LIB"
 LIBRARY_TESTS = ("installer.tests.klipper.test_aht20_f_native",
                  "installer.tests.klipper.test_bulk_sensor_native",
                  "installer.tests.klipper.test_resonance_sweep_native",
-                 "installer.tests.load_cell.test_probe_air")
+                 "installer.tests.klipper.test_z_home_native")
 
 
 def step(name: str, command: list[str], *, cwd: Path = REPO_ROOT, env: dict[str, str] | None = None) -> bool:

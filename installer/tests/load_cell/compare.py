@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -34,10 +35,13 @@ AT_ONCE = 6
 HEIGHT, DEEPEST, LOGGED, SENT, WAIT = .005, .02, .01, .003, .06
 # What Klippy sends first for a touch or a zero, after such a wait
 FIRST = re.compile(r"\S+ (query_cs1237_zero |query_cs1237 oid=\d+ rest_ticks=[1-9])")
+# Z homes as vo_klippy.so says on both modules (klipper/klippy/vo_z_home.py), so both need the printers' build of it.
+CAN_RUN = bool(os.environ.get("VO_KLIPPY_LIB")) and sys.platform == "linux" and platform.machine() == "aarch64"
+NEEDS = "needs VO_KLIPPY_LIB on arm64 Linux, which scripts/check_load_cell.py gives it"
 # Set to run every scenario. Without it only SHORT ones run, since the emulated board takes over an hour for them all.
 ALL_ENV = "VO_LOAD_CELL_ALL"
 SHORT = ("start", "home_and_probe", "probe_after_a_lost_home_state", "load_cell_dies_during_a_touch",
-         "nothing_under_the_nozzle", "diagnostics", "two_readings_at_once", "zero_reply_short")
+         "home_while_the_nozzle_heats", "nothing_under_the_nozzle", "diagnostics", "two_readings_at_once", "zero_reply_short")
 
 
 def add_tests(case, modules, check) -> None:

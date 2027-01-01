@@ -73,13 +73,58 @@ def home_with_noise(run):
     run.step("PROBE_ACCURACY SAMPLES=4")
 
 
-@scenario(BOTH_KINDS)
-def home_while_the_nozzle_heats(run):
-    """The load cell's rest drifts as the hotend warms, as on a Smart 5 that had just reached 140 C."""
+def _home_while_the_rest_drifts(run, counts_a_second):
+    """A home with the load cell's rest drifting from its start, and whether Klipper takes Z for homed after it."""
     ready(run)
     began = run.printer.world.now
-    run.bed.drift = lambda when: int(4_000 * (when - began))
+    run.bed.drift = lambda when: int(counts_a_second * (when - began))
     run.step("G28 Z")
+    run.note(homed=run.lookup("toolhead").get_status(run.printer.world.now)["homed_axes"])
+
+
+@scenario(BOTH_KINDS)
+def home_while_the_nozzle_heats(run):
+    """The load cell's rest drifts as the hotend warms, as on a Smart 5 that had just reached 140 C. It passes the
+    threshold before the touch that sets Z 0."""
+    _home_while_the_rest_drifts(run, 4_000)
+
+
+@scenario(BOTH_KINDS)
+def home_while_the_nozzle_cools(run):
+    """The same the other way, which a touch has to press harder against."""
+    _home_while_the_rest_drifts(run, -4_000)
+
+
+@scenario(BOTH_KINDS)
+def home_while_the_nozzle_heats_slowly(run):
+    _home_while_the_rest_drifts(run, 1_000)
+
+
+@scenario(BOTH_KINDS)
+def home_while_the_rest_never_settles(run):
+    """The rest passes the threshold within every touch, whatever it was zeroed at."""
+    _home_while_the_rest_drifts(run, 100_000)
+
+
+def _home_with_one_bad_touch(run, number):
+    ready(run)
+    for _ in range(number - 1):
+        run.at_touch(0, lambda now: None)
+    # Long enough for a reading to fall into, whenever the board takes them
+    run.at_touch(.1, lambda now: setattr(
+        run.bed, "reading", lambda when, counts: 5_000 if now <= when < now + .001 else counts))
+    run.step("G28 Z")
+
+
+@scenario(BOTH_KINDS)
+def home_with_one_bad_last_touch(run):
+    """One reading far off, a millimetre above the bed, ends the touch that sets Z 0."""
+    _home_with_one_bad_touch(run, 4)
+
+
+@scenario(BOTH_KINDS)
+def home_with_one_bad_checking_touch(run):
+    _home_with_one_bad_touch(run, 3)
 
 
 @scenario(BOTH_KINDS)
@@ -93,7 +138,7 @@ def home_with_false_contacts(run):
 
 @scenario(BOTH_KINDS)
 def home_that_never_agrees(run):
-    """The two checking touches disagree until homing.py gives up."""
+    """Each touch is 0.05 mm from the one before until homing.py gives up."""
     ready(run)
     state = {"touches": 0}
 
