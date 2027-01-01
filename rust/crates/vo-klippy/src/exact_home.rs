@@ -5,7 +5,7 @@
 //! belt. So Klipper's position for a motor less the motor's place in its cycle comes out the same after every home that
 //! was right, and differs by what another was off.
 //!
-//! The Max 4's drivers let a motor slip against the frame, and its homes differ by half a cycle and more. Its encoders
+//! The Max 4's drivers let a motor slip against the frame, and its homes differ by a cycle and more. Its encoders
 //! know a motor's place in the whole turn, 39 mm of belt, which Klippy gives as the cycle there. Nothing that far off is
 //! a home, so what counts as near is never more than the `_MOST` of each limit.
 //!

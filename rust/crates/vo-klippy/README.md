@@ -226,7 +226,7 @@ int32_t vo_zh_next(struct vo_zh_check *check, double height);
 
 ```c
 struct vo_exact_home {
-    double cycle[2];      // each motor's electrical cycle, mm of its belt
+    double cycle[2];      // each motor's electrical cycle, or its turn with an encoder, mm of its belt
     double at[2];         // Klipper's position for each motor less its place in its cycle
     double learned[2];    // what `at` should be, once `known` isn't 0
     double seen[20][2];   // the last homes' `at`, the oldest first

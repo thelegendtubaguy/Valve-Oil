@@ -4,8 +4,9 @@
 # noticed, which is up to 0.1 mm early or late. But a motor can only stand
 # where its electrical cycle lets it, every 0.78 mm of belt, so Klipper's
 # position less the motor's place in its cycle is the same after every home
-# that was right. The Max 4's homes differ by half a cycle and more, and its
-# encoder knows the motor's place in the whole turn, 39 mm. vo_klippy.so (rust/crates/vo-klippy/src/exact_home.rs)
+# that was right. The Max 4's motors slip against the frame, which left Y up
+# to 1.1 mm off, and its encoders know a motor's place in the whole turn,
+# 39 mm of belt. vo_klippy.so (rust/crates/vo-klippy/src/exact_home.rs)
 # learns what it is on this printer from the first homes and then says how far
 # off a home was. Klipper's position is corrected by that. Nothing moves.
 #

@@ -120,8 +120,10 @@ CL_SETTINGS_LENGTH = 38
 # request at a time with a 0.5 s timeout.
 CL_REPLY_SECONDS = 1.
 CL_QUERY_TRIES = 3
-# Encoder and position-error pairs an angle read tries before it fails.
-CL_READ_PAIRS = 5
+# Encoder and position-error pairs an angle read tries before it fails. A
+# motor standing between two counts has its encoder flicker, and one home in 30
+# had it in five pairs in a row. A pair takes about 30 ms.
+CL_READ_PAIRS = 20
 # How far a pair's angle may be from a step's, in counts.
 CL_GRID_SLACK = 1.5
 # The drivers' check at Klipper's start is retried while they don't answer.

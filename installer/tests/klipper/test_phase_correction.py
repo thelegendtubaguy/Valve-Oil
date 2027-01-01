@@ -1378,12 +1378,15 @@ class ClosedLoopTest(unittest.TestCase):
         sent = len(printer.cl.sent)
         self.assertEqual(src.read(), (mcu_pos, driver.angle()))
         self.assertEqual(len(printer.cl_frames(sent)), 12)
+        # As one did in every pair of five.
+        driver.flicker = 20
+        self.assertEqual(src.read(), (mcu_pos, driver.angle()))
         # An angle between the steps the driver can take is never taken.
         driver.off_grid = 4
         sent = len(printer.cl.sent)
         with self.assertRaisesRegex(phase_correction.DriverError, "fell between steps"):
             src.read()
-        self.assertEqual(len(printer.cl_frames(sent)), 20)
+        self.assertEqual(len(printer.cl_frames(sent)), 80)
         driver.off_grid = 0
         # No reply fails the read rather than guessing.
         driver.unanswered = {0x39}
