@@ -41,12 +41,12 @@ Valve Oil's `vo_box_motion` and `vo_box_heat` replace 18 of the 28 at `klippy:re
 | `EX_START_DRYING TIME= TEMP=`, `EX_STOP_DRYING` | QIDI's own screen | Heats the bed and chamber to `TEMP` and counts the hours. |
 | `SET_BOX_BELONG_WITH_ATTR` | QIDI's own screen | For RS-485 Boxes alone. |
 
-- The chamber drying's timer raises an error within ten minutes, which shuts Klipper down with the bed and chamber heating.
+- The chamber drying's timer raised an error within ten minutes on every simulated printer, which shuts Klipper down. What raises it is unresolved.
 - The endpoint `multi_color_controller/set_filament_info` saves the color as a USB Box slot's filament and the filament as its color. Nothing found calls it.
 
 ## What its status shows and what it doesn't
 
-- With no USB Box the controller picks the adapter for RS-485 Boxes, with `box.identity` `box_v2` and 15 more fields per Box, all at their defaults.
+- With no USB Box the controller picks the adapter for RS-485 Boxes, with `box.identity` `box_v2` and 12 more fields per Box (11 on the Smart 5), all at their defaults.
 - With a USB Box, `box_warning_info` is always empty. The heater and humidity-sensor warnings in its strings are for RS-485 Boxes (**static-recovered**).
 - `task` and `operation` stay at idle, because Valve Oil runs the flows. So do `dry_state` and `end_time`, because `vo_box_heat` runs the drying.
 - `filament_slot16` saved as `None`, a fraction, or a list, and a `box_count` that isn't a number, make `get_status` raise. Klipper shuts down on that.

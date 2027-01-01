@@ -26,6 +26,7 @@
 - **Preheat**, **Tune**, the heater chart, **Pause at layer**, and **Leave out** on the VO screen are off while Klipper isn't ready, as in Valve Oil UI.
 - The USB tab in **Files** on the VO screen no longer disappears for a moment.
 - A QIDI Box whose temperature sensor stops answering no longer shuts Klipper down and ends the print. The Box's heater turns off within about a second, and if the sensor doesn't come back within a few seconds, the heat ends and the console says why.
+- A saved QIDI Box setting that can't be read, such as a Box count that isn't a number, no longer shuts Klipper down every time it starts.
 - An update now refuses a config with QIDI's `[motion_accuracy_calibration]`, `[heater_feng]`, or `[heater_air]`, which no printer uses as shipped and Valve Oil's Klipper no longer has. Remove that section, then update again.
 - When an automatic update or **Update now** can't install Valve Oil's Klipper, Valve Oil UI now says why.
 - A Wi-Fi scan that gets stuck no longer blocks later ones, and **Disconnect** works in the SSH console after a large paste.

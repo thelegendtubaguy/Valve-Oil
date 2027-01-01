@@ -937,7 +937,7 @@ Each library entry SHALL be Valve Oil's, Valve Oil's edited by the operator, or 
 - **THEN** the operator's entry keeps the ID, the shipped entry isn't added on that printer, and the filament list says which shipped entry was left out and why
 
 ### Requirement: QIDI's Box code reads the library
-On QIDI Box firmware Valve Oil supports, Valve Oil configuration SHALL give QIDI's Box code in Klipper the library's entries for every filament lookup, so slot status, temperature comparisons, and loads use the library's values. It SHALL NOT write QIDI's filament files. If the library can't be read, QIDI's code SHALL keep its own list and the console SHALL say so.
+In Klipper, every filament lookup of the Box status and of QIDI's Box code SHALL give the library's entry, so slot status, temperature comparisons, and loads use the library's values. Valve Oil SHALL NOT write QIDI's filament files. If the library can't be read, they SHALL use QIDI's own list and the console SHALL say so.
 
 #### Scenario: An operator filament in a Box slot
 - **WHEN** a slot holds an operator entry that QIDI's files don't have, and the Box loads it

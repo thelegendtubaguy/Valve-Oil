@@ -296,7 +296,6 @@ Firmware `.04` fake-manager `_decide_flow_id()` results:
 - **Harness-recovered:** `extruder_unload_single_func()` with the toolhead sensor empty and filament at the hub skips the extruder and saves the slot state `3`, then homes the slot back on the hub sensor (`-350` mm at 65 mm/s, then `-1150` mm at 85 mm/s, accel 100). When the hub clears it saves `last_load_slot` `slot16`, retracts 260 mm more at 80 mm/s, saves the slot state `1`, disables the slot motor, and sends `MOVE_TO_TRASH`. Otherwise it moves the toolhead and homes again up to 1500 mm with the extruder synced.
 - **Harness-recovered:** the eject step's `slot_unload_single_func()` saves the slot state `3` and homes the slot back up to 3000 mm at 100 mm/s; on failure it reports `QDE_004_003` and saves the slot state `-1`.
 - **Harness-recovered:** `BoxExtras.print_sensor_state_to_log()` logs a `last sensor state:` block with its message. The block logged at the 2026-10-31 failure read `b_endstop_state = 1`, while the controller's hub field read `0` afterwards; which value the block prints is **unresolved**.
-- **Runtime-confirmed (2026-10-31):** `multi_color_controller` status also publishes `box_warning_info`, an empty list on an idle printer. What fills it is **unresolved**; the controller's strings include the Box heater-timeout and humidity-sensor warnings.
 - **Unresolved:** whether flow `11` would have cleared the hub on the printer; it never ran.
 
 ### `.07.01` tool change
