@@ -22,7 +22,7 @@ Vendor names are occupied across the final Klipper config even when their includ
 |---|---|---|
 | `EXTRUDER_LOAD`, `EXTRUDER_UNLOAD`, `SLOT_UNLOAD`, slot preload/sync and stepper timing | `box_stepper.so` | Primary feeder and toolhead-assisted filament motion; core distances, speeds, accelerations, and branch logic are compiled. |
 | `BOX_PRINT_START`, cutter, cleanup, dryer, retry, auto-reload, runout, and resume | `box_extras.so` | High-level local orchestration and saved-variable writes. |
-| FM17550 reads | `box_rfid.so` | SPI RFID scheduling, query, retry window, and raw response handling. |
+| FM17550 reads | `box_rfid.so`, and Valve Oil's `klippy/extras/box_rfid.py` in its place | SPI RFID scheduling, query, retry window, and raw response handling. |
 | `MCB_*`, limit events, feed assist, anti-wrap | `box_autofeed.so` | Separate MCU assist path; visible values do not tune primary `box_stepper.so` load/unload motion. |
 | `MULTI_COLOR_*`, state machine, local/remote adapter, Moonraker schema | `multi_color_controller.so` | Public command/state facade. |
 | USB topology, Box config mutation, `box_count`, restart requests | `box_detect.so` and qidiclient | Detection and generated include/config management. |

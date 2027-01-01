@@ -60,6 +60,8 @@ CHECKS = (
           paths=("installer/", "klipper/", "chelper/", "config/", "orcaslicer_gcode/", "qidistudio_gcode/",
                  "openspec/contracts/", "scripts/box_trace/", "scripts/xy_lag_trace/", "scripts/check_gcode_paths.py",
                  "scripts/run_installer_core_tests.py", "scripts/printer_python.py",
+                 # vo_klippy.so, which Klipper has in the tests on the printers' Python
+                 "rust/crates/vo-klippy/", "scripts/build_vo_services.py",
                  # The safety check itself (scripts/check_safety.py) is the maintainer's to run by hand, never here; its
                  # unit tests (installer/tests/safety/) run with the core tests.
                  "scripts/check_safety.py",
@@ -113,6 +115,10 @@ CHECKS = (
                  "klipper/klippy/extras/aht20_f.py", "klipper/klippy/extras/heaters.py",
                  "klipper/klippy/extras/verify_heater.py", "installer/klipper/extras/box_heater_refresh.py",
                  "installer/tests/klipper/box_sensor.py", "installer/tests/klipper/aht20_f_recording.json",
+                 "klipper/klippy/extras/box_rfid.py", "installer/klipper/extras/box_rfid.py",
+                 "installer/klipper/extras/usb_tag_reader.py", "installer/tests/klipper/box_reader*.py",
+                 "installer/tests/klipper/box_rfid_recording.json", "installer/tests/klipper/test_box_rfid.py",
+                 "installer/tests/klipper/test_usb_tag_reader.py", "installer/filaments/library.json",
                  "installer/tests/klipper/test_*_native.py",
                  "LICENSES/vo-services-crates.txt",
                  # Built into the VO screen.

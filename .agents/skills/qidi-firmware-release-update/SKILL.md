@@ -104,7 +104,7 @@ git log --oneline --grep 'firmware' -- installer/stock/qidi-$PRINTER-defaults | 
 2. **Firmware list and target.** Add the firmware key to `firmware`. If Valve Oil should update printers to it, point `target_firmware` at the new mirror release with the archive's size and SHA-256 and its board versions, and move the old target into `update_from` with its board versions.
 3. **Restore set.** Add a `restore_sets` entry with the manifest and each board image's size and SHA-256. If QIDI republished a version, key both sets by date (`<version>_<yyyymmdd>`).
 4. **Guarded patches.** For each `patches.*` entry, add the new key to the variant whose `expected` value or hash still matches, or add a variant when QIDI changed the stock value. A firmware-only stock option gets a variant for the firmwares that ship it and nothing else. Edit `installer/supported_upgrade_sources.yaml` by hand when adding a guarded patch target.
-5. **QIDI's Klipper modules.** Add the firmware's module set to `system_optimizations.klipper_tree.qidi_modules`, from the mirror's `klipper/klippy/`. Leave out `extras/closed_loop.so` and `extras/aht20_f.so`. Valve Oil's Klipper has its own `closed_loop.py` and `aht20_f.py` in their place, and the installer refuses a list that names a module the tree has in Python.
+5. **QIDI's Klipper modules.** Add the firmware's module set to `system_optimizations.klipper_tree.qidi_modules`, from the mirror's `klipper/klippy/`. Leave out `extras/closed_loop.so`, `extras/aht20_f.so`, and `extras/box_rfid.so`. Valve Oil's Klipper has its own `closed_loop.py`, `aht20_f.py`, and `box_rfid.py` in their place, and the installer refuses a list that names a module the tree has in Python.
 
    Nothing else notices when QIDI changes `closed_loop.so`, so compare it with the last firmware's, whichever printer the release is for.
 
@@ -114,7 +114,7 @@ git log --oneline --grep 'firmware' -- installer/stock/qidi-$PRINTER-defaults | 
 
    If it changed, find out what it sends, reads or publishes differently, and whether the release has new driver firmware that needs it. Bring what the Max 4 needs into `klipper/klippy/extras/closed_loop.py`.
 
-   Pin the release's `aht20_f.so` in `REPLACED` in `installer/tests/gcode_flow/qidi_modules.py`. `test_aht20_f_recording.py` then says whether it does anything new.
+   Pin the release's `aht20_f.so` and `box_rfid.so` in `REPLACED` in `installer/tests/gcode_flow/qidi_modules.py`. `test_aht20_f_recording.py` and `test_box_rfid_recording.py` then say whether either does anything new.
 
    If a Smart 5 release has new mainboard (MCU) firmware, phase correction stays off on it. Find the motor structs in the new image, as `openspec/observations/qidi-platform.md` describes them for `02.01.01.110`, and check them on a printer with `debug_read`. Then add the version to `CUC_FIRMWARE` in `installer/klipper/extras/phase_correction.py`, with its addresses if they moved.
 6. **Pinned QIDI builds.** Find what pins the previous firmware and update each one that changed.

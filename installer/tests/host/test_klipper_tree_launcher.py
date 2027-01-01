@@ -565,7 +565,7 @@ class PackageTreeTests(unittest.TestCase):
                     extra_modules=[(REPO_ROOT / "installer" / module.source, module.destination)
                                    for module in manifest.install.extra_modules],
                     qidi_modules=dict(modules))
-                for name in ("closed_loop", "aht20_f"):
+                for name in ("closed_loop", "aht20_f", "box_rfid"):
                     self.assertEqual([path for path in tree.expected() if path.startswith(f"klippy/extras/{name}.")],
                                      [f"klippy/extras/{name}.py"])
                 self.assertEqual({klipper_tree.module_name(path[len("klippy/"):]) for path in tree.expected()}

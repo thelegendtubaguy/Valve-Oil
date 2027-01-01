@@ -1,5 +1,7 @@
 """vo_usb_tag_reader: a spool tag held to a USB reader sets the external spool as the Box would set a slot reading it,
-only between prints, and the reader comes and goes with plugs and unplugs without Klipper restarting."""
+only between prints, and the reader comes and goes with plugs and unplugs without Klipper restarting.
+
+The tests need a host build of vo_klippy.so (scripts/check_vo_services.py), and are skipped without one."""
 from __future__ import annotations
 
 import ast
@@ -10,11 +12,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from installer.tests.klipper import test_box_rfid as box_tests
+from installer.tests.klipper import box_reader, test_box_rfid as box_tests
 from installer.tests.klipper.test_box_rfid import (ANYCUBIC, BAMBU_BLOCKS, BLANK_NTAG, CREALITY_BLOCKS,
                                                    CREALITY_KEY, ELEGOO, OPENSPOOL_BASIC, QIDI_BLOCK, QIDI_SPOOL,
-                                                   QIDI_SPOOL_FF, SNAPMAKER_BLOCKS, TIGERTAG, Library, Query, Tag,
-                                                   entry, ntag215, opentag3d)
+                                                   QIDI_SPOOL_FF, SNAPMAKER_BLOCKS, TIGERTAG, Library, Tag, entry,
+                                                   klipper_rfid, name_field, needs_library, ntag215, opentag3d,
+                                                   qidi_block)
 from installer.tests.klipper.test_usb_ccid import FakeCcid, add_device, usb_ccid
 from installer.tests.klipper_fakes import PrintStats, load_extra
 
@@ -22,7 +25,8 @@ box_rfid = box_tests.box_rfid
 extras = types.ModuleType("extras")
 extras.__path__ = []
 usb_tag_reader = load_extra("usb_tag_reader", "extras.vo_usb_tag_reader", stand_ins={
-    "extras": extras, "extras.vo_usb_ccid": usb_ccid, "extras.vo_box_rfid": box_rfid})
+    "extras": extras, "extras.vo_usb_ccid": usb_ccid, "extras.vo_box_rfid": box_rfid,
+    "extras.box_rfid": klipper_rfid})
 
 
 def creality():
@@ -37,7 +41,7 @@ TAGS = {
     "tigertag": lambda: Tag("ntag", TIGERTAG),
     "opentag3d": lambda: Tag("ntag", opentag3d("Bambu Lab", "PLA", "Silk", ["112233", "445566"])),
     "openspool": lambda: Tag("ntag", ntag215(OPENSPOOL_BASIC)),
-    "qidi_ntag": lambda: Tag("ntag", ntag215(box_rfid.qidi_block("QFA00", ["E10600"]))),
+    "qidi_ntag": lambda: Tag("ntag", ntag215(qidi_block("QFA00", ["E10600"]))),
     "qidi_v1": lambda: Tag("classic", block4=QIDI_BLOCK),
     "qidi_spool": lambda: Tag("classic", **QIDI_SPOOL),
     "qidi_spool_ff": lambda: Tag("classic", block4=QIDI_SPOOL_FF),
@@ -51,12 +55,19 @@ TAGS = {
 
 
 def box_read(tag):
-    """read_tag through a Box reader (vo_box_rfid's TagReader on the FM17550 frames)."""
-    reader = box_tests.Reader(tag)
-    owner = types.SimpleNamespace(reactor=types.SimpleNamespace(mutex=lambda: None))
-    card = box_rfid.TagReader(owner, "card_reader_1", types.SimpleNamespace(oid=1), Query(reader.select),
-                              Query(reader.transceive), None)
-    return card.read_tag(box_rfid.CATALOG)
+    """TAG read through a Box reader."""
+    link = box_reader.Link(box_tests.Reactor())
+    box_tests.serial_ffi.attach(link)
+    printer = types.SimpleNamespace(register_event_handler=lambda event, handler: None)
+    board = box_reader.Board(printer, "mcu_box1", link)
+    link.readers[0] = box_reader.Reader(tag)
+    walker = klipper_rfid.BoxWalker(board, 0, board.alloc_command_queue())
+    walker.start(klipper_rfid.READ)
+    while True:
+        out = walker.step(link.reactor.monotonic())
+        if out.doing == klipper_rfid.DONE:
+            return box_rfid.tag_read(walker.found, box_rfid.CATALOG)
+        link.reactor.advance(out.wait)
 
 
 def usb_reader(fake, root):
@@ -66,6 +77,7 @@ def usb_reader(fake, root):
     return reader
 
 
+@needs_library
 class SameReadTest(unittest.TestCase):
     def test_a_tag_reads_the_same_on_the_usb_reader_as_in_a_box_slot(self):
         """The USB reader was folded into Valve Oil instead of keeping valve-tag's own decoders, which could give a
@@ -77,7 +89,8 @@ class SameReadTest(unittest.TestCase):
             with self.subTest(name):
                 box = box_read(make())
                 reader = usb_reader(FakeCcid(make()), root)
-                usb = usb_tag_reader.UsbCard(reader.poll()).read_tag(box_rfid.CATALOG)
+                usb = box_rfid.tag_read(klipper_rfid.Walker().read_with(usb_tag_reader.UsbCard(reader.poll())),
+                                        box_rfid.CATALOG)
                 self.assertEqual(usb, box)
                 self.assertNotIn(box.layout, ("read_failed", None))
 
@@ -122,7 +135,7 @@ class Box:
     def named(self, block, name):
         return box_rfid.BoxRfid.named(self, block, name)
 
-    def capture(self, reader, ident, data, reason):
+    def capture(self, reader, read, reason):
         self.captured.append((reader.report_info(), reason))
 
 
@@ -167,6 +180,7 @@ class Config:
         return self.values.get(name, default)
 
 
+@needs_library
 class ModuleTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="usb-tag-"))
@@ -174,6 +188,7 @@ class ModuleTest(unittest.TestCase):
         self.printer = Printer()
         self.module = usb_tag_reader.UsbTagReader(Config(self.printer, sysfs_devices=str(self.root)))
         self.fakes = {}
+        self.module.walker = klipper_rfid.Walker()
         self.module.open_reader = lambda device: usb_ccid.CcidReader(device, self.fakes[device.key])
 
     def plug(self, name="1-1", devnum=5, tag=None, **kwargs):
@@ -212,8 +227,7 @@ class ModuleTest(unittest.TestCase):
         # The Box's hash for the same tag, so its Spoolman spool follows it between a Box slot and here.
         box = box_read(Tag("ntag", ANYCUBIC))
         event, slot, tag, uid, profile = self.printer.events[-1]
-        self.assertEqual((event, slot, tag, uid), (box_rfid.SLOT_READ_EVENT, 16, box_rfid.tag_id(box.ident),
-                                                   "04A1B2C3D4E5F6"))
+        self.assertEqual((event, slot, tag, uid), (box_rfid.SLOT_READ_EVENT, 16, box.id, "04A1B2C3D4E5F6"))
         self.assertEqual(profile["vendor"], "Anycubic")
 
     def test_a_tag_left_on_the_reader_applies_once(self):
@@ -236,7 +250,7 @@ class ModuleTest(unittest.TestCase):
         self.printer.library.data["Attic PLA"] = entry("QFJ04", "Attic")
         self.printer.library.tag_names = {("QFJ00", "Attic"): "QFJ04"}
         self.open()
-        area = box_rfid.qidi_block("QFJ00", ["FF0000"]) + box_rfid.name_field("Attic")
+        area = qidi_block("QFJ00", ["FF0000"]) + name_field("Attic")
         self.tap(Tag("ntag", BLANK_NTAG[:16] + area + BLANK_NTAG[64:]))
         self.assertEqual(self.variables(), {"filament_slot16": "QFJ04", "color_slot16": ["FF0000"]})
         self.assertEqual(self.status()["last"]["filament"], "Attic PLA")

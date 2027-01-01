@@ -12,7 +12,8 @@ from installer.tests.gcode_flow import checks, printer as harness
 from installer.tests.gcode_flow.box_hardware import HOME_OVERSHOOT, INSERT_TIP, Path
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import EMPTY_SLOT, BoxSetup
-from installer.tests.klipper.test_box_rfid import QIDI_SPOOL, Reader, Tag
+from installer.tests.klipper.box_reader import Reader, Tag
+from installer.tests.klipper.test_box_rfid import QIDI_SPOOL
 
 PRINTERS = (*FIRMWARE, "q2")
 # QIDI's grab: 50 mm into the slot.
@@ -448,9 +449,7 @@ class InsertTests(checks.FlowTestCase):
                     boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT, current_tool=-1,
                     inlets=frozenset()), variables={"auto_init_detect": 1, "vo_box_tagless_reads": {1: 2}},
                     filament_detected=False)
-                # The stand-in tag reader isn't one vo_box_rfid follows, as a reader on the Valve Oil Box firmware is.
                 rfid = printer.lookup_object("vo_box_rfid")
-                rfid._followed = lambda slot: True
                 hardware = printer.vendor.hardware
                 for slot in ("slot0", "slot1", "slot3"):
                     hardware.place(slot, INSERT_TIP)

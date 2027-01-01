@@ -62,6 +62,7 @@ from types import SimpleNamespace
 
 from installer.tests.gcode_flow import hardware
 from installer.tests.gcode_flow.hardware import NEVER, HarnessGap
+from installer.tests.klipper import box_reader
 from installer.tests.klipper_fakes import FEED_RESTORE, _FeedDevice
 
 # Every slot motor (config/box.cfg [box_config]): rotation_distance 13.6, 16 microsteps, 200 full steps a turn.
@@ -540,10 +541,6 @@ class _Command:
 FEED_COMMANDS = ("mcb_config", "mcb_config_stepper", "mcb_query", "mcb_auto_start", "mcb_auto_abort", "set_limit_a")
 
 
-# The Box MCU's card reader commands, QIDI's and the Valve Oil Box firmware's.
-CARD_READER_COMMANDS = ("fm17550_read_card", "fm17550_read_card_cb", "fm17550_select", "fm17550_transceive")
-
-
 class Pin:
     """An output, PWM, or ADC pin Klipper set up on a board, which keeps what it was last set to."""
 
@@ -600,7 +597,7 @@ class Board:
         return self._next_oid - 1
 
     def alloc_command_queue(self):
-        return object()
+        return 1
 
     def register_config_callback(self, callback):
         self._config_callbacks.append(callback)
@@ -666,9 +663,9 @@ class Board:
 
 
 class BoxMcu(Board):
-    """One USB Box's MCU: its sensors' endstops, its card reader, and its auto-feed, which runs QIDI's and Valve Oil's
-    commands as on the Valve Oil Box firmware (klipper_fakes' model of the Box's feed device). The Box answers with
-    MCB_STATE when a feed starts, MCB_DONE (with limit_state, the buffer signal it ended on) when one ends, and
+    """One USB Box's MCU: its sensors' endstops, its tag readers on its serial link, and its auto-feed, which runs
+    QIDI's and Valve Oil's commands as on the Valve Oil Box firmware (klipper_fakes' model of the Box's feed device). The
+    Box answers with MCB_STATE when a feed starts, MCB_DONE (with limit_state, the buffer signal it ended on) when one ends, and
     MCB_ABORT when an aborted one has stopped, to whatever register_response registered for them.
 
     pins has the changes auto-feed itself makes to each slot's enable pin, as _EnableLine.events: on when a feed starts,
@@ -678,6 +675,10 @@ class BoxMcu(Board):
     def __init__(self, box, name, version=VALVE_OIL_FIRMWARE):
         super().__init__(box.printer, name, version)
         self.box = box
+        # The link carries only the readers' messages.
+        self._serial = box_reader.Link(self.reactor, "valve-oil" in version)
+        self._serial.readers = SimpleNamespace(get=lambda oid: box.card_reader)
+        self.printer.step_generation.serial.attach(self._serial)
         self.feed = None
         self.pins: dict[str, list] = {}
         self._armed_slot = None
@@ -696,16 +697,21 @@ class BoxMcu(Board):
         return Pin(self, pin_params, None if driven is None else lambda value, when: self.box.reactor.register_callback(
             lambda eventtime: driven.drive(value, eventtime), when))
 
+    # Klipper's own query commands, which QIDI's tag reader reads with, on the readers' link
+    def get_mcu(self):
+        return self
+
+    def get_serial(self):
+        return self._serial
+
+    def lookup_query_command(self, msgformat, respformat, oid=None, cq=None, is_async=False):
+        if msgformat.startswith("fm17550"):
+            return box_reader.box_sensor.mcu.CommandQueryWrapper(self, msgformat, respformat, oid, cq, is_async)
+        return super().lookup_query_command(msgformat, respformat, oid, cq, is_async)
+
     # The Box
     def receive(self, name, params):
         super().receive(name, params)
-        if name in CARD_READER_COMMANDS:
-            reader = self.box.card_reader
-            if reader is not None and name in ("fm17550_select", "fm17550_transceive"):
-                answer = reader.select if name == "fm17550_select" else reader.transceive
-                return dict(answer((params["oid"], params.get("data"))), oid=params["oid"])
-            # No tag at the reader.
-            return {"oid": params.get("oid", 0), "status": 0, "data": b""}
         if name not in FEED_COMMANDS:
             raise HarnessGap("the Box MCU's %s isn't modelled" % (name,))
         if name in ("mcb_config", "mcb_query"):
@@ -923,8 +929,7 @@ class BoxHardware:
       the inlet as an operator does and remove(slot) pulls it out, each pressing the inlet sensor's button.
     - paths[slot] = Path(...) sets one slot's path, and default_path every other slot's.
     - set_buffer(asking=True) has the buffer switch ask for filament, and set_buffer(asking=False) stop asking.
-    - card_reader = Reader(...) (installer/tests/klipper/test_box_rfid.py) answers every reader's select and transceive
-      from a tag model. Without one no tag is at any reader.
+    - card_reader = Reader(...) (installer/tests/klipper/box_reader.py) is every reader. The one here at first has no tag.
     - load_cell.respond_after sets how far past the toolhead sensor the load cell responds, or None for never.
     - place_external(tip) puts the external spool's filament tip TIP mm past the toolhead sensor, or takes it away with
       None. The extruder moves it while the toolhead sensor sees it, from 0 mm on. Slots'
@@ -944,7 +949,7 @@ class BoxHardware:
         self.paths: dict[str, Path] = {}
         self.filaments: dict[str, Filament] = {}
         self.external = None
-        self.card_reader = None
+        self.card_reader = box_reader.Reader()
         # Whether a spool that ran out left its tail in the toolhead, past the sensor.
         self.tail = False
         self.extruder = None

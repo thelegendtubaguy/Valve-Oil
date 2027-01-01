@@ -394,7 +394,7 @@ Wrap detection (`QDE_004_013`):
 
 ## RFID protocol
 
-`installer/tests/gcode_flow/test_box_rfid_recording.py` runs both of QIDI's builds, the Smart 5's and everyone else's, against the recording `installer/tests/klipper/box_rfid_recording.json`, and they do the same.
+Valve Oil's Klipper reads the Box's tags with its own `klippy/extras/box_rfid.py` and `vo_klippy.so`, written from what QIDI's `box_rfid.so` did on a simulated Box. `installer/tests/gcode_flow/test_box_rfid_recording.py` runs both of QIDI's builds, the Smart 5's and everyone else's, against the recording `installer/tests/klipper/box_rfid_recording.json`, and they do the same.
 
 - **Harness-recovered (2026-12-31):** the generated config makes each reader, and its only option is `cs_pin`. The SPI bus runs in mode 0 at 5 MHz. QIDI's other modules take nothing from a reader but `start_rfid_read(stepper)` and `stop_read()`. `box_stepper.so` calls both (`RFID_READ_BOX1`, `INIT_RFID_READ`), and `box_extras.so` only the first (an insert, `RELOAD_ALL RFID=1`). A load, an unload, and an insert while printing read nothing.
 - **Harness-recovered (2026-12-31):** `start_rfid_read` looks for a tag once in its caller, which waits for the Box's answer, then at once from a timer, and then every 0.3 s for 30 s. Every look is one `fm17550_read_card_cb`, sent through Klipper's reactor wait, so other timers run meanwhile. Each of `INIT_RFID_READ`'s four slots waits for the one before, about 32 s each without a tag.

@@ -36,9 +36,14 @@ SOURCES = {
 URL = "https://raw.githubusercontent.com/thelegendtubaguy/{repository}/{commit}/klipper/klippy/{path}"
 # QIDI's modules Valve Oil's Klipper has its own of, by firmware. The printers don't run them, and only the tests that
 # compare Valve Oil's with them do.
-_AHT20 = "370e737caad9aee2af97cc90c5217da93d2fb91bef1370128140abfe6b75014b"
-REPLACED = {firmware: {"extras/aht20_f.so": _AHT20} for firmware in SOURCES}
-REPLACED["smart5-01.01.02.01"]["extras/aht20_f.so"] = "43b24623c3a9628a7222f94a93e5ccb02e8c5540c5c99120125ea6aea5edfca1"
+REPLACED = {firmware: {
+    "extras/aht20_f.so": "370e737caad9aee2af97cc90c5217da93d2fb91bef1370128140abfe6b75014b",
+    "extras/box_rfid.so": "6a196c69b79a70fe97eabfaeec84be9fbbd061a6bb7618fe773853f9a890fe78",
+} for firmware in SOURCES}
+REPLACED["smart5-01.01.02.01"] = {
+    "extras/aht20_f.so": "43b24623c3a9628a7222f94a93e5ccb02e8c5540c5c99120125ea6aea5edfca1",
+    "extras/box_rfid.so": "ee9b9ac2304cb6502ea5fdf1ec039e3fe2bce23d40ca716858d5c40a3724ddbc",
+}
 # Where the modules are, set for the container the tests run in.
 FOLDER_ENV = "VO_QIDI_MODULES"
 
@@ -123,8 +128,11 @@ class Modules:
                 raise RuntimeError(f"QIDI's modules aren't in {self.path}; run the flow tests with "
                                    "scripts/run_installer_core_tests.py, which fetches them")
             # The Box's. The rest need Python packages only the printers have, and box_hardware's objects stand for them.
+            # Klipper's own box_rfid is in the tree, and QIDI's in the folder with the rest, for the tests that compare
+            # them. Python finds the tree's first.
             self.names = sorted({path.split("/")[1].split(".")[0] for path in builds(firmware)
-                                 if path.split("/")[1].startswith(BOX_MODULES)} | set(IMPORTS_QIDIS))
+                                 if path.split("/")[1].startswith(BOX_MODULES) and path not in REPLACED[firmware]}
+                                | set(IMPORTS_QIDIS))
             self.modules, self.original = {}, {}
         return cls._loaded[firmware]
 

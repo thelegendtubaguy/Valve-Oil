@@ -2,7 +2,8 @@
 #
 # A USB CCID contactless reader plugged into the printer (vo_usb_ccid) reads
 # a spool's tag when it is held to the reader, through the same read as a
-# QIDI Box slot's (vo_box_rfid's TagCard), so a tag decodes the same at both.
+# QIDI Box slot's (Klipper's box_rfid, with vo_klippy.so), so a tag decodes
+# the same at both.
 # The reader idea and its USB code come from valve-tag
 # (https://github.com/brandonblock/valve-tag) by brandonblock.
 #
@@ -33,6 +34,7 @@
 import logging
 import threading
 
+from . import box_rfid as klipper_rfid
 from . import vo_box_rfid as box_rfid
 from . import vo_usb_ccid as usb_ccid
 from .vo_printer_state import printing, save_variable
@@ -47,26 +49,24 @@ STOP_WAIT = usb_ccid.TIMEOUT_MS / 1000.0 + 0.5
 LOG_EVERY = 10  # an open failure is logged when it starts and again at every tenth
 
 
-class UsbCard(box_rfid.TagCard):
-    """The card a CCID reader powered on, as vo_box_rfid's read tree sees a tag."""
+class UsbCard:
+    """The card a CCID reader powered on, whose exchanges Klipper's box_rfid asks for as it reads a tag."""
 
     def __init__(self, session):
         self.session = session
-        self.ident = box_rfid.ident_for(session.uid, session.sak or 0)
+        self.ident = klipper_rfid.ident_for(session.uid, session.sak or 0)
         self.selected = False
 
-    def _select(self):
-        if self.ident is None:
-            return 0, b""
-        if self.selected and not self.session.reselect():
-            return 0, b""
+    def select(self):
+        if self.ident is None or self.selected and not self.session.reselect():
+            return None
         self.selected = True
-        return 1, self.ident
+        return self.ident
 
-    def _login(self, ident, block, key, key_type=0x60):
-        return self.session.mifare_login(block, key, key_type == 0x61)
+    def login(self, block, key, second):
+        return self.session.mifare_login(block, key, bool(second))
 
-    def _read16(self, block):
+    def read(self, block):
         if (self.session.sak or 0) & 0x08:
             return self.session.mifare_read(block)
         return self.session.type2_read(block)
@@ -95,6 +95,7 @@ class UsbTagReader:
         self.reader_name, self.last = None, None
         self.stop = threading.Event()
         self.thread = None
+        self.walker = None  # the reader's part of vo_klippy.so
         self.failures = {}  # device key -> [failures in a row, monotonic time to try again]
         self.searched = None  # what was plugged in when the last search opened no reader
         self.printer.register_event_handler("klippy:ready", self._ready)
@@ -104,6 +105,11 @@ class UsbTagReader:
     # ---------------------------------------------------------------- thread
     def _ready(self):
         if self.thread is not None:
+            return
+        try:
+            self.walker = self.walker or klipper_rfid.Walker()
+        except ValueError as exc:
+            logging.info("vo_usb_tag_reader: no tag can be read: %s", exc)
             return
         self.stop.clear()
         self.thread = threading.Thread(target=self._run, name="vo_usb_tag_reader", daemon=True)
@@ -201,7 +207,7 @@ class UsbTagReader:
         session = reader.poll()
         if session is None:
             return
-        read = UsbCard(session).read_tag(box_rfid.CATALOG)
+        read = box_rfid.tag_read(self.walker.read_with(UsbCard(session)), box_rfid.CATALOG)
         complete = read.status == 1 and read.layout != "read_failed"
         reader.finish(session, complete)
         self._post(self._apply, read, reader.device.describe())
@@ -248,7 +254,7 @@ class UsbTagReader:
                        "colors": colors, "name": read.decoded.material or name, "format": read.layout}
         elif database is not None and read.block is not None:
             block = box.named(read.block, read.name)
-            filament_id, colors = box_rfid.qidi_block_filament(block)
+            filament_id, colors = klipper_rfid.filament(block)
             name = database.name_for(filament_id)
             if block[2] >> 4:
                 entry = database.entries().get(name, {}) if name else {}
@@ -258,7 +264,7 @@ class UsbTagReader:
             self.last = {"result": "unrecognized"}
             if box is not None:
                 reason = "no_database_entry" if read.decoded is not None else read.layout
-                box.capture(ReportSource(device), read.ident, read.data or {}, reason)
+                box.capture(ReportSource(device), read, reason)
             self.gcode.respond_info("Tag reader: the tag wasn't recognized, so the external spool keeps its "
                                     "filament." + (" A spool tag report is in Klipper's logs." if box is not None else ""))
             return
@@ -268,9 +274,7 @@ class UsbTagReader:
         label = name or filament_id
         self.last = {"result": "applied", "filament": label, "colors": list(colors or [])}
         self.gcode.respond_info("Tag reader: the external spool is %s." % (label,))
-        ident = read.ident
-        self.printer.send_event(box_rfid.SLOT_READ_EVENT, SLOT, box_rfid.tag_id(ident),
-                                box_rfid.uid_bytes(ident).hex().upper(), profile)
+        self.printer.send_event(box_rfid.SLOT_READ_EVENT, SLOT, read.id, read.uid, profile)
 
     def get_status(self, eventtime):
         return {"reader": self.reader_name, "last": self.last}
