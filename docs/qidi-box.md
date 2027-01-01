@@ -20,6 +20,8 @@ While **Use QIDI Box** is off, the Box loads nothing. A Box slot's Load is hidde
 
 To load the external spool with a Box attached, select the external spool on the Box card in Valve Oil UI, on the VO screen's Box tab, or on Fluidd's Box card and press **Load**. It's there while the toolhead is empty, the Box hub is clear, and no print is running, with **Use QIDI Box** on or off. The nozzle heats, then the printer waits for you to push the filament into the toolhead until the extruder grips it, and purges it at the chute. **Stop**, in Valve Oil UI or on the VO screen, ends the wait.
 
+The external spool's tube can also go through the Box hub. No Box slot loads while its filament is in the hub, so after you unload it, pull it out of the hub by hand. If it was loaded before you updated to 26.12.30.3, pull it out and load it once more, so the printer knows whose filament it is.
+
 If you load the external spool while a print is paused, the print can't resume until the load finishes or you press **Stop**. Valve Oil UI and the VO screen show **Resume** again then. A resume sent from Fluidd or the console says `The external spool is still loading`. Cancelling the print ends the load and turns the nozzle off.
 
 `M604` and `LOAD_FILAMENT_CONTROL` are refused while a print is running, so pause the print first. `M604` is also refused in a paused print with **Use QIDI Box** on. After a Box slot runs out, choose the external spool on the runout card instead.
@@ -45,7 +47,7 @@ The same tune and light play when a print pauses on its own. See [A print that p
 
 For one print, choose **External spool** for a filament in Valve Oil UI's print dialog or on the VO screen before starting. Every filament in the file then prints from the external spool, and **Use QIDI Box** is on again after the print ends.
 
-When a print starts with **Use QIDI Box** on, filament at the toolhead, and the Box hub empty, the filament can only be the external spool's, so the Box doesn't try to load a slot:
+When a print starts with **Use QIDI Box** on, the external spool's filament at the toolhead, the Box doesn't try to load a slot:
 
 - A print from Valve Oil's OrcaSlicer G-code that uses one filament prints it from the external spool, and the console says so. **Use QIDI Box** is on again after the print ends.
 - A print that uses more than one filament, and every print from Valve Oil's QIDI Studio G-code, pauses before the Box moves. Valve Oil UI and the VO screen ask whether to print every filament from the external spool or cancel. **Resume** from Fluidd or the touchscreen prints from the external spool too.
@@ -595,7 +597,7 @@ If the printer can't tell which slot's filament is at the hub, nothing moves and
 
 ### Unloading the external spool with a Box attached
 
-With a Box attached, the external spool's **Unload**, in Fluidd's and Valve Oil UI's Box cards, is there while the toolhead sensor detects filament, the hub sensor detects none, and no print is running or paused. It cuts the filament and pulls it out of the extruder, as the touchscreen's external spool unload does, without heating the nozzle between prints. See [Unloading and ejecting cold](#unloading-and-ejecting-cold).
+With a Box attached, the external spool's **Unload**, in Fluidd's and Valve Oil UI's Box cards, is there while the toolhead sensor detects filament, the hub sensor detects none from a Box slot, and no print is running or paused. It cuts the filament and pulls it out of the extruder, as the touchscreen's external spool unload does, without heating the nozzle between prints. See [Unloading and ejecting cold](#unloading-and-ejecting-cold).
 
 When the external spool was fed by hand after a Box load, QIDI's unload did nothing and said `传感器状态错误，请先清理耗材。` ("sensor state error, clear the filament first"). The unload now records the external spool as loaded first. This needs a USB Box.
 

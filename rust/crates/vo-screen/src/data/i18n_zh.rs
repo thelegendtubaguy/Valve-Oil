@@ -732,7 +732,7 @@ pub fn chinese(source: &str) -> &str {
         "The tag didn’t read back as written; it may have moved away mid-write." => "标签回读内容与写入内容不一致；它可能在写入中途移开了。",
         "The tag moved away before it could be written; trying again as it comes past." => "标签在被写入前移开了；它再次经过时会重试。",
         "The timelapse settings couldn't be read." => "无法读取延时摄影设置。",
-        "The toolhead has filament and the Box hub is empty. Print every filament from the external spool, or cancel the print." => "工具头中有耗材，但 Box 集线器为空。请从外部料盘打印所有耗材，或取消打印。",
+        "The toolhead has the external spool's filament. Print every filament from the external spool, or cancel the print." => "工具头中是外部料盘的耗材。请从外部料盘打印所有耗材，或取消打印。",
         "The toolhead may be off position. Resume homes X and Y first." => "工具头可能偏离位置。继续时会先回零 X 和 Y。",
         "The uninstall couldn't be started: Invalid response" => "卸载未能启动：响应无效",
         "The uninstall didn't finish" => "卸载未完成",

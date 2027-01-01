@@ -98,7 +98,7 @@
   },
   "spool_choice": {
     "title": "Filament is loaded from the external spool",
-    "body": "The toolhead has filament and the Box hub is empty. Print every filament from the external spool, or cancel the print.",
+    "body": "The toolhead has the external spool's filament. Print every filament from the external spool, or cancel the print.",
     "external": "Print from the external spool"
   },
   "ready": {

@@ -263,3 +263,94 @@ class ExternalLoadTests(checks.FlowTestCase):
                 self.assertEqual(len(printer.toolhead.moves), moves)
                 self.assertEqual(self.task(printer)["current_queue"], [])
                 self.assertEqual(printer.variables()["last_load_slot"], "slot0")
+
+
+class ThroughTheHubTests(checks.FlowTestCase):
+    """An external spool whose filament goes through the Box hub, as one Max 4's does (issue #1080). The hub sensor sees
+    it, which was taken for a Box slot's filament: the screens said the spool wasn't loaded and offered no Unload,
+    UNLOAD_FILAMENT_CONTROL SLOT=16 failed after its cut, and with one slot filled it pulled that slot back."""
+
+    SLOTS = (frozenset({"slot0"}), frozenset({"slot0", "slot1"}))
+
+    def loaded(self, printer_id, slots, early=False):
+        """An external spool loaded through the hub: its filament reaches the hub, then the toolhead. EARLY has it at
+        the hub while the nozzle still heats."""
+        printer = FlowPrinter(printer_id, filament_detected=False, box=BoxSetup(
+            boxes=1, enable_box=1, hub=None, inlets=slots, tools={tool: "slot%d" % (tool,) for tool in range(4)}))
+        printer.idle()
+        printer.reactor.advance(printer.reactor.monotonic() + 5.)
+        if early:
+            heat = printer.gcode.register_command("M109", None)
+
+            def heats(gcmd):
+                printer.gcode.register_command("M109", None)
+                printer.gcode.register_command("M109", heat)
+                printer.vendor.hardware.external_through_hub(True)
+                heat(gcmd)
+            printer.gcode.register_command("M109", heats)
+        printer.command("LOAD_FILAMENT_CONTROL SLOT=16")
+        if not early:
+            printer.reactor.advance(printer.reactor.monotonic() + 7.)
+            printer.vendor.hardware.external_through_hub(True)
+        printer.reactor.advance(printer.reactor.monotonic() + 15.)
+        printer.set_filament_detected(True)
+        printer.reactor.advance(printer.reactor.monotonic() + 120.)
+        self.assertEqual(printer.status("vo_box_motion")["task"]["current_queue"], [])
+        self.assertEqual(printer.variables()["vo_box_hub_slot"], "slot16")
+        return printer
+
+    def turned(self, printer, before):
+        return {name for name, stepper in printer.vendor.hardware.steppers.items()
+                if len([move for move in stepper.moves if move.moved]) > before[name]}
+
+    def moves(self, printer):
+        return {name: len([move for move in stepper.moves if move.moved])
+                for name, stepper in printer.vendor.hardware.steppers.items()}
+
+    def assert_slot_load_refused(self, printer):
+        with self.assertRaisesRegex(printer.command_error, "external spool's filament is in the Box hub"):
+            printer.command("LOAD_FILAMENT_CONTROL SLOT=0")
+        printer.responses.lines.clear()
+
+    def test_it_unloads_and_no_slot_loads_until_its_filament_is_out_of_the_hub(self):
+        for printer_id, slots in itertools.product(PRINTERS, self.SLOTS):
+            with self.subTest(printer=printer_id, slots=sorted(slots)):
+                printer = self.loaded(printer_id, slots, early=len(slots) == 1)
+                before = self.moves(printer)
+                self.assert_slot_load_refused(printer)
+                printer.command("UNLOAD_FILAMENT_CONTROL SLOT=16")
+                checks.assert_no_errors(self, printer)
+                self.assertFalse(printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
+                self.assertTrue(any("out of the Box hub by hand" in line for line in printer.responses.lines))
+                # Nothing takes what's left in the hub for a slot's.
+                printer.command("UNLOAD_FILAMENT_CONTROL SLOT=0")
+                self.assert_slot_load_refused(printer)
+                self.assertEqual(self.turned(printer, before), set())
+                printer.vendor.hardware.external_through_hub(False)
+                printer.reactor.advance(printer.reactor.monotonic() + 5.)
+                printer.command("LOAD_FILAMENT_CONTROL SLOT=0")
+                checks.assert_no_errors(self, printer)
+                self.assertEqual(printer.variables()["last_load_slot"], "slot0")
+                self.assertEqual(printer.variables()["vo_box_hub_slot"], "slot0")
+
+    def test_a_slot_ejects_past_it(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = self.loaded(printer_id, self.SLOTS[1])
+                before = self.moves(printer)
+                printer.command("EJECT_FILAMENT_CONTROL SLOT=1")
+                checks.assert_no_errors(self, printer)
+                self.assertEqual(self.turned(printer, before), {"slot1"})
+                self.assertTrue(printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
+                self.assertEqual(printer.variables()["vo_box_hub_slot"], "slot16")
+
+    def test_a_box_slots_filament_at_the_hub_stays_that_slots(self):
+        """1A at the hub, as after a load that failed, isn't the external spool's when the external spool then loads."""
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = FlowPrinter(printer_id, filament_detected=False, box=BoxSetup(
+                    boxes=1, enable_box=1, hub="slot0", inlets=self.SLOTS[1], tools={0: "slot0", 1: "slot1"}))
+                printer.idle()
+                printer.command("LOAD_FILAMENT_CONTROL SLOT=16")
+                printer.reactor.advance(printer.reactor.monotonic() + 12.)
+                self.assertNotEqual(printer.variables().get("vo_box_hub_slot"), "slot16")

@@ -23,7 +23,7 @@ const GAP: f32 = 12.0;
 const COLUMN: f32 = 232.0;
 const TITLE: &str = "Filament is loaded from the external spool";
 const BODY: &str =
-    "The toolhead has filament and the Box hub is empty. Print every filament from the external spool, or cancel the print.";
+    "The toolhead has the external spool's filament. Print every filament from the external spool, or cancel the print.";
 
 /// The print is paused at its start, waiting for the answer.
 pub fn pending(p: &Printer) -> bool {

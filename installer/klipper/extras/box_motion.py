@@ -1181,6 +1181,11 @@ STEPS = ("BOX_HEAT", "BOX_CUT", "BOX_UNLOAD", "BOX_LOAD", "BOX_WIPE",
          "EXT_BITE", "EXT_LOAD", "EXT_WIPE")
 # QIDI's slot16, the external spool, as a slot number.
 EXTERNAL_SLOT = 16
+# The saved variable naming whose filament is at the hub (vo_box_loaded_slot).
+HUB_RECORD = "vo_box_hub_slot"
+# Why no Box slot loads with the external spool's filament in the hub.
+EXTERNAL_AT_HUB = ("the external spool's filament is in the Box hub. Unload "
+                   "it and pull it out of the hub")
 LOAD, UNLOAD, EJECT = "LOAD", "UNLOAD", "EJECT"
 # Flow 0 runs no step. QIDI's flow -1 is filament at the toolhead with the hub
 # clear and a Box slot loaded, where Valve Oil pulls back first.
@@ -1289,6 +1294,7 @@ class FlowEngine:
 
     # For the parts, which import nothing from this module.
     EXTERNAL_SLOT, LOAD, UNLOAD, EJECT = EXTERNAL_SLOT, LOAD, UNLOAD, EJECT
+    HUB_RECORD, EXTERNAL_AT_HUB = HUB_RECORD, EXTERNAL_AT_HUB
     PURGE_FLOW, PURGE_LOAD_FLOW, PURGE_EXTERNAL_FLOW = (
         PURGE_FLOW, PURGE_LOAD_FLOW, PURGE_EXTERNAL_FLOW)
     NO_STEPS, STRANDED, TOOL_CHANGE_FLOW = NO_STEPS, STRANDED, TOOL_CHANGE_FLOW
@@ -1366,9 +1372,11 @@ class FlowEngine:
         return flow_id
 
     def sensors(self):
-        """(toolhead sensor detects filament, hub sensor detects filament,
-        loaded_slot())."""
-        return (self.toolhead_filament(), self.hub_filament(),
+        """(toolhead sensor detects filament, hub sensor detects a Box slot's
+        filament, loaded_slot()). The external spool's can go through the hub
+        too, and its flows are then the ones it has with the hub clear."""
+        return (self.toolhead_filament(),
+                self.hub_filament() and not self.external_at_hub(),
                 self.loaded_slot())
 
     def toolhead_filament(self):
@@ -1381,6 +1389,12 @@ class FlowEngine:
         state = getattr(self.printer.lookup_object("box_extras", None),
                         "b_endstop_state", None)
         return state is not None and not state
+
+    def external_at_hub(self):
+        """Whether the filament at the hub is the external spool's, as its
+        load recorded (vo_box_loaded_slot)."""
+        return self.hub_filament() and slot_number(
+            self.variables().get(HUB_RECORD)) == EXTERNAL_SLOT
 
     def fail(self, message, code=None):
         """Record why the running step failed, say it on the console, and

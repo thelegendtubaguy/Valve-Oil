@@ -215,6 +215,7 @@
     "not_loaded": "nincs betöltve",
     "runout_none": "Nincs tartalék hely",
     "runout_with": "Folytatás innen · {{slots}}",
+    "external_at_hub": "A külső tekercs szála a Box elosztójában van. Húzd vissza, majd vedd ki az elosztóból, hogy a Boxból tölthess be.",
     "stranded": "A szál az elosztó és a fej között áll. Visszahúzáskor a Boxba kerül, kiadáskor elhagyja a Boxot.",
     "stranded_here": "A(z) {{slot}} szála az elosztó és a fej között áll. A visszahúzás a Boxba húzza, a kiadás eltávolítja a Boxból.",
     "stranded_elsewhere": "A(z) {{slot}} szála az elosztó és a fej között áll. Előbb húzd vissza vagy add ki a szálat innen: {{slot}}.",

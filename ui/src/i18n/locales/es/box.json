@@ -215,6 +215,7 @@
     "not_loaded": "sin cargar",
     "runout_none": "Sin ranura de repuesto",
     "runout_with": "Continúa desde {{slots}}",
+    "external_at_hub": "El filamento de la bobina externa está en el hub del Box. Descárgalo y sácalo del hub para cargar desde el Box.",
     "stranded": "El filamento está detenido entre el hub y el cabezal. Descargar lo devuelve al Box; Expulsar lo saca del Box.",
     "stranded_here": "El filamento de {{slot}} está detenido entre el hub y el cabezal. Descargar lo devuelve al Box; Expulsar lo saca del Box.",
     "stranded_elsewhere": "El filamento de {{slot}} está detenido entre el hub y el cabezal. Primero descarga o expulsa {{slot}}.",

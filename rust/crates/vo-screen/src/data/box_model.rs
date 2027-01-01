@@ -85,6 +85,8 @@ pub struct BoxModel {
     pub last_load_slot: Option<usize>,
     pub hub_sensor: Option<f64>,
     pub hub_slot: Option<usize>,
+    /// The filament at the hub is the external spool's, so no Box slot loads until it's pulled out.
+    pub external_at_hub: bool,
     pub toolhead_filament: Option<bool>,
     pub external_at_toolhead: bool,
     /// The slot that ran out whose rest is still in the toolhead, outside a print ([`run_out`]).
@@ -277,6 +279,9 @@ fn box_slot(v: &Value) -> Option<usize> {
 
 /// `qidiBoxHubSlot`.
 fn hub_pick(p: &Printer, slots: &[Slot]) -> Option<usize> {
+    if qbox::external_at_hub(p) {
+        return None;
+    }
     let present: Vec<usize> = slots.iter().filter(|s| s.index != EXTERNAL_SLOT && s.present).map(|s| s.index).collect();
     let mut named: Vec<usize> = [box_slot(p.variable("vo_box_hub_slot")), box_slot(p.variable("last_load_slot"))]
         .into_iter()
@@ -782,15 +787,18 @@ pub fn derive(s: &State) -> BoxModel {
             _ => pick,
         }
     };
-    let stranded = toolhead_filament == Some(false) && hub == Some(0.0) && out_of_print(p);
+    let external_at_hub = qbox::external_at_hub(p);
+    let stranded = toolhead_filament == Some(false) && hub == Some(0.0) && !external_at_hub && out_of_print(p);
     let stranded_recovery = shown
         && has_controller
         && base.box_count > 0
         && !motion_busy
         && t.as_ref().is_none_or(|t| t.paused)
         && stranded;
-    let external_at_toolhead =
-        toolhead_filament == Some(true) && hub.is_some_and(|h| h != 0.0) && out_of_print(p) && run_out(p).is_none();
+    let external_at_toolhead = toolhead_filament == Some(true)
+        && hub.is_some_and(|h| h != 0.0 || external_at_hub)
+        && out_of_print(p)
+        && run_out(p).is_none();
     let flow_paused = t.as_ref().is_some_and(|t| t.paused);
     let jog_free = ready && print_state != "printing" && !motion_busy && (t.is_none() || flow_paused);
     let last = if flow_paused { error_text(p, &s.console) } else { None };
@@ -854,6 +862,7 @@ pub fn derive(s: &State) -> BoxModel {
         last_load_slot: slot_number(p.variable("last_load_slot")),
         hub_sensor: hub,
         hub_slot,
+        external_at_hub,
         toolhead_filament,
         external_at_toolhead,
         run_out: run_out(p).map(|(slot, _)| slot),
@@ -1027,14 +1036,14 @@ pub fn external_spool_unloads_with_box(b: &BoxModel) -> bool {
     b.base.box_count > 0 && b.has_controller
 }
 
-/// `externalSpoolLoadsWithBox`: with a Box, the external spool loads into an empty toolhead while the Box hub is
-/// clear. QIDI then runs its external-spool load whatever slot it last loaded: it heats, waits for the filament to be
+/// `externalSpoolLoadsWithBox`: with a Box, the external spool loads into an empty toolhead while the Box hub has no
+/// slot's filament. QIDI then runs its external-spool load whatever slot it last loaded: it heats, waits for the filament to be
 /// pushed into the toolhead, and purges it at the chute.
 pub fn external_spool_loads_with_box(b: &BoxModel) -> bool {
     b.base.box_count > 0
         && b.has_controller
         && b.toolhead_filament == Some(false)
-        && b.hub_sensor.is_some_and(|h| h != 0.0)
+        && b.hub_sensor.is_some_and(|h| h != 0.0 || b.external_at_hub)
 }
 
 /// `externalIdle`: the external spool's filament isn't at the toolhead, as far as the printer can tell. No sensor sees
@@ -1129,7 +1138,7 @@ pub fn fitting_actions(b: &BoxModel, slot: &Slot) -> SlotActions {
     }
     SlotActions {
         // Klipper refuses to load a Tangled slot.
-        load: (base && b.enabled && (!at_hub_loaded || rest) && !tangled && !left_out)
+        load: (base && b.enabled && (!at_hub_loaded || rest) && !tangled && !left_out && !b.external_at_hub)
             || (external && b.toolhead_filament == Some(false))
             || external_load_with_box,
         unload,
@@ -1174,6 +1183,23 @@ pub fn rfid_hint(b: &BoxModel, language: crate::data::i18n::Language) -> String 
         (Chinese, None) => "卸载耗材以读取标签。".into(),
         (Japanese, Some(slot)) => format!("タグを読み取るには {slot} をアンロードしてください。"),
         (Japanese, None) => "タグを読み取るにはフィラメントをアンロードしてください。".into(),
+    }
+}
+
+/// Why a Box slot has no Load: the external spool's filament is in the hub.
+pub fn external_at_hub_hint(b: &BoxModel, slot: &Slot) -> bool {
+    b.external_at_hub && slot.index != EXTERNAL_SLOT && slot.present && b.enabled && !b.mapping_locked
+}
+
+pub fn external_at_hub_text(language: crate::data::i18n::Language) -> &'static str {
+    use crate::data::i18n::Language::{Chinese, English, French, Hungarian, Japanese, Russian};
+    match language {
+        English => "The external spool's filament is in the Box hub. Unload it and pull it out of the hub to load from the Box.",
+        French => "Le filament de la bobine externe est dans le hub de la Box. Déchargez-le et retirez-le du hub pour charger depuis la Box.",
+        Hungarian => "A külső tekercs szála a Box elosztójában van. Húzd vissza, majd vedd ki az elosztóból, hogy a Boxból tölthess be.",
+        Russian => "Филамент внешней катушки находится в разветвителе Box. Выгрузите его и вытащите из разветвителя, чтобы загружать из Box.",
+        Chinese => "外部料盘的耗材在 Box 集线器中。请先卸载并将其从集线器中拉出，然后再从 Box 加载。",
+        Japanese => "外部スプールのフィラメントが Box のハブに入っています。Box からロードするには、アンロードしてハブから取り出してください。",
     }
 }
 
@@ -1267,7 +1293,7 @@ pub fn shown_buttons(b: &BoxModel, slot: &Slot) -> Shown {
     // nor one on a Box left out until it's flashed.
     let tangled = b.tangled.contains(&slot.index);
     Shown {
-        load: !at_toolhead && b.enabled && !tangled && !a.left_out,
+        load: !at_toolhead && b.enabled && !tangled && !a.left_out && !b.external_at_hub,
         unload: at_toolhead,
         eject: true,
         cut: b.can_cut && at_toolhead,
@@ -2060,6 +2086,42 @@ mod tests {
             let ext = b.slot(EXTERNAL_SLOT).unwrap();
             assert!(!slot_actions(&b, ext).load);
         }
+    }
+
+    #[test]
+    fn external_spool_fed_through_the_hub_is_loaded_and_unloads() {
+        // Issue #1080: the hub sensor sees the external spool's filament, so it read "not loaded" with no Unload.
+        let through = |detected: bool, hub: u8, state_text: &str| {
+            let mut v = one_box(json!({
+                "filament_switch_sensor filament_switch_sensor": {"filament_detected": detected},
+                "box_extras": {"b_endstop_state": hub}, "print_stats": {"state": state_text}
+            }));
+            let saved = &mut v["save_variables"]["variables"];
+            (saved["slot_sync"], saved["last_load_slot"]) = (json!("slot-1"), json!("slot16"));
+            (saved["vo_box_hub_slot"], saved["enable_box"]) = (json!("slot16"), json!(1));
+            derive(&state(v, &[]))
+        };
+        let english = crate::data::i18n::Language::English;
+        for printing in ["standby", "printing"] {
+            let b = through(true, 0, printing);
+            let ext = b.slot(EXTERNAL_SLOT).unwrap();
+            assert_eq!(overline(&b, ext, english), "External spool · loaded");
+            assert_eq!(slot_actions(&b, ext).unload, printing == "standby");
+        }
+        // No Box slot loads, and the screen says why, until the filament is out of the hub.
+        for detected in [true, false] {
+            let b = through(detected, 0, "standby");
+            let slot = b.base.slots.iter().find(|s| s.index != EXTERNAL_SLOT && s.present).unwrap();
+            assert!(!b.stranded_recovery && !slot_actions(&b, slot).load && external_at_hub_hint(&b, slot));
+            assert_eq!(
+                shown_buttons(&b, slot),
+                Shown { load: false, unload: false, eject: true, cut: false, purge: false }
+            );
+            assert_eq!(shown_buttons(&b, b.slot(EXTERNAL_SLOT).unwrap()).load, !detected);
+        }
+        let b = through(false, 1, "standby");
+        let slot = b.base.slots.iter().find(|s| s.index != EXTERNAL_SLOT && s.present).unwrap();
+        assert!(shown_buttons(&b, slot).load && !external_at_hub_hint(&b, slot));
     }
 
     #[test]

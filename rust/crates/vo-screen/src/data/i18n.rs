@@ -508,8 +508,8 @@ pub fn text(language: Language, source: &str) -> &str {
         "I understand" => "Понятно",
         "Print from the external spool" => "Печать с внешней катушки",
         "Filament is loaded from the external spool" => "Филамент загружен с внешней катушки",
-        "The toolhead has filament and the Box hub is empty. Print every filament from the external spool, or cancel the print." => {
-            "В печатающей головке есть филамент, а разветвитель Box пуст. Печатайте все материалы с внешней катушки либо отмените печать."
+        "The toolhead has the external spool's filament. Print every filament from the external spool, or cancel the print." => {
+            "В печатающей головке филамент внешней катушки. Печатайте все материалы с внешней катушки либо отмените печать."
         }
         "Stop the printer now?" => "Остановить принтер сейчас?",
         "Cancel this print?" => "Отменить эту печать?",
@@ -1422,7 +1422,7 @@ fn hungarian(source: &str) -> &str {
         "I understand" => "Értem",
         "Print from the external spool" => "Nyomtatás külső tekercsről",
         "Filament is loaded from the external spool" => "A szál a külső tekercsről érkezik",
-        "The toolhead has filament and the Box hub is empty. Print every filament from the external spool, or cancel the print." => "A fejben van szál, a Box elosztója üres. Használd minden anyaghoz a külső tekercset, vagy szakítsd meg a nyomtatást.",
+        "The toolhead has the external spool's filament. Print every filament from the external spool, or cancel the print." => "A fejben a külső tekercs szála van. Használd minden anyaghoz a külső tekercset, vagy szakítsd meg a nyomtatást.",
         "Stop the printer now?" => "Azonnal leállítod a gépet?",
         "Cancel this print?" => "Megszakítod a nyomtatást?",
         "USB drive" => "USB-meghajtó",

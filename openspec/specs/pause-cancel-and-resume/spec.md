@@ -87,6 +87,7 @@ Valve Oil's cut, purge, cooldown, cleaning, calibration, and cancel helpers MUST
 - **AND** with X and Y homed in Klipper's toolhead, the toolhead then moves to the waste chute by the printer's chute approach, within its rear limits, at the height the drop left it
 - **AND** the park follows Klipper's homed axes, not the vendor's own homed flag, so a print resumed after a power loss, whose Z the vendor resume sets without homing, still drops and parks
 - **AND** an axis that isn't homed isn't moved, so without Z homed the toolhead goes to the chute at its height, and without X and Y homed it stays where it is
+- **AND** while a home has given any axis a made-up position it hasn't found yet, neither the bed nor the toolhead moves
 - **AND** the park never homes, cuts, wipes, purges, or extrudes
 
 #### Scenario: Operator cancellation ends probing in progress
@@ -102,7 +103,7 @@ Valve Oil's cut, purge, cooldown, cleaning, calibration, and cancel helpers MUST
 #### Scenario: Error cancellation drops the bed and parks nothing
 - **WHEN** Valve Oil error cancellation executes
 - **THEN** heaters, fans, optional Box heat, pause state, and print state are cleaned up before base cancellation
-- **AND** with Z homed in Klipper's toolhead, the bed drops 50 mm, or less where Z's travel ends sooner, and without Z homed it doesn't move
+- **AND** with Z homed in Klipper's toolhead, the bed drops 50 mm, or less where Z's travel ends sooner, and without Z homed, or while a home has given any axis a made-up position it hasn't found yet, it doesn't move
 - **AND** no homing, parking, wiping, or other toolhead motion occurs
 
 #### Scenario: Operator helpers remain guarded and available

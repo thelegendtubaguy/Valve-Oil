@@ -452,8 +452,21 @@ With a USB Box attached, the external spool SHALL load and unload with Valve Oil
 - **AND** QIDI's later steps, `M604 T1` and `M604 T2`, move and heat nothing, while that load waits and after it ends
 
 #### Scenario: Print start with the external spool's filament at the toolhead
-- **WHEN** a print starts with Use QIDI Box on, filament at the toolhead, and the hub clear
+- **WHEN** a print starts with Use QIDI Box on, filament at the toolhead, and the hub clear or holding the external spool's filament
 - **THEN** that filament is treated as the external spool's before any Box motion, a one-filament print prints from it, and a print of several filaments pauses and asks to print from the external spool or cancel
+
+### Requirement: External spool fed through the Box hub
+Filament that reaches a hub that was clear as the external spool's load started, with no Box slot's motion bringing any there, SHALL be recorded as the external spool's (`vo_box_hub_slot` `slot16`), across a Klipper restart. Until the hub reads clear, the external spool SHALL load, unload, show, and start prints as with the hub clear, no Box slot SHALL load, and the filament at the hub SHALL NOT be taken for a slot's.
+
+#### Scenario: Loading and unloading through the hub
+- **WHEN** the external spool's filament passes the hub sensor and then the toolhead sensor during its load
+- **THEN** both screens show it as loaded and offer its Unload between prints, and its unload turns no Box slot's motor, with any number of slots filled
+- **AND** after the unload the console says to pull the filament out of the hub by hand
+
+#### Scenario: Box slots while the external spool's filament is in the hub
+- **WHEN** the hub still holds the external spool's filament, before or after its unload
+- **THEN** a Box slot's load is refused with the reason, and both screens show the reason in place of the slot's Load
+- **AND** a slot's Eject moves only that slot
 
 ### Requirement: Unload of the Box slot at the toolhead
 With the toolhead and hub sensors both detecting filament and `last_load_slot` naming a Box slot, `UNLOAD_FILAMENT_CONTROL` of any other slot, slot 16 included, SHALL unload the `last_load_slot` slot and say so on the console. `EJECT_FILAMENT_CONTROL SLOT=16` SHALL be refused. Neither SHALL shut Klipper down.
