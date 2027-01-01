@@ -46,7 +46,7 @@ Valve Oil's `vo_box_motion` and `vo_box_heat` replace 18 of the 28 at `klippy:re
 
 ## What its status shows and what it doesn't
 
-- With no USB Box the controller picks the adapter for RS-485 Boxes, with `box.identity` `box_v2` and 12 more fields per Box (11 on the Smart 5), all at their defaults.
+- With no USB Box the controller picks the adapter for RS-485 Boxes, with `box.identity` `box_v2` and 12 more fields per Box (11 on the Smart 5), all at their defaults. Each slot shows `QFA00`, whatever is saved for it, and `loaded_slot` is `slot16`, or `None` on the Smart 5.
 - With a USB Box, `box_warning_info` is always empty. The heater and humidity-sensor warnings in its strings are for RS-485 Boxes (**static-recovered**).
 - `task` and `operation` stay at idle, because Valve Oil runs the flows. So do `dry_state` and `end_time`, because `vo_box_heat` runs the drying.
 - `filament_slot16` saved as `None`, a fraction, or a list, and a `box_count` that isn't a number, make `get_status` raise. Klipper shuts down on that.
