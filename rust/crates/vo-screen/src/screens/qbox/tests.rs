@@ -840,7 +840,7 @@ fn in_use_shows_each_color_once_with_every_slot_holding_it() {
     act(&mut v, &mut s, BoxAction::Step(Step::Color));
     assert!(targets(&s, &v).contains(&BoxAction::Color(Color::hex(0x33373D)).into()));
     act(&mut v, &mut s, BoxAction::Color(Color::hex(0xD9B44A)));
-    assert_eq!((edit(&v).pick.step, edit(&v).color), (None, Some(Color::hex(0xD9B44A))));
+    assert_eq!((edit(&v).pick.step, edit(&v).look), (None, Color::hex(0xD9B44A).into()));
 }
 
 #[test]
@@ -870,7 +870,7 @@ fn a_slot_whose_filament_isnt_in_the_library_shows_unknown_and_takes_a_new_pick(
     let b = model::derive(&s);
     assert!(b.has_controller && b.can_edit_filament);
     let slot = b.base.slot(1).unwrap();
-    assert_eq!((slot.name.as_deref(), slot.filament_id.as_deref(), slot.color), (None, Some("3"), None));
+    assert_eq!((slot.name.as_deref(), slot.filament_id.as_deref(), slot.look), (None, Some("3"), Default::default()));
     assert!(texts(&s, &v).iter().any(|t| t == "Unknown filament"));
     // Its page picks nothing until a library filament is picked, which Save writes as a QF ID.
     act(&mut v, &mut s, BoxAction::Edit(1));
@@ -1729,7 +1729,7 @@ fn a_blank_tag_is_answered_from_the_filament_page_with_valve_oils_command() {
     assert_eq!((slot, blank.as_deref()), (0, Some("a1b2c3d4")));
     let b = model::derive(&s);
     let saved = b.slot(0).unwrap();
-    assert_eq!((picked.filament.as_ref(), picked.color), (saved.filament_id.as_ref(), saved.color), "prefilled");
+    assert_eq!((picked.filament.as_ref(), picked.look), (saved.filament_id.as_ref(), saved.look), "prefilled");
     assert_eq!(title(&v.qbox, Language::English).as_deref(), Some("Blank tag · Box 1 · 1A"));
 
     // Set and write tag is the page's only action; Save, Read tag, and Write tag aren't offered.
@@ -1778,16 +1778,73 @@ fn a_blank_tag_answered_elsewhere_or_already_answered_sends_nothing() {
     assert_eq!(v.qbox.page, Page::Slots);
 }
 
-/// Slot 1A saved as a two-color spool, its first color the one QIDI shows. Moonraker sends save_variables'
-/// variables whole.
+/// Slot 1A with a two-color spool.
 fn multicolor(s: &mut State) {
-    let mut variables = s.printer.get("save_variables", "variables").clone();
-    variables["color_slot0"] = json!(["33373D", "00AA00"]);
-    s.printer.merge(&json!({"save_variables": {"variables": variables}}));
+    let mut flat = s.printer.get("multi_color_controller", "box").clone();
+    flat["box0_filament_info_0_color_rgb_str"] = json!(["#33373D", "#00AA00"]);
+    s.printer.merge(&json!({"multi_color_controller": {"box": flat}}));
 }
 
 #[test]
-fn a_blank_tag_answer_keeps_a_multicolor_spools_colors_until_another_is_picked() {
+fn a_slot_is_given_several_colors_that_blend_on_the_color_page() {
+    let (mut s, mut v) = load("box-slot-edit-color.json");
+    let slot = edit(&v).slot;
+    let look = |v: &View| edit(v).look;
+    act(&mut v, &mut s, BoxAction::Color(Color::hex(0)));
+    assert_eq!((edit(&v).pick.step, look(&v)), (None, Color::hex(0).into()), "one color is one tap");
+    act(&mut v, &mut s, BoxAction::Step(Step::Color));
+    assert!(!targets(&s, &v).contains(&BoxAction::Gradient(true).into()), "one color can't blend");
+    for color in [0xE5484D, 0xFFFFFF] {
+        assert!(targets(&s, &v).contains(&BoxAction::AddColor.into()));
+        act(&mut v, &mut s, BoxAction::AddColor);
+        act(&mut v, &mut s, BoxAction::Color(Color::hex(color)));
+        assert_eq!(edit(&v).pick.step, Some(Step::Color), "it stays for the next color");
+    }
+    // The first is changed, and the second taken off.
+    act(&mut v, &mut s, BoxAction::ColorAt(0));
+    act(&mut v, &mut s, BoxAction::Color(Color::hex(0x2F6BFF)));
+    act(&mut v, &mut s, BoxAction::ColorAt(1));
+    assert!(targets(&s, &v).contains(&BoxAction::RemoveColor(1).into()));
+    act(&mut v, &mut s, BoxAction::RemoveColor(1));
+    act(&mut v, &mut s, BoxAction::Gradient(true));
+    let two = [Color::hex(0x2F6BFF), Color::hex(0xFFFFFF)];
+    assert_eq!(look(&v), crate::gfx::color::Look::new(two, true));
+    if let Page::Edit(e) = &mut v.qbox.page {
+        e.pick.step = None;
+    }
+    assert!(texts(&s, &v).iter().any(|t| t == "Gradient · Blue · White"), "{:?}", texts(&s, &v));
+    match &act(&mut v, &mut s, BoxAction::Save)[..] {
+        [Effect::Send(call)] => {
+            let script = call.params["script"].as_str().unwrap();
+            let blends = format!("VARIABLE=vo_gradient_slot{slot} VALUE=\"['2F6BFF','FFFFFF']\"\n");
+            assert!(script.contains(&blends), "{script}");
+            assert!(script.ends_with(&format!("VARIABLE=color_slot{slot} VALUE=\"['2F6BFF','FFFFFF']\"")), "{script}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_filament_takes_eight_colors_and_a_tag_four() {
+    for (tag_only, most) in [(false, 8), (true, 4)] {
+        let (mut s, mut v) = load("box-slot-edit-color.json");
+        if let Page::Edit(e) = &mut v.qbox.page {
+            e.tag_only = tag_only;
+        }
+        act(&mut v, &mut s, BoxAction::Step(Step::Color));
+        for _ in 0..10 {
+            act(&mut v, &mut s, BoxAction::AddColor);
+        }
+        assert_eq!(edit(&v).look.colors().len(), most);
+        let offered = targets(&s, &v);
+        assert!(!offered.contains(&BoxAction::AddColor.into()));
+        // A tag can't say that they blend.
+        assert_eq!(offered.contains(&BoxAction::Gradient(true).into()), most == 8);
+    }
+}
+
+#[test]
+fn a_blank_tag_answer_keeps_a_multicolor_spools_other_colors() {
     let (mut s, mut v) = load("box-blank-tag.json");
     multicolor(&mut s);
     act(&mut v, &mut s, BoxAction::BlankTag(0));
@@ -1806,7 +1863,9 @@ fn a_blank_tag_answer_keeps_a_multicolor_spools_colors_until_another_is_picked()
     act(&mut v, &mut s, BoxAction::Step(Step::Color));
     act(&mut v, &mut s, BoxAction::Color(Color::hex(0xE5484D)));
     match &act(&mut v, &mut s, BoxAction::BlankTagSet)[..] {
-        [Effect::BlankTag(0, _, call)] => assert!(call.params["script"].as_str().unwrap().ends_with(" COLORS=E5484D")),
+        [Effect::BlankTag(0, _, call)] => {
+            assert!(call.params["script"].as_str().unwrap().ends_with(" COLORS=E5484D,00AA00"))
+        }
         other => panic!("{other:?}"),
     }
 }

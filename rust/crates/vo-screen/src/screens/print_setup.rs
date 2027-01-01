@@ -784,7 +784,7 @@ fn slot_choice(ui: &mut Ui<Action>, r: Rect, slot: &Slot, left: Option<f32>, on:
     widgets::blank_button(ui, r, kind, action, enabled);
     let fade = |c: Color| if enabled { c } else { c.with_alpha(0.45) };
     let (label_ink, name_ink) = (fade(if on { t.accent_ink } else { t.ink }), fade(t.ink_2));
-    widgets::spool_left(ui, (r.x + 10.0 + 18.0, r.center_y()), 30.0, slot.color, slot.present, false, left);
+    widgets::spool_left(ui, (r.x + 10.0 + 18.0, r.center_y()), 30.0, slot.look, slot.present, false, left);
     let tx = r.x + 10.0 + 36.0 + 8.0;
     // The mockup's names run into the right padding a little before they're cut.
     let tw = r.right() - 4.0 - tx;

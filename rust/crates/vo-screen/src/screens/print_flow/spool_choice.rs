@@ -40,7 +40,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
     let b = qbox::derive(&s.printer);
     if let Some(ext) = b.slot(EXTERNAL_SLOT) {
         let left = s.slot_left(EXTERNAL_SLOT);
-        widgets::spool_left(ui, (inner.x + 25.0, inner.y + 25.0), 44.0, ext.color, true, false, left);
+        widgets::spool_left(ui, (inner.x + 25.0, inner.y + 25.0), 44.0, ext.look, true, false, left);
     }
     let x = inner.x + 50.0 + GAP;
     let w = inner.right() - x;

@@ -1068,7 +1068,9 @@ impl App {
             // any failure are.
             Action::Slot(a) => {
                 let slot = match a {
-                    BoxAction::Load(i) | BoxAction::Unload(i) | BoxAction::Eject(i) => Some(i),
+                    BoxAction::Load(i) | BoxAction::Unload(i) | BoxAction::Eject(i) | BoxAction::PurgeRest(i) => {
+                        Some(i)
+                    }
                     _ => None,
                 };
                 let mut effects = qbox::act(&mut self.view, &mut self.state, a);
@@ -1164,6 +1166,7 @@ impl App {
             Action::Settings(a) => self.settings_act(a),
             Action::ProbeNotice(a) => self.probe_notice_act(a),
             Action::BlankTag(a) => self.blank_tag_act(a),
+            Action::RunOut(a) => self.run_out_act(a),
             Action::Peers(a) => self.peers_act(a),
             Action::PowerLoss(a) => self.power_loss_act(a),
             // As VO UI's `attempt`: a refusal shows as a toast.
@@ -2942,16 +2945,16 @@ mod tests {
     #[test]
     fn box_in_use_drags_sideways_and_the_palette_stays() {
         let mut app = box_app("box-slot-edit-color.json");
-        let color = box_edit(&app).color;
+        let look = box_edit(&app).look;
         box_drag(&mut app, (300.0, 112.0), (100.0, 112.0));
         assert_eq!(box_edit(&app).in_use_x, 200.0);
-        assert_eq!(box_edit(&app).color, color, "a drag picks no color");
+        assert_eq!(box_edit(&app).look, look, "a drag picks no color");
         // A drag over the palette moves nothing.
         let black = offered(&app, BoxAction::Color(crate::gfx::color::Color::hex(0))).unwrap();
         box_drag(&mut app, (400.0, 300.0), (100.0, 200.0));
         assert_eq!(box_edit(&app).in_use_x, 200.0);
         assert_eq!(offered(&app, BoxAction::Color(crate::gfx::color::Color::hex(0))), Some(black));
-        assert_eq!((box_edit(&app).pick.step, box_edit(&app).color), (Some(qbox::Step::Color), color));
+        assert_eq!((box_edit(&app).pick.step, box_edit(&app).look), (Some(qbox::Step::Color), look));
     }
 
     #[test]

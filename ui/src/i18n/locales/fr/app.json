@@ -59,7 +59,7 @@
   "topbar": {
     "switch_theme": "Changer de thème",
     "estop": "Arrêt d’urgence",
-    "estop_short": "Arrêt",
+    "estop_short": "Urgence",
     "estop_title": "Arrêt d’urgence : arrête l’imprimante immédiatement. Klipper doit ensuite être redémarré.",
     "estop_confirm_title": "Arrêt d’urgence ?",
     "estop_confirm_body": "Klipper arrête l’imprimante immédiatement et devra ensuite être redémarré.",

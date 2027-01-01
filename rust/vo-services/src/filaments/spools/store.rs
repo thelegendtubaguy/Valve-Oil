@@ -28,13 +28,14 @@ use super::Answer;
 use crate::share::{self, Ask, Change, Group, Log};
 
 const SCHEMA: &str = include_str!("schema.sql");
+const GRADIENT: &str = "ALTER TABLE filament ADD COLUMN gradient INTEGER NOT NULL DEFAULT 0;";
 
 /// Whole spools, for `row_of`.
 macro_rules! spool_where {
     ($rest:literal) => {
         concat!(
-            "SELECT s.id, s.start, s.used, s.first, s.last, f.id, f.library, f.vendor, f.name, f.material, f.colors ",
-            "FROM spool s CROSS JOIN filament f ON f.id = s.filament WHERE ",
+            "SELECT s.id, s.start, s.used, s.first, s.last, f.id, f.library, f.vendor, f.name, f.material, f.colors, ",
+            "f.gradient FROM spool s CROSS JOIN filament f ON f.id = s.filament WHERE ",
             $rest
         )
     };
@@ -63,7 +64,8 @@ pub const DROP_UNUSED_FILAMENT: &str =
 pub const DROP_ELSEWHERE: &str =
     "DELETE FROM elsewhere WHERE filament = ?1 AND NOT EXISTS (SELECT 1 FROM filament WHERE id = ?1)";
 const SAME_FILAMENT: &str = "SELECT id FROM filament f WHERE vendor IS ?1 AND name IS ?2 AND material IS ?3 \
-     AND colors IS ?4 AND library IS ?5 AND (SELECT e.id FROM elsewhere e WHERE e.filament = f.id) IS ?6 LIMIT 1";
+     AND colors IS ?4 AND library IS ?5 AND (SELECT e.id FROM elsewhere e WHERE e.filament = f.id) IS ?6 \
+     AND gradient = ?7 LIMIT 1";
 
 /// Why a call was refused.
 #[derive(Debug)]
@@ -94,6 +96,8 @@ pub struct Filament {
     pub material: Option<String>,
     /// 3 bytes a color.
     pub colors: Vec<u8>,
+    /// The colors blend along the filament, rather than running side by side.
+    pub gradient: bool,
 }
 
 /// What Klipper asks for a slot.
@@ -612,7 +616,15 @@ fn open(path: &Path) -> Result<Connection, rusqlite::Error> {
     connection.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
     let schema = if tables == 0 { SCHEMA } else { "" };
     let more = [shared::SCHEMA, there::SCHEMA].join("\n");
-    connection.execute_batch(&format!("BEGIN IMMEDIATE;\n{schema}\n{more}\nCOMMIT;"))?;
+    // A file from before gradients.
+    let gradient: bool = tables == 0
+        || connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('filament') WHERE name = 'gradient')",
+            [],
+            |row| row.get(0),
+        )?;
+    let added = if gradient { "" } else { GRADIENT };
+    connection.execute_batch(&format!("BEGIN IMMEDIATE;\n{schema}\n{added}\n{more}\nCOMMIT;"))?;
     connection.pragma_update(None, "synchronous", "NORMAL")?;
     Ok(connection)
 }
@@ -766,19 +778,21 @@ pub fn filament_row(transaction: &Work, filament: &Filament) -> Result<i64, Fail
         name,
         material,
         colors,
+        gradient,
     } = filament;
     let known = transaction
         .prepare_cached(SAME_FILAMENT)?
-        .query_row(params![vendor, name, material, colors, library, elsewhere], |row| {
-            row.get(0)
-        })
+        .query_row(
+            params![vendor, name, material, colors, library, elsewhere, gradient],
+            |row| row.get(0),
+        )
         .optional()?;
     if let Some(id) = known {
         return Ok(id);
     }
     transaction.execute(
-        "INSERT INTO filament (vendor, name, material, colors, library) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![vendor, name, material, colors, library],
+        "INSERT INTO filament (vendor, name, material, colors, library, gradient) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![vendor, name, material, colors, library, gradient],
     )?;
     let id = transaction.last_insert_rowid();
     if let Some(elsewhere) = elsewhere {
@@ -905,6 +919,7 @@ fn row_of(row: &Row) -> Result<SpoolRow, rusqlite::Error> {
             name: row.get(8)?,
             material: row.get(9)?,
             colors: row.get(10)?,
+            gradient: row.get(11)?,
         },
     })
 }
@@ -926,6 +941,7 @@ fn row_there(connection: &Connection, (last, id): Place) -> Result<SpoolRow, rus
                 name: row.get(4)?,
                 material: row.get(5)?,
                 colors: row.get(6)?,
+                gradient: row.get(7)?,
             },
         })
     })
@@ -985,7 +1001,16 @@ impl SpoolRow {
         match &colors[..] {
             [] => {}
             [color] => drop(filament.insert("color_hex".into(), json!(color))),
-            _ => drop(filament.insert("multi_color_hexes".into(), json!(colors.join(",")))),
+            _ => {
+                // Spoolman's words for colors along the filament and side by side.
+                let direction = if self.filament.gradient {
+                    "longitudinal"
+                } else {
+                    "coaxial"
+                };
+                filament.insert("multi_color_hexes".into(), json!(colors.join(",")));
+                filament.insert("multi_color_direction".into(), json!(direction));
+            }
         }
         if let Some(library) = &self.filament.library {
             filament.insert("external_id".into(), json!(library));
@@ -1013,6 +1038,7 @@ mod tests {
             name: Some(name.into()),
             material: Some(material.into()),
             colors: vec![255, 0, 0],
+            gradient: false,
         }
     }
 
@@ -1119,6 +1145,47 @@ mod tests {
         assert_eq!(store.colors().unwrap(), colors);
         store.delete(4).unwrap();
         assert_eq!(store.colors().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_file_from_before_gradients_keeps_its_spools_and_takes_a_gradient() {
+        let store = store("spools-before-gradients");
+        let earlier = SCHEMA.replace(",\n                       gradient INTEGER NOT NULL DEFAULT 0);", ");");
+        assert_ne!(earlier, SCHEMA);
+        fs::create_dir_all(store.path.parent().unwrap()).unwrap();
+        let before = Connection::open(&store.path).unwrap();
+        before.execute_batch(&earlier).unwrap();
+        before
+            .execute_batch(
+                "INSERT INTO filament (id, name, material, colors) VALUES (1, 'Silk', 'PLA', X'000000A34342');
+                 INSERT INTO spool (id, filament, last) VALUES (1, 1, 5);",
+            )
+            .unwrap();
+        drop(before);
+        let look = |store: &Store| store.spool(1).unwrap()["filament"].clone();
+        assert_eq!(look(&store)["multi_color_hexes"], "000000,A34342");
+        assert_eq!(look(&store)["multi_color_direction"], "coaxial");
+        let blended = Filament {
+            library: None,
+            elsewhere: None,
+            vendor: None,
+            name: Some("Silk".into()),
+            material: Some("PLA".into()),
+            colors: vec![0, 0, 0, 0xA3, 0x43, 0x42],
+            gradient: true,
+        };
+        let request = SlotRequest {
+            slot: 1,
+            action: Action::Filament,
+            spool: Some(1),
+            tag: None,
+            filament: Some(blended),
+        };
+        store.slot(&request).unwrap();
+        // And again from the file.
+        let again = Store::new(store.path.clone());
+        assert_eq!(look(&again)["multi_color_direction"], "longitudinal");
+        assert_eq!(look(&again)["multi_color_hexes"], "000000,A34342");
     }
 
     #[test]

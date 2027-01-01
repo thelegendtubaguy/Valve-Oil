@@ -8,7 +8,7 @@ use crate::data::box_model::TagFormat;
 use crate::data::i18n::Language;
 use crate::data::printer::Printer;
 use crate::data::state::State;
-use crate::gfx::color::Color;
+use crate::gfx::color::Look;
 use crate::gfx::geom::Rect;
 use crate::gfx::text::TextStyle;
 use crate::screens::Action;
@@ -34,7 +34,7 @@ pub struct TagRun {
     /// The job number before this write; the write's job is a later one.
     pub after: u64,
     pub filament: String,
-    pub color: Color,
+    pub look: Look,
     /// The Box turns the spool itself (nothing fed from the slot); else the operator turns it by hand.
     pub turns: bool,
     /// The format picked, or None while the card shows the last one written (`State::tag_format`).
@@ -252,7 +252,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, run: &TagRun, can_write: bool) {
     ui.hit(card, Action::Dismiss);
     let inner = card.inset(20.0);
     let at = (inner.x + 24.0, inner.y + 24.0);
-    widgets::spool_left(ui, at, 48.0, Some(run.color), true, running, s.slot_left(run.slot));
+    widgets::spool_left(ui, at, 48.0, run.look, true, running, s.slot_left(run.slot));
     let tx = inner.x + 48.0 + 12.0;
     let label = say!(
         ui.locale(),
@@ -395,7 +395,7 @@ pub fn ended_toast(slot: usize, filament: Option<&str>, ok: bool, language: Lang
 
 /// A fixture's tag card: `{"phase": "ready" | "running" | "done" | "failed", "message": "...", "format": "qidi" |
 /// "openspool"}` with the job in the status.
-pub fn from_fixture(v: &Value, slot: usize, filament: String, color: Color) -> Option<TagRun> {
+pub fn from_fixture(v: &Value, slot: usize, filament: String, look: Look) -> Option<TagRun> {
     let phase = match v["phase"].as_str()? {
         "ready" => Phase::Ready,
         "done" => Phase::Done,
@@ -406,7 +406,7 @@ pub fn from_fixture(v: &Value, slot: usize, filament: String, color: Color) -> O
         slot,
         after: v["after"].as_u64().unwrap_or(0),
         filament,
-        color,
+        look,
         turns: v["turns"].as_bool().unwrap_or(false),
         format: v.get("format").map(TagFormat::from_value),
         phase,

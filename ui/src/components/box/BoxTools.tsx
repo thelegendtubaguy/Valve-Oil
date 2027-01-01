@@ -8,6 +8,7 @@ import { boxCommands, sendBox, useBox, type BoxState, type QidiBoxSlot } from '.
 import { usePrinter, useKlippyReady } from '../../state/printer'
 import { t } from '../../i18n'
 import { send } from '../control/common'
+import { lookBackground } from './filament-choices'
 
 /** A slot's label and what it holds. */
 export const slotText = (s: QidiBoxSlot) => `${s.label} · ${s.present ? s.name || t('box.unknown_filament') : t('box.empty')}`
@@ -41,7 +42,7 @@ function BoxToolButtons({ box }: { box: BoxState }) {
           onClick={() => sendBox({ action: 'load', slot: slot.index }, () => send(boxCommands.tool(tool)))}
           className={`btn px-1.5! ${active ? 'tool-on disabled:opacity-100!' : ''}`}
         >
-          {box.sent?.action === 'load' && box.sent.slot === slot.index ? <LoaderCircle size={14} className="spin flex-none" /> : slot.present && slot.color && <span className="h-3.5 w-3.5 flex-none rounded-full" style={{ background: slot.color, boxShadow: 'inset 0 0 0 1px rgb(128 128 128 / 0.6)' }} />}
+          {box.sent?.action === 'load' && box.sent.slot === slot.index ? <LoaderCircle size={14} className="spin flex-none" /> : slot.present && slot.colors.length > 0 && <span className="h-3.5 w-3.5 flex-none rounded-full" style={{ background: lookBackground(slot), boxShadow: 'inset 0 0 0 1px rgb(128 128 128 / 0.6)' }} />}
           T{tool}
         </button>
       ))}

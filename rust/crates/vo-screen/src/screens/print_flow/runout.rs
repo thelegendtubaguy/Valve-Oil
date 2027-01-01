@@ -189,7 +189,15 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
         // drawn full. A Box slot loses its spool as it's refilled.
         let replaced = r.external() && !r.tangled && slot == EXTERNAL_SLOT;
         let left = if replaced { None } else { s.slot_left(slot) };
-        widgets::spool_left(ui, (cx, cy), (112.0 * k).round(), chosen.and_then(|sl| sl.color), true, false, left);
+        widgets::spool_left(
+            ui,
+            (cx, cy),
+            (112.0 * k).round(),
+            chosen.map(|sl| sl.look).unwrap_or_default(),
+            true,
+            false,
+            left,
+        );
         center(ui, 126.0, &qbox::slot_label(slot), 22.0, BOLD, t.ink);
         if !r.task(p).is_some_and(|task| task.paused) {
             let angle = v.phase as f32 * std::f32::consts::TAU / 16.0;
@@ -407,7 +415,7 @@ fn choice(ui: &mut Ui<Action>, s: &State, rect: Rect, slot: &Slot, r: &Runout) {
     let t = ui.theme;
     let external = slot.index == EXTERNAL_SLOT;
     let (at, present) = ((rect.x + 32.0, rect.center_y()), !external && slot.present);
-    widgets::spool_left(ui, at, 46.0, slot.color, present, false, s.slot_left(slot.index));
+    widgets::spool_left(ui, at, 46.0, slot.look, present, false, s.slot_left(slot.index));
     let title = if external {
         ui.tr("External spool").to_owned()
     } else if let Some(kind) = &slot.kind {

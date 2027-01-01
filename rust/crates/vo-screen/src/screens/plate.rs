@@ -27,7 +27,7 @@ use crate::data::spool_library::count;
 use crate::data::spool_needs::Needs;
 use crate::data::state::State;
 use crate::data::{bed_dry, box_model, power_loss};
-use crate::gfx::color::Color;
+use crate::gfx::color::Look;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
 use crate::gfx::image::Image;
@@ -340,7 +340,7 @@ fn free(s: &State, view: &PlateView) -> bool {
 #[derive(Clone)]
 struct Source {
     slot: usize,
-    color: Option<Color>,
+    look: Look,
     name: String,
 }
 
@@ -354,7 +354,7 @@ impl Source {
     }
 
     fn spool(&self, ui: &mut Ui<Action>, s: &State, at: (f32, f32), size: f32) {
-        widgets::spool_left(ui, at, size, self.color, true, false, s.slot_left(self.slot));
+        widgets::spool_left(ui, at, size, self.look, true, false, s.slot_left(self.slot));
     }
 }
 
@@ -370,7 +370,7 @@ fn sources(entry: &Queued, held: &BoxState, language: Language) -> Vec<Source> {
         let now = held.slot(slot).filter(|h| h.present);
         out.push(Source {
             slot,
-            color: now.and_then(|h| h.color).or(queued.and_then(|f| f.color)),
+            look: now.map(|h| h.look).unwrap_or_default().or(queued.map(|f| f.look).unwrap_or_default()),
             name: now
                 .and_then(|h| box_model::filament_name(h, language))
                 .or(queued.map(|f| f.label()))
@@ -984,9 +984,9 @@ fn backups(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue, slot
                 ui.push(Step::Box { r, radius: 0.0, fill: line_color, ring: None });
             }
             let slot_held = held.slot(n);
-            let color = slot_held.and_then(|h| h.color);
+            let look = slot_held.map(|h| h.look).unwrap_or_default();
             let cy = row.center_y();
-            widgets::spool_left(ui, (row.x + 40.0, cy), 36.0, color, true, false, s.slot_left(n));
+            widgets::spool_left(ui, (row.x + 40.0, cy), 36.0, look, true, false, s.slot_left(n));
             let x = row.x + 77.0;
             let mut right = row.right() - 16.0;
             if Some(n) != takes_over {

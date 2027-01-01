@@ -59,6 +59,15 @@ it('an unload is cut, clears both sensors, and parks behind the hub', () => {
   expect(r.stops.slice(1).map((s) => end(r, s.end, 0))).toEqual([Math.round(r.tube), 0, -260])
 })
 
+it('a tag read goes back past the parking place and comes forward to it', () => {
+  const move = (t: number, moved: number, sensor: string | null) => ({ by: 'slot', slot: 1, t, d: 5, moved, sensor, hit: sensor != null })
+  const parsed = parseFlow({ v: 1, id: 'hub', kind: 'hub', slot: 1, start: 0, duration: 30, result: 'done', lengths: { park_length: 260 }, steps: [], sensors: [], marks: [], moves: [move(0, 260, 'hub'), move(6, -700, 'tag'), move(12, 440, null)] })
+  if (typeof parsed === 'string') throw new Error(parsed)
+  const r = replayOf(parsed)
+  expect(r.stops.map((s) => s.name)).toEqual(['to_hub', 'read_tag', 'park'])
+  expect(r.stops.map((s) => end(r, s.end, 1))).toEqual([0, -700, -260])
+})
+
 it('a filament change draws both slots, one after the other', () => {
   const r = replay('change')
   expect(r.stops.map((s) => s.name)).toEqual(['cut', 'pull_out', 'back_to_hub', 'park', 'to_hub', 'fast_push', 'feed', 'purge'])

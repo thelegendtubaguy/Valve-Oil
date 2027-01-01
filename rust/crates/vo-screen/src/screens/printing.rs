@@ -120,7 +120,7 @@ fn title_beside(ui: &mut Ui<Action>, inner: Rect, s: &State, job: &Job, right: O
     match slot.filter(|_| right.is_none()) {
         Some(sl) => {
             let left = s.loaded_spool(sl.index).and_then(|sp| sp.left()).map(|left| left as f32);
-            widgets::spool_left(ui, (inner.right() - 23.0, inner.y + 23.0), 46.0, sl.color, sl.present, false, left);
+            widgets::spool_left(ui, (inner.right() - 23.0, inner.y + 23.0), 46.0, sl.look, sl.present, false, left);
             inner.right() - 46.0 - 12.0
         }
         None => inner.right(),

@@ -608,6 +608,8 @@ fn a_filament_goes_by_what_every_printer_knows_it_as() {
     three[1].filaments.set("QFJ05", &shop);
     let filament = Filament {
         library: Some("QFJ00".into()),
+        colors: vec![255, 0, 0, 0, 0, 255],
+        gradient: true,
         ..red()
     };
     three[0].slot(Action::New, None, Some(TAG), Some(filament));
@@ -620,6 +622,10 @@ fn a_filament_goes_by_what_every_printer_knows_it_as() {
     // It still tells the next one which filament that is.
     send(last, two);
     assert_eq!(two.find(TAG).unwrap()["filament"]["external_id"], "QFJ05");
+    assert_eq!(
+        two.find(TAG).unwrap()["filament"]["multi_color_direction"],
+        "longitudinal"
+    );
     assert!(two.find(&[9; 7]).unwrap()["filament"].get("external_id").is_none());
     // The filament arrives later.
     last.filaments.set("QFJ02", &shop);
