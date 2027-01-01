@@ -104,7 +104,7 @@ Every install and update applies these. Each release is tested with them on. Uni
 
 - Fallback DNS servers `1.1.1.1` and `8.8.8.8`, on Max 4 firmware `01.01.06.03` only. Later QIDI firmware adds its own.
 - The printer's package sources pointed at Debian's official servers.
-- Unused services turned off: `xl2tpd`, `bluetooth`, and [QIDI's AI detection](settings.md#qidis-ai-detection), `algo_app`, on the Max 4, which runs it on the printer.
+- Unused services turned off: `xl2tpd`, `bluetooth`, `lightdm` (a desktop login that never comes up), and [QIDI's AI detection](settings.md#qidis-ai-detection), `algo_app`, on the Max 4, which runs it on the printer.
 - [ADB](#adb) taken off the network.
 - [Limits on SSH connections](#ssh-connection-limits) that haven't logged in yet, so a burst of them can't use up the printer's memory.
 - A fix for a broken QIDI boot service that left the printer's storage in slow synchronous mode.

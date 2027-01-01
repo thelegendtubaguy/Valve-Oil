@@ -1310,6 +1310,8 @@ system_optimizations:
     disable:
       - xl2tpd
       - bluetooth
+      # The login of a desktop that QIDI's image has and never shows. It starts and fails six times at each boot.
+      - lightdm
       - algo_app.service
   # Nothing reads this. Earlier releases' updaters load this file after they install this release, and refuse one without
   # it (scripts/check_release_manifest_loads.py). The archive is gone (touchscreen_files.py).
