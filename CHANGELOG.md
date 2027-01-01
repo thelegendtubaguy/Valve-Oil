@@ -3,6 +3,9 @@
 ## 26.12.31.1
 - Box slots, the external spool, and spools can now have several colors, for dual color, tricolor, and gradient filaments. Valve Oil UI and the VO screen show all of them, side by side or blending. Before, a black and red silk showed as black. Colors read from a tag show by themselves. Set them yourself for any other spool, up to eight. The spool library keeps them for when the spool's tag is read again. See [Filaments with several colors](docs/qidi-box.md#filaments-with-several-colors) and [issue #1063](https://github.com/thelegendtubaguy/valve-oil/issues/1063).
 - With **When a spool runs out** set to **Same type and color**, a print no longer carries on from a spool that shares only its first color, such as from a black spool to a black and red one.
+- A camera with a mistyped address no longer keeps Valve Oil UI's Home from opening, with **Pause** and **Cancel** on it. The camera says it's unavailable, and the rest of Home shows.
+- A camera that stops answering, such as while it restarts, now comes back on its own. Valve Oil UI gave up after about 12 seconds.
+- Home and Tune in Valve Oil UI now also show HLS streams, IP cameras, and a camera's own web page. **Add camera** no longer offers WebRTC, which Valve Oil UI can't show. See [Other cameras](docs/valve-oil-ui.md#other-cameras).
 
 ## 26.12.30.1
 - **Control → Lubricate**, in Valve Oil UI and on the VO screen, helps you oil the X and Y rods and grease the Z screws. The printer homes, moves the toolhead and bed out of the way, and then spreads the oil or lowers and raises the bed when you say so. Home shows a line when it's time, which you can skip or turn off. See [Oiling the rods and greasing the screws](docs/tools.md#oiling-the-rods-and-greasing-the-screws).

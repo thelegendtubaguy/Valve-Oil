@@ -342,6 +342,21 @@ Valve Oil UI's cameras on Home and on Tune, and the camera form's preview in Set
 - **WHEN** the operator closes the camera form in Settings
 - **THEN** the printer stops sending the form's preview stream
 
+### Requirement: A camera that can't be shown takes nothing else with it
+Home and Tune SHALL show every enabled camera of a stream type Settings offers, in its place: an MJPEG stream, stills, an HLS or IP camera's video, or the camera's own web page. A camera whose address isn't a web address, that doesn't answer, or whose video the browser can't play SHALL say so in its own place, with everything else on the page shown. While a camera that stopped answering can be seen, it SHALL be asked for again on its own until it answers.
+
+#### Scenario: A mistyped address
+- **WHEN** an enabled camera's stream address is `http://` and the operator opens Home during a print
+- **THEN** the camera's place says it is unavailable, and Pause and Cancel are there
+
+#### Scenario: The camera restarts
+- **WHEN** a camera doesn't answer for a minute and then does
+- **THEN** it shows live again within 30 seconds, without a reload or a press
+
+#### Scenario: HLS in a browser that doesn't play it
+- **WHEN** Home shows an HLS camera in Firefox on a computer
+- **THEN** the camera's place says the browser can't play it
+
 ### Requirement: Adaptive cameras show stills at their FPS target
 Home and Tune SHALL show a camera whose stream type is adaptive as stills at its FPS target, or at its target when not in focus while the page doesn't have focus, as the camera form's preview does, and SHALL open no stream for it.
 

@@ -136,6 +136,7 @@
     "camera": "Cámara",
     "layers": "Capas",
     "unavailable": "Cámara no disponible",
+    "cant_play": "Este navegador no puede reproducir la transmisión de esta cámara",
     "full_screen": "Pantalla completa",
     "change": "Cambiar de cámara, mostrando {{name}}",
     "side_by_side": "Lado a lado",
