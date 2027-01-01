@@ -9,7 +9,8 @@ import { useCamera } from '../../state/camera'
 import { CameraPicture, isPrinterCamera } from './CameraPicture'
 import { InputRow, Row, SettingsCard, TextField, ToggleRow } from './common'
 import { stillEveryMs, useCameraSource, useSnapshots } from '../camera-stills'
-import { stopOnRemove, useOnScreen, usePageVisible, useReconnectKey } from '../visibility'
+import { stopOnRemove, stopVideoOnRemove, useOnScreen, usePageVisible, useReconnectKey } from '../visibility'
+import { cameraKind, playsVideo } from '../camera/webcams'
 import { withCacheBust } from './snapshots'
 import { t } from '../../i18n'
 
@@ -33,16 +34,12 @@ export type Webcam = {
   extra_data?: Record<string, unknown>
 }
 
-// Fluidd's stream types (app.setting.camera_type_options).
+// Fluidd's stream types (app.setting.camera_type_options) but for WebRTC, which the UI can't show.
 const services = (): { value: string; label: string }[] => [
   { value: 'mjpegstreamer-adaptive', label: t('settings.cameras.service.mjpeg_adaptive') },
   { value: 'mjpegstreamer', label: t('settings.cameras.service.mjpeg') },
   { value: 'uv4l-mjpeg', label: t('settings.cameras.service.uv4l') },
   { value: 'hlsstream', label: t('settings.cameras.service.hls') },
-  // Names of the streaming programs.
-  { value: 'webrtc-camerastreamer', label: 'WebRTC (camera-streamer)' }, // i18n-ignore
-  { value: 'webrtc-go2rtc', label: 'WebRTC (go2rtc)' }, // i18n-ignore
-  { value: 'webrtc-mediamtx', label: 'WebRTC (MediaMTX)' }, // i18n-ignore
   { value: 'ipstream', label: t('settings.cameras.service.ip') },
   { value: 'iframe', label: t('settings.cameras.service.iframe') },
 ]
@@ -288,10 +285,11 @@ export function CameraPreview({ cam }: { cam: Webcam }) {
   const seen = pageVisible && onScreen
   const from = useCameraSource(camUrl(cam.stream_url), seen)
   const live = seen && from.known
-  const adaptive = cam.service === 'mjpegstreamer-adaptive' || (['mjpegstreamer', 'uv4l-mjpeg', 'ipstream'].includes(cam.service) && from.stills)
+  const kind = cameraKind(cam)
+  const adaptive = kind === 'stills' || (from.stills && (kind === 'mjpeg' || kind === 'video'))
   const address = camUrl(adaptive ? cam.snapshot_url : cam.stream_url)
   // A camera's own page keeps the address in the browser.
-  const url = cam.service === 'iframe' ? address : from.at(address)
+  const url = kind === 'page' ? address : from.at(address)
   // Another address or service tries again.
   const source = JSON.stringify([url, cam.service])
   const [tried, setTried] = useState(source)
@@ -314,10 +312,11 @@ export function CameraPreview({ cam }: { cam: Webcam }) {
   let body
   if (adaptive ? frames.failed : failed) body = <Unavailable text={t('settings.cameras.no_answer')} />
   else if (adaptive) body = frames.src ? <img src={frames.src} alt="" className="absolute inset-0 h-full w-full object-contain" style={style} /> : null
-  else if (['mjpegstreamer', 'uv4l-mjpeg'].includes(cam.service))
+  else if (kind === 'mjpeg')
     body = live ? <img ref={stopOnRemove} src={session ? withCacheBust(url, session) : url} alt="" className="absolute inset-0 h-full w-full object-contain" style={style} onError={onError} /> : null
-  else if (cam.service === 'ipstream') body = <video src={url} autoPlay muted playsInline className="absolute inset-0 h-full w-full object-contain" style={style} onError={onError} />
-  else if (cam.service === 'iframe') body = <iframe src={url} title={t('settings.cameras.preview_title')} className="absolute inset-0 h-full w-full border-0" style={style} />
+  else if (kind === 'video' && !playsVideo(cam)) body = <Unavailable text={t('home.camera.cant_play')} />
+  else if (kind === 'video') body = live ? <video ref={stopVideoOnRemove} src={url} autoPlay muted playsInline className="absolute inset-0 h-full w-full object-contain" style={style} onError={onError} /> : null
+  else if (kind === 'page') body = <iframe src={url} title={t('settings.cameras.preview_title')} className="absolute inset-0 h-full w-full border-0" style={style} />
   else body = <Unavailable text={t('settings.cameras.cant_preview')} />
   return (
     <div ref={box} className="relative w-full overflow-hidden rounded-[10px] bg-[#14161b]" style={{ aspectRatio: ratio }}>

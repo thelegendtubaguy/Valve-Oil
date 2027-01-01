@@ -1634,7 +1634,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ====================================================================================================
-bitflags 2.13.2 (MIT OR Apache-2.0): LICENSE-APACHE
+bitflags 2.13.4 (MIT OR Apache-2.0): LICENSE-APACHE
 ====================================================================================================
 
                               Apache License
@@ -1840,7 +1840,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ====================================================================================================
-bitflags 2.13.2 (MIT OR Apache-2.0): LICENSE-MIT
+bitflags 2.13.4 (MIT OR Apache-2.0): LICENSE-MIT
 ====================================================================================================
 
 Copyright (c) 2014 The Rust Project Developers
@@ -2232,7 +2232,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ====================================================================================================
-chunked_transfer 1.5.0 (MIT OR Apache-2.0): LICENSE-APACHE
+chunked_transfer 1.6.0 (MIT OR Apache-2.0): LICENSE-APACHE
 ====================================================================================================
 
                               Apache License
@@ -2438,7 +2438,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ====================================================================================================
-chunked_transfer 1.5.0 (MIT OR Apache-2.0): LICENSE-MIT
+chunked_transfer 1.6.0 (MIT OR Apache-2.0): LICENSE-MIT
 ====================================================================================================
 
 The MIT License (MIT)
@@ -5008,7 +5008,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ====================================================================================================
-hashlink 0.12.2 (MIT OR Apache-2.0): LICENSE-APACHE
+hashlink 0.12.3 (MIT OR Apache-2.0): LICENSE-APACHE
 ====================================================================================================
 
                               Apache License
@@ -5214,7 +5214,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ====================================================================================================
-hashlink 0.12.2 (MIT OR Apache-2.0): LICENSE-MIT
+hashlink 0.12.3 (MIT OR Apache-2.0): LICENSE-MIT
 ====================================================================================================
 
 This work is derived in part from the `linked-hash-map` crate, Copyright (c)
@@ -5711,7 +5711,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ====================================================================================================
-httpdate 1.0.3 (MIT OR Apache-2.0): LICENSE-APACHE
+httpdate 1.0.4 (MIT OR Apache-2.0): LICENSE-APACHE
 ====================================================================================================
 
 Apache License
@@ -5917,7 +5917,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ====================================================================================================
-httpdate 1.0.3 (MIT OR Apache-2.0): LICENSE-MIT
+httpdate 1.0.4 (MIT OR Apache-2.0): LICENSE-MIT
 ====================================================================================================
 
 Copyright (c) 2016 Pyfisch
@@ -5967,7 +5967,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ====================================================================================================
-indexmap 2.14.2 (Apache-2.0 OR MIT): LICENSE-APACHE
+indexmap 2.15.0 (Apache-2.0 OR MIT): LICENSE-APACHE
 ====================================================================================================
 
                               Apache License
@@ -6173,7 +6173,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ====================================================================================================
-indexmap 2.14.2 (Apache-2.0 OR MIT): LICENSE-MIT
+indexmap 2.15.0 (Apache-2.0 OR MIT): LICENSE-MIT
 ====================================================================================================
 
 Copyright (c) 2016--2017
@@ -6648,7 +6648,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ====================================================================================================
-libc 0.2.191 (MIT OR Apache-2.0): LICENSE-APACHE
+libc 0.2.192 (MIT OR Apache-2.0): LICENSE-APACHE
 ====================================================================================================
 
                               Apache License
@@ -6829,7 +6829,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 
 ====================================================================================================
-libc 0.2.191 (MIT OR Apache-2.0): LICENSE-MIT
+libc 0.2.192 (MIT OR Apache-2.0): LICENSE-MIT
 ====================================================================================================
 
 Copyright (c) The Rust Project Developers
@@ -9637,7 +9637,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ====================================================================================================
-proc-macro2 1.0.107 (MIT OR Apache-2.0): LICENSE-APACHE
+proc-macro2 1.0.113 (MIT OR Apache-2.0): LICENSE-APACHE
 ====================================================================================================
 
                               Apache License
@@ -9818,7 +9818,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 
 ====================================================================================================
-proc-macro2 1.0.107 (MIT OR Apache-2.0): LICENSE-MIT
+proc-macro2 1.0.113 (MIT OR Apache-2.0): LICENSE-MIT
 ====================================================================================================
 
 Permission is hereby granted, free of charge, to any
@@ -11520,7 +11520,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ====================================================================================================
-rustls 0.23.48 (Apache-2.0 OR ISC OR MIT): LICENSE-APACHE
+rustls 0.23.49 (Apache-2.0 OR ISC OR MIT): LICENSE-APACHE
 ====================================================================================================
 
                               Apache License
@@ -11726,7 +11726,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ====================================================================================================
-rustls 0.23.48 (Apache-2.0 OR ISC OR MIT): LICENSE-ISC
+rustls 0.23.49 (Apache-2.0 OR ISC OR MIT): LICENSE-ISC
 ====================================================================================================
 
 ISC License (ISC)
@@ -11746,7 +11746,7 @@ ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
 ====================================================================================================
-rustls 0.23.48 (Apache-2.0 OR ISC OR MIT): LICENSE-MIT
+rustls 0.23.49 (Apache-2.0 OR ISC OR MIT): LICENSE-MIT
 ====================================================================================================
 
 Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
@@ -12063,7 +12063,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ====================================================================================================
-serde 1.0.229 (MIT OR Apache-2.0): LICENSE-APACHE
+serde 1.0.230 (MIT OR Apache-2.0): LICENSE-APACHE
 ====================================================================================================
 
                               Apache License
@@ -12244,7 +12244,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 
 ====================================================================================================
-serde 1.0.229 (MIT OR Apache-2.0): LICENSE-MIT
+serde 1.0.230 (MIT OR Apache-2.0): LICENSE-MIT
 ====================================================================================================
 
 Permission is hereby granted, free of charge, to any
@@ -12272,7 +12272,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ====================================================================================================
-serde_core 1.0.229 (MIT OR Apache-2.0): LICENSE-APACHE
+serde_core 1.0.230 (MIT OR Apache-2.0): LICENSE-APACHE
 ====================================================================================================
 
                               Apache License
@@ -12453,7 +12453,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 
 ====================================================================================================
-serde_core 1.0.229 (MIT OR Apache-2.0): LICENSE-MIT
+serde_core 1.0.230 (MIT OR Apache-2.0): LICENSE-MIT
 ====================================================================================================
 
 Permission is hereby granted, free of charge, to any
@@ -12481,7 +12481,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ====================================================================================================
-serde_json 1.0.157 (MIT OR Apache-2.0): LICENSE-APACHE
+serde_json 1.0.158 (MIT OR Apache-2.0): LICENSE-APACHE
 ====================================================================================================
 
                               Apache License
@@ -12662,7 +12662,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 
 ====================================================================================================
-serde_json 1.0.157 (MIT OR Apache-2.0): LICENSE-MIT
+serde_json 1.0.158 (MIT OR Apache-2.0): LICENSE-MIT
 ====================================================================================================
 
 Permission is hereby granted, free of charge, to any
@@ -13013,7 +13013,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ====================================================================================================
-siphasher 1.0.4 (MIT OR Apache-2.0): COPYING
+siphasher 1.0.6 (MIT OR Apache-2.0): COPYING
 ====================================================================================================
 
 Copyright 2012-2016 The Rust Project Developers.
@@ -13025,7 +13025,7 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option.
 
 ====================================================================================================
-siphasher 1.0.4 (MIT OR Apache-2.0): LICENSE-APACHE
+siphasher 1.0.6 (MIT OR Apache-2.0): LICENSE-APACHE
 ====================================================================================================
 
                                  Apache License
@@ -13231,7 +13231,7 @@ siphasher 1.0.4 (MIT OR Apache-2.0): LICENSE-APACHE
    limitations under the License.
 
 ====================================================================================================
-siphasher 1.0.4 (MIT OR Apache-2.0): LICENSE-MIT
+siphasher 1.0.6 (MIT OR Apache-2.0): LICENSE-MIT
 ====================================================================================================
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -13253,7 +13253,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ====================================================================================================
-smallvec 1.16.6 (MIT OR Apache-2.0): LICENSE-APACHE
+smallvec 1.16.8 (MIT OR Apache-2.0): LICENSE-APACHE
 ====================================================================================================
 
                               Apache License
@@ -13459,7 +13459,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ====================================================================================================
-smallvec 1.16.6 (MIT OR Apache-2.0): LICENSE-MIT
+smallvec 1.16.8 (MIT OR Apache-2.0): LICENSE-MIT
 ====================================================================================================
 
 Copyright (c) 2018 The Servo Project Developers
@@ -15406,7 +15406,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ====================================================================================================
-turbojpeg 1.5.1 (Unlicense OR MIT): LICENSE
+turbojpeg 1.6.0 (Unlicense OR MIT): LICENSE
 ====================================================================================================
 
 Copyright 2023 Jan Špaček
@@ -15429,7 +15429,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ====================================================================================================
-turbojpeg 1.5.1 (Unlicense OR MIT): UNLICENSE
+turbojpeg 1.6.0 (Unlicense OR MIT): UNLICENSE
 ====================================================================================================
 
 This is free and unencumbered software released into the public domain.
@@ -15458,7 +15458,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 
 ====================================================================================================
-turbojpeg-sys 1.2.0 (Unlicense OR MIT): turbojpeg-1.5.1/LICENSE
+turbojpeg-sys 1.2.0 (Unlicense OR MIT): turbojpeg-1.6.0/LICENSE
 ====================================================================================================
 
 Copyright 2023 Jan Špaček
@@ -15481,7 +15481,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ====================================================================================================
-turbojpeg-sys 1.2.0 (Unlicense OR MIT): turbojpeg-1.5.1/UNLICENSE
+turbojpeg-sys 1.2.0 (Unlicense OR MIT): turbojpeg-1.6.0/UNLICENSE
 ====================================================================================================
 
 This is free and unencumbered software released into the public domain.
@@ -17168,7 +17168,7 @@ untrusted 0.9.0 (ISC): LICENSE.txt
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ====================================================================================================
-ureq 3.6.0 (MIT OR Apache-2.0): LICENSE-APACHE
+ureq 3.6.1 (MIT OR Apache-2.0): LICENSE-APACHE
 ====================================================================================================
 
                                  Apache License
@@ -17374,7 +17374,7 @@ ureq 3.6.0 (MIT OR Apache-2.0): LICENSE-APACHE
    limitations under the License.
 
 ====================================================================================================
-ureq 3.6.0 (MIT OR Apache-2.0): LICENSE-MIT
+ureq 3.6.1 (MIT OR Apache-2.0): LICENSE-MIT
 ====================================================================================================
 
 MIT License
@@ -17400,7 +17400,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ====================================================================================================
-ureq-proto 0.7.2 (MIT OR Apache-2.0): LICENSE-APACHE.txt
+ureq-proto 0.7.3 (MIT OR Apache-2.0): LICENSE-APACHE.txt
 ====================================================================================================
 
                                  Apache License
@@ -17606,7 +17606,7 @@ ureq-proto 0.7.2 (MIT OR Apache-2.0): LICENSE-APACHE.txt
    limitations under the License.
 
 ====================================================================================================
-ureq-proto 0.7.2 (MIT OR Apache-2.0): LICENSE-MIT.txt
+ureq-proto 0.7.3 (MIT OR Apache-2.0): LICENSE-MIT.txt
 ====================================================================================================
 
 Copyright 2022 Martin Algesten

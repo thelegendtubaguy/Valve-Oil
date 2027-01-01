@@ -35,7 +35,7 @@ PYTHON_VERSION = "3.9"
 # QIDI's Debian 11 has glibc 2.31.
 UV_PLATFORM = "aarch64-manylinux_2_28"
 PLATFORMS = ("manylinux_2_28_aarch64", "manylinux_2_17_aarch64", "manylinux2014_aarch64", "linux_aarch64")
-PIP_VERSION = "25.3"
+PIP_VERSION = "26.0.1"
 
 ADDONS = {
     "octoeverywhere": {

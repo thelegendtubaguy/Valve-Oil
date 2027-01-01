@@ -136,6 +136,7 @@
     "camera": "Caméra",
     "layers": "Couches",
     "unavailable": "Caméra indisponible",
+    "cant_play": "Ce navigateur ne peut pas lire le flux de cette caméra",
     "full_screen": "Plein écran",
     "change": "Changer de caméra, affiche {{name}}",
     "side_by_side": "Côte à côte",

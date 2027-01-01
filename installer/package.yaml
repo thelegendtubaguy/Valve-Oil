@@ -1345,17 +1345,17 @@ system_optimizations:
       - url: https://files.pythonhosted.org/packages/44/14/9d6f685a277e4d3417f103c4d228cb7ea83fdd776c739570f233917f5fd2/msgspec-0.20.0-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl
         archive: system/moonraker-speedups/msgspec-0.20.0-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl
         sha256: d5bb7ce84fe32f6ce9f62aa7e7109cb230ad542cc5bc9c46e587f1dac4afc48e
-      - url: https://files.pythonhosted.org/packages/d4/f0/855cfe0abc7e51a05b13311a017fcc967142067180f24cdcfe7ba047e4f3/uvloop-0.23.0-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl
-        archive: system/moonraker-speedups/uvloop-0.23.0-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl
-        sha256: 55d6f4135d914305929fe9e9c44d8b5383a9b3fa1bee3bfcf60ee97e01af07ea
+      - url: https://files.pythonhosted.org/packages/9a/ad/00e5de8499281d1f896c9031da4ae67aca60d802a2fb35ef6e15d9158e7a/uvloop-0.24.0-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl
+        archive: system/moonraker-speedups/uvloop-0.24.0-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl
+        sha256: 677c3a416f99fee937ba8dab897e16187c0bfcd4acd9c67f6fba89994c64e003
   # Apprise, which sends notifications (installer/system/vo_notify.py), and what it needs, as wheels for the printers'
   # Python (3.9, aarch64). The bundle builder downloads and verifies them, and the printer unpacks them the first time
   # someone sets up a notification. For a new release, resolve `apprise==<version>` as scripts/lock_addon.py does.
   apprise:
     wheels:
-      - url: https://files.pythonhosted.org/packages/cf/38/71c1bb9d94f60ea50928383acd8b9d536697b432d290000d5aeb3a7fb661/apprise-2.4.0-py3-none-any.whl
-        archive: system/apprise/apprise-2.4.0-py3-none-any.whl
-        sha256: 99c154c730ec8bec469aeb7b35c110801f74c89947c566cfa285e67cf16655ac
+      - url: https://files.pythonhosted.org/packages/0e/49/c6508d36d067df891a5d76ec7011ba1820468bd0383f25f197357b018e7d/apprise-2.5.0-py3-none-any.whl
+        archive: system/apprise/apprise-2.5.0-py3-none-any.whl
+        sha256: e7fa09439621c582dc0be4d32992673c2e4c10d017b6cc8d302571517078da69
       - url: https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl
         archive: system/apprise/certifi-2026.11.20-py3-none-any.whl
         sha256: 7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f
@@ -1599,35 +1599,35 @@ system_optimizations:
 addons:
   # Installs the add-on wheels offline; add-on environments get no pip of their own.
   pip_wheel:
-    url: https://files.pythonhosted.org/packages/44/3c/d717024885424591d5376220b5e836c2d5293ce2011523c9de23ff7bf068/pip-25.3-py3-none-any.whl
-    archive: addons/pip-25.3-py3-none-any.whl
-    sha256: 9655943313a94722b7774661c21049070f6bbb0a1516bf02f7c8d5d9201514cd
+    url: https://files.pythonhosted.org/packages/de/f0/c81e05b613866b76d2d1066490adf1a3dbc4ee9d9c839961c3fc8a6997af/pip-26.0.1-py3-none-any.whl
+    archive: addons/pip-26.0.1-py3-none-any.whl
+    sha256: bdb1b08f4274833d62c1aa29e20907365a2ceb950410df15fc9521bad440122b
   catalog:
     - id: octoeverywhere
-      version: "5.4.1"
+      version: "5.5.2"
       source:
-        url: https://github.com/QuinnDamerell/OctoPrint-OctoEverywhere/archive/refs/tags/5.4.1.tar.gz
-        archive: addons/octoeverywhere/octoeverywhere-5.4.1.tar.gz
-        sha256: 76784e39b4ccca094a9d7d3060a4bfc40d36d740c415130fe9d7681999d438de
+        url: https://github.com/QuinnDamerell/OctoPrint-OctoEverywhere/archive/refs/tags/5.5.2.tar.gz
+        archive: addons/octoeverywhere/octoeverywhere-5.5.2.tar.gz
+        sha256: 08e6fb15350f0fa1e55efb3ee37878b6a056d8abf44b357b877125c6dd2a40cc
       wheels:
         - url: https://files.pythonhosted.org/packages/38/0e/27be9fdef66e72d64c0cdc3cc2823101b80585f8119b5c112c2e8f5f7dab/anyio-4.12.1-py3-none-any.whl
           archive: addons/octoeverywhere/wheels/anyio-4.12.1-py3-none-any.whl
           sha256: d405828884fc140aa80a3c667b8beed277f1dfedec42ba031bd6ac3db606ab6c
-        - url: https://files.pythonhosted.org/packages/32/d1/a3652fe2c19134d0d15922177821d863cbd7e842d53a21bbe7e8e3a1b5ac/certifi-2026.10.23-py3-none-any.whl
-          archive: addons/octoeverywhere/wheels/certifi-2026.10.23-py3-none-any.whl
-          sha256: e9b54de76e530bb6cf0ccd036787103acb58fd42ba930ea8bf948ddbaa2f61d1
-        - url: https://files.pythonhosted.org/packages/7a/44/a9ddc117221405ab41ba66653013f0e78e5c2cb9a5b22060ca1e7dccb1ea/charset_normalizer-3.5.2-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl
-          archive: addons/octoeverywhere/wheels/charset_normalizer-3.5.2-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl
-          sha256: 0891b9d3903c5571c03771ca669a4b0ec5618ca722a5c957d3d29cd4e5062848
+        - url: https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl
+          archive: addons/octoeverywhere/wheels/certifi-2026.11.20-py3-none-any.whl
+          sha256: 7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f
+        - url: https://files.pythonhosted.org/packages/33/58/12085fc9b5de48c4146a837e62f8300a8301f60ad90a60c57f5088127dc3/charset_normalizer-3.5.3-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl
+          archive: addons/octoeverywhere/wheels/charset_normalizer-3.5.3-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl
+          sha256: 2f2d973d3c79fbd1066d63d1bafb2ade66934c0840ed149f6fac13c3fdf80793
         - url: https://files.pythonhosted.org/packages/09/fe/f61e7129e9e689d9e40bbf8a36fb90f04eceb477f4617c02c6a18463e81f/configparser-7.2.0-py3-none-any.whl
           archive: addons/octoeverywhere/wheels/configparser-7.2.0-py3-none-any.whl
           sha256: fee5e1f3db4156dcd0ed95bc4edfa3580475537711f67a819c966b389d09ce62
         - url: https://files.pythonhosted.org/packages/68/1b/e0a87d256e40e8c888847551b20a017a6b98139178505dc7ffb96f04e954/dnspython-2.7.0-py3-none-any.whl
           archive: addons/octoeverywhere/wheels/dnspython-2.7.0-py3-none-any.whl
           sha256: b4c34b7d10b51bcc3a5071e7b8dee77939f1e878477eeecc965e9835f63c6c86
-        - url: https://files.pythonhosted.org/packages/8a/0e/97c33bf5009bdbac74fd2beace167cab3f978feb69cc36f1ef79360d6c4e/exceptiongroup-1.3.1-py3-none-any.whl
-          archive: addons/octoeverywhere/wheels/exceptiongroup-1.3.1-py3-none-any.whl
-          sha256: a7a39a3bd276781e98394987d3a5701d0c4edffb633bb7a5144577f82c773598
+        - url: https://files.pythonhosted.org/packages/a0/7d/0fb19ccdf794c448141461180d5992c50402f69f8515a801bfac7ad65f45/exceptiongroup-1.3.2-py3-none-any.whl
+          archive: addons/octoeverywhere/wheels/exceptiongroup-1.3.2-py3-none-any.whl
+          sha256: 41c6a70dfec22050d3d8b43386b059a4dc0bca3f3d40a40971cb206fff1785af
         - url: https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl
           archive: addons/octoeverywhere/wheels/h11-0.16.0-py3-none-any.whl
           sha256: 63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86
@@ -1643,9 +1643,9 @@ addons:
         - url: https://files.pythonhosted.org/packages/7e/18/6cc547e0d8d17e4ddfce960f2de9569973c5946000c8cee7943897f1703c/octoflatbuffers-24.3.27-py2.py3-none-any.whl
           archive: addons/octoeverywhere/wheels/octoflatbuffers-24.3.27-py2.py3-none-any.whl
           sha256: a40b85eb05ce82a3c7bde517de75e02e66cb0ac3004eae2bccc42752a17cf179
-        - url: https://files.pythonhosted.org/packages/0b/0a/9fdaa04bbf1c911d484fe8a86292132102b5488f0c2439dfdc9ad5e724ea/octowebsocket_client-1.9.1-py3-none-any.whl
-          archive: addons/octoeverywhere/wheels/octowebsocket_client-1.9.1-py3-none-any.whl
-          sha256: e5410ae51fe8159dccc77406744dc6278624ebe84471de8d418d616afdb2abc7
+        - url: https://files.pythonhosted.org/packages/99/2d/6a9f85c15ca14ecf9a7d2df197323a167d3467d27452a38f4da2d7555f7a/octowebsocket_client-1.10.0-py3-none-any.whl
+          archive: addons/octoeverywhere/wheels/octowebsocket_client-1.10.0-py3-none-any.whl
+          sha256: 8b902709eaae167a999d8d98bd6fd5976a5be0cf52c8aa2e62fc0470bc516f8e
         - url: https://files.pythonhosted.org/packages/bf/af/fea4b0ee14cee6149f18d180430a14be0963b9a4fbc7875421a7de75f831/paho_mqtt-2.2.0-py3-none-any.whl
           archive: addons/octoeverywhere/wheels/paho_mqtt-2.2.0-py3-none-any.whl
           sha256: 3243630f7c2b05f71d1de8c6f59865eb04d3a59ae8c866e92377faed6753db4d
@@ -1658,18 +1658,18 @@ addons:
         - url: https://files.pythonhosted.org/packages/33/fd/8762f7ee3e4e4be6d1d846cffb4916dd9bb02b2f800d3603718a0efe494c/pybind11-3.1.0-py3-none-any.whl
           archive: addons/octoeverywhere/wheels/pybind11-3.1.0-py3-none-any.whl
           sha256: b8488090f8acffbcb6b5d6a85571a6827a0a2981ffb75e5a0b27b87c4a6b7dd0
-        - url: https://files.pythonhosted.org/packages/74/ab/df8d889fd01139db68ae9e5cb5c8f0ea016823559a6ecb427582d52b07dc/qrcode-8.0-py3-none-any.whl
-          archive: addons/octoeverywhere/wheels/qrcode-8.0-py3-none-any.whl
-          sha256: 9fc05f03305ad27a709eb742cf3097fa19e6f6f93bb9e2f039c0979190f6f1b1
+        - url: https://files.pythonhosted.org/packages/dd/b8/d2d6d731733f51684bbf76bf34dab3b70a9148e8f2cef2bb544fccec681a/qrcode-8.2-py3-none-any.whl
+          archive: addons/octoeverywhere/wheels/qrcode-8.2-py3-none-any.whl
+          sha256: 16e64e0716c14960108e85d853062c9e8bba5ca8252c0b4d0231b9df4060ff4f
         - url: https://files.pythonhosted.org/packages/1e/db/4254e3eabe8020b458f1a747140d32277ec7a271daf1d235b70dc0b4e6e3/requests-2.32.5-py3-none-any.whl
           archive: addons/octoeverywhere/wheels/requests-2.32.5-py3-none-any.whl
           sha256: 2462f94637a34fd532264295e186976db0f5d453d1cdd31473c85a6a161affb6
         - url: https://files.pythonhosted.org/packages/64/8d/0133e4eb4beed9e425d9a98ed6e081a55d195481b7632472be1af08d2f6b/rsa-4.9.1-py3-none-any.whl
           archive: addons/octoeverywhere/wheels/rsa-4.9.1-py3-none-any.whl
           sha256: 68635866661c6836b8d39430f97a996acbd61bfa49406748ea243539fe239762
-        - url: https://files.pythonhosted.org/packages/55/b1/736d4b4b308694b0071844a533522ac06669ad61751687b94edfbf863f17/sentry_sdk-2.74.0-py3-none-any.whl
-          archive: addons/octoeverywhere/wheels/sentry_sdk-2.74.0-py3-none-any.whl
-          sha256: 40b205af015649df3ec9986e057ce24ce85956bee3fb75efa72c93aa7036bdff
+        - url: https://files.pythonhosted.org/packages/d1/ce/2aab32c1f7ce3570b8ace5ae5656dc21060f55bffeaf5eba9b3d9427d777/sentry_sdk-2.78.0-py3-none-any.whl
+          archive: addons/octoeverywhere/wheels/sentry_sdk-2.78.0-py3-none-any.whl
+          sha256: 721a5163207c012748aae4f6fd6a176f52ac4d7aab049d34847722ee339b2a37
         - url: https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl
           archive: addons/octoeverywhere/wheels/typing_extensions-4.16.0-py3-none-any.whl
           sha256: 481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
@@ -1680,18 +1680,18 @@ addons:
           archive: addons/octoeverywhere/wheels/zstandard-0.25.0-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.whl
           sha256: 3b870ce5a02d4b22286cf4944c628e0f0881b11b3f14667c1d62185a99e04f53
     - id: obico
-      version: "2.2.4"
+      version: "2.2.10"
       source:
-        url: https://github.com/TheSpaghettiDetective/moonraker-obico/archive/refs/tags/v2.2.4.tar.gz
-        archive: addons/obico/obico-2.2.4.tar.gz
-        sha256: 98dcb4d58dbe01da41ff54ce3569c6300176874e1aa668912725641629893abd
+        url: https://github.com/TheSpaghettiDetective/moonraker-obico/archive/refs/tags/v2.2.10.tar.gz
+        archive: addons/obico/obico-2.2.10.tar.gz
+        sha256: a0e8de51d018b68bb9b5433b9024d717725223e2e1b7e4848e6adb44f3ec3a91
       wheels:
         - url: https://files.pythonhosted.org/packages/d7/dd/88df7d5b2077825d6757a674123062c6e7545cc61556b42739e8757b7b65/backoff-1.11.1-py2.py3-none-any.whl
           archive: addons/obico/wheels/backoff-1.11.1-py2.py3-none-any.whl
           sha256: 61928f8fa48d52e4faa81875eecf308eccfb1016b018bb6bd21e05b5d90a96c5
-        - url: https://files.pythonhosted.org/packages/32/d1/a3652fe2c19134d0d15922177821d863cbd7e842d53a21bbe7e8e3a1b5ac/certifi-2026.10.23-py3-none-any.whl
-          archive: addons/obico/wheels/certifi-2026.10.23-py3-none-any.whl
-          sha256: e9b54de76e530bb6cf0ccd036787103acb58fd42ba930ea8bf948ddbaa2f61d1
+        - url: https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl
+          archive: addons/obico/wheels/certifi-2026.11.20-py3-none-any.whl
+          sha256: 7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f
         - url: https://files.pythonhosted.org/packages/06/b3/24afc8868eba069a7f03650ac750a778862dc34941a4bebeb58706715726/charset_normalizer-2.0.12-py3-none-any.whl
           archive: addons/obico/wheels/charset_normalizer-2.0.12-py3-none-any.whl
           sha256: 6881edbebdb17b39b4eaaa821b438bf6eddffb4468cf344f09f89def34a8b1df
@@ -1763,13 +1763,13 @@ addons:
           archive: addons/obico/sdists/sarge-0.1.6.tar.gz
           sha256: f48fb904e64f10ad6bef62422eaf4736acfd9b13ab64ba44822637a9dbb53265
     - id: tailscale
-      version: "1.104.6"
+      version: "1.106.6"
       # Not in the bundle: the printer downloads this file when the add-on is installed or updated.
       download: true
       source:
-        url: https://pkgs.tailscale.com/stable/tailscale_1.104.6_arm64.tgz
-        archive: addons/tailscale/tailscale_1.104.6_arm64.tgz
-        sha256: d0e4f297da3c428d02162c6235b9948e4ddc245c64502b7b05647da9b96a0971
+        url: https://pkgs.tailscale.com/stable/tailscale_1.106.6_arm64.tgz
+        archive: addons/tailscale/tailscale_1.106.6_arm64.tgz
+        sha256: 76acc25127c51ea02241030e996e986144d8b9e1097140bba84bd37853ed0c28
     - id: zerotier
       version: "1.16.2"
       # Not in the bundle: the printer downloads ZeroTier's Debian 11 package when the add-on is installed or updated.
