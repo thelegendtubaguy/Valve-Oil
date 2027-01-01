@@ -96,7 +96,7 @@ HUB_MISSED = ("QDE_004_001", "Slot loading failure, please check the "
               "trigger, please reload %s.")
 LEFT_INLET = ("%s's filament left its inlet while its tag was read, so it's "
               "out of the feeder. Push it back into the inlet.")
-# QIDI's tag read polls every 0.3 s for up to 30 s.
+# A slot's tag read looks every 0.3 s for up to 30 s.
 READ_WAIT, READ_POLL = 32., .3
 # The fastest a run that reads a tag turns the spool, mm/s: 18 mm between two
 # polls. A tag passes the reader in 10 to 30 mm of a turn, and at 150 mm/s the

@@ -566,7 +566,7 @@ export function slotTagLabel(format: SlotTagFormat): string {
 }
 
 /**
- * A QIDI Box spool whose blank tag Valve Oil asks about (vo_box_rfid's blank_tags): QIDI's read of the slot found no
+ * A QIDI Box spool whose blank tag Valve Oil asks about (vo_box_rfid's blank_tags): the read of the slot found no
  * tag it accepts while a blank tag came past the reader. `tag` names the tag. A question is open until the operator
  * answers it with a filament or asks never to be asked about that tag again.
  */

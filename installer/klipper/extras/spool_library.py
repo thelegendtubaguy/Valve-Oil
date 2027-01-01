@@ -873,7 +873,7 @@ class SpoolLibrary:
         return moved
 
     def _slot_read(self, slot, tag, uid=None, profile=None):
-        """vo_box_rfid's report of QIDI's read of SLOT: the accepted tag's
+        """vo_box_rfid's report of a read of SLOT: the accepted tag's
         hash and its UID as hex, or None for both."""
         if type(slot) is not int or not 0 <= slot <= EXTERNAL_SLOT:
             return

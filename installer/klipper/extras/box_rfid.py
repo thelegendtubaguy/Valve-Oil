@@ -73,7 +73,8 @@
 # at the reader and answer every poll (issue 933). It takes a tag that has
 # been away from the reader once it was read twice, also when it has gone
 # past again by then. A read that finds only a tag that stayed accepts none,
-# so the slot keeps its filament and spool, and the console says so.
+# so the slot keeps its filament and spool, and the console says so. A tag
+# that turns with the spool and is no use ends the read.
 #
 # VO_BOX_RFID_TEST is the hardware test tool behind it: it scans a reader
 # for every tag it selects, or writes with every option exposed. Both
@@ -1024,7 +1025,7 @@ class BoxRfid:
 
     def _reread_after_write(self, slot, accepted):
         """After a read of SLOT that wrote its blank tag, or began to, without reading it back, start one more read
-        of the slot, when it may be read now. QIDI's read ends with its feed, which may be before the written tag
+        of the slot, when it may be read now. The read ends with its feed, which may be before the written tag
         comes past again (Plus 5, 2026-12-20)."""
         written = slot in self.unconfirmed_writes
         self.unconfirmed_writes.discard(slot)
@@ -1153,7 +1154,7 @@ class BoxRfid:
 
     def _turn_to_tag(self, jog, slot, reader):
         """Turn SLOT's spool backward up to SCAN_TURN, polling READER after each TURN_PIECE, and stop once a tag
-        comes past or QIDI starts a read on READER. A tag at the reader before the turn counts only after
+        comes past or a slot's read starts on READER. A tag at the reader before the turn counts only after
         SCAN_PARKED_POLLS polls without it. True when the turn stopped at a tag."""
         parked = {}
         first = self._select_tag(reader)

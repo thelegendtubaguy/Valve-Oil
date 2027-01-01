@@ -717,7 +717,7 @@ On a USB Box with the Valve Oil Box firmware, `VO_BOX_RFID_SCAN SLOT=` SHALL tur
 - **THEN** the scan doesn't stop for it and sets nothing from it
 
 #### Scenario: The other slot is read during the turn
-- **WHEN** QIDI starts a read on the slot's reader while the spool turns, such as for filament put in the other slot
+- **WHEN** a read starts on the slot's reader while the spool turns, such as for filament put in the other slot
 - **THEN** the spool stops, that read carries on, and the console says to scan again when it finishes
 
 #### Scenario: Blank tag
