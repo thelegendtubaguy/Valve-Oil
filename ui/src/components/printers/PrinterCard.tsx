@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { usePageVisible, useOnScreen } from '../visibility'
 import { CameraView } from '../camera/CameraView'
-import { streams, type Webcam } from '../camera/webcams'
+import { cameraKind, streams, type Webcam } from '../camera/webcams'
 import { heaterLabel } from '../control/heaters'
 import { lastPrintText } from '../history/logic'
 import { StartStages } from '../printing/StartStages'
@@ -56,7 +56,8 @@ function useReading({ id, online, state }: MenuPrinter, seen: boolean): Reading 
       try {
         const status = record((await ask(QUERY))?.status) as Status
         const list = cams ? null : await ask('/server/webcams/list')
-        if (list) cams = streams(records(list.webcams) as Webcam[])
+        // A camera's own page is left out, since its video could pass through the printer whose address is open.
+        if (list) cams = streams(records(list.webcams) as Webcam[]).filter((cam) => cameraKind(cam) !== 'page')
         const job = jobOf(status)
         const now = isActive(job.state) ? gcodesCandidates(job.filename, [])[0].path : ''
         if (now !== file) {

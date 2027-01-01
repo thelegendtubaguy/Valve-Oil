@@ -16,7 +16,7 @@ vi.mock('../../state/printer', () => ({
   },
 }))
 
-import { webcamStore } from './webcams'
+import { cameraAddress, cameraKind, streams, webcamStore } from './webcams'
 
 const cam = (name: string): Webcam => ({ name, enabled: true, service: 'mjpegstreamer', stream_url: `/${name}`, snapshot_url: '', flip_horizontal: false, flip_vertical: false, rotation: 0 })
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -32,7 +32,7 @@ afterEach(() => {
 describe('shared Home and Tune cameras', () => {
   it('uses one request and one listener for two mounted consumers, then detaches both', async () => {
     client.state = 'open'
-    client.call.mockResolvedValue({ webcams: [cam('front'), { ...cam('still'), service: 'iframe' }] })
+    client.call.mockResolvedValue({ webcams: [cam('front'), { ...cam('call'), service: 'webrtc-go2rtc' }] })
     const first = webcamStore.subscribe(() => {})
     const second = webcamStore.subscribe(() => {})
     await tick()
@@ -62,5 +62,24 @@ describe('shared Home and Tune cameras', () => {
     requests[1]({ webcams: [cam('late')] })
     await tick()
     expect(webcamStore.get()?.map((c) => c.name)).toEqual(['new'])
+  })
+})
+
+describe('which cameras show, and how', () => {
+  it('shows every type Settings offers', () => {
+    const kinds = ['mjpegstreamer-adaptive', 'mjpegstreamer', 'uv4l-mjpeg', 'hlsstream', 'ipstream', 'iframe'].map((service) => cameraKind({ service, stream_url: '/camera' }))
+    expect(kinds).toEqual(['stills', 'mjpeg', 'mjpeg', 'video', 'video', 'page'])
+  })
+
+  it("leaves out WebRTC, whatever its address says, and cameras that are off", () => {
+    const list = ['webrtc-camerastreamer', 'webrtc-go2rtc', 'webrtc-mediamtx'].map((service) => ({ ...cam('call'), service, stream_url: '/stream.html' }))
+    expect(streams([...list, { ...cam('off'), enabled: false }, cam('front')]).map((c) => c.name)).toEqual(['front'])
+  })
+
+  it('has no address for one a page cannot open', () => {
+    const at = (address: string) => cameraAddress(address, 'http://printer.test')
+    expect(at('/webcam/?action=stream')).toBe('http://printer.test/webcam/?action=stream')
+    expect(at('https://camera.test/live.m3u8')).toBe('https://camera.test/live.m3u8')
+    expect(['http://', 'http://192.168.1.300/', 'rtsp://camera.test/live', 'javascript:alert(1)'].map(at)).toEqual([null, null, null, null])
   })
 })
