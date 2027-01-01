@@ -62,6 +62,8 @@ CHECKS = (
                  "scripts/run_installer_core_tests.py", "scripts/printer_python.py",
                  # vo_klippy.so, which Klipper has in the tests on the printers' Python
                  "rust/crates/vo-klippy/", "scripts/build_vo_services.py",
+                 # The toolhead board's firmware, which the load cell's tests run in an emulator
+                 "firmware/thr-open/", "scripts/check_open_thr_firmware.py",
                  # The safety check itself (scripts/check_safety.py) is the maintainer's to run by hand, never here; its
                  # unit tests (installer/tests/safety/) run with the core tests.
                  "scripts/check_safety.py",
@@ -141,23 +143,6 @@ CHECKS = (
     Check("shares", (PY, "scripts/check_shares.py"),
           paths=("rust/crates/vo-share/", "rust/vo-services/src/shares/", "scripts/check_shares.py"),
           ignore=("*.md",), lane="rust", real_time=True),
-    # The Max 4's and Smart 5's motor modules against what QIDI's did. It needs the printers' build of vo_klippy.so, so CI
-    # runs it where it builds that.
-    Check("motors", (PY, "scripts/check_motors.py"),
-          paths=("rust/crates/vo-klippy/", "klipper/klippy/vo_klippy.py", "klipper/klippy/mcu.py", "klipper/klippy/stepper.py",
-                 "klipper/klippy/chelper/", "klipper/klippy/extras/cl_interface.py", "klipper/klippy/extras/closed_loop.py",
-                 "klipper/klippy/extras/homing.py", "klipper/printers/", "installer/klipper/extras/homing_guard.py",
-                 "installer/tests/motors/", "installer/tests/klipper/closed_loop_drivers.py", "scripts/check_motors.py"),
-          ignore=("*.md",), lane="rust"),
-    # The load-cell probe and the Z home, ours and QIDI's, on the toolhead board's firmware in an emulator. They need the
-    # printers' vo_klippy.so, so CI runs them where it builds that.
-    Check("load-cell", (PY, "scripts/check_load_cell.py"),
-          paths=("rust/crates/vo-klippy/", "klipper/klippy/vo_klippy.py", "klipper/klippy/vo_z_home.py",
-                 "klipper/klippy/mcu.py", "klipper/klippy/chelper/", "klipper/klippy/extras/probe_air.py",
-                 "klipper/klippy/extras/probe.py", "klipper/klippy/extras/homing.py", "klipper/printers/",
-                 "firmware/thr-open/", "installer/tests/load_cell/", "scripts/check_open_thr_firmware.py",
-                 "scripts/check_load_cell.py"),
-          ignore=("*.md",), lane="rust"),
     # Moonruster in place of QIDI's Moonraker, both under systemd, and Moonruster's license notices. It runs where CI builds
     # the program, as the network share's check does.
     Check("moonruster", (PY, "scripts/check_moonruster.py"),

@@ -5,13 +5,12 @@ SHA-256, and what Valve Oil's did in the scenarios of DIFFERENCES. test_qidi_mod
 and test_probe_air.py Valve Oil's. Another toolhead image takes its readings at other moments, which moves a contact by
 up to two of them, so the recording is of one image. To record both again for a new one, which takes half an hour:
 
-    VO_KLIPPY_LIB=build/<a build>/vo_klippy.so python3 -m installer.tests.load_cell.compare qidi own
+    python3 -m installer.tests.load_cell.compare qidi own
 """
 from __future__ import annotations
 
 import json
 import os
-import platform
 import re
 import subprocess
 import sys
@@ -35,9 +34,8 @@ AT_ONCE = 6
 HEIGHT, DEEPEST, LOGGED, SENT, WAIT = .005, .02, .01, .003, .06
 # What Klippy sends first for a touch or a zero, after such a wait
 FIRST = re.compile(r"\S+ (query_cs1237_zero |query_cs1237 oid=\d+ rest_ticks=[1-9])")
-# Z homes as vo_klippy.so says on both modules (klipper/klippy/vo_z_home.py), so both need the printers' build of it.
-CAN_RUN = bool(os.environ.get("VO_KLIPPY_LIB")) and sys.platform == "linux" and platform.machine() == "aarch64"
-NEEDS = "needs VO_KLIPPY_LIB on arm64 Linux, which scripts/check_load_cell.py gives it"
+CAN_RUN = printer_python.is_printers()
+NEEDS = "needs the printers' Python, which scripts/run_installer_core_tests.py gives it"
 # Set to run every scenario. Without it only SHORT ones run, since the emulated board takes over an hour for them all.
 ALL_ENV = "VO_LOAD_CELL_ALL"
 SHORT = ("start", "home_and_probe", "probe_after_a_lost_home_state", "load_cell_dies_during_a_touch",

@@ -114,7 +114,7 @@ git log --oneline --grep 'firmware' -- installer/stock/qidi-$PRINTER-defaults | 
 
    If it changed, find out what it sends, reads or publishes differently, and whether the release has new driver firmware that needs it. Bring what the Max 4 needs into `rust/crates/vo-klippy/src/closed_loop.rs`.
 
-   Pin the release's other modules in `REPLACED` in `installer/tests/gcode_flow/qidi_modules.py`, with its `box_config.py`. The recording and comparison tests there and in `installer/tests/motors/` and `installer/tests/load_cell/` then say whether one does anything new. If one of the load cell's three (`LOAD_CELL`) changed, run `python3 scripts/check_load_cell.py --all`.
+   Pin the release's other modules in `REPLACED` in `installer/tests/gcode_flow/qidi_modules.py`, with its `box_config.py`. The recording and comparison tests there and in `installer/tests/motors/` and `installer/tests/load_cell/` then say whether one does anything new. If one of the load cell's three (`LOAD_CELL`) changed, run every scenario with `VO_LOAD_CELL_ALL=1 python3 scripts/run_installer_core_tests.py installer/tests/load_cell/test_qidi_modules.py`.
 
    If a Max 4 release has new motor driver firmware, the update still writes it with QIDI's own Klipper (`installer/runtime/closed_loop_firmware.py`), and only while that is the Klipper that runs. From a firmware where Valve Oil's Klipper runs, it can't. Say so in the plan, and let the maintainer choose how those printers get it.
 

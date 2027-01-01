@@ -1,8 +1,5 @@
 """Valve Oil's probe_air.py does what QIDI's compiled modules did in recording.json. In the scenarios compare.py lists
-in DIFFERENCES, with their reasons, it does what recording.json has of its own.
-
-scripts/check_load_cell.py runs it.
-"""
+in DIFFERENCES, with their reasons, it does what recording.json has of its own."""
 from __future__ import annotations
 
 import unittest

@@ -1,8 +1,7 @@
 """Valve Oil's cl_interface.py and cuc.py against QIDI's compiled modules, each scenario on both. Where the two differ
-is in apart.json, and why in differences.py. Any other difference fails. scripts/check_motors.py runs it."""
+is in apart.json, and why in differences.py. Any other difference fails."""
 from __future__ import annotations
 
-import os
 import re
 import unittest
 
@@ -15,7 +14,7 @@ class ReasonTests(unittest.TestCase):
         self.assertEqual(set(compare.apart()), set(WHY))
 
 
-@unittest.skipUnless(compare.CAN_RUN and os.environ.get(printer.LIBRARY_ENV), compare.NEEDS)
+@unittest.skipUnless(compare.CAN_RUN, compare.NEEDS)
 class MotorModulesTests(unittest.TestCase):
     maxDiff = 20000
 

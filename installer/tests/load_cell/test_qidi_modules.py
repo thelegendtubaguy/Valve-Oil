@@ -1,7 +1,7 @@
 """QIDI's compiled load cell modules still do what recording.json says, which test_probe_air.py holds Valve Oil's to.
-scripts/check_load_cell.py runs it, and with `--all` every scenario. What one did instead goes to build/load-cell/, and
-`python3 -m installer.tests.load_cell.compare` puts those files into the recording. compare.py says how to record
-everything again for a new toolhead image."""
+It runs the scenarios that cover the most, and every one with VO_LOAD_CELL_ALL=1, which takes over an hour. What one did
+instead goes to build/load-cell/, and `python3 -m installer.tests.load_cell.compare` puts those files into the recording.
+compare.py says how to record everything again for a new toolhead image."""
 from __future__ import annotations
 
 import unittest

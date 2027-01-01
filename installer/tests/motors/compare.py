@@ -5,14 +5,13 @@ scenario in which the two differ, with how its commands ended and where the tool
 difference down to each command's time. differences.py says why each is there. Once the reason for a change is known, run
 this under the printers' Python to write apart.json again and to see what differs without a reason:
 
-    VO_KLIPPY_LIB=build/<a build>/vo_klippy.so python3 -m installer.tests.motors.compare [scenario...]
+    python3 -m installer.tests.motors.compare [scenario...]
 """
 from __future__ import annotations
 
 import difflib
 import hashlib
 import json
-import platform
 import re
 import subprocess
 import sys
@@ -26,9 +25,8 @@ from scripts import printer_python
 APART = Path(__file__).with_name("apart.json")
 KEPT = Path(__file__).resolve().parents[3] / "build/motors"
 AT_ONCE = 6
-# What QIDI's modules and the C helper are built for. Valve Oil's library has to be too
-CAN_RUN = sys.platform == "linux" and platform.machine() == "aarch64"
-NEEDS = "needs arm64 Linux, which scripts/check_motors.py gives it"
+CAN_RUN = printer_python.is_printers()
+NEEDS = "needs the printers' Python, which scripts/run_installer_core_tests.py gives it"
 # What a run doesn't have in common with the next: how long after the computer was switched on it was, and where Python
 # put an object
 CHANGES = re.compile(r"(?<=Klipper ready )\d+(?= s after)|(?<= at )0x[0-9a-f]+")

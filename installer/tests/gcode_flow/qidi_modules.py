@@ -188,6 +188,7 @@ class Modules:
                 raise RuntimeError(f"QIDI's modules aren't in {self.path}; run the flow tests with "
                                    "scripts/run_installer_core_tests.py, which fetches them")
             self.replaced = {}
+            cls._loaded[firmware] = self
         return cls._loaded[firmware]
 
     def load_replaced(self, name) -> types.ModuleType:
