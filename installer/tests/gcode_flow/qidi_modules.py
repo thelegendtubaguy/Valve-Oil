@@ -167,5 +167,16 @@ class Modules:
                     setattr(item, key, value)
 
 
+def load_replaced(firmware, name) -> types.ModuleType:
+    """QIDI's NAME, which Valve Oil's Klipper has its own of, for a test that compares the two. It finds the rest of
+    QIDI's modules and Klipper's in Klipper's extras package, and takes no name from the tree's."""
+    Modules(firmware).activate()
+    path = folder() / firmware / "extras" / f"{name}.so"
+    loader = importlib.machinery.ExtensionFileLoader(f"extras.{name}", str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_file_location(loader.name, path, loader=loader))
+    loader.exec_module(module)
+    return module
+
+
 if __name__ == "__main__":
     print(fetch())
