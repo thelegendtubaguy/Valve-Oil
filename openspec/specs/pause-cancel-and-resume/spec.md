@@ -405,6 +405,17 @@ The delayed G-code of `TIMELAPSE_RENDER` and `TIMELAPSE_TAKE_FRAME` SHALL resume
 - **THEN** the console says so, and the print goes on without that picture
 - **AND** while Moonraker isn't connected, a print doesn't park for pictures
 
+### Requirement: A timelapse's picture parks clear of the printer
+With Park Head on, `TIMELAPSE_TAKE_FRAME` SHALL park the toolhead in front of the area behind the bed, off the cutter's side, and short of the ends of the axes, whichever position is set. A position outside that area SHALL become the nearest one inside it. While the toolhead is behind the bed, it SHALL take no picture and move nothing.
+
+#### Scenario: A corner or a custom position outside the clear area
+- **WHEN** a print takes a picture with Park Head on and the position set to a corner, or to a custom place behind the bed
+- **THEN** the toolhead parks at the nearest clear place, meets neither the frame nor the cutter, and the print goes on
+
+#### Scenario: A hyperlapse's picture during a filament change
+- **WHEN** a hyperlapse's timer fires with Park Head on while the toolhead is at the chute
+- **THEN** the toolhead stays there, and the print goes on without that picture
+
 ### Requirement: The operator can pause, resume, and cancel during a timelapse's pause
 While a print is paused only for a timelapse, `RESUME` SHALL go on from where the print stopped. `PAUSE`, a filament runout, and a motor slip SHALL pause the print as they do while it prints, and a cancel SHALL end it without an error. `RESUME` with the nozzle since turned off or cold, or with no filament where a resume checks for it, SHALL pause the print first and then resume as after any pause.
 

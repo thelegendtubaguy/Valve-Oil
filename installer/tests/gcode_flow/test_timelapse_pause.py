@@ -10,10 +10,12 @@ from installer.tests.gcode_flow import checks
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
 from installer.tests.gcode_flow.test_box_flows import LOADED
+from installer.tests.printer_geometry import REAR_LIMITS, TRAVEL
 
 PRINTERS = (*FIRMWARE, "q2")
 SETUPS = (("no Box", {}), ("Box", LOADED))
-PARK = "_SET_TIMELAPSE_SETUP ENABLE=True PARK_ENABLE=True PARK_POS=center"
+PARK_AT = "_SET_TIMELAPSE_SETUP ENABLE=True PARK_ENABLE=True PARK_POS="
+PARK = PARK_AT + "center"
 # Moonraker's timelapse component sends these when the picture is taken and the video is made.
 FRAME_TAKEN = "SET_GCODE_VARIABLE MACRO=TIMELAPSE_TAKE_FRAME VARIABLE=takingframe VALUE=False"
 RENDERED = "SET_GCODE_VARIABLE MACRO=TIMELAPSE_RENDER VARIABLE=render VALUE=False"
@@ -77,6 +79,52 @@ class TimelapsePauseTests(checks.FlowTestCase):
             printer.start_print(job("TIMELAPSE_TAKE_FRAME"), nozzle=220.)
             self.assertTrue(self.paused(printer))
             self.assert_goes_straight_on(printer, len(printer.toolhead.moves))
+        self.on_every_printer(test)
+
+    def test_every_park_position_stays_clear_of_the_rear_and_the_cutter(self):
+        """QIDI's corners are the ends of the axes. Back Left, the default, drove a Plus 5 into the frame behind its
+        bed and shifted the print 17 mm (issue #1074), and a front corner is past the cutter's strike. A custom
+        position can be anywhere."""
+        places = [*((name, ()) for name in ("center", "front_left", "front_right", "back_left", "back_right")),
+                  *((name, ends) for name in ("custom", "x_only", "y_only")
+                    for ends in itertools.product((0, 1), repeat=2))]
+        for printer_id in PRINTERS:
+            printer = self.printer(printer_id, {})
+            profile = printer.lookup_object("gcode_macro _vo_printer").variables
+            guard, side = profile["cutter_guard_x"], profile["cutter_side"]
+            travel = TRAVEL[printer_id]
+            for name, ends in places:
+                with self.subTest(printer=printer_id, position=name, ends=ends):
+                    custom = "".join(f" CUSTOM_POS_{axis}={travel[axis][end]}" for axis, end in zip("XY", ends))
+                    printer.command(PARK_AT + name + custom)
+                    printer.start_print(job("TIMELAPSE_TAKE_FRAME"), nozzle=220.)
+                    parked, (x, y) = self.paused(printer), printer.toolhead.get_position()[:2]
+                    printer.gcode.run_script(FRAME_TAKEN)
+                    self.settle(printer, 60.)
+                    self.assertTrue(parked)
+                    self.assertGreater((x - guard) * side, 0.)
+                    self.assertLess(y, REAR_LIMITS[printer_id][0][0])
+                    for axis, value in (("X", x), ("Y", y)):
+                        self.assertGreater(value, travel[axis][0] + 5.)
+                        self.assertLess(value, travel[axis][1] - 5.)
+                    if name != "center":
+                        self.assertGreater(max(abs(x - 141.), abs(y - 150.)), 20., "it didn't park")
+                    self.assertEqual(printer.status("print_stats")["state"], "complete")
+                    checks.assert_rear_moves_around_the_chute(self, printer)
+                    checks.assert_no_errors(self, printer)
+
+    def test_a_picture_while_the_toolhead_is_at_the_chute_moves_nothing(self):
+        """A hyperlapse's timer also fires in a filament change, and a park goes diagonally across the area behind
+        the bed, where only the chute fits."""
+        def test(printer):
+            printer.command(PARK_AT + "back_left")
+            printer.start_print(job("_VO_CHUTE_APPROACH\nTIMELAPSE_TAKE_FRAME\n_VO_LEAVE_CHUTE"), nozzle=220.)
+            self.settle(printer, 60.)
+            self.assertEqual(printer.status("print_stats")["state"], "complete")
+            self.assertEqual([m for m in printer.toolhead.moves if "TIMELAPSE_TAKE_FRAME" in m.stack
+                              and m.start != m.end], [])
+            checks.assert_rear_moves_around_the_chute(self, printer)
+            checks.assert_no_errors(self, printer)
         self.on_every_printer(test)
 
     def test_the_timelapse_still_resumes_the_print_by_itself(self):

@@ -59,7 +59,7 @@ SWEEPS = 4
 # The bed's highest, and how far above the end of its travel its lowest is.
 BED_TOP = 5.
 BED_BOTTOM_MARGIN = 10.
-# How far the sweeps stay from the cutter's side, an end of an axis, and the
+# How far clear_area stays from the cutter's side, an end of an axis, and the
 # area behind the bed, mm.
 CUTTER_MARGIN = 5.
 END_MARGIN = 10.
@@ -74,6 +74,20 @@ STARTED = ("printing", "extracting")
 
 class Stopped(Exception):
     pass
+
+
+def clear_area(profile, low, high):
+    """((lowest X, highest X), (lowest Y, highest Y)) where the toolhead meets
+    nothing, from _vo_printer's variables and the ends of the axes. Timelapse
+    pictures park in it too (vo_pause_timeout)."""
+    guard = float(profile["cutter_guard_x"])
+    x = [low[0] + END_MARGIN, high[0] - END_MARGIN]
+    if float(profile["cutter_side"]) > 0:
+        x[0] = guard + CUTTER_MARGIN
+    else:
+        x[1] = guard - CUTTER_MARGIN
+    return tuple(x), (low[1] + END_MARGIN,
+                      float(profile["rear_window_y"]) - REAR_MARGIN)
 
 
 def _number(value):
@@ -404,17 +418,9 @@ class Lubricate:
             self._unready()
 
     def _sweeps(self):
-        """((lowest X, highest X), (lowest Y, highest Y)) to sweep between."""
-        profile, status = self._profile(), status_of(self.printer, "toolhead")
-        low, high = status["axis_minimum"], status["axis_maximum"]
-        guard = float(profile["cutter_guard_x"])
-        x = [low[0] + END_MARGIN, high[0] - END_MARGIN]
-        if float(profile["cutter_side"]) > 0:
-            x[0] = guard + CUTTER_MARGIN
-        else:
-            x[1] = guard - CUTTER_MARGIN
-        return tuple(x), (low[1] + END_MARGIN,
-                          float(profile["rear_window_y"]) - REAR_MARGIN)
+        status = status_of(self.printer, "toolhead")
+        return clear_area(self._profile(), status["axis_minimum"],
+                          status["axis_maximum"])
 
     def _spread(self):
         toolhead = self.printer.lookup_object("toolhead")

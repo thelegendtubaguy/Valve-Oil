@@ -48,6 +48,10 @@
 - The [Tailscale](docs/addons.md#tailscale) add-on is now 1.106.6.
 - Notifications can go to 19 more services, such as Adafruit IO, GatewayAPI, and Todoist Comms.
 
+## 26.12.30.2
+- A timelapse with **Park Head** on no longer drives the toolhead into the frame behind the bed or into the cutter. **Back Left**, the default position, and the other corners were at the very ends of the axes, on every printer, which shifted the print. They now stop short of both, and so do **Custom**, **X Only**, and **Y Only**. See [issue #1074](https://github.com/thelegendtubaguy/valve-oil/issues/1074).
+- A hyperlapse with **Park Head** on now skips a picture that comes while the toolhead is at the waste chute, such as in a filament change. Parking from there could hit the frame too.
+
 ## 26.12.30.1
 - **Control → Lubricate**, in Valve Oil UI and on the VO screen, helps you oil the X and Y rods and grease the Z screws. The printer homes, moves the toolhead and bed out of the way, and then spreads the oil or lowers and raises the bed when you say so. Home shows a line when it's time, which you can skip or turn off. See [Oiling the rods and greasing the screws](docs/tools.md#oiling-the-rods-and-greasing-the-screws).
 - When a board or QIDI Box drops off the printer's USB, the console now names it within a second. Klipper often stops with `Heater heater_bed not heating at expected rate` then, though the bed is fine. The support bundle and `klippy.log` now keep the system's USB messages from the drop, even after the printer was turned off, and Diagnostics lists it. The kernel messages' times in the support bundle no longer drift from the printer's clock while it stays on. See [Klipper lost its connection to a board](docs/troubleshooting.md#klipper-lost-its-connection-to-a-board) and [issue #669](https://github.com/thelegendtubaguy/valve-oil/issues/669).

@@ -44,6 +44,13 @@
 # off to where the picture is taken, to Park Head's position or, with the
 # slicer's smooth timelapse, to the chute.
 #
+# QIDI's corners to park at are the ends of the axes, behind the bed where only
+# the chute fits or past the cutter's strike, and a custom position can be
+# anywhere. Back Left, the default, drove a Plus 5 into its frame and shifted
+# the print (issue #1074). A picture now parks at the nearest place that's
+# clear, and takes no parked picture from behind the bed, as a hyperlapse's
+# timer could in a filament change, since the way there is diagonal.
+#
 # printer.cfg's idle G-code starts with `M118 Pause Timeout: Turn off heaters`
 # whether a print is paused or the printer has simply sat idle for 12 hours,
 # which read as if a print had been paused. That line now says how long
@@ -51,6 +58,9 @@
 # QIDI's idle G-code runs as before.
 
 import logging
+
+from .vo_lubricate import clear_area
+from .vo_printer_state import status_of
 
 HOURS_VARIABLE = "vo_pause_timeout_hours"
 DEFAULT_HOURS = 72.
@@ -177,13 +187,14 @@ class PauseTimeout:
     # -------------------------------------------------------- timelapse pauses
     def _timelapse_macro(self, name, original):
         def run(gcmd):
+            paused = self.pause_resume.is_paused
             parks = name == TAKE_FRAME and self._macro(name)["park"]["enable"]
-            if parks and not self._moonraker_connected():
-                return
-            if self.pause_resume.is_paused:
-                if parks:
+            if parks:
+                if paused or not self._moonraker_connected() \
+                        or self._behind_the_bed():
                     return
-            else:
+                self._park_clear()
+            if not paused:
                 self.timelapse = name
                 self.timelapse_target = self._extruder().get_heater().target_temp
                 self.timelapse_after_print = self._print_over(name)
@@ -218,6 +229,26 @@ class PauseTimeout:
         return name == TAKE_FRAME and self.reactor.monotonic() \
             > self.timelapse_asked + ANSWER_TIMEOUT \
             + float(self._macro(name)["park"]["time"])
+
+    def _behind_the_bed(self):
+        homed = status_of(self.printer, "toolhead")["homed_axes"]
+        position = self.printer.lookup_object("toolhead").get_position()
+        return "y" in homed and position[1] > float(
+            self._macro("_vo_printer")["rear_window_y"])
+
+    def _park_clear(self):
+        """Move the picture's park to the nearest place that's clear."""
+        macro = self.printer.lookup_object("gcode_macro " + TAKE_FRAME)
+        status = status_of(self.printer, "toolhead")
+        area = clear_area(self._macro("_vo_printer"), status["axis_minimum"],
+                          status["axis_maximum"])
+        park = macro.variables["park"]
+        coord = dict(park["coord"])
+        for axis, (low, high) in zip("xy", area):
+            # X Only and Y Only have 'none' for the axis that stays.
+            if coord[axis] != "none":
+                coord[axis] = min(max(float(coord[axis]), low), high)
+        macro.variables = dict(macro.variables, park=dict(park, coord=coord))
 
     def _macro(self, name):
         return self.printer.lookup_object("gcode_macro " + name).variables
