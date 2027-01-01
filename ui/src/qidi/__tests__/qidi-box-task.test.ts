@@ -223,6 +223,10 @@ describe('qidiBoxStrandedRecovery', () => {
     expect(qidiBoxStrandedRecovery({ ...printer({ hub: 0 }), vo_box_motion: { task: {}, busy: true } })).toBe(false)
   })
 
+  it('blocks them while the filament at the hub is the external spool\'s', () => {
+    expect(qidiBoxStrandedRecovery(printer({ hub: 0, hubSlot: 'slot16' }))).toBe(false)
+  })
+
   it('blocks them during a paused print', () => {
     expect(qidiBoxStrandedRecovery(printer({ hub: 0, printState: 'paused', task: { current_step: 'BOX_LOAD', is_paused: true } }))).toBe(false)
   })
@@ -269,6 +273,15 @@ describe('qidiBoxLoadedSlot', () => {
 
   it('takes the external spool when the toolhead sees filament that isn\'t at the hub', () => {
     expect(loadedSlot({ hub: 1, toolhead: true, lastLoadSlot: 'slot1' })).toBe(16)
+  })
+
+  it('takes the external spool when its load recorded that its filament went through the hub', () => {
+    for (const inlets of [[1], [1, 2]]) {
+      expect(loadedSlot({ hub: 0, toolhead: true, hubSlot: 'slot16', inlets })).toBe(16)
+      const state = printer({ hub: 0, toolhead: true, hubSlot: 'slot16', inlets })
+      expect(qidiBoxExternalAtToolhead(state)).toBe(true)
+      expect(qidiBoxHubSlot(state, qidiBoxSlots(state))).toBeNull()
+    }
   })
 
   it('has nothing loaded with the toolhead empty', () => {

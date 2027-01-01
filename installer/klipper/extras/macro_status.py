@@ -14,7 +14,8 @@
 #   vendor_flow    the Box tool change, T_MANAGER, is registered
 #   loaded_slot    the slot multi_color_controller reports as loaded, or ""
 #                  without it
-#   hub_clear      a USB Box's hub sensor reads no filament; False with
+#   hub_clear      a USB Box's hub sensor reads no filament, or only the
+#                  external spool's fed through the hub; False with
 #                  filament, with no USB Box, or with no reading
 #   max_accel      [printer] max_accel from printer.cfg
 #   chamber_z_limit  the chamber heater's z_max_limit, below which Klipper
@@ -111,7 +112,11 @@ class MacroStatus:
         # box_extras' b_endstop_state is 0 with filament at the hub and 1
         # without (qidi-box/hardware-and-protocols.md).
         extras = self.printer.lookup_object("box_extras", None)
-        return getattr(extras, "b_endstop_state", None) == 1
+        state = getattr(extras, "b_endstop_state", None)
+        save_vars = self.printer.lookup_object("save_variables", None)
+        variables = getattr(save_vars, "allVariables", None) or {}
+        return state == 1 or (
+            state == 0 and variables.get("vo_box_hub_slot") == "slot16")
 
     def unshaped_axes(self, input_shaper):
         if input_shaper is None:

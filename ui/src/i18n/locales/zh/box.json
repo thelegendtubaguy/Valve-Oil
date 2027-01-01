@@ -219,6 +219,7 @@
     "not_loaded": "未加载",
     "runout_none": "无备用槽位",
     "runout_with": "从 {{slots}} 继续",
+    "external_at_hub": "外部料盘的耗材在 Box 集线器中。请先卸载并将其从集线器中拉出，然后再从 Box 加载。",
     "stranded": "耗材停在集线器与工具头之间。卸载会将其拉回 Box；弹出会将其从 Box 中移除。",
     "stranded_here": "{{slot}} 的耗材停在集线器与工具头之间。卸载会将其拉回 Box；弹出会将其从 Box 中移除。",
     "stranded_elsewhere": "{{slot}} 的耗材停在集线器与工具头之间。请先卸载或弹出 {{slot}}。",

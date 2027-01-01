@@ -286,12 +286,17 @@ Valve Oil's homing SHALL clear the active bed mesh only for a home that includes
 - **THEN** the active bed mesh is cleared before homing
 
 ### Requirement: A home counts as homed only what it homed
-Valve Oil's homing SHALL leave an axis it didn't home counted as homed only if it was homed before, on every printer, so a position Klipper never measured isn't taken as known.
+Valve Oil's homing SHALL leave an axis it didn't home counted as homed only if it was homed before, on every printer, so a position Klipper never measured isn't taken as known. While a home runs, an axis it has given a made-up position SHALL be marked until a home finds it, and a cancel or print error that stops the home SHALL leave the marked axes not homed.
 
 #### Scenario: X and Y homed with Z not homed
 - **WHEN** X, Y, or both are homed while Z isn't homed, as after the motors were turned off
 - **THEN** Z is still not homed afterwards, and a Y-only home, or an X-only home with Y homed, leaves the other of them as it was
 - **AND** an X-only home with Y not homed homes Y too, and on the Max 4 an X-only home always homes Y with it
+- **AND** on the Max 4 a Y-only home leaves X not homed, since it gives X a made-up position
+
+#### Scenario: A home stopped before it found every axis
+- **WHEN** a print is cancelled or fails while a home, on any printer, has given axes made-up positions it hasn't found yet
+- **THEN** nothing moves, and the next move to the chute, cut, or print homes those axes first
 
 ### Requirement: X/Y homing guard
 On printers with QIDI's closed-loop X/Y drivers, the X/Y homing guard SHALL stop an X or Y homing touch whose motor falls behind before its driver reports the end of the axis, and QIDI's closed-loop homing SHALL back off and touch again, homing X first when Y is stopped twice. The guard SHALL be on unless its saved variable turns it off, and during a homing move SHALL send only the position-error query, and only to the other X/Y motor's driver.

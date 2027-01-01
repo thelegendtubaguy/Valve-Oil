@@ -220,6 +220,7 @@
     "not_loaded": "not loaded",
     "runout_none": "No backup slot",
     "runout_with": "Continues from {{slots}}",
+    "external_at_hub": "The external spool's filament is in the Box hub. Unload it and pull it out of the hub to load from the Box.",
     "stranded": "Filament is stopped between the hub and the toolhead. Unload pulls it back into the Box; Eject removes it from the Box.",
     "stranded_here": "{{slot}}'s filament is stopped between the hub and the toolhead. Unload pulls it back into the Box; Eject removes it from the Box.",
     "stranded_elsewhere": "{{slot}}'s filament is stopped between the hub and the toolhead. Unload or eject {{slot}} first.",

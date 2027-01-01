@@ -98,7 +98,7 @@
   },
   "spool_choice": {
     "title": "A szál a külső tekercsről érkezik",
-    "body": "A fejben van szál, a Box elosztója üres. Használd minden anyaghoz a külső tekercset, vagy szakítsd meg a nyomtatást.",
+    "body": "A fejben a külső tekercs szála van. Használd minden anyaghoz a külső tekercset, vagy szakítsd meg a nyomtatást.",
     "external": "Nyomtatás külső tekercsről"
   },
   "ready": {

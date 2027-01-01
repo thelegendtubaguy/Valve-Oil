@@ -61,6 +61,20 @@
       ]
     },
     {
+      "name": "made_up_positions_count_as_unhomed",
+      "source_section": "homing_override",
+      "condition": "every homing request; an axis a full home gave a made-up position counts as unhomed until a home finds it",
+      "slice": {
+        "start": "{% set known =",
+        "end": "{% set full_home ="
+      },
+      "must_include_order": [
+        "{% set known = homed|reject('in', printer[\"gcode_macro _vo_printer\"].homing_positions_unknown|string)|join() %}",
+        "{% set xy_homed = 'x' in known and 'y' in known %}"
+      ],
+      "must_not_include": []
+    },
+    {
       "name": "lone_x_homes_y_first_while_y_is_unhomed",
       "source_section": "homing_override",
       "condition": "X alone; with Y unhomed it is an X/Y home, Y first",
@@ -69,8 +83,8 @@
         "end": "{% set y_only ="
       },
       "must_include_order": [
-        "{% set xy_home = has_x and (has_y or 'y' not in homed) and not has_z %}",
-        "{% set x_only = has_x and not has_y and not has_z and 'y' in homed %}"
+        "{% set xy_home = has_x and (has_y or 'y' not in known) and not has_z %}",
+        "{% set x_only = has_x and not has_y and not has_z and 'y' in known %}"
       ],
       "must_not_include": []
     },
