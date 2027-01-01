@@ -492,7 +492,7 @@ A measurement of a Box's AHT20 SHALL count as failed when its reply doesn't come
 - **THEN** that measurement's temperature isn't used, the heater is off, and the next measurement, about 0.6 s later, resumes the heat
 
 ### Requirement: A Box slot's tag read always ends and never stops a print
-Valve Oil's Klipper SHALL read a USB QIDI Box slot's tag when QIDI's code or Valve Oil's starts the slot's reader. It SHALL look for a tag every 0.3 s for up to 30 s, take a tag whose data two looks agree on, and save the slot's `filament_slotN` and `color_slotN` as QIDI's module does. A look whose reply is missing, malformed, or an error SHALL count as one without a tag. No failure of a reader, a tag, or a Box's link SHALL shut Klipper down, end a print, or keep a read going past its time, and none SHALL change the slot.
+A read of a USB QIDI Box slot's tag SHALL look for a tag every 0.3 s for up to 30 s, take a tag whose data two looks agree on, and save the slot's `filament_slotN` and `color_slotN` as QIDI's module does. A look whose reply is missing, malformed, or an error SHALL count as one without a tag. No failure of a reader, a tag, or a Box's link SHALL shut Klipper down, end a print, change the slot, or keep a read going past its time.
 
 #### Scenario: QIDI's tags read the same
 - **WHEN** a slot is read whose tag holds a block in either of QIDI's layouts
