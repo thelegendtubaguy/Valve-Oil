@@ -52,7 +52,7 @@ DATABASE = "database/moonraker-sql.db"
 DATABASE_COPY = ".vo_moonruster_database.db"
 PARTIAL = ".partial"
 OFF = ".vo_moonruster_off"
-NEW_DROPIN = ".vo_moonruster_dropin"
+NEW_DROPIN = NOTE + ".dropin"  # the drop-in, while it is put in place
 # How long each server gets to answer after a restart, and Klipper to connect to one that answers.
 QIDI_SECONDS, MOONRUSTER_SECONDS, KLIPPER_SECONDS = 120, 60, 30
 # After this many programs in a row that didn't run here, updates leave it until the operator turns it on.

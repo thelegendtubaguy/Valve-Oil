@@ -30,11 +30,15 @@ Moonruster, which the package carries, SHALL run in place of QIDI's Moonraker on
 - **THEN** one of the two servers starts with the printer, and running the command again finishes the change
 
 ### Requirement: QIDI's Moonraker takes over when Moonruster fails
-QIDI's Moonraker SHALL start in Moonruster's place, without anyone there, after two starts in a row in which Moonruster didn't answer for a minute, after three crashes within an hour, or when Moonruster's program or the record of its starts is missing or damaged. QIDI's SHALL then stay until the operator turns Moonruster on again or an update brings another build of it. After three builds in a row that QIDI's took over from, updates SHALL leave it until the operator turns it on. The printer's warnings, `moonruster.sh status`, and the support bundle SHALL say that it took over and why.
+QIDI's Moonraker SHALL start in Moonruster's place, without anyone there, after two starts in a row in which Moonruster didn't answer for a minute, after three crashes within an hour, or when Moonruster's program or the record of its starts is missing or damaged. QIDI's SHALL then stay until the operator turns Moonruster on again or an update brings another build of it. The printer's warnings, `moonruster.sh status`, and the support bundle SHALL say that it took over and why.
 
 #### Scenario: It keeps stopping during a print
 - **WHEN** Moonruster crashes for the third time within an hour while a print runs
 - **THEN** QIDI's Moonraker starts, the print goes on, and VO UI and the VO screen warn once they reconnect
+
+#### Scenario: No build runs on this printer
+- **WHEN** QIDI's Moonraker took over from three builds in a row
+- **THEN** updates leave it until the operator turns Moonruster on
 
 #### Scenario: It hangs
 - **WHEN** Moonruster runs but stops answering
@@ -51,7 +55,7 @@ QIDI's Moonraker SHALL start in Moonruster's place, without anyone there, after 
 ## ADDED Requirements
 
 ### Requirement: Installs run Moonruster unless it's ruled out
-An install, an update, and a QIDI firmware update SHALL run the package's build of Moonruster, without asking, unless the operator turned it off, `moonraker.conf` has sections it has nothing for that the operator hasn't agreed to lose, or QIDI's Moonraker took over from this build. They SHALL keep the operator's `off` until `on` or an uninstall. They SHALL never fail over Moonruster or leave the printer without a Moonraker, and SHALL say in one line why QIDI's stays. Uninstall SHALL remove Moonruster, its records, and the database copy, and leave QIDI's Moonraker running.
+An install, an update, and a QIDI firmware update SHALL run the package's build of Moonruster without asking, unless the operator turned it off, it can't use all of `moonraker.conf`, or QIDI's Moonraker took over from this build. They SHALL never fail over Moonruster or leave the printer without a Moonraker, and SHALL say in one line why QIDI's stays. Uninstall SHALL leave QIDI's Moonraker running and nothing of Moonruster.
 
 #### Scenario: A new install
 - **WHEN** an install ends on an idle printer whose `moonraker.conf` has nothing Moonruster can't use
@@ -59,7 +63,7 @@ An install, an update, and a QIDI firmware update SHALL run the package's build 
 
 #### Scenario: Turned off
 - **WHEN** the operator ran `moonruster.sh off`, and Valve Oil is installed or updated, or a QIDI firmware update runs
-- **THEN** QIDI's Moonraker stays
+- **THEN** QIDI's Moonraker stays, until `on` or an uninstall
 
 #### Scenario: The configuration has something only QIDI's Moonraker can use
 - **WHEN** an install or update finds a section in `moonraker.conf` that Moonruster has nothing for, also one added while Moonruster ran
