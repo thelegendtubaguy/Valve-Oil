@@ -571,18 +571,30 @@ def _flashed(build, **changes):
     return before
 
 
+def _mute(run):
+    """The mainboard answers nothing about itself, and has a limit from before Klipper restarted."""
+    _flashed(3, drop=lambda name, params: name == "debug_result")(run)
+    for axis in "xy":
+        run.board.set_limit(axis, 22)
+
+
 def _homes(run):
     run.note(limits=run.board.limits())
     run.step("G28 X Y")
     run.step("G28 X Y")
 
 
+def _homes_and_limits(run):
+    _homes(run)
+    run.note(limits=run.board.limits())
+
+
 for _name, _before in {
     "qidis_firmware": lambda run: None, "the_build_before": _flashed(2), "this_build": _flashed(3),
     "a_write_that_fails": _flashed(3, writes=lambda addr, value: 0),
-    "no_answer": _flashed(3, drop=lambda name, params: name == "debug_result"),
+    "no_answer": _mute,
 }.items():
-    on("smart5", "detector_with_" + _name, OWN, before=_before)(_homes)
+    on("smart5", "detector_with_" + _name, OWN, before=_before)(_homes_and_limits)
 
 
 @on("smart5", scenarios=OWN, before=_flashed(3))
@@ -590,6 +602,15 @@ def detector_that_goes_quiet(run):
     """The mainboard answers as Klipper starts, and not about its touches."""
     run.board.drop = lambda name, params: name == "debug_result"
     _homes(run)
+    run.note(currents=run.board.currents)
+
+
+@on("smart5", scenarios=OWN, before=_flashed(3))
+def detector_without_macros(run):
+    """A single touch, which sets no current before or after."""
+    run.step("SET_SECOND_HOMING ENABLE=0")
+    run.step("G28 X Y")
+    run.note(currents=run.board.currents)
 
 
 for _reason in ("restart", "firmware_restart"):

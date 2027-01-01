@@ -520,10 +520,13 @@ On the Smart 5, an X or Y touch SHALL end where the mainboard saw the motor stal
 #### Scenario: The mainboard has Valve Oil's stall detector
 - **WHEN** Klipper connects to a mainboard whose firmware has Valve Oil's stall detector, also after a restart
 - **THEN** it sets the limit of X and Y and reads it back, and `klippy.log` has how far behind the motor was after each touch
+- **AND** both motors get 0.6 A as a touch begins, whatever the macros before it set, and QIDI's detector a threshold of at least 18
+- **AND** a motor that had more than 0.6 A before the touch has it again after it, so a home without the macros leaves the run current
 
 #### Scenario: The mainboard doesn't have it or can't be asked
 - **WHEN** the mainboard runs other firmware, or the limit can't be written or read back
-- **THEN** Klipper starts, X and Y home with QIDI's stall detector, and `klippy.log` says so
+- **THEN** Klipper starts, X and Y home with QIDI's stall detector, current, and threshold, and `klippy.log` says so
+- **AND** a limit that can't be read back is switched off
 
 #### Scenario: The account of a touch is lost or can't be true
 - **WHEN** the mainboard doesn't answer how a touch ended, says it is still watching, or gives a time outside the touch

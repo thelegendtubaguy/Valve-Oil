@@ -47,9 +47,10 @@ struct stall_state {
     struct stall y, x;
 };
 
-// Whatever is written, a stall is never a distance the rotor is behind in free travel, 17 steps at the most on a home's
-// current, nor one where step_loss.c has already counted a lost cycle.
-#define LIMIT_MIN 24
+// Whatever is written, a stall is never a distance the rotor is behind for long in free travel, nor one where step_loss.c
+// has already counted a lost cycle. On the 0.6 A Klipper homes with, the most in free travel was 14.8 to 16.2 steps. A
+// false stall needs the rotor past the limit for the whole hold, so a peak of a tick or two over it isn't one.
+#define LIMIT_MIN 16
 #define LIMIT_MAX 90
 #define WAIT_MIN 1000       // 20 ms
 #define WAIT_MAX 50000      // 1 s
@@ -62,7 +63,7 @@ _Static_assert(LIMIT_MAX < SLIP_STEPS, "a limit the rotor can't reach before its
 
 // Linked right behind step_loss.c. Klipper finds it by its magic number.
 struct stall_state stall_state __attribute__((section(".state"))) = {
-    .magic = 0x4c545356, .version = 1, .wait = 1500, .hold = 25};
+    .magic = 0x4c545356, .version = 1, .wait = 1500, .hold = 10};
 
 static uint32_t within(uint32_t value, uint32_t least, uint32_t most)
 {

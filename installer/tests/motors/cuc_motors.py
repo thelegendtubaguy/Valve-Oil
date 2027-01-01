@@ -94,6 +94,9 @@ class Smart5Board(MainBoard):
     def limits(self):
         return {axis: self.words.get(word, 0) for axis, word in MOTOR_WORDS.items()}
 
+    def set_limit(self, axis, steps):
+        self.words[MOTOR_WORDS[axis]] = steps
+
     def do_debug_read(self, now, order, addr):
         self.reply("debug_result", val=self.words.get(addr, 0))
 
@@ -179,7 +182,7 @@ class Smart5Board(MainBoard):
     def _poll(self, oid, home, polls, when):
         if self.homes.get(oid) is not home or home.polls != polls or self.is_shutdown:
             return
-        look = LOOK / 4 if self.firmware == 3 else LOOK
+        look = LOOK / 20 if self.firmware == 3 else LOOK
         self.at(when + look, lambda later: self._poll(oid, home, polls, later))
         if home.armed_at is None or when < home.armed_at:
             return
@@ -187,7 +190,7 @@ class Smart5Board(MainBoard):
         behind = self._behind(home.axis, when)
         if self.firmware == 3 and home.axis in MOTOR_WORDS and when >= home.begin:
             limit = self.words.get(MOTOR_WORDS[home.axis], 0)
-            if limit and behind > max(24, min(limit, 90)):
+            if limit and behind > max(16, min(limit, 90)):
                 self._note(home, when, 2, behind)
                 self._end(home, when)
                 return

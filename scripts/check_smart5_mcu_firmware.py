@@ -52,7 +52,7 @@ STALL_MOTORS = {"y": STALL_STATE + 16, "x": STALL_STATE + 80}
 STALL_RESULTS = struct.Struct("<IIffIfiI")  # limit, touches, furthest, before, ended, behind, count, ticks
 NOT_ENDED, BY_QIDI, BY_US = range(3)
 SLIP_HOOK = 0x3AB5  # step_loss.c's, which valve-oil.2 has in the motors' function table
-LOOK_TICKS = 300_000  # 0.5 ms
+LOOK_TICKS = 60_000  # 0.1 ms
 STACK, END = 0x2001F000, 0x1FFF0
 TICK = 20e-6
 CYCLE = 0.78e-3  # m of belt in an electrical cycle, 128 steps
@@ -142,7 +142,7 @@ def check_image(stock: bytes, manifest: dict) -> bytes:
     require(set(fast[FAST_CODE_SIZE + len(detectors):]) == {0xCC}, "start-up copies more than the detectors")
     require(before.mem_read(0x20000000, 0x20000) == after.mem_read(0x20000000, 0x20000), "start-up data differs")
     require(struct.unpack("<II", fast[STATE:STATE + 8]) == (MAGIC, 1), "the detector's state isn't where Klipper reads it")
-    require(struct.unpack("<IIIII", fast[STALL_STATE:STALL_STATE + 20]) == (STALL_MAGIC, 1, 1500, 25, 0),
+    require(struct.unpack("<IIIII", fast[STALL_STATE:STALL_STATE + 20]) == (STALL_MAGIC, 1, 1500, 10, 0),
             "the stall detector's state isn't where Klipper reads it, or it isn't off")
 
     old, new = identify(before), identify(after)
@@ -468,7 +468,7 @@ class Axis:
             triggers = len(self.triggers)
             self.call(self.TASK, end=self.TASK_END)
             require(len(self.triggers) == triggers or self.clock - self.stalled_at & 0xFFFFFFFF <= LOOK_TICKS,
-                    "the board took longer than 0.5 ms to end the touch")
+                    "the board took longer than 0.1 ms to end the touch")
         self.turn()
         self.voltage = [self.read(self.motor + 0x48, "f"), self.read(self.motor + 0x4C, "f")]
 
@@ -601,11 +601,26 @@ def check_stall(image: bytes) -> None:
     print("stall: off, the same as without it, with a cycle lost at each touch; at 24 and 28 steps none lost, and at "
           "36 steps a slightly shorter push OK")
 
-    printers = (dict(current=0.45, friction=5.0, drag=20.0), dict(resistance=1.25, inductance=0.9, flux=0.95),
-                dict(resistance=0.85, inductance=1.1, flux=1.05, frame=5e4), dict(current=0.45, frame=4e5))
+    # On the current and with the threshold for QIDI's detector that klippy/extras/cuc.py homes with.
+    printers = (dict(friction=5.0, drag=20.0), dict(resistance=1.25, inductance=0.9, flux=0.95),
+                dict(resistance=0.85, inductance=1.1, flux=1.05, frame=5e4), dict(frame=4e5))
+    for index, printer in enumerate(printers):
+        for limit in (22, 16):
+            board = Axis(image, "xy"[index % 2], current=0.6, **printer)
+            board.threshold = 18_000
+            board.word(board.stall, limit)
+            touch = board.touch(9)
+            require(touch["ended"] == BY_US and touch["past"] > 0 and not touch["lost"], f"{printer}: {touch}")
+        board = Axis(image, "xy"[index % 2], current=0.6, **printer)
+        board.threshold = 18_000
+        for travel in (9, 0.3):
+            touch = board.touch(travel)
+            require(touch["ended"] == BY_QIDI and touch["past"] > 0 and touch["lost"] == 1, f"{printer}: {touch}")
+    print("stall: on 0.6 A no cycle lost at 22 and 16 steps, and QIDI's detector ends a touch at 18 V^2 OK")
+
     furthest = 0.0
     for index, printer in enumerate(printers):
-        board = Axis(image, "xy"[index % 2], **printer)
+        board = Axis(image, "xy"[index % 2], current=0.6, **printer)
         # A limit, wait, and hold this short aren't taken.
         for address, value in ((board.stall, 1), (STALL_WAIT, 0), (STALL_HOLD, 0)):
             board.word(address, value)
@@ -620,7 +635,7 @@ def check_stall(image: bytes) -> None:
             board.watch(False)
             board.rest(0.001)
             found = board.found()
-            require(found["ended"] == NOT_ENDED and 2 < found["furthest"] < 24, f"{printer}: in free travel, {found}")
+            require(found["ended"] == NOT_ENDED and 2 < found["furthest"] < 17, f"{printer}: in free travel, {found}")
             furthest = max(furthest, found["furthest"])
         require(not board.triggers, "a detector no touch armed ended something")
         touch = board.touch(8)

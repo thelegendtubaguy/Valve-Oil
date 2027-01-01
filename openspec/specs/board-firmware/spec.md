@@ -218,7 +218,7 @@ The Smart 5 mainboard image SHALL be generated only from QIDI's pinned `02.01.01
 - **THEN** nothing is counted
 
 ### Requirement: The Smart 5 mainboard can end a touch by how far the motor is behind
-While a touch watches the X or Y motor for a stall, the Smart 5 mainboard SHALL take the motor for stalled once it has been further behind its steps than a limit Klipper set, for the hold time, after the wait at a steady speed. It SHALL end the touch through QIDI's own code, keep QIDI's stall detector running beside it, and start with the limit at 0, which is off. Whatever is written to its settings, a limit SHALL count as at least 24 and at most 90 of the 128 steps in a cycle.
+While a touch watches the X or Y motor for a stall, the Smart 5 mainboard SHALL take the motor for stalled once it has been further behind its steps than a limit Klipper set, for the hold time, after the wait at a steady speed. It SHALL end the touch through QIDI's own code, keep QIDI's stall detector running beside it, and start with the limit at 0, which is off. Whatever is written to its settings, a limit SHALL count as at least 16 and at most 90 of the 128 steps in a cycle.
 
 #### Scenario: No limit is set
 - **WHEN** the mainboard starts, or Klipper sets a limit of 0
@@ -226,7 +226,7 @@ While a touch watches the X or Y motor for a stall, the Smart 5 mainboard SHALL 
 
 #### Scenario: The motor falls behind its limit
 - **WHEN** a touch has gone at a steady speed for the wait, and the motor is further behind than the limit for the hold time
-- **THEN** the touch ends with the trigger and the clock Klipper gets from QIDI's stall detector, within 0.5 ms
+- **THEN** the touch ends with the trigger and the clock Klipper gets from QIDI's stall detector, within 0.1 ms
 
 #### Scenario: A touch begins at the frame
 - **WHEN** the motor stalls before it has gone at a steady speed for the wait

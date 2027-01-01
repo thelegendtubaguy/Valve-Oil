@@ -104,7 +104,7 @@ cd ~/valve-oil
 
 On the Max 4, the mainboard passes Klipper the answers from the closed-loop X and Y motor drivers. QIDI's mainboard firmware delays most of those answers by about 70 ms. Valve Oil's passes them on straight away, about ten times faster. The [X/Y step-loss monitor](tools.md#xy-step-loss-monitor) and Klipper's checks of the drivers work with either. Homing takes as long as before.
 
-On the Smart 5, the mainboard drives the X and Y motors itself. Valve Oil's firmware makes it notice when one of them loses steps, which the [X/Y step-loss monitor](tools.md#xy-step-loss-monitor) uses, and X and Y homing stop pushing against the frame sooner. It also stops the mainboard sending Klipper a status message many times a second that is meant to go out every 5 seconds, which took processor time on the printer. Nothing else about the mainboard changes.
+On the Smart 5, the mainboard drives the X and Y motors itself. Valve Oil's firmware makes it notice when one of them loses steps, which the [X/Y step-loss monitor](tools.md#xy-step-loss-monitor) uses, and X and Y homing push against the frame for less time, without snapping back from it. It also stops the mainboard sending Klipper a status message many times a second that is meant to go out every 5 seconds, which took processor time on the printer. Nothing else about the mainboard changes.
 
 **When it's flashed:** on the Max 4 and Smart 5, by every install and update. On an older QIDI firmware, it's flashed after Valve Oil has [updated the QIDI firmware](install.md#qidi-firmware-updates).
 

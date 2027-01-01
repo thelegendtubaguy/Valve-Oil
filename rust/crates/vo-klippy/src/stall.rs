@@ -29,7 +29,7 @@ const SHORT: f64 = 0.02;
 const AHEAD: f64 = 0.01;
 
 /// What QIDI's module takes off the time between two looks at the motor, in the mainboard's clock. The mainboard looks
-/// every 2 ms whatever it's told, or 0.5 ms with Valve Oil's firmware, unless that is 0.
+/// every 2 ms whatever it's told, or 0.1 ms with Valve Oil's firmware, unless that is 0.
 const LOOK_SOONER: u64 = 2000;
 
 /// Klipper's reasons for the end of a move that waits for a trigger (mcu.py).

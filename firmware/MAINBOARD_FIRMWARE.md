@@ -104,17 +104,22 @@ In emulation, with a simulated motor, it caught 467 of 500 slips and all 275 of 
 
 X and Y home by their motors' stall. QIDI's detector adds the squares of the two voltages it sets for a motor's coils and takes a sum over `ec`, 13 V² in QIDI's `printer.cfg`, for a stall, once 13 of its 20 µs periods more were over it than not. That sum falls as the motor stops and jumps only once the motor has been thrown back a cycle. So the motor pushes until it slips, and `ec` can't change that. On the test printer a motor on its way reached 10.9 to 13.2, so `ec` can't go lower either.
 
-[`smart5-mcu/stall.c`](smart5-mcu/stall.c) ends a touch once the motor is a set number of steps behind, which the step loss detector knows 50,000 times a second. It looks only while QIDI's detector for that motor is on, and only after 30 ms at a steady speed of at least 25 mm/s. A motor further behind than the limit for 0.5 ms has stalled. It then sets QIDI's own mark for a stall. QIDI's code ends the touch for it as it does for its own detector, so the commands and Klipper's side stay the same. QIDI's detector keeps running, and ends a touch that starts closer to the frame than about 2 mm.
+[`smart5-mcu/stall.c`](smart5-mcu/stall.c) ends a touch once the motor is a set number of steps behind, which the step loss detector knows 50,000 times a second. It looks only while QIDI's detector for that motor is on, and only after 30 ms at a steady speed of at least 25 mm/s. A motor further behind than the limit for 0.2 ms has stalled. It then sets QIDI's own mark for a stall. QIDI's code ends the touch for it as it does for its own detector, so the commands and Klipper's side stay the same. QIDI's detector keeps running, and ends a touch that starts closer to the frame than about 2 mm.
 
-**The image starts with it off.** Klipper (`cuc.py`) sets a limit of 36 steps as it connects, reads it back, and says in `klippy.log` which detector each motor homes with. On any other firmware, or when the write fails, it's QIDI's.
+**The image starts with it off.** Klipper (`cuc.py`) sets a limit of 22 steps as it connects, reads it back, and says in `klippy.log` which detector each motor homes with. It then also changes each touch:
+
+- Both motors get 0.6 A as a touch begins, whatever QIDI's `_BEFORE_HOME_X` and `_BEFORE_HOME_Y` set. More current keeps a motor closer to its steps on the way and holds it better after the stop. `_AFTER_HOME_X` and `_AFTER_HOME_Y` give the run current back. A home without those macros gives back what the motors had.
+- QIDI's detector gets a threshold of 18 V² or more, since its voltage reaches 13.3 to 15 on the way on 0.6 A.
+
+On any other firmware, or when the limit can't be written or read back, everything is QIDI's. Klipper then switches the limit off, since QIDI's current leaves too little room for it.
 
 Its words are at `0x3af0`, behind the magic number `0x4c545356` and version 1, for `debug_read` and `debug_write` with order 2:
 
 | Address | Written by | Meaning |
 | --- | --- | --- |
 | `0x3af8` | host | Wait at a steady speed, in 20 µs ticks. 1,500 to start with, taken as 1,000 to 50,000 |
-| `0x3afc` | host | Ticks past the limit that are a stall. 25 to start with, taken as 10 to 500 |
-| Y `0x3b00`, X `0x3b40` | host | Limit in steps, 128 a cycle of 0.78 mm. 0 is off. Anything else is taken as 24 to 90 |
+| `0x3afc` | host | Ticks past the limit that are a stall. 10 to start with, taken as 10 to 500 |
+| Y `0x3b00`, X `0x3b40` | host | Limit in steps, 128 a cycle of 0.78 mm. 0 is off. Anything else is taken as 16 to 90 |
 | `+0x04` | board | Touches since the mainboard started |
 | `+0x08` | board | Float. The furthest behind, in steps, from the end of the wait to the stall |
 | `+0x0c` | board | Float. The same, up to 20 to 41 ms before the stall, so without the frame |
@@ -124,18 +129,30 @@ Its words are at `0x3af0`, behind the magic number `0x4c545356` and version 1, f
 
 The results stay until the next touch begins. They're there with the limit at 0 too. `config_cuc_enable` with `status=1` runs both detectors outside of a home, where neither can end a move.
 
-| | Steps behind |
-| --- | --- |
-| On the test printer, 50 mm/s in the open, 0.45 to 0.5 A | 5 to 17 |
-| The same on 0.4 A | 6 to 20 |
-| Where a motor pulls hardest | 32 |
-| Where it has slipped | 64 |
+A motor pulls hardest 32 steps behind. Not far past that, the stretched belt throws it back a cycle once the steps stop, also when the touch has ended by then. So the limit belongs as low as the way to the frame allows. On the test printer, over 200 homes at 50 mm/s:
 
-In emulation, QIDI's own control interrupt, home commands, and stall task drive a simulated motor, belt, and toolhead. With QIDI's detector every touch costs a cycle, as on the printer. Over 26 varied printers, a limit of 24 steps lost none, 28 lost one in 1 of 26 touches, and 32 in 11. **At 36 steps the touch ends sooner but 25 of 26 still lost a cycle**, since the belt pulls the motor back once it's past its hardest pull. So the limit has to come down toward 24 to keep the cycle, as far as the furthest behind on the way allows.
+| Current | Furthest behind on the way |
+| --- | --- |
+| 0.35 A | 29 steps |
+| 0.4 A | 25 |
+| 0.5 A for X, 0.45 A for Y, QIDI's | 21 to 22 |
+| 0.6 A | 14.8 to 16.2 |
+
+| Limit | Checked touches that kept both motors' cycles, on QIDI's current |
+| --- | --- |
+| QIDI's detector | 0 of 30 |
+| 36 steps | 1 of 30 |
+| 32 | 6 of 30 |
+| 28 | 15 of 30 |
+| 24 | 30 of 30, but one motor slipped after the stop in 3 of 21 homes |
+
+One motor that slips puts the axis homed before it 0.39 mm off. On 0.6 A with a limit of 24 steps and a hold of 0.2 ms, no motor slipped in 40 homes. The place a home ended at had a standard deviation of 0.013 to 0.015 mm a motor, the same as with QIDI's detector.
+
+`scripts/check_smart5_mcu_firmware.py` runs QIDI's own control interrupt, home commands, and stall task in emulation with a simulated motor, belt, and toolhead. On 0.6 A, limits of 16 to 24 steps cost none of 40 varied printers a cycle and never ended a touch early. QIDI's detector at 18 V² ended every touch without a false one.
 
 It takes about 20 more instructions for each motor step, and 80 to 90 while a touch is watched.
 
-QIDI's task looked for the mark every 2 ms, and now does every 0.5 ms. At 50 mm/s that places the end of a touch within 0.025 mm instead of 0.1 mm. The number is a constant in `query_cuc` that nothing else reads, and the timer only runs during a touch.
+QIDI's task looked for the mark every 2 ms, and now does every 0.1 ms. At 50 mm/s that places the end of a touch within 0.005 mm instead of 0.1 mm. The number is a constant in `query_cuc` that nothing else reads, and the timer only runs during a touch. Each look wakes the task loop for a few hundred instructions, which is estimated at 1% of the processor or less.
 
 QIDI's firmware never checks Z for a stall, so Z can't home on `cuc_z:virtual_endstop`.
 

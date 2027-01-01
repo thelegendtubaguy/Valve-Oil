@@ -25,14 +25,23 @@ NO_LIBRARY = ("vo_klippy.so, a part of Valve Oil, can't be loaded, so the %s"
               " motor has no current and can't home. Reinstall Valve Oil.")
 # Given back for a trigger the mainboard can't be asked about
 NOT_A_TRIGGER = 5
+# The rest is for touches that Valve Oil's own stall detector ends.
+#
 # A motor this many steps behind has stalled. 128 are an electrical cycle,
-# 0.78 mm of belt. On the test printer, 100 reads a second found a motor at
-# most 17 behind in free travel at 50 mm/s on a home's 0.45 to 0.5 A, and 20
-# on 0.4 A. A motor pulls hardest at 32, and past that it can still slip its
-# cycle once the steps stop. In simulation most do at 36 and none at 24, so
-# lower is better where the log's "until 20 ms before the end" leaves room.
-# The mainboard takes 24 to 90.
-STALL_LIMIT = 36
+# 0.78 mm of belt. A motor pulls hardest at 32, and not far past that the belt
+# throws it back a cycle once the steps stop. In 200 homes on the test
+# printer at 50 mm/s, on 0.5 and 0.45 A the checked touch kept both motors'
+# cycles in 1 of 30 at 36, 6 at 32, 15 at 28 and all 30 at 24, and in none
+# with QIDI's detector. Even at 24 one motor slipped after the stop in 3 of 21
+# homes, and none did in 40 on 0.6 A. On the way a motor was up to 29 steps
+# behind on 0.35 A, 25 on 0.4, 22 on 0.5 and 0.45, and 16.2 on 0.6.
+# The mainboard takes 16 to 90.
+STALL_LIMIT = 22
+# mA, for X's motor and Y's, since both turn for either axis
+HOMING_CURRENT = 600
+# The least QIDI's detector gets beside ours, in thousandths of V^2. On 0.6 A
+# what it looks at reaches 13.3 to 15 on the way, and 13 is its usual.
+HOMING_THRESHOLD = 18000
 
 class StallDetector:
     """One motor's stall detector in Valve Oil's mainboard firmware."""
@@ -49,12 +58,22 @@ class StallDetector:
             raise ValueError("mainboard firmware %s has no other" % version)
         from . import vo_mainboard_ram
         self.ram = vo_mainboard_ram.reader(printer, motor_mcu)
-        found = self.ram.word(self.STATE), self.ram.word(self.STATE + 4)
-        if found != (self.MAGIC, self.VERSION):
-            raise ValueError("mainboard firmware %s has no other" % version)
         self.words = self.MOTORS[motor]
-        found = self.ram.write(self.words, STALL_LIMIT)
+        found = None
+        try:
+            if (self.ram.word(self.STATE), self.ram.word(self.STATE + 4)) == (
+                    self.MAGIC, self.VERSION):
+                found = self.ram.write(self.words, STALL_LIMIT)
+        except Exception:
+            # It may have a limit all the same, also from before a restart of
+            # Klipper, which is too close for the current QIDI's homes on. Our
+            # earlier builds have nothing there.
+            self.ram.send(self.words, 0)
+            raise
+        if found is None:
+            raise ValueError("mainboard firmware %s has no other" % version)
         if found != STALL_LIMIT:
+            self.ram.send(self.words, 0)
             raise ValueError("the mainboard has a limit of %d steps, not %d"
                              % (found, STALL_LIMIT))
     def last_touch(self):
@@ -115,6 +134,9 @@ class Motor:
             self.printer.register_event_handler("stepper_enable:motor_off",
                                                 self._motors_off)
             self.detector = None
+            self.log_touches = True
+            # X's and Y's motors and what they had before a touch, mA
+            self.currents = []
             if self.numbers.motor in StallDetector.MOTORS:
                 self.printer.register_event_handler("klippy:connect",
                                                     self._find_detector)
@@ -168,13 +190,29 @@ class Motor:
                      " steps behind", self.name, STALL_LIMIT)
     def _log_touch(self):
         # Only for the log, so nothing in here fails a home
-        if self.detector is None:
+        if self.detector is None or not self.log_touches:
             return
         try:
             logging.info("cuc %s: %s", self.name, self.detector.last_touch())
         except Exception:
             logging.exception("cuc %s: the touch can't be read", self.name)
-            self.detector = None
+            self.log_touches = False
+    def _take_homing_current(self):
+        # In place of what the macros before a touch set for QIDI's detector
+        motors = [motor for _, motor in self.printer.lookup_objects("cuc")
+                  if motor.lib is not None
+                  and motor.numbers.motor in StallDetector.MOTORS]
+        self.currents = [(motor, motor.current) for motor in motors]
+        for motor in motors:
+            motor._set_current(HOMING_CURRENT)
+    def _give_current_back(self):
+        # The macros after a touch set the run current. A home without them
+        # began on it. A lower current stays away until then, since it could
+        # let go of a motor that still pushes on the frame.
+        for motor, current in self.currents:
+            if motor.current == HOMING_CURRENT < current:
+                motor._set_current(current)
+        self.currents = []
     def _motors_off(self, *args):
         # A failed home ends here, before the macro that gives the run current
         # back. Where a touch begins says nothing of the last one any more,
@@ -209,11 +247,15 @@ class Motor:
         if self.lib is None:
             raise self.printer.command_error(NO_LIBRARY % self.motor)
         numbers, trsync = self.numbers, mcu.MCU_trsync
+        threshold = numbers.threshold
+        if self.detector is not None:
+            self._take_homing_current()
+            threshold = max(threshold, HOMING_THRESHOLD)
         self.began = self.mcu.print_time_to_clock(print_time)
         self.query_cuc_cmd.send([self.oid, self.lib.vo_cuc_look(
             self.began, self.mcu.print_time_to_clock(print_time + rest_time))])
         self.setup_home_cmd.send([
-            self.oid, self.began & 0xffffffff, numbers.threshold,
+            self.oid, self.began & 0xffffffff, threshold,
             numbers.motor, self.dispatch.get_oid(), trsync.REASON_ENDSTOP_HIT,
             NOT_A_TRIGGER])
         return self.dispatch.start(print_time)
@@ -228,6 +270,7 @@ class Motor:
         finally:
             self.query_cuc_cmd.send([self.oid, 0])
             reason = self.dispatch.stop()
+            self._give_current_back()
         touch = self.touch
         touch.reason = reason
         touch.watching, touch.clock = state["homing"], state["trigger_clock"]

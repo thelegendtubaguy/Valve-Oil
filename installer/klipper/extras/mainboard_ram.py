@@ -21,10 +21,14 @@ class MainboardRam:
         with self.lock:
             return self.cmd.send([2, addr])["val"] & 0xffffffff
 
-    def write(self, addr, value):
-        """Writes a word, and returns what is there then."""
+    def send(self, addr, value):
+        """Writes a word, without a look at whether it took."""
         self.mcu.lookup_command("debug_write order=%c addr=%u val=%u").send(
             [2, addr, value])
+
+    def write(self, addr, value):
+        """Writes a word, and returns what is there then."""
+        self.send(addr, value)
         return self.word(addr)
 
 

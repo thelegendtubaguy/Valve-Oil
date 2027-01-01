@@ -6,7 +6,7 @@ scripts/build_open_thr_firmware.py uses, and records every change to QIDI's imag
 is appended after its end. QIDI's start-up code copies the fast code from flash to the processor's fast memory. The image
 gets a second copy of that code with the detectors behind it, and the start-up code is pointed at it. stats_update, in
 that code, gets the comparison of Klipper's commit 8e107b228, since QIDI's always passes at this board's 600 MHz. QIDI's
-task looks for a stall 4 times as often, which places the end of a touch more exactly.
+task looks for a stall 20 times as often, which places the end of a touch more exactly.
 
 Installs and scripts/build_mcu_firmware.py use only the manifest. Needs docker and the zopfli Python package.
 """
@@ -59,7 +59,7 @@ QIDI_CONTROL_STEP = 0x2d41
 STATS_CHECK, STATS_PERIOD = 0xce2e, 0xce88
 STATS_TICKS = 5 * 600_000_000
 # The time between two looks of QIDI's task at whether a motor stalled, in the code of query_cuc, which alone reads it.
-LOOK, LOOK_TICKS, NEW_LOOK_TICKS = 0x5d5c, 1_200_000, 300_000
+LOOK, LOOK_TICKS, NEW_LOOK_TICKS = 0x5d5c, 1_200_000, 60_000
 # The stall detector's state, right behind the step loss detector. klippy/extras/cuc.py reads and writes it there.
 STALL_STATE = 0x3af0
 # The identify command, in the fast code: the dictionary's address, last offset, length, and its length's low byte.
@@ -164,7 +164,7 @@ def build_image(stock: bytes, step_loss: Detector, stall: Detector | None, versi
     ) if stats_fix else ()
     look = (
         (LOOK, word(LOOK_TICKS), word(NEW_LOOK_TICKS),
-         "query_cuc: the stall task looks at the motor every 0.5 ms while a touch is watched, not every 2 ms."),
+         "query_cuc: the stall task looks at the motor every 0.1 ms while a touch is watched, not every 2 ms."),
     ) if stall else ()
     changes = (
         (COPY_SIZE, word(FAST_CODE_SIZE), word(copied), "Start-up: size of the fast code, now with what is behind it."),

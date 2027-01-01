@@ -16,8 +16,8 @@ NAMES = ("qidis_firmware", "the_build_before", "this_build", "a_write_that_fails
 class StallDetectorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        names = [*(f"detector_with_{name}" for name in NAMES), "detector_that_goes_quiet", "detector_after_restart",
-                 "detector_after_firmware_restart"]
+        names = [*(f"detector_with_{name}" for name in NAMES), "detector_that_goes_quiet", "detector_without_macros",
+                 "detector_after_restart", "detector_after_firmware_restart"]
         cls.found = run.run_all("own", "smart5", names)
 
     def homes(self, name):
@@ -38,6 +38,31 @@ class StallDetectorTests(unittest.TestCase):
                                   for axis in "xyz"], [1, 1, 0], log)
                 self.assertEqual(sum("ended the touch" in line for line in log), 8 if ours else 0, log)
 
+    def test_the_current_and_the_threshold_of_a_touch(self):
+        """Valve Oil's detector needs the margin 0.6 A gives, and QIDI's stays clear of its voltage. Without ours, a home is
+        QIDI's to the last command. A home that runs no macros must not leave the motors weak for the next print."""
+        for name in NAMES:
+            with self.subTest(name):
+                touches, currents = [], {}
+                for line in self.found["detector_with_" + name]["commands"]:
+                    said = dict(part.split("=", 1) for part in line.split()[2:] if "=" in part)
+                    if " config_cuc_set_current_ref " in line:
+                        currents[said["mt"]] = said["current"]
+                    elif " cuc_setup_home " in line and said["threshold"] != "0":
+                        touches.append((currents["0"], currents["1"], said["threshold"]))
+                stock = [("500", "500", "13000")] * 2 + [("450", "450", "13000")] * 2
+                self.assertEqual(touches, [("600", "600", "18000")] * 8 if name == "this_build" else stock * 2)
+        for name in ("detector_without_macros", "detector_that_goes_quiet"):
+            notes = [step["currents"] for step in self.found[name]["steps"] if "currents" in step]
+            self.assertEqual([(note["x"], note["y"]) for note in notes], [(1.6, 1.6)] * len(notes), name)
+            self.assertTrue(notes, name)
+
+    def test_a_limit_that_cant_be_checked_is_switched_off(self):
+        """The mainboard keeps a limit through a restart of Klipper, and it's too close for a home on QIDI's current."""
+        for name in ("a_write_that_fails", "no_answer"):
+            with self.subTest(name):
+                self.assertEqual(self.found["detector_with_" + name]["steps"][-1]["limits"], {"x": 0, "y": 0})
+
     def test_it_ends_a_touch_sooner(self):
         """Every touch of a home, in the steps it pushes past the end."""
         ours, qidis = ([each[0] for step in self.homes("detector_with_" + name)[0] for each in step["triggers"]]
@@ -53,7 +78,7 @@ class StallDetectorTests(unittest.TestCase):
             with self.subTest(name):
                 steps, log = self.homes("detector_after_" + name)
                 notes = [step["limits"] for step in self.found["detector_after_" + name]["steps"] if step["step"] == "note"]
-                self.assertEqual(notes, [{"x": 36, "y": 36}] * 2)
+                self.assertEqual(notes, [{"x": 22, "y": 22}] * 2)
                 self.assertEqual((len(steps), sum(OURS in line for line in log)), (4, 4))
 
     def test_a_touch_that_cant_be_read_is_still_a_touch(self):
