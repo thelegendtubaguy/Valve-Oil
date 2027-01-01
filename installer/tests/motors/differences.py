@@ -8,8 +8,8 @@ EVERYWHERE = {
     # Of QIDI's bus, and nothing reads them. The first two are of driver firmware updates, which Valve Oil's doesn't do
     "status": ("upgrade_status", "upgrading_addrs", "hd_version"),
     # What a current is set to, in QIDI's Chinese and in Valve Oil's words, and QIDI's account of its options. The
-    # scenarios note what the mainboard was told
-    "lines": re.compile(r"(// )?([^\x00-\x7f]|[XYZ] motor: [\d.]+ A$|CUC init )"),
+    # scenarios note what the mainboard was told. Which stall detector X and Y home with, which Valve Oil's says
+    "lines": re.compile(r"(// )?([^\x00-\x7f]|[XYZ] motor: [\d.]+ A$|CUC init |cuc [xy]: homes with )"),
 }
 
 # The Max 4's bus
@@ -66,12 +66,12 @@ REASONS = {
     "Valve Oil's Klipper doesn't write driver firmware (openspec/specs/motion-and-hardware/spec.md).":
         ("bus_upgrade_commands",),
 
-    "No stock config homes Z by its stall. As a touch ends, the same commands go out within 1 ms in another order. Z stops "
-    "at the same step.": ("stall_home_z",),
+    "No stock config homes Z by its stall, which the mainboard never sees, so the home fails with both after every retry. "
+    "As a touch ends, the same commands go out within 1 ms in another order.": ("stall_home_z",),
     "As a touch that ends at once does, the same commands go out within 1 ms in another order, and it takes 0.02 ms more.":
         ("stall_at_once_around_a_failed_home",),
     "A home that fails leaves the motors on their homing current with QIDI's until one works. Valve Oil's gives them the "
-    "run current as they turn off.": ("stall_never_comes", "stall_config_mt_0"),
+    "run current as they turn off.": ("stall_never_comes", "stall_config_mt_0", "stall_config_mt_3"),
     "Valve Oil's has SET_CUC_CURRENT and CUC_READ, in English. Nothing uses the others.":
         ("stall_commands", "stall_commands_in_a_touch"),
     "Valve Oil's has no CUC_LOG, which lists QIDI's objects in the log, or shuts Klipper down where no probe has a chip.":
@@ -83,7 +83,7 @@ REASONS = {
              *(f"stall_config_current_{value}" for value in ("0", "-1", "0.05", "2.1", "3", "20", "1000")),
              *(f"stall_config_{gain}_-1" for gain in ("m_kp", "m_ki", "m_kd", "s_kp", "s_ki", "s_kd"))),
     THRESHOLD: tuple(f"stall_threshold_of_{value}" for value in ("0", "under_0", "70", "1000000")),
-    AT_ONCE: ("stall_comes_at_once", "stall_config_mt_3"),
+    AT_ONCE: ("stall_comes_at_once",),
     "The home fails with both. With QIDI's the trigger synchronisation then never ends, and the next home fails as well. "
     "Valve Oil's ends it.": ("stall_home_state_lost",),
     ACCOUNT: ("stall_home_state_still_homing", "stall_home_state_with_a_trigger_clock_in_the_future"),
@@ -93,6 +93,8 @@ REASONS = {
     UNUSED: (*(f"stall_config_theshold_{value}" for value in ("0", "-1", "10000")),
              *(f"stall_config_homing_delay_us_{value}" for value in ("0", "-1", "5000000"))),
     BOARD: ("stall_config_mt_4", "stall_config_mt_-1", "stall_config_microestep_8"),
+    "The mainboard hardly sees a stall over 25, or none at all, so Valve Oil's sends it 25 and says so in the log.":
+        ("stall_config_ec_500",),
     "QIDI's sends a threshold too large for the command, cut to its low 32 bits. Valve Oil's Klipper doesn't start over "
     "1000.": ("stall_config_ec_5000000",),
     "The mainboard takes 64, and QIDI's Klipper doesn't.": ("stall_config_microestep_64",),

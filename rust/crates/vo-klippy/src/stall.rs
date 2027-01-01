@@ -9,9 +9,14 @@ use core::ffi::{c_char, CStr};
 /// The currents a motor takes, A. The least is the mainboard's, and the most is what QIDI's Klipper allows.
 const LEAST_CURRENT: f64 = 0.1;
 const MOST_CURRENT: f64 = 2.0625;
-/// A stall is a motor voltage, squared, under this, V². Stock is 13.
+/// What QIDI's stall detector takes for a stall is a motor voltage, squared, over this, V². Stock is 13. printer.cfg may
+/// have from the least to the most.
 const LEAST_THRESHOLD: f64 = 0.001;
 const MOST_THRESHOLD: f64 = 1000.0;
+/// What the mainboard gets is within these. A motor at rest has up to 2.5 on a home's current, and would stall before it
+/// turns. From about 20 on, a motor can slip more than once before it reaches it, and over 898 it can't.
+const LEAST_SAFE_THRESHOLD: f64 = 8.0;
+const MOST_SAFE_THRESHOLD: f64 = 25.0;
 /// The mainboard drives four motors. The last one is spare.
 const MOTORS: i32 = 4;
 /// From this one on, Z's first, the mainboard starts a motor on 0.9 A whatever `config_cuc` says.
@@ -24,7 +29,7 @@ const SHORT: f64 = 0.02;
 const AHEAD: f64 = 0.01;
 
 /// What QIDI's module takes off the time between two looks at the motor, in the mainboard's clock. The mainboard looks
-/// every 2 ms whatever it's told, unless that is 0.
+/// every 2 ms whatever it's told, or 0.5 ms with Valve Oil's firmware, unless that is 0.
 const LOOK_SOONER: u64 = 2000;
 
 /// Klipper's reasons for the end of a move that waits for a trigger (mcu.py).
@@ -108,7 +113,9 @@ fn threshold(volts_squared: f64) -> Result<u32, i32> {
     if !(LEAST_THRESHOLD..=MOST_THRESHOLD).contains(&volts_squared) {
         return Err(VO_CUC_ERR_THRESHOLD);
     }
-    Ok(thousandths(volts_squared))
+    Ok(thousandths(
+        volts_squared.clamp(LEAST_SAFE_THRESHOLD, MOST_SAFE_THRESHOLD),
+    ))
 }
 
 fn numbers(options: &Options) -> Result<Numbers, i32> {

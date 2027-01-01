@@ -6,37 +6,7 @@
 // It has no loops and no waiting, calls nothing of QIDI's but the control step it follows, and writes only its own
 // state, which Klipper reads with debug_read (installer/klipper/extras/step_loss_monitor.py).
 // scripts/generate_smart5_mcu_manifest.py compiles it into firmware/smart5-mcu-valve-oil-v1.json.
-#include <stdint.h>
-
-struct motor {              // QIDI's motor struct, 0x134 bytes, by offset
-    uint8_t pad0[0x28];
-    volatile int32_t count;         // 0x28 steps, 128 a cycle
-    uint8_t pad1[0x3c - 0x2c];
-    volatile float current;         // 0x3c set current, A
-    volatile float sin_i, cos_i;    // 0x40, 0x44 the commanded angle's table values
-    volatile float va, vb;          // 0x48, 0x4c voltage for the next period
-    uint8_t pad2[0x68 - 0x50];
-    volatile float ia, ib;          // 0x68, 0x6c measured current
-};
-
-struct slip {
-    float va, vb;           // the voltage applied over the period that just ended
-    float fa, fb;           // the rotor magnet's flux, Wb, once it changes faster than the leak
-    float ia, ib;           // the current at the last tick
-    float speed;            // commanded speed, steps a tick, filtered
-    int32_t count;          // step count at the last tick
-    float angle;            // the rotor's angle, in steps, 128 a cycle
-    float ahead;            // how far the rotor is ahead of the command, in steps
-    float r;                // the coils' and bridge's resistance at this current, ohm, measured at rest
-    int32_t rest;           // ticks since the last step
-    int32_t tracking;       // whether the rotor is being followed
-    int32_t still;          // steps commanded in a row with the rotor not turning
-    // For the host, which only reads them.
-    int32_t cycles;         // cycles lost, ahead of the command or, negative, behind it
-    uint32_t slips;         // slips seen while the rotor was followed
-    uint32_t stopped;       // moves the rotor didn't start with at all
-    uint32_t ticks;         // proves it runs
-};
+#include "step_loss.h"
 
 #define DT 20e-6f
 #define RES 1.2f            // ohm
@@ -47,7 +17,6 @@ struct slip {
 #define FLUX_MIN2 (0.3f * FLUX * 0.3f * FLUX)
 #define FLUX_START2 (0.45f * FLUX * 0.45f * FLUX)
 #define STEPS_PER_RAD (128.f / 6.2831853f)
-#define SLIP_STEPS 96.f     // three quarters of a cycle, past where the motor could pull the rotor back
 #define REST_TICKS 500      // 10 ms
 #define SPEED_K 0.02f       // filters the speed over about 1 ms
 #define SPEED_MIN (25.f / 0.78f * 128.f * DT)   // 25 mm/s of belt, in steps a tick; below it the flux fades by itself
@@ -135,12 +104,10 @@ static void slip_tick(struct motor *m, struct slip *s)
 
 // Linked right after QIDI's code in the fast memory. Klipper finds it by its magic number, and reads the motors' slip
 // structs behind it.
-struct { uint32_t magic, version; struct slip y, x; } slip_state __attribute__((section(".state"))) = {
+struct slip_state slip_state __attribute__((section(".state"))) = {
     .magic = 0x504c5356, .version = 1};
 
 #define CONTROL_STEP ((void (*)(struct motor *))0x2d41)    // QIDI's
-#define MOTOR_X ((struct motor *)0x200021dc)
-#define MOTOR_Y ((struct motor *)0x200020a8)
 
 // In place of QIDI's control step in the motors' function table.
 void slip_hook(struct motor *m)

@@ -62,5 +62,5 @@ Klipper starts. Nothing is sent to the Max 4's drivers, and the Smart 5's motors
 ## Risks
 
 - **The drivers and the mainboard are models**, made from what real ones were seen sending and from their programs. They show what Klippy does with an answer, not when a real driver gives it. The sessions on printers have to.
-- **What keeps the Smart 5's mainboard from taking a motor at rest for a stalled one isn't known.** By its program it would. Both modules send the same commands, so this stays as it is.
+- **The Smart 5's mainboard doesn't take a motor at rest for a stalled one.** A stall is a voltage over the threshold, and a motor at rest needs far less. An earlier text here had the comparison the wrong way round.
 - **A wider move than the modules.** `closed_loop.py` worked, and its logic is now in another language. 6,000 random sessions of both gave the same frames, apart from the order of two drivers' requests that were due at the same moment and where a poll falls while a driver is silent.

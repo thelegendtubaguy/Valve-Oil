@@ -206,7 +206,7 @@ The Max 4 mainboard image SHALL be generated only from the pinned stock `02.01.0
 - **THEN** the patched mainboard forwards exactly what stock forwards, at the same time
 
 ### Requirement: The Smart 5 mainboard counts the steps its motors lose
-The Smart 5 mainboard image SHALL be generated only from QIDI's pinned `02.01.01.110` application and SHALL differ from it only in a detector that runs after QIDI's control step of the X and Y motors, in how often it sends `stats`, and in the dictionary version `02.01.01.110-valve-oil.2`. The detector SHALL write nothing but its own counts, which the host reads with Klipper's `debug_read`.
+The Smart 5 mainboard image SHALL be generated only from QIDI's pinned `02.01.01.110` application and SHALL differ from it only in two detectors that run after QIDI's control step of the X and Y motors, in how often it sends `stats`, in how often it looks for a stall during a touch, and in the dictionary version `02.01.01.110-valve-oil.3`. The step loss detector SHALL write nothing but its own counts, which the host reads with Klipper's `debug_read`.
 
 #### Scenario: A motor loses cycles
 - **WHEN** an X or Y motor moving faster than the detector's lowest speed falls behind or gets ahead of its commanded steps by three quarters of an electrical cycle
@@ -216,6 +216,25 @@ The Smart 5 mainboard image SHALL be generated only from QIDI's pinned `02.01.01
 #### Scenario: A motor follows its steps
 - **WHEN** a motor is at rest, reverses, follows its moves, or is switched on for the first time since the mainboard started
 - **THEN** nothing is counted
+
+### Requirement: The Smart 5 mainboard can end a touch by how far the motor is behind
+While a touch watches the X or Y motor for a stall, the Smart 5 mainboard SHALL take the motor for stalled once it has been further behind its steps than a limit Klipper set, for the hold time, after the wait at a steady speed. It SHALL end the touch through QIDI's own code, keep QIDI's stall detector running beside it, and start with the limit at 0, which is off. Whatever is written to its settings, a limit SHALL count as at least 24 and at most 90 of the 128 steps in a cycle.
+
+#### Scenario: No limit is set
+- **WHEN** the mainboard starts, or Klipper sets a limit of 0
+- **THEN** every touch ends as QIDI's stall detector ends it
+
+#### Scenario: The motor falls behind its limit
+- **WHEN** a touch has gone at a steady speed for the wait, and the motor is further behind than the limit for the hold time
+- **THEN** the touch ends with the trigger and the clock Klipper gets from QIDI's stall detector, within 0.5 ms
+
+#### Scenario: A touch begins at the frame
+- **WHEN** the motor stalls before it has gone at a steady speed for the wait
+- **THEN** QIDI's stall detector ends the touch
+
+#### Scenario: What a touch was like
+- **WHEN** a touch has ended
+- **THEN** the mainboard keeps, until the next one begins, the furthest the motor was behind, how far behind it was at the stall, the step count and time of the stall, and which detector saw it
 
 ### Requirement: The Smart 5 mainboard can go back to QIDI's image
 QIDI's Smart 5 mainboard image SHALL be rebuildable from Valve Oil's image and from every earlier build of it, and the bundle MUST NOT contain a QIDI mainboard image.

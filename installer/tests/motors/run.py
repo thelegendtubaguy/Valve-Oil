@@ -144,7 +144,7 @@ def _plain(value):
 def run(tree, name) -> dict:
     from . import printer as printers
 
-    setup = scenarios.SCENARIOS[name]
+    setup = scenarios.SCENARIOS.get(name) or scenarios.OWN[name]
     printer = printers.Printer(tree, setup.get("changes", ()), setup.get("max_virtual", 600.))
     recorded = Run(printer)
     if "before" in setup:

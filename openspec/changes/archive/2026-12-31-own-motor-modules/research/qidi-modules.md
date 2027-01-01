@@ -52,7 +52,7 @@ Five homes of each axis, of two touches each, stop at the same step with both, a
 | `home_start` | `query_cuc` with the time between two looks, less 2000 ticks, then `cuc_setup_home` with the move's start, the threshold, the motor and the trigger synchronisation. It follows after that |
 | `home_wait` | `cuc_setup_home` with zeros, `query_cuc_home_state`, `query_cuc` with 0, and the end of the trigger synchronisation |
 
-- The detector is armed 0.2 s after `cuc_setup_home` arrives, 0.05 s before the motor turns. By the code a motor at rest looks stalled, and printers home all the same. What keeps that from counting isn't known. [code]
+- The detector is armed 0.2 s after `cuc_setup_home` arrives, 0.05 s before the motor turns. A stall is a voltage, squared, over the threshold, which the motor needs as it's thrown back a cycle. A motor at rest needs about 1.5 V² on a home's current, far under 13. [code]
 - The mainboard looks every 2 ms, whatever time it's told. [code]
 - `SET_CUC_CURRENT` takes effect at once, in a home too. [run]
 
