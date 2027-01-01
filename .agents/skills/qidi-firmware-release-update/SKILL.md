@@ -76,7 +76,7 @@ DEFAULTS=../Qidi-Plus5-Defaults    # its mirror checkout
 4. Summarize before changing anything, unless the user already asked to implement. Cover:
    - the firmware version, archive, tag, and which board images changed (MCU, THR, Box, BOX485, buffer, closed loop)
    - stock behavior changes by area (motion and closed loop, homing, pause/resume/cancel, idle, QIDI Box and runout, thermals, filament metadata, start and end print, touchscreen app)
-   - compiled modules (`.so`) that changed, since Valve Oil pins several by hash
+   - compiled modules (`.so`) that are new or changed, since Valve Oil's Klipper has its own module in place of each
    - risks to current Valve Oil behavior and which guarded patches no longer match
 
 ## Branch and OpenSpec change
