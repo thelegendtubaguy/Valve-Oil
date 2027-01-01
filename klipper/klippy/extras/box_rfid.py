@@ -173,6 +173,8 @@ class BoxRFID:
         self.mcu.add_config_cmd("config_fm17550 oid=%d spi_oid=%d"
                                 % (self.oid, self.spi.get_oid()))
         self.printer.register_event_handler("klippy:connect", self._connect)
+        self.printer.register_event_handler("klippy:disconnect",
+                                            self._disconnect)
         self.walker = None
         # Why no tag can be read since Klipper started, or None
         self.unreadable = None
@@ -196,6 +198,12 @@ class BoxRFID:
         except Exception as e:
             self.unreadable = str(e)
             logging.exception("box_rfid %s: no tag can be read", self.name)
+    # Ends any walk, which would send on the link the sinks then let go of
+    def _disconnect(self):
+        self._stop()
+        if self.walker is not None:
+            self.walker.stop()
+        self.walker, self.unreadable = None, "Klipper is restarting"
     # Whether this Box reads the tags of every maker (vo_box_rfid)
     def reads_all(self):
         return self.walker is not None and self.walker.reads_all

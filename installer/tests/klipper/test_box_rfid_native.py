@@ -164,8 +164,12 @@ class ReaderTests(unittest.TestCase):
             printer.run(2.)
             sinks = printer.links[0].sinks
             self.assertGreater(len(sinks), 0)
+            sent = len(printer.links[0].sent)
             printer.send_event("klippy:disconnect")
             self.assertEqual(sinks, [])
+            # Another handler may still wait, and the link is no longer there to send on.
+            printer.run(2.)
+            self.assertEqual(len(printer.links[0].sent), sent)
             again = self.printer(valve_oil=True)
             again.readers[0].tag = runs.spool()
             again.read(0)
