@@ -512,7 +512,17 @@ class BoxRfidTests(unittest.TestCase):
     def decoded(self, tag):
         """What a vendor's TAG says."""
         self.reader.tag = tag
-        return box_rfid.tag_read(self.rfid.run(klipper_rfid.READ), box_rfid.CATALOG).decoded
+        return box_rfid.tag_read(self.rfid.run(klipper_rfid.READ)).decoded
+
+    def makers(self, layout="openspool", **texts):
+        """A maker's tag with TEXTS in its data."""
+        ffi = klipper_rfid.vo_klippy.get_lib()[0]
+        tag = ffi.new("struct vo_tag_decoded *", dict({name: text.encode() for name, text in texts.items()},
+                                                      color_count=1))
+        return box_rfid.decoded_tag(tag[0], layout)
+
+    def brands(self, brand, material, kind):
+        return self.makers(brand=brand, material=material, kind=kind)
 
     @property
     def saved(self):
@@ -1363,10 +1373,8 @@ class BoxRfidTests(unittest.TestCase):
     def start(self, tag=None, variables=None, inlet=0, firmware="02.03.01.21-valve-oil.1"):
         """A Klipper start with slot 7's filament at its inlet, carrying VARIABLES over, to the start-up read's end,
         in which TAG turns past the reader. Returns the slots it left out."""
-        module = self.module(firmware=firmware)
+        module = self.module(firmware=firmware, variables=dict(variables or {}, auto_init_detect=1), inlet=inlet)
         self.tag_passes(tag, (0, 1))
-        self.printer.save_variables.allVariables = dict(variables or {}, auto_init_detect=1)
-        self.printer.slot7.r_endstop_state = inlet
         left_out = module.start_up_left_out()
         self.printer.start_up.run(module)
         return left_out
@@ -1817,7 +1825,7 @@ class BoxRfidTests(unittest.TestCase):
         library = json.loads((Path(__file__).parents[3] / "installer/filaments/library.json").read_text())
         entries = {f["name"]: f["entry"] for f in library["filaments"]}
         database = box_rfid.FilamentDatabase(types.SimpleNamespace(
-            lookup_object=lambda name, default=None: Library(entries)), str(self.database), box_rfid.CATALOG)
+            lookup_object=lambda name, default=None: Library(entries)), str(self.database))
         self.module()
         for name, value in entries.items():
             nozzle = [str(int(degrees)) for degrees in value["nozzle_temperature"][:2]]
@@ -1832,33 +1840,33 @@ class BoxRfidTests(unittest.TestCase):
         library = json.loads((Path(__file__).parents[3] / "installer/filaments/library.json").read_text())
         entries = {f["name"]: f["entry"] for f in library["filaments"]}
         database = box_rfid.FilamentDatabase(types.SimpleNamespace(
-            lookup_object=lambda name, default=None: Library(entries)), str(self.database), box_rfid.CATALOG)
+            lookup_object=lambda name, default=None: Library(entries)), str(self.database))
         generic = ("Generic PETG-CF", "QFH00")
-        self.assertEqual(database.find(*box_rfid.CATALOG["creality_materials"]["00014"]), generic)
-        self.assertEqual(database.find("Fennec", "PETG-CF", "PETG-CF"), generic)
+        self.assertEqual(database.match(self.makers("creality", code="00014")), generic)
+        self.assertEqual(database.match(self.brands("Fennec", "PETG-CF", "PETG-CF")), generic)
         for brand in ("QIDI", "Anycubic", "Elegoo", "Bambu", "Snapmaker"):
             name = "%s PETG-CF" % brand
             with self.subTest(brand):
-                self.assertEqual(database.find(brand, "PETG-CF", "PETG-CF"), (name, entries[name]["filament_id"]))
-        self.assertEqual(database.find("Creality", "Hyper PETG-CF", "PETG-CF")[0], "Creality Hyper PETG-CF")
+                self.assertEqual(database.match(self.brands(brand, "PETG-CF", "PETG-CF")), (name, entries[name]["filament_id"]))
+        self.assertEqual(database.match(self.brands("Creality", "Hyper PETG-CF", "PETG-CF"))[0], "Creality Hyper PETG-CF")
 
     def test_a_type_of_a_brand_the_library_lacks_sets_its_generic(self):
         library = json.loads((Path(__file__).parents[3] / "installer/filaments/library.json").read_text())
         entries = {f["name"]: f["entry"] for f in library["filaments"]}
         database = box_rfid.FilamentDatabase(types.SimpleNamespace(
-            lookup_object=lambda name, default=None: Library(entries)), str(self.database), box_rfid.CATALOG)
+            lookup_object=lambda name, default=None: Library(entries)), str(self.database))
         generic = {value["type"] for value in entries.values() if value["filament_vendor"] == "Generic"}
         by_id = {value["filament_id"]: value for value in entries.values()}
         self.assertGreater(len(generic), 30)
         for kind in sorted(generic):
             with self.subTest(kind):
-                found = by_id[database.find("Fennec", kind, kind)[1]]
+                found = by_id[database.match(self.brands("Fennec", kind, kind))[1]]
                 self.assertEqual((found["filament_vendor"], found["type"]), ("Generic", kind))
         # Creality's tags for other brands' filament name the type alone.
         for code, (brand, material, kind) in box_rfid.CATALOG["creality_materials"].items():
             if brand == "Generic" and kind in generic:
                 with self.subTest(code):
-                    self.assertEqual(by_id[database.find(brand, material, kind)[1]]["type"], kind)
+                    self.assertEqual(by_id[database.match(self.makers("creality", code=code))[1]]["type"], kind)
 
     def test_every_snapmaker_type_and_subtype_sets_a_snapmaker_filament(self):
         """A Snapmaker tag names its filament by type and subtype, and a lookup that missed would fall back to
@@ -1867,7 +1875,7 @@ class BoxRfidTests(unittest.TestCase):
         library = json.loads((Path(__file__).parents[3] / "installer/filaments/library.json").read_text())
         entries = {f["name"]: f["entry"] for f in library["filaments"]}
         database = box_rfid.FilamentDatabase(types.SimpleNamespace(
-            lookup_object=lambda name, default=None: Library(entries)), str(self.database), box_rfid.CATALOG)
+            lookup_object=lambda name, default=None: Library(entries)), str(self.database))
         snapmaker = {name: value["filament_id"] for name, value in entries.items()
                      if value["filament_vendor"] == "Snapmaker"}
         self.module()

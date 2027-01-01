@@ -44,7 +44,7 @@ TREE_ROOT = "/home/qidi/vo-klipper"
 CHELPER_PAYLOAD_SUBDIR = "system/klipper_tree"
 CHELPER_PAYLOAD = Path(__file__).resolve().parents[1] / CHELPER_PAYLOAD_SUBDIR / "c_helper.so"
 # klipper/klippy/chelper's sources and the library scripts/build_klipper_chelper.py builds from them.
-CHELPER_SOURCES_SHA256 = "bf09755f02f2f8b1cb4d4f026ef04425746eb675a86e87b4fb3be89fcb91629c"
+CHELPER_SOURCES_SHA256 = "16815d9ad0c8c3dc0452cdf6ccef02883307dbc5d1f6c39e852247c71cfb018b"
 CHELPER_SHA256 = "00e42c1f4e3f81199c9ff1102b58a45bdc29323236575084397650bf7f94abcd"
 CHELPER_SIZE = 461768
 # Valve Oil's Rust library for Klipper, which scripts/build_vo_services.py builds from rust/crates/vo-klippy for the

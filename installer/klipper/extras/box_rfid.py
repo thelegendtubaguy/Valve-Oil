@@ -17,10 +17,16 @@
 # Oil Box firmware (fm17550_select and fm17550_transceive). A Box on any
 # other firmware reads only QIDI's blocks, by itself.
 #
-# A vendor's tag is turned into a QIDI block for the matching library entry:
-# the brand's filament by name, then the brand's plain filament of that
-# type, then Generic's. The tag layouts are in
-# openspec/observations/qidi-box/material-metadata.md.
+# A vendor's tag is turned into a QIDI block for the matching library entry,
+# which vo_klippy.so finds (box_filament.rs): the brand's filament by name,
+# then the brand's plain filament of that type, then Generic's. The tag
+# layouts are in openspec/observations/qidi-box/material-metadata.md.
+#
+# What is known of the slots' tags, and what follows when one is read,
+# written, or answered for, is vo_klippy.so's too (box_tags.rs): the blank tag
+# questions, the slots read from a tag, and the reads the start-up read leaves
+# out, all below. This module saves it, asks for the reads, and says what it is
+# told to.
 #
 # VO_BOX_RFID_WRITE writes a filament (the slot's own unless given) to the
 # spool tag in a slot: QIDI's v1 block, then the library entry's name (in
@@ -114,6 +120,7 @@ import collections
 import contextlib
 import json
 import logging
+import math
 import os
 import time
 import types
@@ -139,20 +146,17 @@ QIDI_READ_WAIT, QIDI_READ_POLL = 32., 0.3  # s: a slot's read polls every 0.3 s 
 WRITE_TURN = 800.  # a little over one turn of a full spool (450-650 mm on a Plus 5)
 SLOT_READ_EVENT = "vo_box_rfid:slot_read"
 BLANK_TAGS, IGNORED_BLANK_TAGS = "vo_box_blank_tags", "vo_box_ignored_blank_tags"
-MAX_IGNORED_BLANK_TAGS = 64
-BLANK_WATCH = 1.
-MAX_REREADS = 1
 REREAD_DELAY = 1.
 # saved variable: {slot: {"format": the format of the tag its spool was read from, "loaded": its filament has been in}}
 TAGGED_SLOTS = "vo_box_tagged_slots"
 TAGLESS_READS = "vo_box_tagless_reads"  # saved variable: {slot: tagless reads in a row with its filament in}
-LEFT_OUT_AFTER = 2  # tagless reads in a row that leave a slot out of the start-up read
-INLET_WATCH = 1.  # s between checks of the inlets of the slots in TAGLESS_READS
+INLET_WATCH = 1.  # s between looks at the slots' inlets
+SLOTS = 16
 
 # What a vendor tag says: the brand, its name for the filament, colors, the
-# base material type when the tag gives one, the tag format, and another name
-# for the filament to look for under the brand.
-Decoded = collections.namedtuple("Decoded", "brand material colors kind layout alias", defaults=(None,))
+# base material type when the tag gives one, the tag format, and the library's
+# own struct of it, which the filament is found by.
+Decoded = collections.namedtuple("Decoded", "brand material colors kind layout raw")
 # What VO_BOX_RFID_WRITE writes: the format, the bytes from MIFARE block 4 or
 # NTAG page 4, and the library entry's name.
 TagData = collections.namedtuple("TagData", "layout data name")
@@ -164,27 +168,18 @@ def is_filament_id(value):
             and "A" <= value[2] <= "Z" and value[3:].isdigit())
 
 
-def nozzle_max(entry):
-    """The nozzle maximum QIDI's flows heat to, int(nozzle_temperature[1]), or
-    None when int() can't read it."""
-    try:
-        return int(entry["nozzle_temperature"][1])
-    except (KeyError, IndexError, TypeError, ValueError, OverflowError):
-        return None
-
-
 class FilamentDatabase:
     """The filament library through vo_filament_library, or QIDI's
     filament-0.4.json while the library can't be read: name lookups and the
-    entry a vendor tag decodes to."""
+    entry a vendor tag decodes to (box_filament.rs)."""
 
-    def __init__(self, printer, directory, catalog, limit=None):
+    def __init__(self, printer, directory, limit=None):
         self.printer = printer
         self.path = os.path.join(directory, "filament-0.4.json")
-        self.catalog = catalog
-        self.limit = limit  # the [extruder] max_temp, or None for no limit
+        self.limit = math.inf if limit is None else limit  # the [extruder] max_temp
         self.cache = (None, {})
-        self.index = (None, {}, {}, [])
+        self.encoded = (None, b"")
+        self.matched = (None, (None, None))
 
     def _library(self):
         library = self.printer.lookup_object("vo_filament_library", None)
@@ -198,12 +193,6 @@ class FilamentDatabase:
 
     def list_name(self):
         return "the filament library" if self._library() is not None else "QIDI's filament list"
-
-    def fits(self, entry):
-        """Whether the nozzle can heat to ENTRY's maximum. An entry whose
-        maximum can't be read is taken as one it can."""
-        value = nozzle_max(entry)
-        return self.limit is None or value is None or value <= self.limit
 
     def text(self):
         """The list as JSON, as vo_klippy.so reads it."""
@@ -223,44 +212,17 @@ class FilamentDatabase:
             logging.exception("vo_box_rfid: cannot read %s", self.path)
         return self.cache[1]
 
-    def _find_index(self):
-        """The entries with a filament ID that the nozzle reaches, by name and
-        by lowercased name, built again only when entries() gives another
-        list. find runs in Klipper's main loop for each poll of a vendor tag."""
-        entries = self.entries()
-        if self.index[0] is not entries:
-            usable = {name: entry for name, entry in entries.items() if hasattr(entry, "get")
-                      and is_filament_id(entry.get("filament_id")) and self.fits(entry)}
-            by_name = {name.lower(): (name, entry) for name, entry in usable.items()}
-            self.index = (entries, usable, by_name, sorted(usable))
-        return self.index[1:]
-
-    def find(self, brand, material, kind=None, alias=None):
-        """ID of the database entry for BRAND's MATERIAL: exact name, then
-        BRAND's ALIAS, then the brand's entry for the base material (KIND, else
-        MATERIAL's first word), then Generic's by name, then a Generic or QIDI
-        entry of that type."""
-        entries, by_name, names = self._find_index()
-        brand = self.catalog.get("brand_aliases", {}).get(brand.lower(), brand)
-        base = kind or (material.split()[0] if material else "")
-        aliases = ("%s %s" % (brand, alias),) if alias else ()
-        for name in ("%s %s" % (brand, material),) + aliases + ("%s %s" % (brand, base), "Generic %s" % (base,)):
-            if name.lower() in by_name:
-                return name, by_name[name.lower()][1]["filament_id"]
-        for vendor in ("Generic", "QIDI"):
-            for name in names:
-                entry = entries[name]
-                if entry.get("filament_vendor") == vendor and str(entry.get("type", "")).upper() == base.upper():
-                    return name, entry["filament_id"]
-        return None, None
-
     def match(self, decoded):
-        """(name, ID) of the entry a decoded vendor tag sets, as find gives
-        them, or (None, None)."""
-        name, filament_id = self.find(decoded.brand, decoded.material, decoded.kind, decoded.alias)
-        if filament_id is None and decoded.kind:
-            name, filament_id = self.find(decoded.brand, decoded.kind)  # e.g. Bambu's filament type
-        return name, filament_id
+        """(name, ID) of the entry a decoded vendor tag sets, or (None,
+        None). A tag at the reader is asked about at each poll."""
+        entries = self.entries()
+        if self.encoded[0] is not entries:
+            self.encoded = (entries, self.text().encode())
+        asked = (self.encoded, decoded.raw, decoded.layout)
+        if self.matched[0] != asked:
+            found = named_tag(decoded.raw, decoded.layout, self.encoded[1], self.limit) or {}
+            self.matched = (asked, (found.get("name"), found.get("id")))
+        return self.matched[1]
 
     def name_for(self, filament_id):
         return next((name for name, entry in self.entries().items()
@@ -278,36 +240,29 @@ class FilamentDatabase:
 # read failed; whether the tag is blank; and the select's answer without the UID.
 TagRead = collections.namedtuple("TagRead", "status id uid tag layout decoded block name data page blank ident",
                                  defaults=(None,) * 9 + (False, None))
-CREALITY, ELEGOO, TIGERTAG, BAMBU = "creality", "elegoo", "tigertag", "bambu"
-VENDORS = (CREALITY, ELEGOO, TIGERTAG, BAMBU, "anycubic", "opentag3d", "openspool", "snapmaker")
+BAMBU = "bambu"
+VENDORS = ("creality", "elegoo", "tigertag", BAMBU, "anycubic", "opentag3d", "openspool", "snapmaker")
+NAMES = json.dumps(CATALOG).encode()  # the names of the makers' numbers
 
 
-def decoded_tag(found, layout, catalog):
+def named_tag(raw, layout, library=b"{}", limit=math.inf):
+    """What RAW, the bytes of a struct vo_tag_decoded of LAYOUT, calls its spool, and LIBRARY's filament for it
+    (vo_klippy.tag_filament)."""
+    return klipper_rfid.vo_klippy.tag_filament(raw, klipper_rfid.LAYOUTS.index(layout), library, NAMES, limit)
+
+
+def decoded_tag(found, layout):
     """The library's struct vo_tag_decoded as Decoded, with the catalog's names for the makers' numbers, or None when it
     holds no vendor's data, or a code nobody knows."""
-    if layout not in VENDORS or not found.color_count:
+    if layout not in VENDORS:
         return None
-    brand, material, kind, alias, code = (
-        text(getattr(found, field)) for field in ("brand", "material", "kind", "alias", "code"))
-    if layout == CREALITY:
-        brand, material, kind = catalog["creality_materials"].get(code, ("Creality", code, None))
-    elif layout == BAMBU:
-        name = catalog["bambu_ids"].get(code)
-        material = name[len("Bambu "):] if name else material
-    elif layout == ELEGOO:
-        name = catalog["elegoo_materials"].get("%08x" % (found.codes[0],))
-        material = name and (catalog["elegoo_subtypes"].get("%04x" % (found.codes[1],)) or name)
-    elif layout == TIGERTAG:
-        names = catalog["tigertag_materials"].get(str(found.codes[0]))
-        brand = catalog["tigertag_brands"].get(str(found.codes[1]))
-        if names is None or brand is None:
-            return None
-        aspect = catalog["tigertag_aspects"].get(str(found.codes[2]))
-        material, kind = "%s %s" % (names[0], aspect) if aspect else names[0], names[1]
-    if material is None:
+    ffi = klipper_rfid.vo_klippy.get_lib()[0]
+    raw = bytes(ffi.buffer(ffi.addressof(found)))
+    named = named_tag(raw, layout)
+    if named is None:
         return None
-    return Decoded(brand, material, klipper_rfid.colors_of(found.colors, found.color_count), kind or None, layout,
-                   alias or None)
+    return Decoded(named["brand"] or "", named["material"] or "",
+                   klipper_rfid.colors_of(found.colors, found.color_count), named["kind"], layout, raw)
 
 
 def text(field):
@@ -333,13 +288,13 @@ def tag_data(found):
     return {}
 
 
-def tag_read(found, catalog):
+def tag_read(found):
     """The library's struct vo_tag_found as a TagRead."""
     tag = found.tag
     if tag.status != 1:
         return TagRead(tag.status)
     layout = klipper_rfid.LAYOUTS[tag.layout]
-    decoded = decoded_tag(tag.decoded, layout, catalog)
+    decoded = decoded_tag(tag.decoded, layout)
     if decoded is None and layout in VENDORS:
         layout = "unknown"
     return TagRead(1, "%08x" % (tag.id,), bytes(tag.uid)[:tag.uid_len].hex().upper(), tag_type(tag), layout, decoded,
@@ -390,7 +345,7 @@ class TagReader:
     def looked(self, found):
         """The QIDI block the tag at the reader is worth, UNUSABLE for one that is no use, or None for no tag."""
         self._set_waiting_write()
-        read = tag_read(found, self.owner.catalog)
+        read = tag_read(found)
         if read.status != 1:
             self._record(tag=None, status=read.status)
             return None
@@ -443,7 +398,7 @@ class TagReader:
         """What the tag at the reader holds and whether it may be written, as "job" shows it."""
         tag, check = found.tag, found.check
         layout = klipper_rfid.LAYOUTS[tag.layout]
-        decoded = decoded_tag(tag.decoded, layout, self.owner.catalog)
+        decoded = decoded_tag(tag.decoded, layout)
         if decoded is None and layout in VENDORS and layout not in (BAMBU, "snapmaker"):
             layout = "unknown"
         info = {"type": "ntag%d" % (check.chip,) if check.chip else tag_type(tag), "layout": layout,
@@ -495,7 +450,7 @@ class TagReader:
 
     def reads_as(self, found):
         """The library's filament an OpenSpool tag just written reads back as, or None."""
-        decoded = decoded_tag(found.now, "openspool", self.owner.catalog)
+        decoded = decoded_tag(found.now, "openspool")
         filament_id = decoded and self.owner.database.match(decoded)[1]
         return filament_id and self.owner.database.name_for(filament_id)
 
@@ -515,7 +470,7 @@ class TagReader:
                           pages=memory[:tag.held_len].hex())
             if tag.page >= 0:
                 report["unreadable_from_page"] = tag.page
-        decoded = decoded_tag(tag.decoded, klipper_rfid.LAYOUTS[tag.layout], self.owner.catalog)
+        decoded = decoded_tag(tag.decoded, klipper_rfid.LAYOUTS[tag.layout])
         if decoded:
             report["decoded"] = {"format": decoded.layout, "brand": decoded.brand,
                                  "material": decoded.material, "colors": decoded.colors}
@@ -534,7 +489,6 @@ class BoxRfid:
     def __init__(self, config):
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
-        self.catalog = CATALOG
         start_args = self.printer.get_start_args()
         config_file = start_args.get("config_file")
         printer_data = os.path.dirname(os.path.dirname(config_file)) if config_file else None
@@ -542,20 +496,15 @@ class BoxRfid:
         self.boot_id_path = config.get("boot_id_path", BOOT_ID)
         self.init_read = False
         limit = config.getsection("extruder").getfloat("max_temp", None) if config.has_section("extruder") else None
-        self.database = FilamentDatabase(self.printer, config.get("database_dir", DATABASE_DIR), self.catalog, limit)
+        self.database = FilamentDatabase(self.printer, config.get("database_dir", DATABASE_DIR), limit)
         log_file = start_args.get("log_file")
         self.report_dir = config.get("report_dir", os.path.dirname(log_file) if log_file else "/tmp")
         self.readers = {}
         self.captured = set()
         self.last_report = None
         self.job = {"run": 0, "running": False}
-        # Blank tags by slot: {"tag": hash} until answered, then also "filament", "colors", and "name".
-        self.blank_tags, self.ignored_blank_tags, self.blank_watch = {}, [], None
-        self.unconfirmed_writes = set()  # slots whose tag was written, or began to be, but not read back
-        self.rereads = {}  # slot: the reads started after a write that wasn't read back
-        self.slot_tags = {}  # slot: {"format", "loaded"}, as TAGGED_SLOTS keeps it
-        self.tag_inlets = {}  # slot in slot_tags: its inlet sensor at the last look
-        self.inlets_seen = {}
+        self.tags = {"slots": {}, "ignored": []}  # what is known of the slots' tags (box_tags.rs)
+        self.unsaved = False
         # vo-actor: once at klippy:ready; listens to the tag readers and saves variables, and moves and heats nothing.
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.lookup_object("gcode").register_command(
@@ -574,17 +523,46 @@ class BoxRfid:
             "VO_BOX_RFID_TEST", self.cmd_VO_BOX_RFID_TEST,
             desc="Test tool: scan a QIDI Box reader's tags, or write a filament to a tag")
 
-    # ------------------------------------------------- start-up read of untagged slots
-    def _tagless_reads(self):
-        reads = saved_variables(self.printer).get(TAGLESS_READS)
-        if not isinstance(reads, dict):
-            return {}
-        return {slot: count for slot, count in reads.items()
-                if isinstance(slot, int) and 0 <= slot < 16 and isinstance(count, int) and count > 0}
+    # ------------------------------------------------- what is known of the slots' tags
+    def _ask(self, what, slot=None, **facts):
+        """What follows from WHAT for the slots' tags, as vo_klippy.so says (box_tags.rs)."""
+        answer = klipper_rfid.vo_klippy.box_tags(dict(
+            facts, do=what, slot=slot, state=self.tags, inlets=[self._inlet(n) for n in range(SLOTS)]))
+        for line in answer.get("log", ()):
+            logging.info("vo_box_rfid: %s", line)
+        return answer
 
-    def _save_tagless_reads(self, reads):
-        if reads != self._tagless_reads():
-            save_variable(self.printer, TAGLESS_READS, dict(sorted(reads.items())))
+    def _tell(self, what, slot=None, **facts):
+        """_ask() for something that happened, which changes what is known."""
+        answer = self._ask(what, slot, **facts)
+        self._keep(answer["state"])
+        if "say" in answer:
+            self.printer.lookup_object("gcode").respond_info(answer["say"])
+        return answer
+
+    def _known(self, name):
+        """{slot: NAME} of the slots it is known of."""
+        slots = self.tags["slots"]
+        return {int(slot): slots[slot][name] for slot in sorted(slots, key=int) if name in slots[slot]}
+
+    def _keep(self, state):
+        """Keep what is known, and save what changed. What can't be saved is tried again at the next look."""
+        self.tags, self.unsaved = state, True
+        try:
+            self._save()
+        except Exception:
+            logging.exception("vo_box_rfid: what is known of the slots' tags couldn't be saved")
+
+    def _save(self):
+        state, saved = self.tags, saved_variables(self.printer)
+        for name, value in (
+                (TAGLESS_READS, self._known("tagless")), (TAGGED_SLOTS, self._known("mark")),
+                # An answered one has its filament's name, which can have a "%".
+                (BLANK_TAGS, without_percent({str(slot): blank for slot, blank in self._known("blank").items()})),
+                (IGNORED_BLANK_TAGS, state["ignored"])):
+            if value != saved.get(name, type(value)()):
+                save_variable(self.printer, name, value)
+        self.unsaved = False
 
     def _inlet(self, slot):
         """The slot's inlet sensor (QIDI's r_endstop_state: 0 with filament), or None without one."""
@@ -595,104 +573,26 @@ class BoxRfid:
         """SLOT's reader when its Box runs the Valve Oil Box firmware, or None."""
         return self.readers.get("card_reader_%d" % (slot // 2 + 1))
 
-    def _followed(self, slot):
-        """True when the slot's reads are reported here."""
-        return self._reader(slot) is not None
-
-    def _note_read(self, slot, tagged):
-        """A slot read, TAGGED when it took a tag: a tagless read with filament at the inlet counts toward
-        leaving the slot out of the start-up read, and any other read clears the count."""
-        reads = self._tagless_reads()
-        inlet = self._inlet(slot)
-        if not tagged and inlet == 0:
-            reads[slot] = min(reads.get(slot, 0) + 1, LEFT_OUT_AFTER)
-            self.inlets_seen[slot] = inlet
-        else:
-            reads.pop(slot, None)
-        self._save_tagless_reads(reads)
+    def _followed_slots(self):
+        """The slots whose reads are reported here."""
+        return [slot for slot in range(SLOTS) if self._reader(slot) is not None]
 
     def start_up_left_out(self):
         """The followed slots the start-up read leaves out: their last reads found no tag, and their filament hasn't
         left the inlet since."""
-        return [slot for slot, count in sorted(self._tagless_reads().items())
-                if count >= LEFT_OUT_AFTER and self._followed(slot) and self._inlet(slot) == 0]
+        return self._ask("start", followed=self._followed_slots())["left_out"]
 
     def start_up_read_skipped(self):
         """True while a Valve Oil install runs, which leaves the start-up read out until the next Klipper start."""
         return self._install_running()
 
     def _watch_inlets(self, eventtime):
-        try:
-            reads = self._tagless_reads()
-            for slot in list(self.inlets_seen):
-                if slot not in reads:
-                    del self.inlets_seen[slot]
-            changed = set()
-            for slot in reads:
-                inlet = self._inlet(slot)
-                seen = self.inlets_seen.setdefault(slot, inlet)
-                if inlet != seen:
-                    changed.add(slot)
-            if changed:
-                logging.info("vo_box_rfid: %s changed filament; the start-up read reads it again",
-                             ", ".join(slot_label(slot) for slot in sorted(changed)))
-                self._save_tagless_reads({slot: count for slot, count in reads.items() if slot not in changed})
-                for slot in changed:
-                    del self.inlets_seen[slot]
-        except Exception:
-            logging.exception("vo_box_rfid: watching untagged slots' inlets failed")
-        try:
-            self._watch_slot_tags()
-        except Exception:
-            logging.exception("vo_box_rfid: watching tagged slots' inlets failed")
+        if self.tags["slots"] or self.unsaved:
+            try:
+                self._tell("watch")
+            except Exception:
+                logging.exception("vo_box_rfid: watching the slots' inlets failed")
         return eventtime + INLET_WATCH
-
-    # ------------------------------------------------- slots read from a tag
-    def _load_slot_tags(self):
-        """The marks kept from before the restart. Only a followed slot's mark is kept, since no other slot's reads
-        are seen to update it."""
-        saved = saved_variables(self.printer).get(TAGGED_SLOTS)
-        marks = {}
-        for slot, mark in (saved.items() if isinstance(saved, dict) else ()):
-            if isinstance(slot, int) and 0 <= slot < 16 and self._followed(slot) and isinstance(mark, dict) \
-                    and isinstance(mark.get("format"), str) and mark["format"]:
-                marks[slot] = {"format": mark["format"], "loaded": mark.get("loaded") is True}
-        self.slot_tags, self.tag_inlets = marks, {}
-        self._save_slot_tags()
-
-    def _note_slot_tag(self, slot, accepted, layout):
-        """A read of SLOT that QIDI accepted a tag from, in LAYOUT, marks the slot's spool tagged; one with none
-        unmarks it. LAYOUT is None when QIDI's own read, which takes only QIDI's tags, gave the block."""
-        if accepted:
-            inlet = self._inlet(slot)
-            self.slot_tags[slot] = {"format": layout or "qidi", "loaded": inlet == 0}
-            self.tag_inlets[slot] = inlet
-        elif self.slot_tags.pop(slot, None) is None:
-            return
-        self._save_slot_tags()
-
-    def _save_slot_tags(self):
-        save_variable(self.printer, TAGGED_SLOTS, {slot: dict(mark) for slot, mark in sorted(self.slot_tags.items())})
-
-    def _watch_slot_tags(self):
-        """A marked slot whose filament has been in loses its mark once its inlet clears, as when the filament ran out
-        or was taken out, with Klipper off too. A spool read on an empty slot's rollers (VO_BOX_RFID_SCAN) counts as
-        in once its inlet goes from clear to filament, and not from a look that only shows filament: QIDI's
-        box_stepper starts with r_endstop_state 0 until the Box reports a clear inlet (harness, 2026-12-20, all four
-        printers), so an empty slot reads as filament for a moment after each start."""
-        changed = False
-        for slot in sorted(self.slot_tags):
-            mark, inlet = self.slot_tags[slot], self._inlet(slot)
-            before, self.tag_inlets[slot] = self.tag_inlets.get(slot), inlet
-            if mark["loaded"] and inlet == 1:
-                del self.slot_tags[slot]
-                changed = True
-            elif not mark["loaded"] and before == 1 and inlet == 0:
-                mark["loaded"] = changed = True
-        for slot in set(self.tag_inlets) - set(self.slot_tags):
-            del self.tag_inlets[slot]
-        if changed:
-            self._save_slot_tags()
 
     def _install_running(self):
         """True while SKIP_INIT_READ holds this boot's ID; a marker from an earlier boot skips nothing."""
@@ -712,14 +612,17 @@ class BoxRfid:
                 reader = TagReader(self, name.split()[-1], rfid)
                 self.readers[reader.name] = reader
         logging.info("vo_box_rfid: tag reading on %s", sorted(self.readers) or "no reader (stock Box firmware)")
-        self._load_blank_tags()
+        saved = saved_variables(self.printer)
+        ignored = saved.get(IGNORED_BLANK_TAGS)
+        self.tags["ignored"] = ignored if isinstance(ignored, list) else []
         try:
-            self._load_slot_tags()
+            self._tell("load", followed=self._followed_slots(), tagless=saved.get(TAGLESS_READS),
+                       marks=saved.get(TAGGED_SLOTS), blanks=with_percent(saved.get(BLANK_TAGS)))
         except Exception:
-            logging.exception("vo_box_rfid: the slots read from a tag couldn't be loaded")
-        if self.readers:
-            # vo-actor: from klippy:ready, watches every second the inlets of slots whose reads found no tag and of
-            # slots read from a tag; it only saves vo_box_tagless_reads and vo_box_tagged_slots.
+            logging.exception("vo_box_rfid: what was saved of the slots' tags couldn't be loaded")
+        if self.readers or self.tags["slots"]:
+            # vo-actor: from klippy:ready, watches every second the inlets of slots whose reads found no tag, of slots
+            # read from a tag, and of slots with a blank tag question or answer; it only saves what is known of them.
             self.reactor.register_timer(self._watch_inlets, self.reactor.monotonic())
 
     def read_ended(self, reader, slot, found):
@@ -729,26 +632,27 @@ class BoxRfid:
             return
         result = found.slot
         accepted, label = result.end == klipper_rfid.ACCEPTED, slot_label(slot)
-        read = tag_read(found, self.catalog) if accepted else TagRead(0)
+        read = tag_read(found) if accepted else TagRead(0)
         blank = "%08x" % (result.blank_id,) if result.blank else None
         uid = read.id if accepted and result.confirmed else None
         if accepted and uid is None:
             logging.info("vo_box_rfid: slot %s's read wasn't confirmed by one tag", label)
-
-        def report():
+        try:
+            answer = self._tell("read", slot, accepted=accepted, layout=read.layout, blank=blank,
+                                stayed=bool(result.stayed),
+                                color=saved_variables(self.printer).get("color_slot%d" % (slot,)))
+            if "colors" in answer:
+                # The tag has room for the first of them.
+                save_variable(self.printer, "color_slot%d" % (slot,), answer["colors"])
+            if answer.get("reread"):
+                self._reread(slot)
+        except Exception:
+            logging.exception("vo_box_rfid: what slot %s's read found wasn't kept", label)
+        try:
             profile = reader.spool_profile(read, bytes(result.block)) if uid else None
             self.printer.send_event(SLOT_READ_EVENT, slot, uid, read.uid if uid else None, profile)
-        for what, part in (
-                ("check for the other slot's tag failed", lambda: result.stayed and self._say_tag_stayed(slot)),
-                ("tag check failed", lambda: self._note_slot_tag(slot, accepted, read.layout)),
-                ("blank tag check failed", lambda: (self._note_blank_tag(slot, accepted, blank),
-                                                    self._reread_after_write(slot, accepted))),
-                ("read wasn't saved for the start-up read", lambda: self._note_read(slot, accepted)),
-                ("read handlers failed", report)):
-            try:
-                part()
-            except Exception:
-                logging.exception("vo_box_rfid: slot %s's %s", label, what)
+        except Exception:
+            logging.exception("vo_box_rfid: slot %s's read handlers failed", label)
 
     def tag_at_reader(self, slot):
         """The tag at SLOT's reader now, by the hash of its UID, or None without one or while a read runs."""
@@ -770,12 +674,6 @@ class BoxRfid:
         reader = self._reader(slot)
         if reader is not None:
             reader.rfid.spool_stopped()
-
-    def _say_tag_stayed(self, slot):
-        logging.info("vo_box_rfid: slot %s's read found only a tag that stayed at the reader", slot_label(slot))
-        self.printer.lookup_object("gcode").respond_info(
-            "Slot %s's spool tag wasn't read. The tag at the reader didn't turn with the spool, so it's probably slot "
-            "%s's. Slot %s keeps its filament and spool." % (slot_label(slot), slot_label(slot ^ 1), slot_label(slot)))
 
     def _write_report(self, prefix, label, report):
         report = dict(report, created=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
@@ -910,73 +808,10 @@ class BoxRfid:
         self._job(gcmd, "write", slot, label, reader, seconds=values.seconds, area=area,
                   turn=-WRITE_TURN if jog else 0., jog=jog)
 
-    def _load_blank_tags(self):
-        variables = saved_variables(self.printer)
-        saved = with_percent(variables.get(BLANK_TAGS))
-        if isinstance(saved, dict):
-            for key, entry in saved.items():
-                if str(key).isdigit() and 0 <= int(key) < 16 and isinstance(entry, dict) \
-                        and isinstance(entry.get("tag"), str):
-                    self.blank_tags[int(key)] = dict(entry)
-        ignored = variables.get(IGNORED_BLANK_TAGS)
-        if isinstance(ignored, list):
-            self.ignored_blank_tags = [tag for tag in ignored if isinstance(tag, str)][-MAX_IGNORED_BLANK_TAGS:]
-        self._watch_blank_tags()
-
-    def _save_blank_tags(self):
-        # An answered one has its filament's name, which can have a "%".
-        save_variable(self.printer, BLANK_TAGS, without_percent(
-            {str(slot): entry for slot, entry in sorted(self.blank_tags.items())}))
-        save_variable(self.printer, IGNORED_BLANK_TAGS, list(self.ignored_blank_tags))
-        self._watch_blank_tags()
-
-    def _drop_blank_tag(self, slot, why):
-        if self.blank_tags.pop(slot, None) is not None:
-            logging.info("vo_box_rfid: slot %s's blank tag question dropped: %s", slot_label(slot), why)
-            self._save_blank_tags()
-
-    def _note_blank_tag(self, slot, accepted, tag):
-        """At the end of a read of SLOT: a tag it took ends its blank tag question, and a blank TAG that came past
-        while filament was at its inlet starts one."""
-        if accepted:
-            # The read set the slot to the tag's colors, which are the first of more in the answer.
-            colors, name = self.blank_tags.get(slot, {}).get("colors") or [], "color_slot%d" % (slot,)
-            if len(colors) > 4 and saved_variables(self.printer).get(name) == colors[:4]:
-                save_variable(self.printer, name, colors)
-            self._drop_blank_tag(slot, "a read found a tag")
-            return
-        if tag is None or tag in self.ignored_blank_tags or self._inlet(slot) != 0:
-            return
-        entry = self.blank_tags.get(slot, {})
-        if entry.get("tag") == tag or entry.get("filament"):
-            return  # asked already, or answered: the answer stays with its tag
-        self.blank_tags[slot] = {"tag": tag}
-        logging.info("vo_box_rfid: slot %s's spool has a blank tag", slot_label(slot))
-        self._save_blank_tags()
-
-    def _watch_blank_tags(self):
-        if not self.blank_tags or self.blank_watch is not None:
-            return
-
-        def watch(eventtime):
-            try:
-                for slot in list(self.blank_tags):
-                    if self._inlet(slot) == 1:
-                        self._drop_blank_tag(slot, "its filament left the slot")
-            except Exception:
-                logging.exception("vo_box_rfid: blank tag watch failed")
-            if self.blank_tags:
-                return eventtime + BLANK_WATCH
-            self.blank_watch = None
-            return self.reactor.NEVER
-        # vo-actor: while a slot has a blank tag question or answer; drops it once the slot's inlet sensor shows its
-        # filament gone, checked every second.
-        self.blank_watch = self.reactor.register_timer(watch, self.reactor.monotonic() + BLANK_WATCH)
-
     def waiting_write(self, slot):
         """The blank tag a read of SLOT is to write, by the hash of its UID, and what to write as TagData, or
         (None, None)."""
-        entry = self.blank_tags.get(slot) or {}
+        entry = self._known("blank").get(slot, {})
         if not entry.get("filament"):
             return None, None
         filament_id, colors = entry["filament"], entry.get("colors") or ["FFFFFF"]
@@ -985,39 +820,11 @@ class BoxRfid:
         return entry["tag"], TagData("qidi", area, name)
 
     def tag_written(self, slot, result):
-        """After a write of SLOT's blank tag: one the tag refused ends its question, and the tag isn't asked about
-        again, since it can't take the answer."""
-        label = slot_label(slot)
-        if result.get("lost") or result.get("written") and not result.get("verified"):
-            self.unconfirmed_writes.add(slot)
-        if result.get("lost"):
-            logging.info("vo_box_rfid: slot %s's blank tag left the reader mid-write; written as it next comes past",
-                         label)
-        elif result.get("written") and result.get("verified"):
-            logging.info("vo_box_rfid: slot %s's blank tag written and read back", label)
-        elif result.get("written"):
-            logging.info("vo_box_rfid: slot %s's blank tag written but not read back: %s", label, result.get("reason"))
-        else:
-            entry = self.blank_tags.get(slot) or {}
-            if entry.get("tag"):
-                self.ignored_blank_tags = (self.ignored_blank_tags + [entry["tag"]])[-MAX_IGNORED_BLANK_TAGS:]
-            self._drop_blank_tag(slot, "the tag can't be written: %s" % (result.get("reason"),))
-            self.printer.lookup_object("gcode").respond_info(
-                "Slot %s's spool tag can't be written (%s). The slot stays set to %s." % (
-                    label, result.get("reason"), entry.get("name") or entry.get("filament")))
+        """After a write of SLOT's blank tag."""
+        self._tell("written", slot, **{name: result.get(name) for name in ("lost", "written", "verified", "reason")})
 
-    def _reread_after_write(self, slot, accepted):
-        """After a read of SLOT that wrote its blank tag, or began to, without reading it back, start one more read
-        of the slot, when it may be read now. The read ends with its feed, which may be before the written tag
-        comes past again (Plus 5, 2026-12-20)."""
-        written = slot in self.unconfirmed_writes
-        self.unconfirmed_writes.discard(slot)
-        if accepted or slot not in self.blank_tags:
-            self.rereads.pop(slot, None)
-            return
-        if not written or self.rereads.get(slot, 0) >= MAX_REREADS:
-            return
-        self.rereads[slot] = self.rereads.get(slot, 0) + 1
+    def _reread(self, slot):
+        """Start one more read of SLOT, whose tag was written but not read back, when it may be read now."""
         started = []
 
         def reread(eventtime):
@@ -1029,7 +836,7 @@ class BoxRfid:
             try:
                 with mutex:
                     blocker = self._read_now_blocker(slot)
-                    if blocker is not None or not self.blank_tags.get(slot, {}).get("filament"):
+                    if blocker is not None or not self._known("blank").get(slot, {}).get("filament"):
                         logging.info("vo_box_rfid: slot %s's written tag isn't read again now: %s", slot_label(slot),
                                      blocker or "its answer is gone")
                         return self.reactor.NEVER
@@ -1048,52 +855,36 @@ class BoxRfid:
 
     def _read_now_blocker(self, slot):
         """Why SLOT's read can't start now, or None."""
-        if printing(self.printer):
-            return "a print is running"
+        return self._ask("blocker", slot, **self._box_facts())["why"]
+
+    def _box_facts(self):
+        """What the Box does now, for whether a slot's read may start."""
         variables = saved_variables(self.printer)
-        loaded = [name for name in (variables.get("slot_sync"), variables.get("last_load_slot"))
-                  if isinstance(name, str) and name.startswith("slot") and name[4:].isdigit() and int(name[4:]) < 16]
-        if "slot%d" % (slot,) in loaded:
-            return "its filament is loaded to the toolhead"
-        hub = getattr(self.printer.lookup_object("box_extras", None), "b_endstop_state", None)
-        if loaded or hub == 0:
-            return "filament is loaded from the Box or at its hub"
-        if box_busy(self.printer, self.reactor.monotonic()):
-            return "the Box is busy"
-        if self._inlet(slot) != 0:
-            return "its inlet sensor sees no filament"
-        return None
+        return {"prints": printing(self.printer), "printing": print_state(self.printer) == "printing",
+                "slot_sync": variables.get("slot_sync"), "last_load_slot": variables.get("last_load_slot"),
+                "hub": getattr(self.printer.lookup_object("box_extras", None), "b_endstop_state", None),
+                "busy": bool(box_busy(self.printer, self.reactor.monotonic()))}
 
     def cmd_VO_BOX_RFID_BLANK_TAG(self, gcmd):
         values = self._checked(gcmd)
-        slot, label = values.slot, values.label
-        entry = self.blank_tags.get(slot)
-        if entry is None:
-            raise gcmd.error("Slot %s has no blank spool tag waiting for its filament." % (label,))
+        slot, facts = values.slot, self._box_facts()
         if values.ignore:
-            self.ignored_blank_tags = (self.ignored_blank_tags + [entry["tag"]])[-MAX_IGNORED_BLANK_TAGS:]
-            self.blank_tags.pop(slot)
-            self._save_blank_tags()
-            gcmd.respond_info("Slot %s's blank spool tag won't be asked about again. VO_BOX_RFID_WRITE SLOT=%d "
-                              "FILAMENT=<ID> writes it." % (label, slot))
-            return
-        if print_state(self.printer) == "printing":
+            facts["ignore"] = True
+        else:
+            facts.update(filament=values.filament, colors=values.colors, name=self._tag_area(gcmd, values).name)
+        if facts["printing"]:
             spare = self.printer.lookup_object("vo_box_spare_slots", None)
             used = spare.compute_print_slots(self.reactor.monotonic()) if spare is not None else None
-            if used is None or slot in used:
-                raise gcmd.error("Slot %s isn't set while a print that may use it runs. Answer once it ends." % (
-                    label,))
-        area, filament_id, colors = self._tag_area(gcmd, values), values.filament, values.colors
-        save_variable(self.printer, "filament_slot%d" % (slot,), filament_id)
-        save_variable(self.printer, "color_slot%d" % (slot,), colors)
-        self.blank_tags[slot] = dict(entry, filament=filament_id, colors=colors, name=area.name)
-        self._save_blank_tags()
-        self.rereads.pop(slot, None)
-        blocker = self._read_now_blocker(slot)
-        gcmd.respond_info("Slot %s is set to %s. Its spool tag is written the next time it comes past the reader%s." % (
-            label, area.name, ", in a read of the slot QIDI starts now" if blocker is None else
-            ", in the slot's next read (not now: %s)" % (blocker,)))
-        if blocker is None:
+            facts["used"] = None if used is None else sorted(used)
+        answer = self._ask("answer", slot, **facts)
+        if "fail" in answer:
+            raise gcmd.error(answer["fail"])
+        if not values.ignore:
+            save_variable(self.printer, "filament_slot%d" % (slot,), values.filament)
+            save_variable(self.printer, "color_slot%d" % (slot,), values.colors)
+        self._keep(answer["state"])
+        gcmd.respond_info(answer["say"])
+        if answer.get("read"):
             self._slot_read(slot)
 
     def cmd_VO_BOX_RFID_SCAN(self, gcmd):
@@ -1309,8 +1100,8 @@ class BoxRfid:
                 "last_tag": {name: reader.last_tag for name, reader in self.readers.items()},
                 "last_report": self.last_report, "init_read": self.init_read,
                 "blank_tags": [dict(entry, slot=slot, label=slot_label(slot))
-                               for slot, entry in sorted(self.blank_tags.items())],
-                "slot_tags": {"slot%d" % (slot,): mark["format"] for slot, mark in sorted(self.slot_tags.items())},
+                               for slot, entry in self._known("blank").items()],
+                "slot_tags": {"slot%d" % (slot,): mark["format"] for slot, mark in self._known("mark").items()},
                 # _job_update replaces the job, and nothing changes a dict in
                 # it once it is in the job, so it is reported as it is.
                 "job": self.job}

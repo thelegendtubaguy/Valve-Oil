@@ -31,6 +31,7 @@ SYMBOLS = ("vo_bulk_ring_bytes", "vo_bulk_ring_init", "vo_bulk_ring_sink",
            "vo_box_command", "vo_box_slot_read",
            "vo_box_feed_bytes", "vo_box_feed_init", "vo_box_feed",
            "vo_box_lights", "vo_box_heat_left",
+           "vo_box_tag_filament", "vo_box_tags",
            "vo_sweep_bytes", "vo_sweep_init", "vo_sweep_append",
            "vo_sweep_stop", "vo_sweep_generate")
 
@@ -94,6 +95,37 @@ def box_command(gcmd, saved, library, list_name):
                                len(out))
     if count < 0:
         return {"fail": "%s is too long" % (gcmd.get_command(),)}
+    return json.loads(ffi.buffer(out, count)[:])
+
+# What the maker's data of a tag (the bytes of its struct vo_tag_decoded) calls its
+# spool, and the filament library's entry it is for, whose nozzle maximum is at
+# most limit (box_filament.rs). The names of the makers' numbers are in
+# catalog. {"brand", "material", "kind", "name", "id"}, or None for a tag that
+# has no such data
+def tag_filament(decoded, layout, library, catalog, limit):
+    loaded = get_lib()
+    if loaded is None:
+        return None
+    ffi, lib = loaded
+    out, data = ffi.new("uint8_t[]", 4096), ffi.from_buffer(decoded)
+    count = lib.vo_box_tag_filament(
+        ffi.cast("struct vo_tag_decoded *", data), layout, library, len(library), catalog, len(catalog), limit,
+        out, len(out))
+    return json.loads(ffi.buffer(out, count)[:]) if count > 0 else None
+
+# What follows for the spool tags in the Box's slots from what call says
+# happened (box_tags.rs)
+def box_tags(call):
+    loaded = get_lib()
+    if loaded is None:
+        raise ValueError("Klipper's vo_klippy.so can't be used")
+    ffi, lib = loaded
+    text = json.dumps(call).encode()
+    # Twice what it can come to, in a half each
+    out = ffi.new("uint8_t[]", 8192 + 4 * len(text))
+    count = lib.vo_box_tags(text, len(text), out, len(out))
+    if count < 0:
+        raise ValueError("vo_box_tags gave %d" % (count,))
     return json.loads(ffi.buffer(out, count)[:])
 
 # Bytes of one sample in Shake&Tune's live view datagram, '<dfff'

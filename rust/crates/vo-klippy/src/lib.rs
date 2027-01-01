@@ -19,9 +19,11 @@
 pub mod aht20;
 pub mod box_command;
 pub mod box_feed;
+pub mod box_filament;
 pub mod box_heat_left;
 pub mod box_lights;
 pub mod box_status;
+pub mod box_tags;
 mod round;
 pub mod sweep;
 pub mod tag;

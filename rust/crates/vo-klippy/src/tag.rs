@@ -11,7 +11,7 @@ mod json;
 pub(crate) mod layout;
 pub mod link;
 pub(crate) mod slot;
-mod text;
+pub(crate) mod text;
 
 #[cfg(test)]
 mod tests;

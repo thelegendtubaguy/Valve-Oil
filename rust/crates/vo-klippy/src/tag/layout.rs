@@ -53,6 +53,8 @@ pub struct Decoded {
     pub codes: [u32; 3],
     pub color_count: u32,
     pub colors: [Color; MAX_COLORS],
+    /// Zero, so that tags that say the same are the same byte for byte.
+    pub spare: u8,
 }
 
 impl Decoded {
@@ -65,6 +67,7 @@ impl Decoded {
         codes: [0; 3],
         color_count: 0,
         colors: [[0; 3]; MAX_COLORS],
+        spare: 0,
     };
 
     fn add_color(&mut self, color: Color) {

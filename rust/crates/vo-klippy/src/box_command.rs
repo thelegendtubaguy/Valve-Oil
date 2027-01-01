@@ -55,13 +55,13 @@ fn fail<T>(out: &mut Out, parts: &[&[u8]]) -> Checked<T> {
 }
 
 /// A slot's name on the Box, such as 1A.
-fn label(slot: i64) -> [u8; 2] {
+pub(crate) fn label(slot: i64) -> [u8; 2] {
     let slot = slot.clamp(0, EXTERNAL_SLOT - 1) as u8;
     [b'1' + slot / 4, b'A' + slot % 4]
 }
 
 /// A JSON string's text as UTF-16, its escapes undone, to compare texts that were escaped differently.
-fn units(text: &[u8]) -> impl Iterator<Item = u16> + '_ {
+pub(crate) fn units(text: &[u8]) -> impl Iterator<Item = u16> + '_ {
     let mut rest = core::str::from_utf8(text).unwrap_or("").chars();
     let mut low = None;
     core::iter::from_fn(move || {
@@ -99,7 +99,7 @@ fn is_color(text: &[u8]) -> bool {
 }
 
 /// An ID shaped like QFA00, the only shape a tag has room for.
-fn is_filament_id(id: &[u8]) -> bool {
+pub(crate) fn is_filament_id(id: &[u8]) -> bool {
     matches!(id, [b'Q', b'F', kind, tens, ones]
         if kind.is_ascii_uppercase() && tens.is_ascii_digit() && ones.is_ascii_digit())
 }

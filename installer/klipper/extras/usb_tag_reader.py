@@ -207,7 +207,7 @@ class UsbTagReader:
         session = reader.poll()
         if session is None:
             return
-        read = box_rfid.tag_read(self.walker.read_with(UsbCard(session)), box_rfid.CATALOG)
+        read = box_rfid.tag_read(self.walker.read_with(UsbCard(session)))
         complete = read.status == 1 and read.layout != "read_failed"
         reader.finish(session, complete)
         self._post(self._apply, read, reader.device.describe())

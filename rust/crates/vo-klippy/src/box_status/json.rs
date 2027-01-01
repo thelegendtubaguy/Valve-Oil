@@ -67,6 +67,8 @@ fn value_len(text: &[u8]) -> Option<usize> {
 }
 
 impl<'a> Json<'a> {
+    pub(crate) const TRUE: Self = Self(b"true");
+
     /// The value in `text`, or None when there is no whole one.
     pub(crate) fn new(text: &'a [u8]) -> Option<Self> {
         let text = text.get(blank(text)..)?;

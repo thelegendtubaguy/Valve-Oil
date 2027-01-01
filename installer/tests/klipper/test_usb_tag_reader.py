@@ -66,7 +66,7 @@ def box_read(tag):
     while True:
         out = walker.step(link.reactor.monotonic())
         if out.doing == klipper_rfid.DONE:
-            return box_rfid.tag_read(walker.found, box_rfid.CATALOG)
+            return box_rfid.tag_read(walker.found)
         link.reactor.advance(out.wait)
 
 
@@ -89,8 +89,7 @@ class SameReadTest(unittest.TestCase):
             with self.subTest(name):
                 box = box_read(make())
                 reader = usb_reader(FakeCcid(make()), root)
-                usb = box_rfid.tag_read(klipper_rfid.Walker().read_with(usb_tag_reader.UsbCard(reader.poll())),
-                                        box_rfid.CATALOG)
+                usb = box_rfid.tag_read(klipper_rfid.Walker().read_with(usb_tag_reader.UsbCard(reader.poll())))
                 self.assertEqual(usb, box)
                 self.assertNotIn(box.layout, ("read_failed", None))
 
@@ -129,7 +128,7 @@ class Box:
     """vo_box_rfid as vo_usb_tag_reader uses it: the filament database, named, and capture."""
 
     def __init__(self, printer):
-        self.database = box_rfid.FilamentDatabase(printer, "/nonexistent", box_rfid.CATALOG)
+        self.database = box_rfid.FilamentDatabase(printer, "/nonexistent")
         self.captured = []
 
     def named(self, block, name):

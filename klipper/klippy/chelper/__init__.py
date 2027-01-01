@@ -350,6 +350,7 @@ defs_vo_klippy = """
         uint32_t codes[3];
         uint32_t color_count;
         uint8_t colors[15];
+        uint8_t spare;
     };
     struct vo_tag {
         int32_t status;
@@ -415,6 +416,12 @@ defs_vo_klippy = """
         uint16_t color_count;
         uint8_t colors[12];
     };
+    int32_t vo_box_tag_filament(const struct vo_tag_decoded *decoded
+        , int32_t layout, const uint8_t *library, uint32_t library_len
+        , const uint8_t *catalog, uint32_t catalog_len, double limit
+        , uint8_t *out, uint32_t room);
+    int32_t vo_box_tags(const uint8_t *call, uint32_t len, uint8_t *out
+        , uint32_t room);
     size_t vo_tag_bytes(void);
     size_t vo_tag_found_bytes(void);
     int32_t vo_tag_init(void *state, size_t bytes
