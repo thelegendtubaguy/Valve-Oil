@@ -11,7 +11,7 @@ Contract: `openspec/contracts/gcode-paths/homing-plus5.path.json`
 
 Condition: `X, Y, and Z are homed, or Z alone before X and Y are; Y first, straight forward from the chute`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:112-123`
+Source: `installer/klipper/printers/plus5/homing.cfg:119-130`
 
 Direct visible macro calls in branch slice:
 
@@ -43,7 +43,7 @@ Forbidden patterns:
 
 Condition: `X and Y, or X alone with Y unhomed, are homed without Z; Y first, straight forward from the chute`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:124-131`
+Source: `installer/klipper/printers/plus5/homing.cfg:131-138`
 
 Direct visible macro calls in branch slice:
 
@@ -66,11 +66,11 @@ Forbidden patterns:
 - `_VO_HOME_Z_FROM_SAFE_POINT`
 - `G28`
 
-### lone_x_homes_y_first_while_y_is_unhomed
+### made_up_positions_count_as_unhomed
 
-Condition: `X alone; with Y unhomed it is an X/Y home, Y first`
+Condition: `every homing request; an axis a full home gave a made-up position counts as unhomed until a home finds it`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:90-91`
+Source: `installer/klipper/printers/plus5/homing.cfg:70-94`
 
 Direct visible macro calls in branch slice:
 
@@ -78,14 +78,29 @@ Direct visible macro calls in branch slice:
 
 Ordered invariants:
 
-- `{% set xy_home = has_x and (has_y or 'y' not in homed) and not has_z %}`
-- `{% set x_only = has_x and not has_y and not has_z and 'y' in homed %}`
+- `{% set known = homed|reject('in', printer["gcode_macro _vo_printer"].homing_positions_unknown|string)|join() %}`
+- `{% set xy_homed = 'x' in known and 'y' in known %}`
+
+### lone_x_homes_y_first_while_y_is_unhomed
+
+Condition: `X alone; with Y unhomed it is an X/Y home, Y first`
+
+Source: `installer/klipper/printers/plus5/homing.cfg:97-98`
+
+Direct visible macro calls in branch slice:
+
+- none
+
+Ordered invariants:
+
+- `{% set xy_home = has_x and (has_y or 'y' not in known) and not has_z %}`
+- `{% set x_only = has_x and not has_y and not has_z and 'y' in known %}`
 
 ### x_alone_leaves_the_chute_first
 
 Condition: `X alone with Y homed; straight forward out of the chute before X moves`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:137-145`
+Source: `installer/klipper/printers/plus5/homing.cfg:144-152`
 
 Direct visible macro calls in branch slice:
 
@@ -110,7 +125,7 @@ Forbidden patterns:
 
 Condition: `Z alone with X and Y already homed`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:146-149`
+Source: `installer/klipper/printers/plus5/homing.cfg:153-156`
 
 Direct visible macro calls in branch slice:
 
@@ -132,7 +147,7 @@ Forbidden patterns:
 
 Condition: `the end of every homing request; nothing after it can raise and leave homing acceleration set`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:153-154`
+Source: `installer/klipper/printers/plus5/homing.cfg:164-165`
 
 Direct visible macro calls in branch slice:
 
@@ -150,7 +165,7 @@ Forbidden patterns:
 
 Condition: `Y homes against the frame at the lower motor current, then backs off`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:21-32`
+Source: `installer/klipper/printers/plus5/homing.cfg:22-33`
 
 Direct visible macro calls in branch slice:
 
@@ -175,7 +190,7 @@ Forbidden patterns:
 
 Condition: `X homes against the frame at the lower motor current, then backs off`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:37-48`
+Source: `installer/klipper/printers/plus5/homing.cfg:38-49`
 
 Direct visible macro calls in branch slice:
 
@@ -200,7 +215,7 @@ Forbidden patterns:
 
 Condition: `before a full home; X and Y don't move before they home`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:9-16`
+Source: `installer/klipper/printers/plus5/homing.cfg:9-17`
 
 Direct visible macro calls in branch slice:
 
