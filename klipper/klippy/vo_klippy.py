@@ -8,7 +8,7 @@
 # no Box.
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import array, logging, os
+import array, json, logging, os
 import chelper
 
 LIB_NAME = "vo_klippy.so"
@@ -28,6 +28,7 @@ SYMBOLS = ("vo_bulk_ring_bytes", "vo_bulk_ring_init", "vo_bulk_ring_sink",
            "vo_tag_filament", "vo_tag_ident",
            "vo_box_status_bytes", "vo_box_status_init",
            "vo_box_library_read", "vo_box_status_update",
+           "vo_box_command", "vo_box_slot_read",
            "vo_sweep_bytes", "vo_sweep_init", "vo_sweep_append",
            "vo_sweep_stop", "vo_sweep_generate")
 
@@ -70,6 +71,28 @@ def get_lib():
         _tried = True
         _loaded = _load()
     return _loaded
+
+# What a G-code command of a QIDI Box's comes to (box_command.rs), from the
+# saved values it may read and the filament library's text: {"run": [G-code]},
+# {"say": text}, {"fail": text} or {"values": {...}}.
+def box_command(gcmd, saved, library, list_name):
+    loaded = get_lib()
+    if loaded is None:
+        return {"fail": "%s needs Klipper's vo_klippy.so"
+                        % (gcmd.get_command(),)}
+    ffi, lib = loaded
+    call = json.dumps({
+        "name": gcmd.get_command(), "line": gcmd.get_commandline(),
+        "params": gcmd.get_command_parameters(), "saved": saved,
+        "list": list_name}, default=str).encode()
+    library = library.encode()
+    # Room for the line a few times over, in an error about it
+    out = ffi.new("uint8_t[]", 8192 + 4 * len(call))
+    count = lib.vo_box_command(call, len(call), library, len(library), out,
+                               len(out))
+    if count < 0:
+        return {"fail": "%s is too long" % (gcmd.get_command(),)}
+    return json.loads(ffi.buffer(out, count)[:])
 
 # Bytes of one sample in Shake&Tune's live view datagram, '<dfff'
 LIVE_SAMPLE_BYTES = 20

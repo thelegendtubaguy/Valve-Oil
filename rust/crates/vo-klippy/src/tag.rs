@@ -8,9 +8,9 @@ mod card;
 mod crypto;
 mod ident;
 mod json;
-mod layout;
+pub(crate) mod layout;
 pub mod link;
-mod slot;
+pub(crate) mod slot;
 mod text;
 
 #[cfg(test)]

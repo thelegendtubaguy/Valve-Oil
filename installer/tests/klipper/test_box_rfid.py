@@ -224,18 +224,20 @@ class Gcmd:
     error = CommandError
 
     def __init__(self, **params):
-        self.params, self.messages = params, []
+        self.params, self.messages = {name: str(value) for name, value in params.items()}, []
+        self.command = ""
 
-    def get(self, name, default=None):
-        if name not in self.params and default is None:
-            raise CommandError("missing " + name)
-        return str(self.params.get(name, default))
+    def get_command(self):
+        return self.command
 
-    def get_int(self, name, default=None, **kwargs):
-        return int(self.params.get(name, default))
+    def get_commandline(self):
+        return " ".join([self.command, *("%s=%s" % item for item in self.params.items())])
 
-    def get_float(self, name, default=None, **kwargs):
-        return float(self.params.get(name, default))
+    def get_command_parameters(self):
+        return self.params
+
+    def get(self, name):
+        return self.params[name]
 
     def respond_info(self, message):
         self.messages.append(message)
@@ -379,7 +381,10 @@ class Printer:
     def register_command(self, name, handler, desc=None):
         previous = self.commands.pop(name, None)
         if handler is not None:
-            self.commands[name] = handler
+            def run(gcmd):
+                gcmd.command = name
+                return handler(gcmd)
+            self.commands[name] = run
         return previous
 
     def lookup_objects(self, module):
@@ -443,6 +448,9 @@ class Library:
 
     def entries(self):
         return self.data
+
+    def text(self):
+        return json.dumps(self.data)
 
     def tag_filament(self, tag_id, tag_name):
         return self.tag_names.get((tag_id, tag_name))

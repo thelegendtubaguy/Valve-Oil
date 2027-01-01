@@ -45,6 +45,8 @@ impl Printer {
                 filaments: 0,
                 hub: 1,
                 toolhead: 0,
+                has_box: 1,
+                version: 0,
                 boxes: [reading; BOXES],
             },
         }
@@ -53,6 +55,7 @@ impl Printer {
     fn call(&mut self, room: usize) -> Result<String, i32> {
         self.input.saved = self.saved.as_ptr();
         self.input.saved_len = self.saved.len() as u32;
+        self.input.version = hash(self.saved.as_bytes()) as u32;
         self.input.library = LIBRARY.as_ptr();
         self.input.library_len = LIBRARY.len() as u32;
         self.input.index = self.index.as_ptr();
@@ -325,4 +328,39 @@ fn an_index_that_is_too_small_says_how_many_there_are() {
     assert_eq!(library::read(LIBRARY.as_bytes(), &mut index), 4);
     let mut index = [Entry::default(); 4];
     assert_eq!(library::read(LIBRARY.as_bytes(), &mut index), 3);
+}
+
+#[test]
+fn a_sensors_last_digit_changes_nothing() {
+    let mut printer = Printer::new(r#"{"box_count":1}"#);
+    printer.input.boxes[0].temperature = 2450;
+    assert!(printer.call(1 << 15).unwrap().contains("\"box0_aht20_temp\":24.5"));
+    for (temperature, shown) in [
+        (2459, ""),
+        (2441, ""),
+        (2460, "24.6"),
+        (2455, ""),
+        (0, "0.0"),
+        (5, ""),
+        (10, "0.1"),
+    ] {
+        printer.input.boxes[0].temperature = temperature;
+        let changed = printer.call(1 << 15).unwrap();
+        let expected = match shown {
+            "" => String::new(),
+            shown => format!("{{\"box\":{{\"box0_aht20_temp\":{shown}}}}}"),
+        };
+        assert_eq!(changed, expected, "{temperature}");
+    }
+}
+
+#[test]
+fn rs485_boxes_arent_counted() {
+    let mut printer = Printer::new(r#"{"box_count":2}"#);
+    printer.input.has_box = 0;
+    let status = printer.call(1 << 15).unwrap();
+    assert!(
+        status.contains("\"box_count\":0") && !status.contains("\"box_count\":2"),
+        "{status}"
+    );
 }

@@ -116,6 +116,7 @@ import json
 import logging
 import os
 import time
+import types
 
 from . import box_rfid as klipper_rfid
 from .vo_box_spool_roll import box_busy
@@ -128,16 +129,14 @@ DATABASE_DIR = "/home/qidi/QIDI_Client/resource/filament_config"  # QIDI's list,
 SKIP_INIT_READ = ".vo_skip_box_rfid_read"  # in printer_data; installer/runtime/startup_rfid_skip.py
 BOOT_ID = "/proc/sys/kernel/random/boot_id"
 MAX_AUTOMATIC_REPORTS = 20
-MAX_COLORS = 16  # a slot's, as many as the spool library keeps
 NAME_LENGTH = 28  # bytes a tag has for a filament's name
 TEST_INTERVAL = 0.2
-TURN_PIECE, TURN_SPEED, MAX_TURN = 10., 20., 2000.
+TURN_PIECE, TURN_SPEED = 10., 20.
 SCAN_TURN = 700.  # mm: one spool turn took 450 to 650 mm of backward slot motion (2026-11-16)
 SCAN_PARKED_POLLS = 20  # polls (200 mm) a tag at the reader when a scan starts must be gone for before it counts;
 # a tag passes in 10 to 30 mm of each 450 to 650 mm turn (2026-11-16)
 QIDI_READ_WAIT, QIDI_READ_POLL = 32., 0.3  # s: a slot's read polls every 0.3 s for up to 30 s
 WRITE_TURN = 800.  # a little over one turn of a full spool (450-650 mm on a Plus 5)
-WRITE_SECONDS = 60.  # turning by hand
 SLOT_READ_EVENT = "vo_box_rfid:slot_read"
 BLANK_TAGS, IGNORED_BLANK_TAGS = "vo_box_blank_tags", "vo_box_ignored_blank_tags"
 MAX_IGNORED_BLANK_TAGS = 64
@@ -205,6 +204,11 @@ class FilamentDatabase:
         maximum can't be read is taken as one it can."""
         value = nozzle_max(entry)
         return self.limit is None or value is None or value <= self.limit
+
+    def text(self):
+        """The list as JSON, as vo_klippy.so reads it."""
+        return json.dumps(self.entries()) if self._library() is None else \
+            self.printer.lookup_object("vo_filament_library").text()
 
     def entries(self):
         library = self._library()
@@ -831,9 +835,8 @@ class BoxRfid:
             raise self.printer.command_error("QIDI is reading slot %s's tag; try again when it finishes." % (label,))
 
     def cmd_VO_BOX_RFID_REPORT(self, gcmd):
-        slot = gcmd.get_int("SLOT", minval=0, maxval=15)
-        seconds = gcmd.get_float("SECONDS", 60., minval=1., maxval=300.)
-        label = slot_label(slot)
+        values = self._checked(gcmd)
+        slot, label, seconds = values.slot, values.label, values.seconds
         reader = self._slot_reader(gcmd, slot, label)
         gcmd.respond_info("Reading slot %s's spool tag for up to %d s. Turn the spool slowly by hand, "
                           "with no filament fed." % (label, seconds))
@@ -864,40 +867,26 @@ class BoxRfid:
     def _job_update(self, **fields):
         self.job = dict(self.job, **fields)
 
-    def _tag_area(self, gcmd, filament_id, colors, with_name, layout="qidi"):
-        """What to write for FILAMENT_ID (TagData): its QIDI block and, with
-        WITH_NAME, its database name, or with LAYOUT openspool its OpenSpool
-        record."""
-        filament_id = str(filament_id).strip().upper()
-        name = self.database.name_for(filament_id)
-        if not is_filament_id(filament_id) or name is None:
-            raise gcmd.error("%s isn't in %s." % (filament_id, self.database.list_name()))
-        colors = [str(c).strip().lstrip("#").upper() for c in colors if str(c).strip()]
-        # A tag takes the first four. The slot can have more.
-        if not 1 <= len(colors) <= MAX_COLORS or not all(
-                len(c) == 6 and all(x in "0123456789ABCDEF" for x in c) for c in colors):
-            raise gcmd.error("COLORS takes one to %d RGB colors, such as FF0000,00FF00." % (MAX_COLORS,))
-        if layout == "openspool":
-            entry = self.database.entries().get(name)
-            if not hasattr(entry, "get") or not str(entry.get("type") or "").strip():
-                raise gcmd.error("%s has no filament type for an OpenSpool tag." % (name,))
-            try:
-                nozzle = [str(int(entry["nozzle_temperature"][i])) for i in (0, 1)]
-            except (KeyError, IndexError, TypeError, ValueError, OverflowError):
-                nozzle = None
-            return TagData("openspool", klipper_rfid.openspool_pages(
-                name, str(entry.get("filament_vendor") or ""), str(entry["type"]), nozzle, colors), name)
-        area = klipper_rfid.tag_area(filament_id, colors, name if with_name else None)
-        if area is None:
-            raise gcmd.error("%s is longer than the %d bytes a tag holds for the name." % (name, NAME_LENGTH))
-        return TagData("qidi", area, name)
+    def _checked(self, gcmd):
+        """The command's values, which vo_klippy.so checks (box_command.rs)."""
+        saved = {name: value for name, value in saved_variables(self.printer).items()
+                 if name.startswith(("filament_slot", "color_slot"))}
+        answer = klipper_rfid.vo_klippy.box_command(gcmd, saved, self.database.text(), self.database.list_name())
+        if "fail" in answer:
+            raise gcmd.error(answer["fail"])
+        return types.SimpleNamespace(**answer["values"])
 
     @staticmethod
-    def _format(gcmd):
-        layout = gcmd.get("FORMAT", "QIDI").strip().lower()
-        if layout not in ("qidi", "openspool"):
-            raise gcmd.error("FORMAT must be QIDI or OPENSPOOL.")
-        return layout
+    def _tag_area(gcmd, values):
+        """What to write for a command's checked filament (TagData): its QIDI block and, with WITH_NAME, its database
+        name, or its OpenSpool record."""
+        if values.format == "openspool":
+            return TagData("openspool", klipper_rfid.openspool_pages(
+                values.name, values.vendor, values.type, values.nozzle, values.colors), values.name)
+        area = klipper_rfid.tag_area(values.filament, values.colors, values.name if values.with_name else None)
+        if area is None:
+            raise gcmd.error("%s is longer than the %d bytes a tag holds for the name." % (values.name, NAME_LENGTH))
+        return TagData("qidi", area, values.name)
 
     def _turner(self, gcmd, slot, label):
         """vo_box_slot_jog when SLOT's spool may be turned now, else raise."""
@@ -913,18 +902,12 @@ class BoxRfid:
         return jog
 
     def cmd_VO_BOX_RFID_WRITE(self, gcmd):
-        slot = gcmd.get_int("SLOT", minval=0, maxval=15)
-        label = slot_label(slot)
+        values = self._checked(gcmd)
+        slot, label = values.slot, values.label
         reader = self._slot_reader(gcmd, slot, label)
-        variables = saved_variables(self.printer)
-        filament_id = gcmd.get("FILAMENT", "") or variables.get("filament_slot%d" % (slot,), "")
-        colors = gcmd.get("COLORS", "")
-        colors = colors.split(",") if colors else variables.get("color_slot%d" % (slot,))
-        area = self._tag_area(gcmd, filament_id, colors if isinstance(colors, list) else [],
-                              gcmd.get_int("NAME", 1, minval=0, maxval=1), self._format(gcmd))
-        seconds = gcmd.get_float("SECONDS", WRITE_SECONDS, minval=5., maxval=300.)
+        area = self._tag_area(gcmd, values)
         jog = self._turner(gcmd, slot, label) if self._slot_empty(slot) else None
-        self._job(gcmd, "write", slot, label, reader, seconds=seconds, area=area,
+        self._job(gcmd, "write", slot, label, reader, seconds=values.seconds, area=area,
                   turn=-WRITE_TURN if jog else 0., jog=jog)
 
     def _load_blank_tags(self):
@@ -1082,12 +1065,12 @@ class BoxRfid:
         return None
 
     def cmd_VO_BOX_RFID_BLANK_TAG(self, gcmd):
-        slot = gcmd.get_int("SLOT", minval=0, maxval=15)
-        label = slot_label(slot)
+        values = self._checked(gcmd)
+        slot, label = values.slot, values.label
         entry = self.blank_tags.get(slot)
         if entry is None:
             raise gcmd.error("Slot %s has no blank spool tag waiting for its filament." % (label,))
-        if gcmd.get_int("IGNORE", 0, minval=0, maxval=1):
+        if values.ignore:
             self.ignored_blank_tags = (self.ignored_blank_tags + [entry["tag"]])[-MAX_IGNORED_BLANK_TAGS:]
             self.blank_tags.pop(slot)
             self._save_blank_tags()
@@ -1100,9 +1083,7 @@ class BoxRfid:
             if used is None or slot in used:
                 raise gcmd.error("Slot %s isn't set while a print that may use it runs. Answer once it ends." % (
                     label,))
-        area = self._tag_area(gcmd, gcmd.get("FILAMENT"), gcmd.get("COLORS").split(","), True)
-        filament_id = klipper_rfid.filament(area.data[:16])[0]
-        colors = [color.strip().lstrip("#").upper() for color in gcmd.get("COLORS").split(",") if color.strip()]
+        area, filament_id, colors = self._tag_area(gcmd, values), values.filament, values.colors
         save_variable(self.printer, "filament_slot%d" % (slot,), filament_id)
         save_variable(self.printer, "color_slot%d" % (slot,), colors)
         self.blank_tags[slot] = dict(entry, filament=filament_id, colors=colors, name=area.name)
@@ -1116,8 +1097,8 @@ class BoxRfid:
             self._slot_read(slot)
 
     def cmd_VO_BOX_RFID_SCAN(self, gcmd):
-        slot = gcmd.get_int("SLOT", minval=0, maxval=15)
-        label = slot_label(slot)
+        values = self._checked(gcmd)
+        slot, label = values.slot, values.label
         reader = self._slot_reader(gcmd, slot, label)
         stepper = self.printer.lookup_object("box_stepper slot%d" % (slot,), None)
         if stepper is None:
@@ -1187,23 +1168,13 @@ class BoxRfid:
         return rfid.took_tag
 
     def cmd_VO_BOX_RFID_TEST(self, gcmd):
-        action = gcmd.get("ACTION", "SCAN").upper()
-        if action not in ("SCAN", "WRITE"):
-            raise gcmd.error("ACTION must be SCAN or WRITE.")
-        slot = gcmd.get_int("SLOT", minval=0, maxval=15)
-        seconds = gcmd.get_float("SECONDS", 15. if action == "SCAN" else 30., minval=1., maxval=120.)
-        label = slot_label(slot)
+        values = self._checked(gcmd)
+        slot, label, turn = values.slot, values.label, values.turn
         reader = self._slot_reader(gcmd, slot, label)
-        only = gcmd.get("TAG", "").strip().lower() or None
-        turn = gcmd.get_float("TURN", 0., minval=-MAX_TURN, maxval=MAX_TURN)
-        step = gcmd.get_float("STEP", TURN_PIECE, minval=2., maxval=50.)
         jog = self._turner(gcmd, slot, label) if turn else None
-        area = None
-        if action == "WRITE":
-            area = self._tag_area(gcmd, gcmd.get("FILAMENT"), gcmd.get("COLORS").split(","),
-                                  gcmd.get_int("NAME", 0, minval=0, maxval=1), self._format(gcmd))
-        self._job(gcmd, action.lower(), slot, label, reader, seconds=seconds, area=area, turn=turn,
-                  jog=jog, step=step, only=only, test=True)
+        area = self._tag_area(gcmd, values) if values.action == "write" else None
+        self._job(gcmd, values.action, slot, label, reader, seconds=values.seconds, area=area, turn=turn,
+                  jog=jog, step=values.step, only=values.only or None, test=True)
 
     def _job(self, gcmd, action, slot, label, reader, seconds, area=None, turn=0., jog=None,
              step=TURN_PIECE, only=None, test=False):

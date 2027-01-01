@@ -467,6 +467,8 @@ defs_vo_klippy = """
         uint32_t filaments;
         int32_t hub;
         int32_t toolhead;
+        int32_t has_box;
+        uint32_t version;
         struct vo_box_reading boxes[4];
     };
     size_t vo_box_status_bytes(void);
@@ -475,6 +477,11 @@ defs_vo_klippy = """
         , struct vo_box_filament *index, uint32_t room);
     int32_t vo_box_status_update(void *state
         , const struct vo_box_status_in *in, uint8_t *out, uint32_t room);
+    int32_t vo_box_command(const uint8_t *call, uint32_t len
+        , const uint8_t *library, uint32_t library_len
+        , uint8_t *out, uint32_t room);
+    int32_t vo_box_slot_read(int32_t end, const uint8_t *block, int32_t slot
+        , uint8_t *out, uint32_t room);
 
     typedef void (*vo_trapq_append_fn)(void *tq, double print_time
         , double accel_t, double cruise_t, double decel_t

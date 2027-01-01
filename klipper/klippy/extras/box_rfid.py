@@ -19,7 +19,7 @@
 # a slot's read always ends by itself, with the slot as it was when no tag
 # was found. Without the library no tag is read, and the slot's read ends at
 # once.
-import logging
+import json, logging
 import chelper, vo_klippy
 from . import bulk_sensor, bus
 
@@ -41,7 +41,7 @@ LOOK, LOOK_TWICE, READ, INSPECT, WRITE, REPORT, SLOT, QIDI_SLOT = range(1, 9)
 DONE, WAITING, EXCHANGE, QUESTION = range(4)
 LOOKED, WROTE = 1, 2
 # How a slot's read ends (slot.rs)
-ACCEPTED, NO_TAG, UNRECOGNIZED = 1, 2, 3
+ACCEPTED, NO_TAG = 1, 2
 # A block that is no use, for a tag that is there
 UNUSABLE = bytes(16)
 # The library's numbers for what it found (layout.rs and card.rs)
@@ -242,7 +242,7 @@ class BoxRFID:
             self._read, self.reactor.NOW)
     def stop_read(self):
         if self.read_rfid_timer is not None:
-            self._say_no_tag()
+            self._say_end(NO_TAG)
             self._stop()
     def _stop(self):
         timer, self.read_rfid_timer = self.read_rfid_timer, None
@@ -251,9 +251,20 @@ class BoxRFID:
         if self.is_reading:
             self.is_reading = False
             self.walker.stop()
-    def _say_no_tag(self):
-        self.gcode.respond_info("%s did not recognize the filament"
-                                % (self.stepper.stepper_label,))
+    # Says how the slot's read ended, and gives the slot what its tag names
+    def _say_end(self, end, block=bytes(16)):
+        stepper = self.stepper
+        ffi, lib = self.walker.ffi, self.walker.lib
+        out = ffi.new("uint8_t[]", 1024)
+        count = lib.vo_box_slot_read(end, block, int(stepper.stepper_name[4:]),
+                                     out, len(out))
+        answer = json.loads(ffi.buffer(out, max(count, 0))[:])
+        if "say" in answer:
+            self.gcode.respond_info(answer["say"])
+        else:
+            logging.info(answer["log"])
+        for name, value in answer.get("save", {}).items():
+            stepper.box_extras.save_variable(name, value)
     def _read(self, eventtime):
         try:
             waketime = self._step()
@@ -305,28 +316,12 @@ class BoxRFID:
                 return None
         return bytes(tag.block) if tag.has_block else None
     def _ended(self, found):
-        stepper, slot = self.stepper, found.slot
+        slot = found.slot
         self.read_rfid_timer = None
         self.took_tag = slot.end == ACCEPTED
-        if self.took_tag:
-            self._save(stepper, bytes(slot.block))
-        elif slot.end == UNRECOGNIZED:
-            self.gcode.respond_info("Unrecognized label read in %s"
-                                    % (stepper.stepper_label,))
-        else:
-            self._say_no_tag()
+        self._say_end(slot.end, bytes(slot.block))
         if self.listener is not None:
             self.listener.read_ended(found)
-    # Gives the slot the filament and colors a block names
-    def _save(self, stepper, block):
-        filament_id, colors = filament(block)
-        say = self.gcode.respond_info if block[2] >> 4 else logging.info
-        say("rfid_respond:filament_id=%s version=%d color_array=%s slot=%s" % (
-            filament_id, block[2] >> 4, colors, stepper.stepper_name))
-        number = stepper.stepper_name[4:]
-        save = stepper.box_extras.save_variable
-        save("filament_slot" + number, filament_id)
-        save("color_slot" + number, colors)
     # Runs one walk for a command and gives what it found. None while a slot's
     # read has the reader
     def run(self, what, **options):

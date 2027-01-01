@@ -8,7 +8,7 @@
 //!
 //! Nothing here can fail for what an operator saved. A value that isn't what its name says counts as unset.
 
-mod json;
+pub(crate) mod json;
 mod library;
 
 use core::ffi::c_void;
@@ -30,10 +30,13 @@ const EXTERNAL: usize = BOXES * SLOTS;
 /// A slot with no filament or color set.
 const DEFAULT_FILAMENT: &[u8] = b"QFA00";
 const DEFAULT_COLOR: &[u8] = b"FAFAFA";
+/// A Box's temperature is shown again once it moved this far, in hundredths of a degree, so the sensor's last digit
+/// doesn't send the status to every client once a second.
+const TEMP_STEP: u32 = 10;
 
 /// One Box's readings, `struct vo_box_reading`.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Reading {
     /// Hundredths of a degree.
     pub temperature: i32,
@@ -59,12 +62,28 @@ pub struct Input {
     pub hub: i32,
     /// Nonzero with filament at the toolhead.
     pub toolhead: i32,
+    /// Nonzero on a printer with a USB Box. Without one, `box_count` counted RS-485 Boxes.
+    pub has_box: i32,
+    /// A number the caller changes with `saved` or `library`.
+    pub version: u32,
     pub boxes: [Reading; BOXES],
+}
+
+/// What a status was made from.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Seen {
+    version: u32,
+    hub: i32,
+    toolhead: i32,
+    boxes: [Reading; BOXES],
 }
 
 #[repr(C)]
 struct State {
     magic: u32,
+    /// Nonzero once a status was made from `seen`.
+    is_made: u32,
+    seen: Seen,
     /// Each field's hash as last given, 0 for one never given.
     given: [u64; FIELDS],
 }
@@ -145,7 +164,7 @@ fn digit(value: usize) -> [u8; 1] {
 }
 
 /// `prefix` and a number below 100, a saved variable's name.
-fn numbered<'a>(buffer: &'a mut [u8; 24], prefix: &[u8], number: usize) -> &'a [u8] {
+pub(crate) fn numbered<'a>(buffer: &'a mut [u8; 24], prefix: &[u8], number: usize) -> &'a [u8] {
     let mut out = Out::new(buffer);
     out.put(prefix);
     out.int(number as i64);
@@ -238,7 +257,11 @@ fn update(given: &mut [u64; FIELDS], input: &Input, saved: Json, library: Librar
         at: 0,
     };
     let f = &mut fields;
-    let count = saved.get(b"box_count").int().unwrap_or(0).clamp(0, BOXES as i64);
+    let count = if input.has_box == 0 {
+        0
+    } else {
+        saved.get(b"box_count").int().unwrap_or(0).clamp(0, BOXES as i64)
+    };
     let present = |number: usize| (number as i64) < count;
     let inserted = |slot: usize| {
         let reading = input
@@ -446,7 +469,7 @@ fn external_spool(out: &mut Out, spool: &Spool) {
 ///
 /// # Safety
 /// `data` is null or points to `len` readable values that nothing writes while the result is used.
-unsafe fn slice<'a, T>(data: *const T, len: usize) -> Option<&'a [T]> {
+pub(crate) unsafe fn slice<'a, T>(data: *const T, len: usize) -> Option<&'a [T]> {
     if data.is_null() || !data.is_aligned() || len > isize::MAX as usize / size_of::<T>() {
         return None;
     }
@@ -458,7 +481,7 @@ unsafe fn slice<'a, T>(data: *const T, len: usize) -> Option<&'a [T]> {
 ///
 /// # Safety
 /// `data` is null or points to `len` writable, initialized values that nothing else uses while the result is.
-unsafe fn slice_mut<'a, T>(data: *mut T, len: usize) -> Option<&'a mut [T]> {
+pub(crate) unsafe fn slice_mut<'a, T>(data: *mut T, len: usize) -> Option<&'a mut [T]> {
     if data.is_null() || !data.is_aligned() || len > isize::MAX as usize / size_of::<T>() {
         return None;
     }
@@ -487,6 +510,8 @@ pub unsafe extern "C" fn vo_box_status_init(state: *mut c_void, bytes: usize) ->
     unsafe {
         status.write(State {
             magic: MAGIC,
+            is_made: 0,
+            seen: Seen::default(),
             given: [0; FIELDS],
         });
     }
@@ -541,8 +566,27 @@ pub unsafe extern "C" fn vo_box_status_update(state: *mut c_void, input: *const 
         text: text.unwrap_or(&[]),
         index: index.unwrap_or(&[]),
     };
-    match update(&mut status.given, input, saved, library, out) {
-        Some(len) => i32::try_from(len).unwrap_or(-2),
+    let mut input = *input;
+    for (reading, seen) in input.boxes.iter_mut().zip(&status.seen.boxes) {
+        let moved = reading.temperature.abs_diff(seen.temperature) >= TEMP_STEP;
+        if status.is_made != 0 && !moved && reading.temperature != 0 {
+            reading.temperature = seen.temperature;
+        }
+    }
+    let seen = Seen {
+        version: input.version,
+        hub: input.hub,
+        toolhead: input.toolhead,
+        boxes: input.boxes,
+    };
+    if status.is_made != 0 && status.seen == seen {
+        return 0;
+    }
+    match update(&mut status.given, &input, saved, library, out) {
+        Some(len) => {
+            (status.seen, status.is_made) = (seen, 1);
+            i32::try_from(len).unwrap_or(-2)
+        }
         None => -2,
     }
 }

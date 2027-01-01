@@ -125,7 +125,7 @@ was seen doing. `installer/tests/klipper/test_aht20_f_native.py` compares the tw
 
 The `vo_box_` functions (`src/box_status.rs`) make the status clients read as `multi_color_controller`. Klippy's module
 (`klippy/extras/multi_color_controller.py`) gives them the saved variables and the filament library as JSON, and the
-Box's sensors as numbers, when one of those changed.
+Box's sensors as numbers.
 
 ```c
 struct vo_box_filament { uint32_t name, name_len, entry, entry_len, id, id_len; };
@@ -139,20 +139,28 @@ struct vo_box_status_in {
     const uint8_t *library;         /* the filament library, QIDI's JSON */
     const struct vo_box_filament *index;
     uint32_t saved_len, library_len, filaments;
-    int32_t hub, toolhead;
+    int32_t hub, toolhead, has_box;
+    uint32_t version;               /* another number with each other saved or library */
     struct vo_box_reading boxes[4];
 };
 size_t vo_box_status_bytes(void);
 int32_t vo_box_status_init(void *state, size_t bytes);
 int32_t vo_box_library_read(const uint8_t *text, uint32_t len, struct vo_box_filament *index, uint32_t room);
 int32_t vo_box_status_update(void *state, const struct vo_box_status_in *in, uint8_t *out, uint32_t room);
+int32_t vo_box_command(const uint8_t *call, uint32_t len, const uint8_t *library, uint32_t library_len, uint8_t *out, uint32_t room);
+int32_t vo_box_slot_read(int32_t end, const uint8_t *block, int32_t slot, uint8_t *out, uint32_t room);
 ```
 
 - `vo_box_library_read` finds each filament's name, entry, and ID in the library's text, once for each text. A slot's
   filament is then looked up by its ID without reading the rest.
 - `vo_box_status_update` writes the fields that changed since the last call as one JSON object, which Klippy merges into
-  the status it has. It keeps a hash of each field for that, 3.8 KB. It returns 0 when none changed and -2 when `out` is
-  too small, after which the state has to be set up again.
+  the status it has. It keeps a hash of each field for that, 3.8 KB. It returns 0 when none changed, at once when its
+  readings and `version` are the last ones, and -2 when `out` is too small, after which the state has to be set up again.
+  A Box's temperature counts as another from 0.1 °C on.
+- `vo_box_command` (`src/box_command.rs`) checks a G-code command, its parameters as Klipper split them, and says what
+  Klipper is to do with it, as one of `{"run": [G-code]}`, `{"say": text}`, `{"fail": text}`, and `{"values": {...}}`.
+  It has the commands QIDI's module had and the `VO_BOX_RFID_` ones.
+- `vo_box_slot_read` gives the console's line for a slot's tag read and the variables it saves.
 - `src/box_status/json.rs` reads JSON in place and copies a string as it was written, escapes included. It allocates
   nothing and has no number formatting of `core`'s, which would add about 40 KB.
 

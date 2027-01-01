@@ -15,6 +15,7 @@
 #![cfg_attr(all(not(test), panic = "abort"), no_std)]
 
 pub mod aht20;
+pub mod box_command;
 pub mod box_status;
 mod round;
 pub mod sweep;
