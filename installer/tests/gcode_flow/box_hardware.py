@@ -1277,8 +1277,9 @@ class BoxHardware:
         hardware.press_button(self.printer, self.buffer_pin, self.level(self.buffer_pin), self.reactor.monotonic())
 
     def _draw_buffer(self, now, step_to):
-        """The extruder pulls a slot's filament out of the buffer, which asks until the Box has pushed."""
-        if self.buffer_by_hand or self.buffer_pin is None:
+        """The extruder pulls a slot's filament out of the buffer, which asks until the Box has pushed. Filament it
+        doesn't grip, which the load cell never responds to, stays where it is."""
+        if self.buffer_by_hand or self.buffer_pin is None or self.load_cell.respond_after is None:
             return
         slot = next((slot for slot, filament in self.filaments.items() if filament.sensed["gears"]), None)
         if slot is None or self.geared(slot):
