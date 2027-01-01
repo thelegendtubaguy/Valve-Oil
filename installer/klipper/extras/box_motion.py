@@ -994,6 +994,15 @@ class SlotMotion:
         logging.info("vo_box_motion: %s ungeared from the extruder",
                      slot_label(slot))
 
+    def switch_off(self, slot):
+        """Switch off SLOT's motor, which the extruder's moves switched on
+        while it was geared. A Valve Oil move leaves it as it found it."""
+        enable = self.printer.lookup_object("stepper_enable").lookup_enable(
+            self.hardware.stepper(slot).get_name())
+        if enable.is_motor_enabled():
+            enable.motor_disable(self.printer.lookup_object(
+                "toolhead").get_last_move_time())
+
 
 class SlotMover:
     """A timed slot move, on Valve Oil's own motion queue run from a timer,

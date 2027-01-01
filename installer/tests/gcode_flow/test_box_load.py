@@ -186,6 +186,7 @@ class LoadTests(checks.FlowTestCase):
                 self.assertEqual(printer.variables()["slot1"], -2)
                 self.assertEqual((task(printer)["current_step"], task(printer)["is_paused"]), ("BOX_LOAD", True))
                 self.assertFalse(box(printer).motion.geared(1))
+                self.assertFalse(printer.vendor.powered("slot1"), "the slot's motor stays hot until a print's end")
                 checks.assert_purges_only_at_the_chute(self, printer, 0, len(printer.toolhead.moves))
                 checks.assert_no_errors(self, printer, codes=("QDE_004_006",))
 
@@ -216,6 +217,7 @@ class LoadTests(checks.FlowTestCase):
                     self.assertEqual((variables["slot0"], variables["slot_sync"]), (-2, "slot-1"))
                     self.assertAlmostEqual(shaken(printer), CELL_SHAKE, places=3)
                     self.assertFalse(box(printer).motion.geared(0))
+                    self.assertFalse(printer.vendor.powered("slot0"))
                     self.assertEqual(task(printer)["current_step"], "BOX_LOAD")
                     checks.assert_purges_only_at_the_chute(self, printer, 0, len(printer.toolhead.moves))
                     checks.assert_no_errors(self, printer, codes=("QDE_004_024",))
