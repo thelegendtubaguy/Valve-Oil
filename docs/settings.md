@@ -221,13 +221,13 @@ Every option is in [Moonraker's MQTT documentation](https://moonraker.readthedoc
 
 | Command | What it does |
 |---|---|
-| [`~/valve-oil/moonruster.sh on`, `off`, `status`](moonruster.md) | Runs Moonruster in place of QIDI's Moonraker, puts QIDI's back, or says which one runs. |
+| [`~/valve-oil/moonruster.sh on`, `off`, `status`](moonruster.md) | Runs Moonruster in place of QIDI's Moonraker, which is the default, keeps QIDI's, or says which one runs. |
 
 ## QIDI's AI detection
 
 QIDI's AI detection, which watches the camera for spaghetti and objects left on the bed, is always off with Valve Oil. On the Max 4 it runs on the printer, and every install and update turns off its service, `algo_app`. The service can use about 190 MB of the printer's 486 MB of memory during a print. Nothing on the Plus 5 or Smart 5 runs detection. On the Max 4, a QIDI firmware update starts the service again. After one that Valve Oil runs, Valve Oil's install turns it straight back off.
 
-Valve Oil also keeps QIDI's AI detection settings in Moonraker off, on every printer. Each attempt to turn one on is answered with off and logged in `moonraker.log` as `vo_moonraker_fixes: ai.noodle_detection set to ... was answered with 0; QIDI's AI detection stays off`, with that setting's name.
+Valve Oil also keeps QIDI's AI detection settings in Moonraker off, on every printer. Each attempt to turn one on is answered with off and logged in `moonraker.log` with that setting's name, such as `ai.noodle_detection`.
 
 Uninstall puts the service back as Valve Oil found it when you choose to undo the [OS optimizations](install.md#os-optimizations), and `--keep-system-optimizations` keeps it off. Those settings stay off until you turn them on.
 

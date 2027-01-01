@@ -175,6 +175,8 @@ npm run build     # also runs the lint and scripts/check-i18n.mjs
 
 `npm run typecheck` checks `src` with the browser's types only (`tsconfig.app.json`), so app code can't use Node's `process` or `NodeJS` types. The tests (`tsconfig.test.json`) also get Node's, and `vite.config.ts` and `scripts/` (`tsconfig.node.json`) get Node's and no DOM.
 
+`tsc` is TypeScript 7, installed as `@typescript/native`. The `typescript` package is TypeScript 6, because typescript-eslint and `scripts/check-i18n.mjs` need its API. Keep both until neither does.
+
 Tests run in Node. A component test that needs a document starts with `// @vitest-environment happy-dom` and renders with `render` from `src/test/dom.ts`, as `src/components/box/SlotPanel.test.ts` does.
 
 A spec ported from Fluidd or its fork keeps its `__tests__` folder and file name (`src/qidi/__tests__/qidi-box.test.ts` is the fork's `qidi-box.spec.ts`), so it can be compared with the source. The UI's own tests sit beside the file they test (`fs.test.ts` beside `fs.ts`), and a screen's small files can share one, as in `src/components/system/system.test.ts`. Every function that builds a command for the printer needs a test of the exact text it sends, so it goes in a module that doesn't import `src/state/printer.ts`, which reads the page's address when loaded: `src/state/box-model.ts`, `src/state/preset-gcode.ts`, `src/components/control/gcode.ts`. A test that needs `runGcode` stubs `location` first, as `gcode.test.ts` does.

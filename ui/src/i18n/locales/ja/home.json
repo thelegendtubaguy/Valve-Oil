@@ -136,6 +136,7 @@
     "camera": "カメラ",
     "layers": "レイヤー",
     "unavailable": "カメラを利用できません",
+    "cant_play": "このブラウザーではこのカメラのストリームを再生できません",
     "full_screen": "全画面",
     "change": "カメラを切り替え（表示中: {{name}}）",
     "side_by_side": "並べて表示",

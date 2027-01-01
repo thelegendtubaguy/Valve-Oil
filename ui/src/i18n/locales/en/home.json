@@ -136,6 +136,7 @@
     "camera": "Camera",
     "layers": "Layers",
     "unavailable": "Camera unavailable",
+    "cant_play": "This browser can't play this camera's stream",
     "full_screen": "Full screen",
     "change": "Change camera, showing {{name}}",
     "side_by_side": "Side by side",

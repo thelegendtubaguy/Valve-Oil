@@ -234,6 +234,19 @@ def uninstall(run: Run) -> None:
                   urlopen=run.urlopen(), environ=printer.env, run=run.host)
 
 
+def moonruster_switch(run: Run) -> None:
+    """`./moonruster.sh off`, which keeps QIDI's Moonraker, and `./moonruster.sh on` after it. A printer without an
+    install refuses neither: the operator may run both from an unpacked bundle."""
+    from installer.runtime import moonruster
+
+    _start(run)
+    _ask_password(run)
+    printer = run.printer
+    for action in ("off", "on"):
+        moonruster.run_moonruster(paths=printer.paths, reporter=run.reporter, action=action, environ=printer.env,
+                                  input_stream=Operator(run), run=run.host, urlopen=run.urlopen())
+
+
 def migrate(run: Run) -> None:
     """The move from the tltg names, which every command-line run and the add-ons command make first
     (earlier_names.migrate_when_free), alone, as an add-ons run or a run stopped right after it leaves it."""
@@ -710,6 +723,7 @@ OPERATIONS: dict[str, tuple[Callable[[Run], None], Callable[[Run], None]]] = {
     "restore": (restore, restore),
     "usb_install": (usb_install, usb_install),
     "migrate": (migrate, install),
+    "moonruster": (moonruster_switch, install),
     "firmware_update": (install, install),
 }
 # The QIDI firmware an operation starts on, when it isn't the printer's newest (start_states.FIRMWARE): a firmware

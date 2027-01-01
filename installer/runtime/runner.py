@@ -800,14 +800,15 @@ def _execute_install(
         environ=environ,
         run=run,
     )
-    moonruster.refresh(paths=paths, reporter=reporter, environ=environ, input_stream=input_stream, run=run,
-                       urlopen=urlopen)
     # The update check runs the bundle in the printer user's home; it is this one from now on.
     settle_installed_bundle(paths, environ)
     apply_auto_update_answer(paths=paths, reporter=reporter, answer=auto_updates, environ=environ)
     camera.after_install(paths, reporter=reporter, urlopen=urlopen)
     # Valve Oil's own Shake&Tune replaces one installed by hand, before Klipper restarts on the installed files.
     shaketune_takeover.remove_hand_install(paths, reporter=reporter, urlopen=urlopen)
+    # After what changes moonraker.conf, which Moonruster has to be able to use, and while Klipper still runs.
+    moonruster.settle(paths=paths, reporter=reporter, environ=environ, input_stream=input_stream, run=run,
+                      urlopen=urlopen)
     progress.step(progress.RESTART_KLIPPER, reporter)
     if klipper_halted:
         pass  # restarted on the installed files before anything else changed

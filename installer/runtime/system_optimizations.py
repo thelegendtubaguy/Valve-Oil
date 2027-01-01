@@ -4730,9 +4730,20 @@ class _ServiceRestarts:
             if self._reporter is not None:
                 action = "Reloading" if service in RELOAD_SERVICES else "Restarting"
                 self._reporter.line(f"  {action} {SERVICE_NAMES.get(service, service)}...")
+            if service == MOONRAKER_SERVICE:
+                self._restart_moonraker(required=pending[service])
+                continue
             _restart_service(service, paths=self._paths, sudo_password=self._sudo_password, run=self._run,
                              required=pending[service])
-            if service == MOONRAKER_SERVICE and not self._moonraker_answers() and pending[service]:
+
+    def _restart_moonraker(self, *, required: bool) -> None:
+        """QIDI's Moonraker, with the changes just made to it, also where Moonruster runs in its place."""
+        from . import moonruster
+
+        with moonruster.qidis_start(self._paths, self._root):
+            _restart_service(MOONRAKER_SERVICE, paths=self._paths, sudo_password=self._sudo_password, run=self._run,
+                             required=required)
+            if not self._moonraker_answers() and required:
                 raise SystemOptimizationError("Moonraker did not answer after its restart.")
 
     def _restart_touchscreen(self, requested: dict[str, bool]) -> None:

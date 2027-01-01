@@ -30,6 +30,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import tarfile
 import tempfile
 from dataclasses import dataclass, field
@@ -132,9 +133,22 @@ def fixture(printer: str, firmware: str | None = None) -> Fixture:
     if firmware != manifest.printer_for_firmware(firmware).target_firmware.version:
         manifest = _pin_firmware_update(manifest, printer, firmware)
     patches.extend(_offline(manifest))
+    patches.append(_moonruster())
     bundle, archive = release()
     return Fixture(printer=printer, firmware=firmware, manifest=manifest, patches=patches,
                    templates={"_qidi_klipper": scratch, "_bundle": bundle, "_archive": archive})
+
+
+def _moonruster():
+    """A stand-in for Moonruster's program, which the bundle has and a checkout hasn't. The stand-ins start it only as
+    far as the launcher's exec (installer/tests/host/moonraker_unit.py)."""
+    from unittest import mock
+
+    from installer.runtime import moonruster
+
+    program = temp_path("vo-safety-moonruster-") / "moonruster"
+    program.write_bytes(b"\x7fELF Moonruster")
+    return mock.patch.object(moonruster, "PROGRAM", program)
 
 
 def _offline(manifest) -> list:
@@ -304,7 +318,8 @@ RELEASE_FILES = ("installer/package.yaml", "installer/supported_upgrade_sources.
                  "installer/runtime/bundle_swap.py", "installer/runtime/bootstrap.py", "installer/stock",
                  "installer/klipper/macros", "installer/klipper/printers",
                  "firmware/thr-02.02.01.08.json", "firmware/thr-02.02.01.09.json",
-                 "firmware/max4-box-valve-oil-v5.json", "firmware/max4-mcu-valve-oil-v1.json")
+                 "firmware/max4-box-valve-oil-v5.json", "firmware/max4-mcu-valve-oil-v1.json",
+                 "firmware/smart5-mcu-valve-oil-v1.json")
 RELEASE_SCRIPTS = {"install.sh": "installer/release/install.sh", "auto-update.sh": "installer/release/auto-update.sh",
                    "restore.sh": "installer/release/restore.sh"}
 
@@ -455,6 +470,21 @@ def _build_stock_tree(root: Path, fix: Fixture) -> None:
                    "etc/default", "etc/profile.d", "etc/update-motd.d"):
         (root / folder).mkdir(parents=True, exist_ok=True)
     _qidi_animations(root, fix)
+    _qidi_moonraker(root)
+
+
+def _qidi_moonraker(root: Path) -> None:
+    """QIDI's moonraker.service, and Moonraker's database."""
+    unit = root / "etc/systemd/system/moonraker.service"
+    unit.write_text("[Unit]\nDescription=API Server for Klipper SV1\n\n[Service]\nType=simple\nUser=qidi\n"
+                    "RemainAfterExit=yes\nEnvironmentFile=/home/qidi/printer_data/systemd/moonraker.env\n"
+                    "ExecStart=/home/qidi/moonraker-env/bin/python $MOONRAKER_ARGS\nRestart=always\nRestartSec=10\n",
+                    encoding="utf-8")
+    path = root / PRINTER_DATA / "database/moonraker-sql.db"
+    path.parent.mkdir(exist_ok=True)
+    with contextlib.closing(sqlite3.connect(path)) as database, database:
+        database.execute("CREATE TABLE job_history (filename TEXT)")
+        database.execute("INSERT INTO job_history VALUES ('benchy.gcode')")
 
 
 # The animations and folders QIDI's touchscreen app lacks, by printer, as QIDI's SOC packages hold the app: the Plus 5's
