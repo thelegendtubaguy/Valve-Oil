@@ -430,9 +430,10 @@ fn heat_boxes(call: &Call, out: &mut Out) -> Checked<()> {
     Ok(())
 }
 
+/// With Use QIDI Box off too, since a print that goes on from the external spool turns it off.
 fn cool_boxes(call: &Call, out: &mut Out) -> Checked<()> {
     let heats = heated(call);
-    put_heat(out, heats.map(|heats| (heats && is_used(call)).then_some(0)), heats);
+    put_heat(out, heats.map(|heats| heats.then_some(0)), heats);
     Ok(())
 }
 

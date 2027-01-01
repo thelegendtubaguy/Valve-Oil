@@ -120,7 +120,11 @@ fn only_the_boxes_a_print_heated_cool() {
         r#"{"run":["SET_HEATER_TEMPERATURE HEATER=heater_box2 TARGET=0"],"heated":[2]}"#
     );
     assert_eq!(cool(r#""enable_box":1,"heated":[]"#), r#"{"run":[],"heated":[]}"#);
-    assert_eq!(cool(r#""enable_box":0,"heated":[2]"#), r#"{"run":[],"heated":[2]}"#);
+    // QIDI's module leaves this one on.
+    assert_eq!(
+        cool(r#""enable_box":0,"heated":[2]"#),
+        r#"{"run":["SET_HEATER_TEMPERATURE HEATER=heater_box2 TARGET=0"],"heated":[2]}"#
+    );
 }
 
 #[test]

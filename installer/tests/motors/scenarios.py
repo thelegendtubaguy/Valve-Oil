@@ -391,6 +391,7 @@ def stall_never_comes(run):
     """The motor never looks stalled. X is pushed along the whole of its homing move."""
     run.board.stalled = lambda axis, when: False
     run.step("G28 X")
+    run.wait(.1)
     run.note(currents=run.board.currents)
     run.step("G28 Y")
 
@@ -400,6 +401,7 @@ def stall_comes_at_once(run):
     """The motor looks stalled from the first look on, in the middle of the bed."""
     run.board.stalled = lambda axis, when: True
     run.step("G28 X")
+    run.wait(.1)
     run.note(currents=run.board.currents)
 
 
@@ -409,6 +411,20 @@ def stall_already_at_the_end(run):
     run.step("G28 X")
     run.step("SET_STEPPER_ENABLE STEPPER=stepper_x ENABLE=0")
     run.step("G28 X")
+
+
+@smart5
+def stall_at_once_around_a_failed_home(run):
+    """X's touch starts at its end, Y's home fails, and X's next touch starts at its end again. The motors were off in
+    between, so the two say nothing of X's cable."""
+    usual = run.board.stalled
+    run.step("SET_SECOND_HOMING ENABLE=0")
+    for stalled, script in ((lambda axis, when: True, "G28 X"), (lambda axis, when: False, "G28 Y"),
+                            (lambda axis, when: True, "G28 X")):
+        run.board.stalled = stalled
+        run.step(script)
+    run.board.stalled = usual
+    run.step("SET_SECOND_HOMING ENABLE=1")
 
 
 @smart5

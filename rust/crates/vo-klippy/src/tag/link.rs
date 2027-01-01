@@ -751,10 +751,13 @@ pub unsafe extern "C" fn vo_tag_start(
         return -1;
     }
     let started = reader.locked(|inner| {
+        // A stop that came while the serial thread was at the walk.
+        if reader.stop.swap(0, Ordering::Relaxed) != 0 {
+            Reader::drop_walk(inner);
+        }
         if inner.running.get() {
             return false;
         }
-        reader.stop.store(0, Ordering::Relaxed);
         if what == WRITE {
             // SAFETY: no walk runs that reads it, and the caller gives `len` bytes.
             unsafe { ptr::copy_nonoverlapping(data, inner.data.get().cast::<u8>(), len) };

@@ -43,8 +43,10 @@ class CopiedEndstop:
         state = self.read()
         if state != self.copied:
             self.copied = state
+            # Not from eventtime, which is old when another timer ran long. A
+            # board can shut down over a change that comes too late.
             self.output.set_digital(self.output.get_mcu().estimated_print_time(
-                eventtime) + COPY_LEAD, state)
+                self.reactor.monotonic()) + COPY_LEAD, state)
         return eventtime + COPY_TIME
     @contextlib.contextmanager
     def copying(self):

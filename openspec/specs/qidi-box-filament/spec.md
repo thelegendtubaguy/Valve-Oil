@@ -179,6 +179,10 @@ Valve Oil's Klipper SHALL run the commands that slicers, QIDI Studio, Fluidd, an
 - **AND** it doesn't heat when one of those filaments stands no heat, such as PLA
 - **AND** a tool with no slot, or a temperature that isn't a whole number, only says so on the console, and the print goes on
 
+#### Scenario: A print that went on from the external spool fails
+- **WHEN** a print's `BOX_TEMP_SET` heated a Box, the print went on from the external spool, which turns Use QIDI Box off, and it ends with an error
+- **THEN** the Box turns off, where QIDI's module left it on
+
 #### Scenario: A flush before a print
 - **WHEN** QIDI's stock start G-code sends `EXTRUSION_AND_FLUSH` with the hotend's temperature
 - **THEN** the nozzle flushes at the higher of that and the top of the last loaded filament's nozzle range

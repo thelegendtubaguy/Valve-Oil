@@ -110,7 +110,7 @@ class FilamentLibrary:
 
     def text(self):
         """The library as JSON, {display name: QIDI entry}."""
-        return "{%s}" % ",".join("%s:%s" % (json.dumps(name), entry) for filament_id, name, entry in self.rows[0]
+        return "{%s}" % ",".join("%s:%s" % (json.dumps(name, ensure_ascii=False), entry) for filament_id, name, entry in self.rows[0]
                                  if self.names.get(filament_id) == name)
 
     def by_id(self, filament_id):

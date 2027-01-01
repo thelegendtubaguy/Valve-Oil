@@ -729,7 +729,14 @@ class LoadFlows:
         for index in range(BASELINE_READINGS):
             if index:
                 self.engine.wait(BASELINE_PERIOD)
-            readings.append(self._read_mv())
+            try:
+                readings.append(self._read_mv())
+            except self.printer.command_error:
+                logging.exception("vo_box_motion: reading the load cell "
+                                  "failed")
+        if not readings:
+            raise self.printer.command_error(
+                "The toolhead load cell gave no readings")
         return statistics.median(readings)
 
     def _check(self, extrusions, diff_mv, name):

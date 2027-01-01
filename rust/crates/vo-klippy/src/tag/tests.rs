@@ -196,6 +196,16 @@ unsafe extern "C" fn send(queue: *mut c_void, _: *mut c_void, data: *const u8, l
     // SAFETY: the rig's own queue, and a whole message.
     let (queue, message) = unsafe { (&*queue.cast::<Sent>(), core::slice::from_raw_parts(data, len as usize)) };
     queue.lock().unwrap().push(message.to_vec());
+    let reader = STOPPED_IN_SEND.replace(core::ptr::null_mut());
+    if !reader.is_null() {
+        // SAFETY: the test's own reader, which is there until the test ends.
+        unsafe { vo_tag_stop(reader) };
+    }
+}
+
+std::thread_local! {
+    /// A reader to stop as it sends, as when the caller stops it while the serial thread is at its walk.
+    static STOPPED_IN_SEND: core::cell::Cell<*mut c_void> = const { core::cell::Cell::new(core::ptr::null_mut()) };
 }
 
 /// A reader in memory as Klippy gives it, on a link that keeps what is sent.
@@ -555,6 +565,17 @@ fn the_serial_thread_reads_a_tag_while_the_main_thread_looks_on() {
         }
         over.store(true, Ordering::Release);
     });
+}
+
+#[test]
+fn a_reader_stopped_while_it_sends_starts_again() {
+    let mut rig = Rig::new([true; 3]);
+    assert_eq!(rig.start(LOOK, None, &[], false), 0);
+    STOPPED_IN_SEND.set(rig.state());
+    rig.step();
+    assert!(STOPPED_IN_SEND.get().is_null() && rig.sent().is_some());
+    assert_eq!(rig.start(LOOK, None, &[], false), 0);
+    assert_eq!(rig.start(LOOK, None, &[], false), -2);
 }
 
 #[test]

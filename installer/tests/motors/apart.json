@@ -1,13 +1,26 @@
 {
+ "bus_commands": {
+  "seen": [
+   "steps[0].took: 0.0 -> 0.5",
+   "steps[1].took: 0.0 -> 0.5",
+   "steps[2].took: 0.0 -> 0.5",
+   "steps[18].took: 0.0 -> 0.50099",
+   "steps[19].took: 0.0 -> 0.5",
+   "steps[20].took: 0.0 -> 0.5",
+   "steps[21].took: 0.0 -> 0.5"
+  ],
+  "all": "05751f1578c299aa6036e7090ff8efbf6ee88b82fdeec23ffcaf02329bd4f607"
+ },
  "bus_position_error_reset": {
   "seen": [
-   "steps[1].took: 0.0 -> 0.451",
-   "steps[4].triggers[0][0]: 27.97012 -> 28.42112",
-   "steps[4].triggers[1][0]: 30.58912 -> 31.04012",
-   "steps[4].triggers[2][0]: 35.37167 -> 35.82267",
-   "steps[4].triggers[3][0]: 37.99115 -> 38.44215"
+   "steps[1].took: 0.0 -> 0.951",
+   "steps[3].took: 3.89827 -> 4.39827",
+   "steps[4].triggers[0][0]: 27.97012 -> 28.92113",
+   "steps[4].triggers[1][0]: 30.58912 -> 31.54012",
+   "steps[4].triggers[2][0]: 35.37167 -> 36.32255",
+   "steps[4].triggers[3][0]: 37.99115 -> 38.94216"
   ],
-  "all": "573493f35f83bac2b1a2c3e69e06f9ab51eacc6f1e6b0fdbc098de04a83f44ab"
+  "all": "5c60ed3f2e0c580a5e4ea9c78e4d19b9992bf5a771372fc7a24449b9d2c4cace"
  },
  "bus_answer_with_wrong_checksum": {
   "seen": [],
@@ -417,6 +430,13 @@
   ],
   "all": "b31a710ccddc46b6fce38c29782340f36fa906f64552969ed6ee646173770bfc"
  },
+ "stall_never_comes": {
+  "seen": [
+   "steps[1].currents.x: 0.5 -> 1.6",
+   "steps[1].currents.y: 0.5 -> 1.6"
+  ],
+  "all": "b96d9c808da39f627191902ac26426eebdeed0c7d9ebd88809a1414db455d8bb"
+ },
  "stall_comes_at_once": {
   "seen": [
    "steps[0].took: 28.40907 -> 2.18128",
@@ -425,11 +445,17 @@
    "steps[0].steps[0]: 164100 -> 8205",
    "steps[0].steps[1]: 164100 -> 8205",
    "steps[0].toolhead[0]: 1149.984375 -> 199.999219",
-   "steps[0].triggers: [[1.21461, 1], [2.62265, 1], [4.03069, 1], [5.43869, 1], [6.84669, 1], [8.2547, 1], [9.6627, 1], [11.0707, 1], [12.4787, 1], [13.88671, 1], [15.29471, 1], [16.70271, 1], [18.11071, 1], [19.51871, 1], [20.92672, 1], [22.33472, 1], [23.74272, 1], [25.15072, 1], [26.55872, 1], [27.96673, 1]] -> [[1.21461, 1], [2.62265, 1]]",
-   "steps[1].currents.x: 1.6 -> 0.5",
-   "steps[1].currents.y: 1.6 -> 0.5"
+   "steps[0].triggers: [[1.21461, 1], [2.62265, 1], [4.03069, 1], [5.43869, 1], [6.84669, 1], [8.2547, 1], [9.6627, 1], [11.0707, 1], [12.4787, 1], [13.88671, 1], [15.29471, 1], [16.70271, 1], [18.11071, 1], [19.51871, 1], [20.92672, 1], [22.33472, 1], [23.74272, 1], [25.15072, 1], [26.55872, 1], [27.96673, 1]] -> [[1.21461, 1], [2.62265, 1]]"
   ],
-  "all": "a1ffbc6c72ea892b0086a18cc8697e8c03b7283ba096b08765902cbf20cffa79"
+  "all": "7ee264422b07ed7d7d923933c67fc6f909154f3559eea77eb6c2449d08d5e108"
+ },
+ "stall_at_once_around_a_failed_home": {
+  "seen": [
+   "steps[1].took: 0.50226 -> 0.50228",
+   "steps[3].took: 1.10226 -> 1.10228",
+   "steps[3].triggers[0][0]: 8.95325 -> 8.95327"
+  ],
+  "all": "5870ee67c54125bb044c9e88985c5371bc93169bab8ab803aef5c98e6767f2f5"
  },
  "stall_home_state_lost": {
   "seen": [
@@ -443,7 +469,7 @@
    "steps[2].toolhead[0]: -2.544844 -> -2.550938",
    "steps[2].triggers: [[11.73064, 3]] -> [[5.9597, 1], [8.4117, 1]]"
   ],
-  "all": "2f8b0166c2bc2002a41b267485cd7f9768d1d56e43d1937641953bd6d3734e35"
+  "all": "9ade9b21366e098497b99b75f2b33f78a8c6175aa19231127605e5edc4d4cea8"
  },
  "stall_home_state_still_homing": {
   "seen": [
@@ -463,13 +489,13 @@
    "steps[2].triggers[0][0]: 7.92411 -> 5.79569",
    "steps[2].triggers[1][0]: 10.37611 -> 8.24769"
   ],
-  "all": "d7598fe431cbc3b8def44380383c489681a09a5a9b33c15529148cae259ecd25"
+  "all": "31776080c5820573743f356252f22a99af8cf6096779f023450e75c045938617"
  },
  "stall_home_state_with_no_trigger_clock": {
   "seen": [
    "steps[0].error: \"No trigger on stepper_x after full movement\" -> \"Error during homing stepper_x: the mainboard says the motor stalled at a time outside of this touch\""
   ],
-  "all": "322b33fa00642c901b70c1fe8fa49b9fe3c18f803ad085584a0cd618192e5ccc"
+  "all": "3496fcc6589d49e539c25e3ffc0ea16e08d3d541b3ef2ba7a2fa6e2ee19f3497"
  },
  "stall_home_state_with_a_trigger_clock_in_the_future": {
   "seen": [
@@ -489,7 +515,7 @@
    "steps[2].triggers[0][0]: 7.92411 -> 5.79569",
    "steps[2].triggers[1][0]: 10.37611 -> 8.24769"
   ],
-  "all": "4153bcd8aa5abba915a74546b793b1297bd52c31502aca1786386fc6f3411f96"
+  "all": "60d0110985b494d7ef6f8c24615c783af6372e105034e2b6e0c8ea5a3cd2934c"
  },
  "stall_restart_in_a_touch": {
   "seen": [
@@ -531,6 +557,10 @@
   ],
   "all": "7ecc1d92daf889945a09e0882ffa80bac760739d4401ca6c3ac9089bc2fbeee7"
  },
+ "stall_config_mt_0": {
+  "seen": [],
+  "all": "fb57ff979694b46d44275b3c378ce4983d56eb291e8823e7d4b17e7dc8242e71"
+ },
  "stall_config_mt_3": {
   "seen": [
    "steps[1].took: 28.40907 -> 2.18128",
@@ -541,7 +571,7 @@
    "steps[1].toolhead[0]: 1149.984375 -> 199.999219",
    "steps[1].triggers: [[1.21461, 1], [2.62265, 1], [4.03069, 1], [5.43869, 1], [6.84669, 1], [8.2547, 1], [9.6627, 1], [11.0707, 1], [12.4787, 1], [13.88671, 1], [15.29471, 1], [16.70271, 1], [18.11071, 1], [19.51871, 1], [20.92672, 1], [22.33472, 1], [23.74272, 1], [25.15072, 1], [26.55872, 1], [27.96673, 1]] -> [[1.21461, 1], [2.62265, 1]]"
   ],
-  "all": "61e8ebb9f513219ebebc1b4b613dc6521e54872aff8df05f59cfbacde5975b74"
+  "all": "4b974e644f7a75fee7a658a963701f593e52604ef11455ae9c2b393da45a47a9"
  },
  "stall_config_mt_4": {
   "seen": [

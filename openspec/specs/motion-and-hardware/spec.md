@@ -494,6 +494,10 @@ On the Smart 5, whose mainboard drives the X, Y and Z motors itself and has no h
 - **THEN** Klipper doesn't start, and the error names the section and the value's limits
 - **AND** the mainboard isn't shut down for it
 
+#### Scenario: A home that fails
+- **WHEN** an X or Y home ends with an error while X and Y have their homing current
+- **THEN** both get their run current as the motors turn off, where QIDI's module waits for the next home that works
+
 #### Scenario: Klipper restarts during a home
 - **WHEN** Klipper restarts while X and Y have their homing current
 - **THEN** both motors get the current from `printer.cfg` as Klipper starts

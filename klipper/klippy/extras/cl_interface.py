@@ -153,11 +153,12 @@ class ClosedLoopInterface:
         for completion in completions.values():
             completion.complete(None)
     def cmd_RESET_MOTOR_POSITION_ERROR(self, gcmd):
-        # A motor without current would lose its place in a move
+        # A motor without current would lose its place in a move, so none runs
+        # until the drivers have it. They don't answer what goes to all.
         self.printer.lookup_object("toolhead").wait_moves()
         if self.lib is not None:
-            self.send_command(ALL, self.frame(ALL, RESET_POSITION_ERROR,
-                                              b"\x01"), False)
+            self.request(self.frame(ALL, RESET_POSITION_ERROR,
+                                    b"\x01")).wait()
     def get_status(self, eventtime=None):
         return {}
 

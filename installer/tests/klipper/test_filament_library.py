@@ -33,6 +33,7 @@ QIDI = {"QIDI PLA Basic": entry("QFA00", "QIDI", "PLA", (190, 240)),
         "QIDI PETG Basic": entry("QFG00", "QIDI", "PETG", (220, 260)),
         "Generic PLA": entry("QFA90", "Generic", "PLA", (190, 240))}
 PRINTERS = (*FIRMWARE, "q2")
+FORM = ("QFJ01", "Förm PETG Ö", entry("QFJ01", "Förm", "PETG", (230, 250)))
 OWN = ("QFJ00", "MyBrand PETG HT", entry("QFJ00", "MyBrand", "PETG", (245, 285)))
 
 
@@ -140,23 +141,26 @@ class FilamentLibraryTests(unittest.TestCase):
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 printer = FlowPrinter(printer_id, box=BoxSetup(boxes=1, enable_box=1),
-                                      variables={"filament_slot0": "QFJ00", "filament_slot1": "QFG00"})
+                                      variables={"filament_slot0": "QFJ00", "filament_slot1": "QFG00",
+                                                 "filament_slot2": "QFJ01"})
                 # The library the install created.
                 writer = sqlite3.connect(str(printer.root / "valve_oil/filaments.db"))
                 self.addCleanup(writer.close)
                 writer.execute("INSERT INTO operator VALUES ('QFG00', 'edited', 0, 'QIDI PETG Basic', ?, '')",
                                (json.dumps(entry("QFG00", "QIDI", "PETG", (230, 250))),))
-                writer.execute("INSERT INTO operator VALUES (?, 'own', 0, ?, ?, NULL)",
-                               (OWN[0], OWN[1], json.dumps(OWN[2])))
+                for filament_id, name, value in (OWN, FORM):
+                    writer.execute("INSERT INTO operator VALUES (?, 'own', 0, ?, ?, NULL)",
+                                   (filament_id, name, json.dumps(value, ensure_ascii=False)))
                 writer.commit()
                 before = printer.lookup_object("box_extras").get_status(0)["boxes"][0]["filament_info"][0]
                 self.assertEqual(before["filament_str"], "Unknown")
                 printer.reactor.advance(printer.reactor.monotonic() + library_module.CHECK_TIME + 1.)
-                own, edited = printer.lookup_object("box_extras").get_status(0)["boxes"][0]["filament_info"][:2]
+                own, edited, form = printer.lookup_object("box_extras").get_status(0)["boxes"][0]["filament_info"][:3]
                 shown = {"filament_id": "QFJ00", "filament_str": "PETG HT", "vendor_str": "MyBrand",
                          "filament_type": "PETG", "min_temp": 245, "max_temp": 285}
                 self.assertEqual({key: own[key] for key in shown}, shown)
                 self.assertEqual((edited["min_temp"], edited["max_temp"]), (230, 250))
+                self.assertEqual((form["vendor_str"], form["filament_str"]), ("Förm", "PETG Ö"))
 
     def test_a_missing_or_damaged_library_leaves_qidis_list(self):
         """Klipper has to start and the Box has to load with or without the library. When it can't be read, QIDI's

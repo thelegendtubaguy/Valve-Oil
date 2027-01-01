@@ -29,9 +29,11 @@
 - A Z home no longer sets Z 0 in the air when the load cell drifts while it homes, such as on a nozzle that is still warming up. The touch that sets Z 0 now has to agree with the two before it. When it doesn't, homing checks again, and it stops with an error if the touches never agree.
 - A QIDI Box whose temperature sensor stops answering no longer shuts Klipper down and ends the print. The Box's heater turns off within about a second, and if the sensor doesn't come back within a few seconds, the heat ends and the console says why.
 - A Box load that fails after its retries no longer leaves the slot's motor switched on, which kept it warm until a later move or the idle timeout.
+- A QIDI Box no longer stays hot when a print that went on from the external spool ends with an error.
 - A filament load or unload that fails with no print running no longer leaves the nozzle hot for hours. It turns off after 5 minutes unless you've set its temperature since, and **Retry** heats it again.
 - On the Max 4, a garbled reply from an X or Y motor driver no longer shuts Klipper down and ends the print.
 - On the Smart 5, homing now stops with an error when X or Y looks stalled as soon as it moves. Before, it pushed the toolhead away up to ten times first. A home also fails when the mainboard's answer about it is missing or can't be right.
+- On the Smart 5, an X or Y home that fails no longer leaves both motors on about a third of their current until the next good home, so moves without homing don't skip steps.
 - `SET_CUC_CURRENT` on the Smart 5 now refuses a current outside 0.1 to 2.0625 A, and its messages are in English.
 - `UPGRADE_MOTOR` on the Max 4 no longer writes the X and Y motor drivers' firmware. QIDI's firmware updates do that.
 - A blank spool tag, or one Valve Oil doesn't know, no longer keeps the slot beside it from being read. With the Valve Oil Box firmware, a slot's read ended at any tag at the reader, even the one on the other slot's spool.

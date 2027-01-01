@@ -54,8 +54,12 @@ class Motor:
             self.touch = ffi.new("struct vo_cuc_touch *")
             self.number = ffi.new("uint32_t *")
             self.clock = ffi.new("uint64_t *")
+            # The current it has now, mA
+            self.current = self.numbers.after_restart
             self.oid = self.mcu.create_oid()
             self.mcu.register_config_callback(self._build_config)
+            self.printer.register_event_handler("stepper_enable:motor_off",
+                                                self._motors_off)
         self.dispatch = mcu.CUCTriggerDispatch(self.mcu)
         self.printer.lookup_object("pins").register_chip("cuc_" + self.name,
                                                          self)
@@ -88,6 +92,18 @@ class Motor:
             "config_cuc_read_back oid=%c data=%u", oid=self.oid)
         self.current_cmd = mcu.lookup_command(
             "config_cuc_set_current_ref oid=%c mt=%u current=%u")
+
+    def _motors_off(self, *args):
+        # A failed home ends here, before the macro that gives the run current
+        # back. Where a touch begins says nothing of the last one any more,
+        # since the axis can be pushed now.
+        self.touches.short_ones = 0
+        usual = self.numbers.after_restart
+        if usual and self.current != usual:
+            self._set_current(usual)
+    def _set_current(self, current):
+        self.current_cmd.send([self.oid, self.numbers.motor, current])
+        self.current = current
 
     # The endstop
     def setup_pin(self, pin_type, pin_params):
@@ -165,7 +181,7 @@ class Motor:
         if code:
             raise gcmd.error("SET_CUC_CURRENT: %s" % self._message(code))
         current = self.number[0]
-        self.current_cmd.send([self.oid, self.numbers.motor, current])
+        self._set_current(current)
         gcmd.respond_info("%s motor: %.3f A" % (self.motor, current / 1000.))
     def cmd_CUC_READ(self, gcmd):
         found = self.read_cmd.send([self.oid, self.numbers.motor])

@@ -42,8 +42,8 @@ AT_ONCE = (
     "second touch in a row that ended as it began.")
 
 REASONS = {
-    "The reset waits until the queued moves are done, since a driver drops its motor's current for a moment as it takes "
-    "one.": ("bus_position_error_reset",),
+    "The reset waits until the queued moves are done, and then until the drivers have it, since a driver drops its "
+    "motor's current for a moment as it takes one.": ("bus_position_error_reset", "bus_commands"),
     DAMAGED: ("bus_answer_with_wrong_checksum", "bus_answer_with_flipped_status", "bus_answer_cut_short",
               "bus_answer_too_long", "bus_answer_with_another_start"),
     SHUTS_DOWN: ("bus_answer_of_one_byte", "bus_answer_of_no_bytes", "bus_noise_at_rest", "bus_short_answer_in_a_touch"),
@@ -68,6 +68,10 @@ REASONS = {
 
     "No stock config homes Z by its stall. As a touch ends, the same commands go out within 1 ms in another order. Z stops "
     "at the same step.": ("stall_home_z",),
+    "As a touch that ends at once does, the same commands go out within 1 ms in another order, and it takes 0.02 ms more.":
+        ("stall_at_once_around_a_failed_home",),
+    "A home that fails leaves the motors on their homing current with QIDI's until one works. Valve Oil's gives them the "
+    "run current as they turn off.": ("stall_never_comes", "stall_config_mt_0"),
     "Valve Oil's has SET_CUC_CURRENT and CUC_READ, in English. Nothing uses the others.":
         ("stall_commands", "stall_commands_in_a_touch"),
     "Valve Oil's has no CUC_LOG, which lists QIDI's objects in the log, or shuts Klipper down where no probe has a chip.":
