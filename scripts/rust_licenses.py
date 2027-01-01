@@ -43,11 +43,16 @@ def cargo(program: str, *arguments: str) -> str:
     from scripts import build_moonruster
 
     # Its container sees the cache at /cache.
-    output = build_moonruster.container("run", "cargo", *arguments, capture_output=True, text=True).stdout
+    output = build_moonruster.container("run", "cargo", *arguments, stdout=subprocess.PIPE, text=True).stdout
     return output.replace('"/cache/', f'"{build_moonruster.CACHE}/')
 
 
 def crates(program: str) -> list[dict]:
+    if program == "moonruster":
+        from scripts import build_moonruster
+
+        # A machine that was given the built program has none of its crates, and the container has a network only here.
+        build_moonruster.container("fetch", stdout=sys.stderr)
     # cargo tree resolves features as a build for the target does, so it lists only what the program links.
     linked = set(cargo(program, "tree", "--workspace", "--locked", "--target", TARGET, "--edges", "normal", "--prefix",
                        "none", "--format", "{p}").split("\n"))
