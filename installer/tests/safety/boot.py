@@ -34,6 +34,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -176,7 +177,7 @@ def _program_problem(boot: Boot, path_text: str) -> str | None:
     path = boot.host(path_text)
     existed = boot.baseline.start.get(path_text.lstrip("/"))
     ours = path_text.startswith(VALVE_OIL_PLACES)
-    if not ours and existed is None:
+    if existed is None and (not ours or path_text == sys.executable):
         return None  # the system's own program, which the fake printer doesn't hold
     if not path.exists():
         return f"{path_text} is missing"

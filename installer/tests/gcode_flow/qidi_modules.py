@@ -26,8 +26,11 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 # installer/package.yaml offers it no Klipper of Valve Oil's.
 Q2_FIRMWARE = "q2-01.01.03.04"
 FIRMWARE = {"max4": "01.01.07.02", "plus5": "01.01.02.02", "smart5": "smart5-01.01.02.01", "q2": Q2_FIRMWARE}
-# Each firmware's klipper folder: the repository and the commit that has its files.
+# Each firmware's klipper folder: the repository and the commit that has its files. The older ones are what a QIDI
+# firmware update starts on in the safety check (installer/tests/safety/start_states.py update_from).
 SOURCES = {
+    "01.01.07.01": ("Qidi-Max4-Defaults", "a92b41236ea8942e12e748106393bb8b32f31c54"),
+    "01.01.02.01": ("Qidi-Plus5-Defaults", "25001402d9025dc9f494e51f2cba907f8e1b45d6"),
     "01.01.07.02": ("Qidi-Max4-Defaults", "612598a3abd502dd50e5319834cc5ad7a0b8994a"),
     "01.01.02.02": ("Qidi-Plus5-Defaults", "296f85c626823de979e853c8a91744126517be98"),
     "smart5-01.01.02.01": ("Qidi-Smart5-Defaults", "706373df8574104551ccb95b3c3807aab3f303b2"),
@@ -116,7 +119,7 @@ class Modules:
 
     def __new__(cls, firmware):
         if firmware not in cls._loaded:
-            self = cls._loaded[firmware] = super().__new__(cls)
+            self = super().__new__(cls)
             self.firmware = firmware
             self.path = folder() / firmware / "extras"
             if not self.path.is_dir():
@@ -126,6 +129,7 @@ class Modules:
             self.names = sorted({path.split("/")[1].split(".")[0] for path in builds(firmware)
                                  if path.split("/")[1].startswith(BOX_MODULES)} | set(IMPORTS_QIDIS))
             self.modules, self.original = {}, {}
+            cls._loaded[firmware] = self
         return cls._loaded[firmware]
 
     def activate(self):

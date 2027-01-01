@@ -134,9 +134,22 @@ def fixture(printer: str, firmware: str | None = None) -> Fixture:
         manifest = _pin_firmware_update(manifest, printer, firmware)
     patches.extend(_offline(manifest))
     patches.append(_moonruster())
+    if printer != "q2":
+        patches.append(_box_on_usb())
     bundle, archive = release()
     return Fixture(printer=printer, firmware=firmware, manifest=manifest, patches=patches,
                    templates={"_qidi_klipper": scratch, "_bundle": bundle, "_archive": archive})
+
+
+def _box_on_usb():
+    """The USB Box the stock box.cfg lists, connected. QIDI's package resets box.cfg, and Valve Oil writes it again for
+    the Boxes it finds."""
+    from unittest import mock
+
+    from installer.runtime import box_config
+    from installer.tests.helpers import STOCK_BOX
+
+    return mock.patch.object(box_config.monitor(), "connected", lambda by_id=None: [STOCK_BOX])
 
 
 def _moonruster():

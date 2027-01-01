@@ -24,6 +24,8 @@ from installer.runtime.models import SourcePatchState
 from installer.runtime.state_file import load_installed_state, write_installed_state
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+# The USB Box the stock printer's box.cfg lists.
+STOCK_BOX = "/dev/serial/by-id/usb-Klipper_QIDI_BOX_V2_1.2.1_REDACTED-if00"
 MOONRAKER_QUERY_URL = "http://moonraker.invalid/printer/objects/query?print_stats"
 _TEMP_ROOTS: list[Path] = []
 _EARLIER_UNSET = ("UnsetEnvironment=TLTG_AUTO_UPDATE_ARCHIVE_URL TLTG_AUTO_UPDATE_CHECKSUM_URL TLTG_INSTALLER_ARCHIVE_URL "
@@ -162,8 +164,7 @@ def stock_printer_data(manifest, firmware: str, *, homing: bytes | None = None) 
     if firmware.startswith(("q2-", "q2c-")):
         shutil.copyfile(FIXTURES_ROOT / "qidi_box/q2-box.cfg", printer_root / "config/box.cfg")
     else:
-        (printer_root / "config/box.cfg").write_text(box_config.monitor().generate(
-            ["/dev/serial/by-id/usb-Klipper_QIDI_BOX_V2_1.2.1_REDACTED-if00"]), encoding="utf-8")
+        (printer_root / "config/box.cfg").write_text(box_config.monitor().generate([STOCK_BOX]), encoding="utf-8")
     (printer_root / "firmware_manifest.json").write_text(
         json.dumps({"SOC": {"file": f"{printer.soc_file_prefix}{printer.soc_version(firmware)}_Release_NA",
                             "version": printer.soc_version(firmware)}}),
