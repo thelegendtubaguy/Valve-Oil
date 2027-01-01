@@ -124,7 +124,7 @@ class BoxTagReadTests(checks.FlowTestCase):
             for name, tag, filament in (
                     ("Anycubic", tags.Tag("ntag", tags.ANYCUBIC), "QFX16"),
                     ("Bambu Lab", tags.Tag("classic", blocks=tags.BAMBU_BLOCKS, bambu=True), "QFZ27"),
-                    ("Snapmaker", tags.Tag("classic", blocks=tags.SNAPMAKER_BLOCKS, snapmaker=True), "QFV00"),
+                    ("Snapmaker", tags.Tag("classic", blocks=tags.SNAPMAKER_BLOCKS, snapmaker=True), "QFV18"),
                     ("OpenSpool", tags.Tag("ntag", tags.ntag215(tags.OPENSPOOL_BASIC)), None)):
                 with self.subTest(printer=printer_id, tag=name):
                     printer = build(printer_id, {"auto_read_rfid": 1})
