@@ -769,9 +769,6 @@ class SpoolLibrary:
             return EXTERNAL_SLOT
         if self.printer.lookup_object("box_extras", None) is None:
             return EXTERNAL_SLOT
-        # box_extras reports the saved last_load_slot as loaded_slot; read
-        # it directly instead of building box_extras' whole status twice a
-        # second.
         return slot_number(variables.get("last_load_slot", "slot16"))
 
     def needs_spool(self, spools=None, tags=None):

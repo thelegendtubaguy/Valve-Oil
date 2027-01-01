@@ -1,8 +1,8 @@
 """Klipper's multi_color_controller, Valve Oil's own, gives clients the Box status that QIDI's compiled module gives and
 runs the commands it ran.
 
-Both modules are on one simulated printer, so they read the same Box, saved variables, and filament list at the same
-time. Every difference is listed here with why it is there, and any other fails."""
+QIDI's runs on an uninstalled printer that is shown the same Box, saved variables, and sensors at the same time. Every
+difference is listed here with why it is there, and any other fails."""
 from __future__ import annotations
 
 import contextlib
@@ -36,6 +36,9 @@ DROPPED_ENDPOINTS = {
     "multi_color_controller/set_filament_info": "nothing calls it, and it saves a Box slot's color as its filament",
 }
 NO_COLOR = ["#FAFAFA"]
+# What Fluidd reads of each slot's filament in box_extras.
+FLUIDD_FIELDS = ("index", "filament_id", "filament_str", "filament_type", "vendor_str", "color_rgb_str", "min_temp",
+                 "max_temp", "box_max_temp")
 
 
 class Printer(PrinterWithQidiStatus):
@@ -63,11 +66,11 @@ class Printer(PrinterWithQidiStatus):
     def statuses(self):
         """(QIDI's status, Valve Oil's) as clients get them, or the error that QIDI's raised."""
         now = self.get_reactor().monotonic()
-        with self.qidi.in_place():
-            try:
-                theirs = as_sent(self.qidi.controller.get_status(now))
-            except Exception as e:
-                theirs = e
+        self.qidi.see()
+        try:
+            theirs = as_sent(self.qidi.controller.get_status(now))
+        except Exception as e:
+            theirs = e
         return theirs, as_sent(self.vendor.controller.get_status(now))
 
 
@@ -219,18 +222,17 @@ class BoxStatusTests(FlowTestCase):
                     self.assertEqual([(status[place] if place else status)[name] for status in (theirs, ours)],
                                      [None, unset])
 
-    def test_qidis_box_module_gets_the_same_filaments_from_both(self):
-        """box_extras, still QIDI's, looks each slot's filament up in this module for its own status."""
-        for printer in self.printers(boxes=(1,)):
+    def test_box_extras_gives_fluidd_the_filaments_qidis_gives(self):
+        for printer in self.printers(boxes=(1, 2)):
             printer.idle()
-            extras = printer.vendor.box_extras
             for value in ("QFG00", "QFL99", " QFA00 ", "", "7", 7, None, True):
                 for color in (["ff0000", "#00FF00"], "FF0000", "", None, 7):
-                    with self.subTest(filament=value, color=color), printer.saved(filament_slot0=value, color_slot0=color):
-                        with printer.qidi.in_place():
-                            theirs = as_sent(extras.get_status(0.))
-                        extras._filament_info_cache.clear()
-                        self.assertEqual(theirs, as_sent(extras.get_status(0.)))
+                    with self.subTest(filament=value, color=color), printer.saved(filament_slot1=value, color_slot1=color):
+                        printer.qidi.see()
+                        theirs = printer.qidi.printer.status("box_extras")["boxes"]
+                        ours = printer.status("box_extras")["boxes"]
+                        self.assertEqual([[{name: info[name] for name in FLUIDD_FIELDS} for info in box["filament_info"]]
+                                          for box in theirs], [box["filament_info"] for box in ours])
 
     def test_every_command_and_endpoint_is_valve_oils_or_listed(self):
         for printer in self.printers(boxes=(1,)):
@@ -243,13 +245,14 @@ class BoxStatusTests(FlowTestCase):
     def run_both(self, printer, line):
         """What a command did in QIDI's module and in Valve Oil's: the G-code it sent, the saved variables it changed,
         how it failed, and whether it said something. The G-code isn't run, apart from what saves a variable."""
-        store = printer.lookup_object("save_variables")
-        gcode = printer.gcode
         name = line.split()[0]
         params = {key: value.strip("'") for key, value in re.findall(r"(\w+)=('[^']*'|\S*)", line)}
         seen = []
+        printer.qidi.see()
         for theirs in (True, False):
-            before, lines, sent, error = store.allVariables, len(printer.responses.lines), [], None
+            runs = printer.qidi.printer if theirs else printer
+            gcode, store = runs.gcode, runs.lookup_object("save_variables")
+            before, lines, sent, error = store.allVariables, len(runs.responses.lines), [], None
             run = gcode.run_script_from_command
 
             def send(script):
@@ -258,8 +261,7 @@ class BoxStatusTests(FlowTestCase):
                     return
                 with patch.object(gcode, "run_script_from_command", run):
                     run(script)
-            with patch.object(gcode, "run_script_from_command", send), \
-                    printer.qidi.in_place() if theirs else contextlib.nullcontext():
+            with patch.object(gcode, "run_script_from_command", send):
                 try:
                     if theirs:
                         printer.qidi.commands[name](gcode.create_gcode_command(name, line, params))
@@ -271,15 +273,14 @@ class BoxStatusTests(FlowTestCase):
                     error = type(e).__name__
             changed = {key: value for key, value in store.allVariables.items() if before.get(key) != value}
             store.allVariables = before
-            seen.append({"sent": sent, "saved": changed, "error": error,
-                         "said": len(printer.responses.lines) > lines})
+            seen.append({"sent": sent, "saved": changed, "error": error, "said": len(runs.responses.lines) > lines})
         return seen
 
     def test_commands_do_what_qidis_do(self):
         lines = ["SET_ENABLE_RFID_READ ENABLE=1", "SET_ENABLE_INIT_READ_RFID ENABLE=1", "SET_ENABLE_AUTO_RELOAD ENABLE=1",
                  "SET_ENABLE_RFID_READ ENABLE=0", "SET_ENABLE_RFID_READ", "SET_ENABLE_RFID_READ ENABLE=x",
                  "SET_BOX_TEMP_CONTROL BOX=1 TEMP=45", "SET_BOX_TEMP_CONTROL BOX=1 TEMP=0", "SET_BOX_TEMP_CONTROL BOX=1",
-                 "SET_BOX_TEMP_CONTROL BOX=x TEMP=1", "BOX_TEMP_SET VT0=40 VT1=45", "BOX_TEMP_SET VT9=40", "BOX_TEMP_SET",
+                 "SET_BOX_TEMP_CONTROL BOX=x TEMP=1", "BOX_TEMP_SET VT0=40 VT1=45", "BOX_TEMP_SET",
                  "DISABLE_BOX_HEATER", "EXTRUSION_AND_FLUSH HOTEND=230", "EXTRUSION_AND_FLUSH HOTEND=300",
                  "EXTRUSION_AND_FLUSH", "EXTRUSION_AND_FLUSH HOTEND=x"]
         update = "UPDATE_FILAMENT_INFORMATION SLOT=%s COLOR='%s' VENDOR='%s' FILAMENT='%s'"
@@ -299,6 +300,38 @@ class BoxStatusTests(FlowTestCase):
                     with self.subTest(line=line, last=last):
                         theirs, ours = self.run_both(printer, line)
                         self.assertEqual(theirs, ours)
+
+    def test_a_prints_boxes_heat_as_with_qidis(self):
+        """The lowest temperature of a Box's tools, and no more than the filament in the Box that stands the least."""
+        lines = ["DISABLE_BOX_HEATER", "BOX_TEMP_SET VT0=40", "BOX_TEMP_SET VT0=90", "BOX_TEMP_SET VT1=60",
+                 "BOX_TEMP_SET VT0=43 VT1=40", "BOX_TEMP_SET VT0=40 VT4=43", "BOX_TEMP_SET VT4=90", "BOX_TEMP_SET VT0=0",
+                 "BOX_TEMP_SET VT0=40 VT1=0", "BOX_TEMP_SET VT0=-5", "BOX_TEMP_SET VT3=40", "BOX_TEMP_SET VT16=40",
+                 "BOX_TEMP_SET T0=40", "BOX_TEMP_SET", "DISABLE_BOX_HEATER", "DISABLE_BOX_HEATER"]
+        # 65, 45 and 0 °C, a filament the library doesn't have, and none saved.
+        filaments = ("QFN04", "QFL12", "QFA00", "QFL99", "")
+        odd = ["BOX_TEMP_SET VT0=abc", "BOX_TEMP_SET VT0=40 VT1=44.6", "BOX_TEMP_SET VT0=40 VT9=40"]
+        for printer in self.printers(boxes=(2,)):
+            printer.idle()
+            # Tool 9 is on no slot.
+            printer.save(**{"value_t%d" % tool: "slot%d" % {0: 0, 1: 1, 3: 4, 4: 4}.get(tool, tool) for tool in range(8)})
+            printer.vendor.pull("slot1")
+            printer.vendor.pull("slot0")
+            printer.vendor.pull("slot4")
+            for first in filaments:
+                for second, inlets in (("QFN04", ("slot0",)), ("QFN04", ("slot0", "slot1", "slot4")),
+                                       ("QFL12", ("slot0", "slot1")), ("QFN04", ())):
+                    for slot in ("slot0", "slot1", "slot4"):
+                        printer.vendor.steppers[slot].r_endstop_state = int(slot not in inlets)
+                    with printer.saved(filament_slot0=first, filament_slot1=second, filament_slot4=first):
+                        # The Smart 5's raises an error that shuts Klipper down for what can't be used.
+                        for line in lines + (odd if printer.printer_id != "smart5" else []):
+                            with self.subTest(line=line, filaments=(first, second), inlets=inlets):
+                                theirs, ours = self.run_both(printer, line)
+                                self.assertEqual(theirs, ours)
+            for line in odd:
+                with self.subTest(line=line):
+                    _, ours = self.run_both(printer, line)
+                    self.assertEqual((ours["sent"], ours["error"], ours["said"]), ([], None, True))
 
     def test_commands_that_differ_from_qidis_are_listed(self):
         slot0 = "UPDATE_FILAMENT_INFORMATION SLOT=0 VENDOR=QIDI FILAMENT='PLA Basic'"

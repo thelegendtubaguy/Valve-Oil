@@ -154,8 +154,7 @@ class Stepper:
 
 
 class Slot:
-    """box_stepper.so's BoxExtruderStepper for one slot, as far as the modules touch it (Max 4 01.01.07.02,
-    box_stepper.so aedb3ea8..., static-recovered)."""
+    """Klipper's box_config.BoxSlot, as far as the modules touch it."""
 
     def __init__(self, printer, number, inlet):
         self.printer = printer
@@ -163,9 +162,7 @@ class Slot:
         self.stepper = Stepper(printer, number)
         self.stepper_name = "slot%d" % number
         self.r_endstop_state = 0 if inlet else 1
-        self.slot_not_unload = True
-        self.is_drying = False
-        self.next_cmd_time = 0.
+        self.inlet_changed = []
 
 
 class Enable:
@@ -448,7 +445,7 @@ class Printer:
             printer=self, reactor=self.reactor, gcode=self.gcode, motion=self.motion,
             takeover=Takeover(self.gcode), recorder=mock.Mock(),
             feed=types.SimpleNamespace(usable=lambda slot: True, refusal=lambda slot: None,
-                                       armed=("mcu_box1", 0)),
+                                       armed_slot=0),
             prints=mock.Mock(),
             _variables=lambda: self.variables, _save=self.variables.__setitem__,
             values=lambda slot: dict(self.box_motion.DEFAULTS))
@@ -504,7 +501,7 @@ class Printer:
         """The slot's inlet sensor changes, which vo_box_motion's cut of QIDI's inlet callback hands to the insert
         part."""
         self.slots[number].r_endstop_state = state
-        for handler in self.objects["vo_box_motion"].takeover.cuts["inlet"]:
+        for handler in self.slots[number].inlet_changed:
             handler(number, self.reactor.now, state)
 
     def insert(self, *numbers):
@@ -735,7 +732,7 @@ class GrabTests(unittest.TestCase):
         printer = self.printer(inlets=(True, True, True, True),
                                variables={"slot1": 1, "slot_sync": "slot0", "last_load_slot": "slot0"})
         printer.slots[2].stepper.trapq = "extruder-tq"
-        printer.objects["vo_box_motion"].feed.armed = ("mcu_box1", 3)
+        printer.objects["vo_box_motion"].feed.armed_slot = 3
         for slot in (0, 1, 3):
             printer.gcode.run_script("RELOAD_ALL FIRST=%d" % slot)
         printer.run(5.)
@@ -750,7 +747,7 @@ class GrabTests(unittest.TestCase):
         """Slot 0 ran out while printing: still saved as loaded, with its inlet clear and its feed stopped."""
         printer = self.printer(print_state=print_state, inlets=(False, False, False, False),
                                variables={"slot0": 0, **variables})
-        printer.objects["vo_box_motion"].feed.armed = None
+        printer.objects["vo_box_motion"].feed.armed_slot = None
         printer.box_extras.b_endstop_state = 0 if hub else 1
         printer.objects["filament_switch_sensor filament_switch_sensor"] = types.SimpleNamespace(
             runout_helper=types.SimpleNamespace(filament_present=toolhead))
@@ -872,7 +869,6 @@ class EjectTests(unittest.TestCase):
         self.assertEqual(printer.status()["queued"], [2])
         printer.run(0.2)
         self.assertEqual(printer.status()["moving"], [2])
-        self.assertFalse(printer.slots[2].slot_not_unload)
         self.assertEqual(printer.variables["slot2"], 3)
         printer.run(6.)
         printer.press(2, 1)
@@ -889,7 +885,6 @@ class EjectTests(unittest.TestCase):
         self.assertEqual(printer.variables["slot2"], 0)
         # Not counted as a runout, as QIDI's callback would.
         self.assertNotIn("runout_2", printer.variables)
-        self.assertTrue(printer.slots[2].slot_not_unload)
         self.assertFalse(printer.stepper_enable.lookup_enable("slot2").enabled)
         self.assertEqual(printer.status(), {"print_slots": [0], "print_tools": [0], "moving": [], "queued": []})
         self.assertEqual(printer.toolhead.dwells, [])
@@ -903,7 +898,6 @@ class EjectTests(unittest.TestCase):
         moved = -sum(move.distance for move in printer.moves(2))
         self.assertAlmostEqual(moved, printer.module.EJECT_LIMIT)
         self.assertEqual(printer.variables["slot2"], -1)
-        self.assertTrue(printer.slots[2].slot_not_unload)
         self.assertTrue(any(line.startswith("!! Box slot 1C eject stopped") for line in printer.gcode.responses))
         self.assertEqual(printer.status()["queued"], [])
 
@@ -921,7 +915,6 @@ class EjectTests(unittest.TestCase):
                 self.one_run(printer.moves(2))
                 self.assertLess(printer.moves(2)[-1].end - asked, 3.5)
                 self.assertFalse(printer.motion.queue.busy())
-                self.assertTrue(printer.slots[2].slot_not_unload)
                 self.assertEqual(printer.status()["queued"], [2])
                 if clears:
                     printer.press(2, 1)

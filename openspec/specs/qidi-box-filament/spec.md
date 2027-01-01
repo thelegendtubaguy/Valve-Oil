@@ -170,20 +170,49 @@ Valve Oil's Klipper SHALL publish the Box's status as `multi_color_controller` w
 - **THEN** clients keep the last one, `klippy.log` has the error once, and a print goes on
 - **AND** when it can't be made since Klipper started, clients see no Box and the console says why
 
-### Requirement: QIDI's Box commands without QIDI's controller
-Valve Oil's Klipper SHALL run the commands that slicers, QIDI Studio, Fluidd, and QIDI's stock G-code send and QIDI's `multi_color_controller` module had: `BOX_TEMP_SET`, `DISABLE_BOX_HEATER`, `EXTRUSION_AND_FLUSH`, `SET_BOX_TEMP_CONTROL`, `SET_ENABLE_RFID_READ`, `SET_ENABLE_INIT_READ_RFID`, `SET_ENABLE_AUTO_RELOAD`, and `UPDATE_FILAMENT_INFORMATION`, with the flow, tag, and drying commands that other requirements cover. Each SHALL do what QIDI's did.
+### Requirement: QIDI's Box commands without QIDI's modules
+Valve Oil's Klipper SHALL run the commands that slicers, QIDI Studio, Fluidd, and QIDI's stock G-code and macros send and QIDI's Box modules had: `BOX_TEMP_SET`, `DISABLE_BOX_HEATER`, `EXTRUSION_AND_FLUSH`, `SET_BOX_TEMP_CONTROL`, `SET_ENABLE_RFID_READ`, `SET_ENABLE_INIT_READ_RFID`, `SET_ENABLE_AUTO_RELOAD`, `UPDATE_FILAMENT_INFORMATION`, `CLEAR_OOZE`, and `CLEAR_FLUSH`, with the flow, tag, and drying commands that other requirements cover. Each SHALL do what QIDI's did.
 
 #### Scenario: A print sliced in QIDI Studio heats its Boxes
 - **WHEN** a print's G-code has `BOX_TEMP_SET VT0=45` with Use QIDI Box on, and `DISABLE_BOX_HEATER` at its end
-- **THEN** the Box that holds tool 0's slot heats to 45 °C or its filaments' lowest Box temperature, and turns off at the end
+- **THEN** the Box that holds tool 0's slot heats to 45 °C or to the lowest Box temperature of the filaments in it, and turns off at the end
+- **AND** it doesn't heat when one of those filaments stands no heat, such as PLA
+- **AND** a tool with no slot, or a temperature that isn't a whole number, only says so on the console, and the print goes on
 
 #### Scenario: A flush before a print
 - **WHEN** QIDI's stock start G-code sends `EXTRUSION_AND_FLUSH` with the hotend's temperature
 - **THEN** the nozzle flushes at the higher of that and the top of the last loaded filament's nozzle range
 
+#### Scenario: The nozzle wipe of QIDI's stock G-code
+- **WHEN** QIDI's stock G-code or macros send `CLEAR_OOZE` or `CLEAR_FLUSH` with a USB Box connected
+- **THEN** the toolhead makes the wipe's moves, and without a USB Box it makes none, as on stock
+
 #### Scenario: A command in a print without a value it needs
 - **WHEN** a print file sends one of the settings, Box temperature, or flush commands without its value
 - **THEN** the console says what it needs, and the print goes on
+
+#### Scenario: QIDI's commands that nothing sends
+- **WHEN** the console gets `DIS_STEP`, `SLOT_PROMPT_MOVE`, `INIT_MAPPING_VALUE`, `CLEAR_RUNOUT_NUM`, `RFID_READ_BOX1`, `RUN_STEPPER`, `MCB_CONFIG`, `MCB_QUERY`, `MCB_AUTO_START`, `MCB_AUTO_ABORT`, `SET_LIMIT_A`, `INIT_BUFFER_STATE`, or `SET_INIT_ROTATION_DISTANCE`, which no stock macro, slicer, or client sends
+- **THEN** it says the command is unknown, and nothing moves
+
+### Requirement: The Box's slots, sensors, and lights
+Valve Oil's Klipper SHALL set up each USB Box from the `[box_config]`, `[box_extras]`, and `[box_autofeed]` sections QIDI writes, in every form QIDI writes them, with QIDI's object and sensor names, and SHALL drive the same pins. No setting in them SHALL let a Box heat above 65 °C. A slot's lights SHALL show its saved state as QIDI's did.
+
+#### Scenario: One to four Boxes
+- **WHEN** Klipper starts with one to four USB Boxes connected, on any printer
+- **THEN** `box_stepper slot<n>` gives each slot's inlet sensor and `box_extras` the hub sensor and each slot's filament, as QIDI's modules did
+
+#### Scenario: A slot's lights
+- **WHEN** a slot is empty, ready, moving or loaded, failed, or ran out
+- **THEN** its white light blinks, is steady, or breathes, or its red light is steady or breathes, in that order
+
+#### Scenario: A Box without the feed
+- **WHEN** a connected Box's firmware has no feed, or `box.cfg` sets none up
+- **THEN** Klipper starts, and that Box's slots don't load
+
+#### Scenario: Klipper stops
+- **WHEN** Klipper shuts down or restarts, or a Box's connection is lost, at any point of a Box move
+- **THEN** no slot's motor stays on or geared to the extruder, and no Box feeds a slot
 
 ### Requirement: Filament cut with the nozzle cold
 Valve Oil's configuration SHALL provide a console command that cuts the filament at the toolhead with Valve Oil's cutter sequence at any nozzle temperature, without changing the heater, and SHALL refuse it while a print is running or paused or a Box flow is running or paused. While the cut runs, Klipper's cold-extrusion check SHALL let extruder retracts through and SHALL still refuse extrusion below `min_extrude_temp`; outside the cut the check SHALL be unchanged.

@@ -968,7 +968,7 @@ class BoxRunoutTests(checks.FlowTestCase):
             printer.vendor.hub_slot = None
 
         def tail_passes_the_toolhead(gcmd):
-            seen.update(paused=printer.status("pause_resume")["is_paused"], qidi=list(printer.vendor.ran("AUTO_RELOAD_FUNC")))
+            seen.update(paused=printer.status("pause_resume")["is_paused"])
             printer.vendor.hardware.want_toolhead(False)
             sensor.filament_present = False
 
@@ -996,7 +996,7 @@ class BoxRunoutTests(checks.FlowTestCase):
         for printer_id in (*FIRMWARE, "q2"):
             with self.subTest(printer=printer_id):
                 printer, seen = self.runout(printer_id, {"vo_box_runout": "pause", "vo_box_backups": {"0": [2]}})
-                self.assertEqual(seen, {"paused": False, "qidi": []})
+                self.assertEqual(seen, {"paused": False})
                 self.assertNotIn("AUTO_RELOAD_FUNC SLOT=slot0", [c.line for c in printer.trace])
                 checks.assert_no_errors(self, printer)
                 self.assertEqual(printer.status("print_stats")["state"], "complete")
@@ -1012,12 +1012,11 @@ class BoxRunoutTests(checks.FlowTestCase):
                                        "AUTO_RELOAD_FUNC SLOT=slot0",
                                        f"G1 X{AT[0] + 5:g} Y{AT[1]:g} E0.25 F3000"]), nozzle=PRINT_TEMPERATURE)
         self.assertEqual(printer.status("print_stats")["state"], "complete")
-        self.assertEqual(printer.vendor.ran("AUTO_RELOAD_FUNC"), [])
         checks.assert_no_errors(self, printer)
 
     def test_pause_waits_for_the_toolhead(self):
         printer, seen = self.runout(variables={"vo_box_runout": "pause"})
-        self.assertEqual(seen, {"paused": False, "qidi": []})
+        self.assertEqual(seen, {"paused": False})
         self.assertTrue(printer.status("pause_resume")["is_paused"])
         self.assertEqual(printer.status("print_stats_manager")["sub_status"], "box_filament_exhausted")
         self.assertNotIn("G1 E150 F300", [c.line for c in printer.trace])
@@ -1027,7 +1026,7 @@ class BoxRunoutTests(checks.FlowTestCase):
     def test_with_the_toolhead_sensor_off_the_print_carries_on(self):
         """The operator turned the sensor off, so nothing takes the runout."""
         printer, seen = self.runout(variables={"vo_box_runout": "type"}, sensor_on=False)
-        self.assertEqual(seen, {"paused": False, "qidi": []})
+        self.assertEqual(seen, {"paused": False})
         self.assertEqual(printer.status("print_stats")["state"], "complete")
         self.assertEqual(printer.variables()["value_t0"], "slot0")
 

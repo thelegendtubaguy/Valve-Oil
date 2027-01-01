@@ -272,17 +272,15 @@ class UnloadTests(checks.FlowTestCase):
         return printer.lookup_object("filament_switch_sensor filament_switch_sensor").runout_helper
 
     def assert_motors_handed_back(self, printer):
-        """The extruder's motor is Klipper's again, where its G-code left it, the slot's is QIDI's, and the runout
+        """The extruder's motor is Klipper's again, where its G-code left it, the slot's is on no queue, and the runout
         sensor pauses prints again."""
         extruder, motor = printer.lookup_object("extruder"), printer.vendor.hardware.extruder
         self.assertEqual((motor.get_trapq(), motor.get_stepper_kinematics()), (extruder.get_trapq(), "extruder-sk"))
         self.assertAlmostEqual(motor.get_commanded_position(), extruder.last_position)
         self.assertEqual(printer.toolhead.get_position()[3], extruder.last_position)
-        qidi = printer.vendor.steppers["slot0"]
-        slot = qidi.stepper
-        # Klipper gives a slot's motor no queue until QIDI moves it.
-        self.assertIn(slot.get_trapq(), (None, qidi.trapq))
-        self.assertEqual(slot.get_stepper_kinematics(), qidi.extruder_stepper.sk_extruder)
+        slot = printer.vendor.steppers["slot0"]
+        self.assertIsNone(slot.stepper.get_trapq())
+        self.assertEqual(slot.stepper.get_stepper_kinematics(), slot.extruder_stepper.sk_extruder)
         self.assertTrue(self.runout(printer).sensor_enabled)
 
     def test_the_pull_stops_as_the_toolhead_clears_and_the_hub_pull_back_follows(self):

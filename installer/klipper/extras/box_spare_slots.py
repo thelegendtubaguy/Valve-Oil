@@ -1,9 +1,9 @@
 # QIDI Box spare slots for Valve Oil: the grabs of inserted filament, and
 # eject of the slots a print doesn't use, during prints too.
 #
-# vo_box_motion's insert part (vo_box_motion_insert) takes each slot's inlet
-# sensor from QIDI's Box code, saves the slot, and asks this module to grab
-# filament put in a slot (queue_grab). It hands each inlet change here first
+# vo_box_motion's insert part (vo_box_motion_insert) follows each slot's inlet
+# sensor, saves the slot, and asks this module to grab filament put in a slot
+# (queue_grab). It hands each inlet change here first
 # (inlet_changed), so an eject's inlet clearing is this module's.
 #
 # - Queued slots grab: 50 mm forward with QIDI's do_move(50, 80, 50) profile,
@@ -29,9 +29,8 @@
 # sensor clears. It has by then queued more than the EJECT_FREE that frees
 # the filament, and it stops at the end of that, about 300 mm past the
 # sensor. When the inlet still reads filament once EJECT_LIMIT mm have run,
-# as QIDI's eject limit, the slot is saved -1. It saves the slot and
-# slot_not_unload as QIDI's eject does. The inlet clearing is recorded here,
-# and isn't a runout of that slot.
+# as QIDI's eject limit, the slot is saved -1. The inlet clearing is recorded
+# here, and isn't a runout of that slot.
 #
 # No eject runs while the toolhead homes or probes, or for HOMING_REST s
 # after. Klipper would wait for the slot's queued steps with the nozzle still
@@ -366,7 +365,7 @@ class BoxSpareSlots:
         eject here takes it, so it isn't an insert or a runout."""
         if slot not in self.slots:
             return False
-        if self._eject_clear(slot, self.slots[slot], state):
+        if self._eject_clear(slot, state):
             return True
         if state != FILAMENT:
             self._drop_grab(slot)
@@ -389,13 +388,12 @@ class BoxSpareSlots:
         """Whether a grab is waiting or running."""
         return bool(self.grabs) or "grab" in self.active.values()
 
-    def _eject_clear(self, slot, obj, state):
+    def _eject_clear(self, slot, state):
         """Record an ejected slot's inlet clearing; True when it's recorded
-        here instead of by QIDI's callback."""
+        here instead of by the insert part."""
         eject = self.ejects.get(slot)
         if eject is None or state != CLEAR:
             return False
-        obj.r_endstop_state = state
         eject["clear"] = True
         save_variable(self.printer, "slot%d" % slot, EMPTY)
         logging.info("vo_box_spare_slots: %s's inlet cleared",
@@ -431,8 +429,7 @@ class BoxSpareSlots:
 
     def _fed_slot(self):
         """The slot vo_box_motion's feed is armed on, or None."""
-        armed = self.printer.lookup_object("vo_box_motion").feed.armed
-        return None if armed is None else armed[1]
+        return self.printer.lookup_object("vo_box_motion").feed.armed_slot
 
     def _motor_free(self, slot):
         """Whether nothing else drives the slot's motor: not the extruder,
@@ -736,10 +733,6 @@ class BoxSpareSlots:
         if not self._inlet(slot):
             raise gcmd.error("VO_BOX_SLOT_EJECT: slot %s has no filament at "
                              "its inlet." % (label,))
-        if getattr(self.slots[slot], "is_drying", False):
-            raise gcmd.error("VO_BOX_SLOT_EJECT: QIDI's drying is running, "
-                             "so slot %s's inlet sensor isn't read."
-                             % (label,))
         used = self.compute_print_slots(eventtime) or []
         if slot in used or not self._motor_free(slot):
             raise gcmd.error("VO_BOX_SLOT_EJECT: the print uses slot %s or "
@@ -816,7 +809,6 @@ class BoxSpareSlots:
         if begin is None:
             return
         start = self.last_start = begin
-        obj.slot_not_unload = False
         if not eject["clear"]:
             save_variable(self.printer, "slot%d" % slot, AT_INLET)
         left = EJECT_LIMIT - eject["moved"]
@@ -840,7 +832,6 @@ class BoxSpareSlots:
         or leave it to carry on."""
         eject = self.ejects.get(slot)
         obj = self.slots[slot]
-        obj.slot_not_unload = True
         if eject is None:
             return
         if not eject["clear"] and getattr(obj, "r_endstop_state",
@@ -860,7 +851,6 @@ class BoxSpareSlots:
 
     def _finish_eject(self, slot, eject):
         del self.ejects[slot]
-        self.slots[slot].slot_not_unload = True
         label = slot_label(slot)
         if eject["failed"]:
             save_variable(self.printer, "slot%d" % slot, SLOT_FAILED)

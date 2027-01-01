@@ -11,6 +11,8 @@ use crate::tag::slot::{ACCEPTED, UNRECOGNIZED};
 
 /// The external spool's slot.
 const EXTERNAL_SLOT: i64 = 16;
+const BOXES: usize = 4;
+const SLOTS: usize = 4 * BOXES;
 /// A nozzle temperature that suits a filament the library doesn't know.
 const UNKNOWN_TOP: i64 = 240;
 const DEFAULT_FILAMENT: &[u8] = b"QFA00";
@@ -318,6 +320,122 @@ fn box_temperature(call: &Call, out: &mut Out) -> Checked<()> {
     Ok(())
 }
 
+/// A saved slot's number, such as 4 of `slot4`.
+fn slot_of(saved: Json) -> Option<usize> {
+    let digits = saved.string()?.strip_prefix(b"slot")?;
+    let slot = core::str::from_utf8(digits).ok()?.parse().ok()?;
+    (slot < SLOTS).then_some(slot)
+}
+
+/// `{"run": [G-code], "heated": [Box]}`, each Box of `targets` set to its target and every Box of `heated`.
+fn put_heat(out: &mut Out, targets: [Option<i64>; BOXES], heated: [bool; BOXES]) {
+    out.put(b"{\"run\":[");
+    for (number, target) in (1..).zip(targets) {
+        if let Some(target) = target {
+            out.put(b"\"SET_HEATER_TEMPERATURE HEATER=heater_box");
+            out.int(number);
+            out.put(b" TARGET=");
+            out.int(target);
+            out.put(b"\",");
+        }
+    }
+    out.close(b"]");
+    out.put(b",\"heated\":[");
+    for (number, _) in (1..).zip(heated).filter(|(_, heated)| *heated) {
+        out.int(number);
+        out.put(b",");
+    }
+    out.close(b"]}");
+}
+
+fn is_used(call: &Call) -> bool {
+    call.saved.get(b"enable_box").int() == Some(1)
+}
+
+/// The Boxes a print heated before.
+fn heated(call: &Call) -> [bool; BOXES] {
+    let mut found = [false; BOXES];
+    for (number, found) in (1..).zip(&mut found) {
+        *found = call.saved.get(b"heated").items().any(|item| item.int() == Some(number));
+    }
+    found
+}
+
+/// A print's `VT<tool>=` is what its tool's filament wants the Box at. Each Box takes the lowest of its tools', and no
+/// more than the filament in it that stands the least. `max_temps` has that of each slot with filament at its inlet,
+/// without a Box nothing. A Box whose lowest is 0 keeps its target. With Use QIDI Box off nothing heats.
+fn heat_boxes(call: &Call, out: &mut Out) -> Checked<()> {
+    let mut targets = [None; BOXES];
+    let mut buffer = [0; 24];
+    let say = |out: &mut Out, parts: &[&[u8]]| {
+        answer(out, b"say", parts);
+        Err(Stopped)
+    };
+    for tool in 0..SLOTS {
+        let name = numbered(&mut buffer, b"VT", tool);
+        let Some(text) = call.param(name) else {
+            continue;
+        };
+        // What can't be used only says so, and the print goes on.
+        let value = core::str::from_utf8(text.trim_ascii())
+            .ok()
+            .and_then(|text| text.parse::<i64>().ok());
+        let Some(value) = value else {
+            return say(
+                out,
+                &[
+                    b"BOX_TEMP_SET did nothing because ",
+                    name,
+                    b"=",
+                    text,
+                    b" isn't a whole number.",
+                ],
+            );
+        };
+        let Some(slot) = slot_of(call.saved.get(numbered(&mut [0; 24], b"value_t", tool))) else {
+            return say(
+                out,
+                &[
+                    b"BOX_TEMP_SET did nothing because T",
+                    name.get(2..).unwrap_or(&[]),
+                    b" has no QIDI Box slot.",
+                ],
+            );
+        };
+        if let Some(target) = targets.get_mut(slot / 4) {
+            *target = Some(target.map_or(value, |lowest: i64| lowest.min(value)));
+        }
+    }
+    if !is_used(call) {
+        targets = [None; BOXES];
+    }
+    let mut heats = heated(call);
+    for ((number, target), heats) in targets.iter_mut().enumerate().zip(&mut heats) {
+        let Some(value) = *target else {
+            continue;
+        };
+        let limit = (4 * number..4 * number + 4)
+            .filter_map(|slot| {
+                call.saved
+                    .get(b"max_temps")
+                    .get(numbered(&mut [0; 24], b"slot", slot))
+                    .int()
+            })
+            .min();
+        let value = value.min(limit.unwrap_or(0));
+        *target = (value > 0).then_some(value);
+        *heats |= value > 0;
+    }
+    put_heat(out, targets, heats);
+    Ok(())
+}
+
+fn cool_boxes(call: &Call, out: &mut Out) -> Checked<()> {
+    let heats = heated(call);
+    put_heat(out, heats.map(|heats| (heats && is_used(call)).then_some(0)), heats);
+    Ok(())
+}
+
 /// The flush has to melt the last filament as well as the next one.
 fn flush(call: &Call, out: &mut Out) -> Checked<()> {
     let [hotend] = call.ints(out, [b"HOTEND"])?;
@@ -335,7 +453,7 @@ fn flush(call: &Call, out: &mut Out) -> Checked<()> {
 }
 
 /// A decimal number, close enough to hold against its limits. `core`'s own parser would add its tables to the library.
-fn decimal(text: &[u8]) -> Option<f64> {
+pub(crate) fn decimal(text: &[u8]) -> Option<f64> {
     let (negative, text) = match text {
         [b'-', rest @ ..] => (true, rest),
         [b'+', rest @ ..] => (false, rest),
@@ -569,6 +687,8 @@ fn run(call: &Call, out: &mut Out) -> Option<()> {
         b"SET_ENABLE_INIT_READ_RFID" => set_enable(call, out, b"auto_init_detect"),
         b"SET_ENABLE_AUTO_RELOAD" => set_enable(call, out, b"auto_reload_detect"),
         b"SET_BOX_TEMP_CONTROL" => box_temperature(call, out),
+        b"BOX_TEMP_SET" => heat_boxes(call, out),
+        b"DISABLE_BOX_HEATER" => cool_boxes(call, out),
         b"EXTRUSION_AND_FLUSH" => flush(call, out),
         b"VO_BOX_RFID_REPORT"
         | b"VO_BOX_RFID_WRITE"
@@ -582,7 +702,7 @@ fn run(call: &Call, out: &mut Out) -> Option<()> {
 
 /// Checks the command in `call`, a JSON object of its `name`, `line` and `params` with the `saved` values it may read
 /// and what the filament `list` is called. `library` is the filament library's text, of QIDI's shape. Writes one of
-/// these to `out` and returns its length: `{"run": [G-code]}`, `{"say": text}`, `{"fail": text}`, or
+/// these to `out` and returns its length: `{"run": [G-code]}`, for Box heat with the Boxes `heated`, `{"say": text}`, `{"fail": text}`, or
 /// `{"values": {...}}`. Returns -1 for a command it doesn't have or a null pointer, or -2 when `room` is too small.
 ///
 /// # Safety

@@ -55,6 +55,13 @@ class Watch:
             yield self
 
 
+def stock_printer(printer_id, setup, variables=None, **options):
+    """An uninstalled printer, on which QIDI's modules do everything."""
+    saved = temp_path("vo-box-modules-") / "saved_variables.cfg"
+    write_saved_variables(saved, setup, variables or {})
+    return uninstalled_printer(printer_id, setup, saved, **options)
+
+
 def started(printer_id, variables=None, boxes=1, filament_detected=False, installed=False, **setup):
     """A printer with BOXES Boxes, whose tools are on the slots of their number, and what is done with its Boxes. It is
     an uninstalled one, or with INSTALLED one with Valve Oil."""
@@ -65,9 +72,7 @@ def started(printer_id, variables=None, boxes=1, filament_detected=False, instal
         if installed:
             watch.printer = FlowPrinter(printer_id, box=setup, variables=variables, filament_detected=filament_detected)
         else:
-            saved = temp_path("vo-box-modules-") / "saved_variables.cfg"
-            write_saved_variables(saved, setup, variables or {})
-            watch.printer = uninstalled_printer(printer_id, setup, saved, filament_detected=filament_detected)
+            watch.printer = stock_printer(printer_id, setup, variables, filament_detected=filament_detected)
     watch.printer.idle(at=(*CHUTES[printer_id], 20.))
     return watch
 

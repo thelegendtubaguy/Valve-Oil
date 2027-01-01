@@ -6,8 +6,7 @@
 # QIDI's filament-0.4.json holds it.
 #
 # Klipper's multi_color_controller.py asks this module for the library when it
-# shows a slot's filament, and QIDI's compiled box_extras.so looks filaments up
-# through it. QIDI's file is never written.
+# shows a slot's filament. QIDI's file is never written.
 #
 # Every CHECK_TIME seconds a timer asks SQLite for PRAGMA data_version, which
 # changes when another connection commits, and reads the views again only then.
@@ -145,9 +144,8 @@ class FilamentLibrary:
         self.connection = self.file = self.version = None
 
     def _read(self):
-        """Read the library again when the database changed. True when a
-        filament or a tag's name is another than before, False when none is,
-        and LibraryError when it can't be read."""
+        """Read the library again when the database changed. LibraryError
+        when it can't be read."""
         try:
             info = os.stat(self.path)
             found = (info.st_dev, info.st_ino)
@@ -158,7 +156,7 @@ class FilamentLibrary:
         if self.connection is None:
             if found is None:
                 if self.library is not None:
-                    return False  # keep what was read
+                    return  # keep what was read
                 raise LibraryError("%s is missing" % (self.path,))
             try:
                 # Never wait on a lock in Klipper's main loop. A busy
@@ -172,16 +170,16 @@ class FilamentLibrary:
         try:
             version = self.connection.execute("PRAGMA data_version").fetchone()[0]
             if version == self.version:
-                return False
+                return
             rows = (self.connection.execute(SELECT).fetchall(), self._read_tag_names())
         except sqlite3.Error as error:
             if "locked" in str(error) or "busy" in str(error):
-                return False
+                return
             self._close()
             raise LibraryError(str(error))
         if rows == self.rows:
             self.version = version
-            return False
+            return
         entries, names = qidi_shape(rows[0])
         if not entries:
             self._close()
@@ -190,7 +188,6 @@ class FilamentLibrary:
         self.library, self.names = entries, names
         self.tag_names = tag_filaments(rows[1], names)
         logging.info("vo_filament_library: %d filaments read", len(entries))
-        return True
 
     def _read_tag_names(self):
         """The view's rows, or none from a database made by a release before it."""
@@ -201,15 +198,6 @@ class FilamentLibrary:
                 raise
             return []
 
-    def _show_slots_again(self):
-        """QIDI's Box status keeps each slot's filament as it looked it up
-        until the slot's saved values change, so a slot holding an edited
-        filament would keep showing the old one."""
-        shown = getattr(self.printer.lookup_object("box_extras", None),
-                        "_filament_info_cache", None)
-        if isinstance(shown, dict):
-            shown.clear()
-
     # Events.
     def _ready(self):
         self._update()
@@ -217,7 +205,7 @@ class FilamentLibrary:
 
     def _update(self):
         try:
-            changed = self._read()
+            self._read()
         except LibraryError as error:
             if str(error) != self.last_error:
                 self.last_error = str(error)
@@ -230,8 +218,6 @@ class FilamentLibrary:
         if self.library is not None and "unreadable" in self.reported:
             self.reported.discard("unreadable")
             self.gcode.respond_info("Valve Oil's filament library can be read again.")
-        if changed:
-            self._show_slots_again()
 
     def _check(self, eventtime):
         try:

@@ -171,9 +171,10 @@ BOX_MCU = BoxMcu()
 
 
 class Slot:
-    """QIDI's box_stepper slotN: the slot's motor and inlet sensor."""
+    """Klipper's box_config.BoxSlot: the slot's motor and inlet sensor."""
 
     def __init__(self, number):
+        self.number = number
         self.stepper = Stepper(number)
         self.runout_button = 0    # 0 with filament
 
@@ -182,7 +183,7 @@ class Slot:
 
 
 class BoxExtras:
-    """QIDI's box_extras: the Box hub sensor reads 0 with filament at the hub."""
+    """Klipper's box_extras: the Box hub sensor reads 0 with filament at the hub."""
 
     def __init__(self, box):
         self.box = box

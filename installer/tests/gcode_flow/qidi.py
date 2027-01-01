@@ -18,7 +18,6 @@ from pathlib import Path
 
 from installer.runtime import box_config
 from installer.tests.gcode_flow import box_hardware, hardware, qidi_modules
-from installer.tests.gcode_flow.hardware import HarnessGap
 from installer.tests.helpers import REPO_ROOT
 
 if str(REPO_ROOT / "klipper/klippy") not in sys.path:
@@ -149,7 +148,6 @@ class Vendor:
         self.gcode = printer.lookup_object("gcode")
         self.setup = printer.box_setup
         self.modules = qidi_modules.Modules(printer.firmware)
-        self.modules.activate()
         # Without Valve Oil a printer runs QIDI's own Klipper, with QIDI's module for everything.
         self.stock = not config.has_section("vo_box_motion")
         self.box_extras = None
@@ -200,7 +198,7 @@ class Vendor:
         elif module in RS485:
             loaded = self.qidis_rs485(module)
         elif module in SECTIONS:
-            loaded = self.modules.load(module)
+            loaded = self.modules.load_replaced(module) if self.stock else importlib.import_module("extras." + module)
         else:
             return False
         handlers = dict(self.gcode.ready_gcode_handlers)
@@ -208,7 +206,7 @@ class Vendor:
         loading = init(config.getsection(section))
         printer.objects[section] = loading
         for command, handler in list(self.gcode.ready_gcode_handlers.items()):
-            if handlers.get(command) is not handler:
+            if handlers.get(command) is not handler and self.stock:
                 self._watch_command(command, handler)
         if module == "box_extras":
             self.box_extras = loading
@@ -225,8 +223,10 @@ class Vendor:
     def _added_box(self):
         for name, stepper in self.printer.lookup_objects("box_stepper"):
             slot = name.split()[-1]
-            if slot not in self.steppers:
-                self.steppers[slot] = stepper
+            if slot in self.steppers:
+                continue
+            self.steppers[slot] = stepper
+            if self.stock:
                 self._watch(stepper, "do_move", lambda distance, *_a, slot=slot, **_k: self.qidi_moves.append(
                     (slot, self.printer.get_reactor().monotonic(), distance)))
                 self._watch(stepper, "slot_load", lambda slot=slot: self.slot_loads.append(

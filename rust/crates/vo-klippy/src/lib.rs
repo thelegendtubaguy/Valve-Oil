@@ -6,7 +6,9 @@
 //!
 //! The `vo_sweep_` functions (`sweep.rs`) plan the resonance test's moves and append them to the toolhead's trapq. The
 //! `vo_aht20_` functions (`aht20.rs`) read a QIDI Box's temperature and humidity sensor, and the `vo_box_` functions
-//! (`box_status.rs`) make the Box's status and look its filaments up.
+//! make the Box's status (`box_status.rs`), check its commands (`box_command.rs`), say when its slots are fed
+//! (`box_feed.rs`), what its lights show (`box_lights.rs`), and when the nozzle goes off after a load that failed
+//! (`box_heat_left.rs`).
 //!
 //! The library uses `core` alone, so it calls nothing from the C library of the process that loads it. Its release
 //! build is `no_std`. Builds that unwind (the workspace's checks) link `std` but use none of it, since a `no_std`
@@ -16,6 +18,9 @@
 
 pub mod aht20;
 pub mod box_command;
+pub mod box_feed;
+pub mod box_heat_left;
+pub mod box_lights;
 pub mod box_status;
 mod round;
 pub mod sweep;

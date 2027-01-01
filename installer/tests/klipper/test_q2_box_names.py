@@ -1,16 +1,10 @@
-"""What Valve Oil's Box modules use from QIDI's compiled Box code on the Q2.
+"""What Valve Oil's Box modules read on a Q2, by the names recorded on one.
 
-The fixture lists names only: the Class.method names each Q2 Box module
-contains (from its compiled function names), the keys of a get_status
-recorded on a Q2 with one Box, the keys of every object's get_status and the
-object names in standby, and each file's SHA-256. Compiled modules
-name every method they define, so a method missing from the list is missing
-from the build; instance attributes are not named that way, so those stay
-unproven until a trace shows them.
+The fixture lists names only: the keys of a get_status recorded on a Q2 with one Box, the keys of every object's
+get_status and the object names in standby, the commands its compiled Box modules had, and each file's SHA-256.
 
-The Q2's Box reports its firmware as KLP_MCU_MKS_V2_1.1.3, which is what
-identifies it, with the file hashes; QIDI's release number for the Box
-image is not what the Box reports.
+The Q2's Box reports its firmware as KLP_MCU_MKS_V2_1.1.3, which is what identifies it, with the file hashes; QIDI's
+release number for the Box image is not what the Box reports.
 """
 
 from __future__ import annotations
@@ -34,83 +28,27 @@ LINK_STATS = tuple("mcu mcu_box1.last_stats." + field for field in (
     "bytes_retransmit", "bytes_invalid", "send_seq", "receive_seq", "retransmit_seq", "ready_bytes",
     "upcoming_bytes", "rto", "srtt", "rttvar", "mcu_awake", "freq", "adj"))
 
-# Per module: methods it calls or replaces (module.Class.method), status keys it reads, methods it uses
-# when present that this build lacks, and attributes the fixture can't show.
-HOOKS = {
-    "save_variables_fast": {
-        "methods": ("box_extras.BoxExtras.save_variable",),
-        "unproven": ("save_variables",),
-    },
-    "box_slot_jog": {"status": ("print_stats.state",)},
-    "box_loaded_slot": {"status": ("multi_color_controller.box.b_endstop_state",)},
-    "box_spool_roll": {
-        "status": ("print_stats.state", "heater_generic heater_box1.target",
-                   "save_variables.variables.slot_sync", "save_variables.variables.last_load_slot"),
-        "unproven": ("stepper", "r_endstop_state"),
-    },
-    "box_spare_slots": {
-        "status": ("print_stats.state", "multi_color_controller.box.b_endstop_state",
-                   "save_variables.variables.slot_sync", "save_variables.variables.last_load_slot"),
-        "unproven": ("slot_not_unload", "r_endstop_state", "is_drying"),
-    },
-    "box_motion": {
-        # SlotMover replaces the slot's drip_move and keeps its next_cmd_time.
-        "methods": ("box_stepper.BoxExtruderStepper.drip_move",),
-        "status": ("multi_color_controller.box.b_endstop_state", "save_variables.variables.slot_sync",
-                   "save_variables.variables.last_load_slot"),
-        "unproven": ("next_cmd_time", "bind_stepper", "extruder_stepper"),
-    },
-    "box_motion_insert": {
-        # vo_box_motion cuts the inlet callback and takes RELOAD_ALL for it.
-        "methods": ("box_stepper.BoxExtruderStepper.runout_button_callback", "box_rfid.BoxRFID.start_rfid_read",
-                    "box_extras.BoxExtras.cmd_RELOAD_ALL"),
-        "status": ("save_variables.variables.auto_read_rfid", "save_variables.variables.auto_init_detect",
-                   "save_variables.variables.slot_sync", "save_variables.variables.last_load_slot"),
-        "unproven": ("r_endstop_state", "read_rfid_timer"),
-    },
-    "box_humidity": {
-        "status": ("aht20_f heater_box1.humidity", "aht20_f heater_box1.temperature",
-                   "save_variables.variables.box_count", "print_stats.state"),
-    },
-    "box_runout_continue": {
-        "status": ("box_stepper slot0.runout_button", "pause_resume.is_paused", "print_stats.state",
-                   "box_extras.boxes.filament_info.index", "box_extras.boxes.filament_info.filament_type",
-                   "box_extras.boxes.filament_info.vendor_str", "box_extras.boxes.filament_info.filament_str",
-                   "save_variables.variables.extrude_state", "save_variables.variables.box_count"),
-        "unproven": ("current_sub_status",),
-    },
-    "box_flow_recovery": {
-        "status": ("multi_color_controller.box.b_endstop_state", "print_stats.state",
-                   "save_variables.variables.last_load_slot"),
-    },
-    # It reads box_extras' b_endstop_state, which the Q2 build reports under this status key; the values it takes on
-    # a Q2 are untraced.
-    "macro_status": {"status": ("multi_color_controller.box.b_endstop_state",)},
-    "box_heater_refresh": {
-        "status": ("temperature_sensor heater_temp_a_box1.temperature",
-                   "temperature_sensor heater_temp_b_box1.temperature"),
-    },
-    "box_link_monitor": {
-        "status": LINK_STATS + ("print_stats.state", "heater_generic heater_box1.target",
-                                "heater_generic heater_box1.temperature", "heater_generic heater_box1.power",
-                                "temperature_sensor heater_temp_a_box1.temperature",
-                                "temperature_sensor heater_temp_b_box1.temperature"),
-    },
-    "box_watch": {
-        "status": ("print_stats.state", "mcu mcu_box1.mcu_constants.CLOCK_FREQ"),
-        "unproven": ("stepper", "extruder_stepper"),
-    },
-    "box_circulation": {
-        "status": ("temperature_sensor heater_temp_a_box1.temperature",
-                   "temperature_sensor heater_temp_b_box1.temperature"),
-        "unproven": ("heaters", "heater_temp", "fan_speed", "idle_speed", "idle_timeout", "last_on"),
-    },
+# The status keys of Klipper's and the boards' that each module reads.
+STATUS = {
+    "box_slot_jog": ("print_stats.state",),
+    "box_spool_roll": ("print_stats.state", "heater_generic heater_box1.target", "save_variables.variables.slot_sync",
+                       "save_variables.variables.last_load_slot"),
+    "box_motion_insert": ("save_variables.variables.auto_read_rfid", "save_variables.variables.auto_init_detect",
+                          "save_variables.variables.slot_sync", "save_variables.variables.last_load_slot"),
+    "box_humidity": ("aht20_f heater_box1.humidity", "aht20_f heater_box1.temperature",
+                     "save_variables.variables.box_count", "print_stats.state"),
+    "box_runout_continue": ("box_stepper slot0.runout_button", "pause_resume.is_paused", "print_stats.state",
+                            "save_variables.variables.extrude_state", "save_variables.variables.box_count"),
+    "box_heater_refresh": ("temperature_sensor heater_temp_a_box1.temperature",
+                           "temperature_sensor heater_temp_b_box1.temperature"),
+    "box_link_monitor": LINK_STATS + ("print_stats.state", "heater_generic heater_box1.target",
+                                      "heater_generic heater_box1.temperature", "heater_generic heater_box1.power",
+                                      "temperature_sensor heater_temp_a_box1.temperature",
+                                      "temperature_sensor heater_temp_b_box1.temperature"),
+    "box_watch": ("print_stats.state", "mcu mcu_box1.mcu_constants.CLOCK_FREQ"),
+    "box_circulation": ("temperature_sensor heater_temp_a_box1.temperature",
+                        "temperature_sensor heater_temp_b_box1.temperature"),
 }
-
-
-def has_method(qualified):
-    module, cls, method = qualified.split(".")
-    return method in Q2["methods"].get(module, {}).get(cls, ())
 
 
 def has_status(path):
@@ -127,57 +65,13 @@ def _has_key(node, path):
     return True
 
 
-def all_names():
-    names = set()
-    for classes in Q2["methods"].values():
-        for cls, methods in classes.items():
-            names.add(cls)
-            names.update(methods)
-
-    def walk(node):
-        if isinstance(node, dict):
-            names.update(node)
-            for value in node.values():
-                walk(value)
-        elif isinstance(node, list):
-            for value in node:
-                walk(value)
-    walk(Q2["status"])
-    return names
-
-
 class Q2BoxNamesTest(unittest.TestCase):
-    def test_modules_find_the_methods_they_use(self) -> None:
-        for module, hooks in HOOKS.items():
-            for name in hooks.get("methods", ()):
-                with self.subTest(module=module, method=name):
-                    self.assertTrue(has_method(name))
-
     def test_modules_find_the_status_keys_they_read(self) -> None:
-        for module, hooks in HOOKS.items():
-            for path in hooks.get("status", ()):
+        for module, paths in STATUS.items():
+            source = (EXTRAS / f"{module}.py").read_text(encoding="utf-8")
+            for path in paths:
                 with self.subTest(module=module, status=path):
                     self.assertTrue(has_status(path))
-
-    def test_unproven_names_are_not_in_the_fixture_yet(self) -> None:
-        # Move a name out of unproven once a trace shows it.
-        names = all_names()
-        for module, hooks in HOOKS.items():
-            for name in hooks.get("unproven", ()):
-                with self.subTest(module=module, name=name):
-                    self.assertNotIn(name, names)
-
-    def test_every_listed_name_is_used_by_its_module(self) -> None:
-        for module, hooks in HOOKS.items():
-            source = (EXTRAS / f"{module}.py").read_text(encoding="utf-8")
-            for kind in ("methods", "unproven"):
-                for name in hooks.get(kind, ()):
-                    if kind == "methods" and module == "box_heater_refresh":
-                        continue  # it wraps the sampler through its timer, not by name
-                    with self.subTest(module=module, name=name):
-                        self.assertTrue(any(part in source for part in name.split(".")[-2:]))
-            for path in hooks.get("status", ()):
-                with self.subTest(module=module, status=path):
                     self.assertIn(path.rsplit(".", 1)[-1], source)
 
     def test_standby_status_holds_names_only(self) -> None:

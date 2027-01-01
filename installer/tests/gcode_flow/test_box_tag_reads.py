@@ -1,6 +1,6 @@
-"""The Box's spool tag readers under QIDI's own box_stepper and box_extras, on every printer: what those take from a
-reader, that Valve Oil's (klipper/klippy/extras/box_rfid.py) sets a slot as QIDI's box_rfid.so does, and that a reader or
-Box that fails never stops the printer. QIDI's stock config runs here on Valve Oil's Klipper, as an uninstall leaves it."""
+"""The Box's spool tag readers, on every printer: that Valve Oil's (klipper/klippy/extras/box_rfid.py) sets a slot as
+QIDI's box_rfid.so does, both read by QIDI's own box_stepper on QIDI's stock config, and that a reader or Box that fails
+never stops the printer."""
 from __future__ import annotations
 
 import contextlib
@@ -27,49 +27,20 @@ TAGS = {"original layout": (Tag("classic", block4=box_reader_runs.GOOD), "QFA02"
 
 
 @contextlib.contextmanager
-def readers(module, seen=None):
-    """Boxes read their tags with MODULE, and SEEN gets the name of whatever QIDI's modules take from a reader."""
-    def load(config):
-        reader = module.load_config_prefix(config)
-        return reader if seen is None else Watched(reader, seen)
-    with mock.patch.object(own, "load_config_prefix", load):
+def readers(module):
+    """Boxes read their tags with MODULE."""
+    with mock.patch.object(own, "load_config_prefix", module.load_config_prefix):
         yield
 
 
-class Watched:
-    """A reader that notes what is taken from it."""
-
-    def __init__(self, reader, seen):
-        self.__dict__["_reader"], self.__dict__["_seen"] = reader, seen
-
-    def __getattr__(self, name):
-        self._seen.add(name)
-        return getattr(self._reader, name)
-
-
 class BoxTagReadTests(checks.FlowTestCase):
-    def stock(self, printer_id, module, inlets, seen=None):
+    def stock(self, printer_id, module, inlets):
         """A printer on QIDI's stock config whose readers MODULE makes, with filament in INLETS' slots."""
         saved = build(printer_id, {"auto_read_rfid": 1}).lookup_object("save_variables").filename
-        with readers(module, seen):
+        with readers(module):
             printer = uninstalled_printer(printer_id, BoxSetup(**SETUP, inlets=frozenset(inlets)), saved)
             printer.idle()
         return printer
-
-    def test_qidis_modules_only_start_and_stop_a_reader(self):
-        """A new QIDI firmware whose modules take more from a reader fails here."""
-        for printer_id in PRINTERS:
-            with self.subTest(printer=printer_id):
-                seen = set()
-                for inlets, read in READS.values():
-                    printer = self.stock(printer_id, OWN, inlets, seen)
-                    read(printer)
-                    run_for(printer, 40.)
-                printer.command("INIT_BOX_STATE")
-                run_for(printer, 10.)
-                # get_status is Klipper's, for the objects that have one.
-                self.assertEqual({name for name in seen if not name.startswith("__")} - {"get_status"},
-                                 {"start_rfid_read", "stop_read"})
 
     def test_a_slot_gets_what_qidis_reader_gives_it(self):
         for printer_id in PRINTERS:

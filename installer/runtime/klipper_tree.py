@@ -44,7 +44,7 @@ TREE_ROOT = "/home/qidi/vo-klipper"
 CHELPER_PAYLOAD_SUBDIR = "system/klipper_tree"
 CHELPER_PAYLOAD = Path(__file__).resolve().parents[1] / CHELPER_PAYLOAD_SUBDIR / "c_helper.so"
 # klipper/klippy/chelper's sources and the library scripts/build_klipper_chelper.py builds from them.
-CHELPER_SOURCES_SHA256 = "f7555d8c1f7df17ac93ecc245385fb4323a2fd9b2be74d9ba658e777a2eac473"
+CHELPER_SOURCES_SHA256 = "bf09755f02f2f8b1cb4d4f026ef04425746eb675a86e87b4fb3be89fcb91629c"
 CHELPER_SHA256 = "00e42c1f4e3f81199c9ff1102b58a45bdc29323236575084397650bf7f94abcd"
 CHELPER_SIZE = 461768
 # Valve Oil's Rust library for Klipper, which scripts/build_vo_services.py builds from rust/crates/vo-klippy for the
@@ -67,10 +67,11 @@ QIDI_KLIPPY = "/home/qidi/klipper/klippy"
 QIDI_CHELPER = "chelper/c_helper.so"
 # QIDI's modules that nothing in the tree, a stock config, or a macro uses, by import path under klippy/. The tree has
 # none of them, whatever build the printer has. heater_feng is compiled only on Max 4s an earlier QIDI image left it on.
-# The ones from box485_multicolor to box_protocol run QIDI's RS-485 Box, for which the tree has its own box485.
+# The ones from box485_multicolor to box_protocol run QIDI's RS-485 Box, for which the tree has its own box485. The
+# tree's box_config.py has the slots of QIDI's box_stepper.
 UNUSED_MODULES = frozenset({"extras/box_detect", "extras/heater_air", "extras/heater_air_core", "extras/heater_feng",
                             "extras/motion_accuracy_calibration", "extras/box485_multicolor", "extras/box485_buffer",
-                            "extras/box485_rack", "extras/box_device", "extras/box_protocol"})
+                            "extras/box485_rack", "extras/box_device", "extras/box_protocol", "extras/box_stepper"})
 # The config sections those modules served. An operator who added one needs QIDI's Klipper for it.
 UNUSED_SECTIONS = frozenset({"heater_air", "heater_feng", "motion_accuracy_calibration"})
 # What differs where QIDI's compiled modules aren't the ones the tree was checked with, in Klipper's log folder for the

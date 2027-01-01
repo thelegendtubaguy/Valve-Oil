@@ -8,8 +8,8 @@
 # it, tells its layout, and decides when a slot's read has found its tag. It
 # does that on the serial thread, which takes a reply and sends the next
 # command. This module has what only Klipper's Python can do. It reads the
-# config, sets the reader up, keeps the timer, and gives QIDI's box_stepper
-# and box_extras the read they start and the filament it finds.
+# config, sets the reader up, keeps the timer, and saves the filament a slot's
+# read finds.
 #
 # vo_box_rfid adds the filament library, as a reader's listener, for the
 # tags that name a filament by its maker's name for it. Without it a slot
@@ -227,7 +227,7 @@ class BoxRFID:
         self.walker.lib.vo_tag_write_next(
             self.walker.state, int(tag or "0", 16),
             area or self.walker.ffi.NULL)
-    # QIDI's box_stepper and box_extras start and stop a slot's read
+    # Starts a read for a slot, which vo_box_motion turns the spool for
     def start_rfid_read(self, stepper):
         self.stop_read()
         self.stepper = stepper
@@ -264,7 +264,10 @@ class BoxRFID:
         else:
             logging.info(answer["log"])
         for name, value in answer.get("save", {}).items():
-            stepper.box_extras.save_variable(name, value)
+            self.printer.lookup_object("save_variables").cmd_SAVE_VARIABLE(
+                self.gcode.create_gcode_command(
+                    "SAVE_VARIABLE", "SAVE_VARIABLE",
+                    {"VARIABLE": name, "VALUE": repr(value)}))
     def _read(self, eventtime):
         try:
             waketime = self._step()

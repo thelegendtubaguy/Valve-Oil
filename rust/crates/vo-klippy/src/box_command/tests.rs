@@ -59,6 +59,71 @@ fn a_slots_filament_is_saved_by_its_name() {
 }
 
 #[test]
+fn a_print_heats_the_boxes_of_its_tools() {
+    let box_of = |params: &str, rest: &str| {
+        let saved = format!(
+            r#""enable_box":1,"value_t0":"slot0","value_t1":"slot1","value_t2":"slot4","value_t3":"slot16",{rest}"#
+        );
+        sent("BOX_TEMP_SET", params, &saved)
+    };
+    let stands = r#""max_temps":{"slot0":65,"slot1":45,"slot4":50},"heated":[]"#;
+    let heats = |lines: &str, heated: &str| format!(r#"{{"run":[{lines}],"heated":[{heated}]}}"#);
+    let one = |target: i64| format!(r#""SET_HEATER_TEMPERATURE HEATER=heater_box1 TARGET={target}""#);
+    assert_eq!(box_of(r#""VT0":"40""#, stands), heats(&one(40), "1"));
+    assert_eq!(box_of(r#""VT0":"60""#, stands), heats(&one(45), "1"));
+    assert_eq!(box_of(r#""VT0":"43","VT1":"40""#, stands), heats(&one(40), "1"));
+    let both = format!(r#"{},"SET_HEATER_TEMPERATURE HEATER=heater_box2 TARGET=35""#, one(40));
+    assert_eq!(box_of(r#""VT0":"40","VT2":"35""#, stands), heats(&both, "1,2"));
+    // Nothing asks for heat, or a filament in the Box stands none.
+    for params in [
+        r#""VT0":"0""#,
+        r#""VT0":"40","VT1":"0""#,
+        r#""VT0":"-5""#,
+        r#""VT16":"40""#,
+        "",
+    ] {
+        assert_eq!(box_of(params, stands), heats("", ""), "{params}");
+    }
+    assert_eq!(
+        box_of(r#""VT0":"40""#, r#""max_temps":{"slot0":65,"slot1":0}"#),
+        heats("", "")
+    );
+    assert_eq!(
+        box_of(r#""VT0":"40""#, r#""max_temps":{"slot4":65},"heated":[2]"#),
+        heats("", "2")
+    );
+    for (params, why) in [
+        (r#""VT0":"40","VT9":"40""#, "T9 has no QIDI Box slot."),
+        (r#""VT3":"40""#, "T3 has no QIDI Box slot."),
+        (r#""VT0":"44.6""#, "VT0=44.6 isn't a whole number."),
+    ] {
+        assert_eq!(
+            box_of(params, stands),
+            format!(r#"{{"say":"BOX_TEMP_SET did nothing because {why}"}}"#)
+        );
+    }
+    assert_eq!(
+        sent(
+            "BOX_TEMP_SET",
+            r#""VT0":"40""#,
+            &format!(r#""value_t0":"slot0",{stands}"#)
+        ),
+        heats("", "")
+    );
+}
+
+#[test]
+fn only_the_boxes_a_print_heated_cool() {
+    let cool = |saved: &str| sent("DISABLE_BOX_HEATER", "", saved);
+    assert_eq!(
+        cool(r#""enable_box":1,"heated":[2]"#),
+        r#"{"run":["SET_HEATER_TEMPERATURE HEATER=heater_box2 TARGET=0"],"heated":[2]}"#
+    );
+    assert_eq!(cool(r#""enable_box":1,"heated":[]"#), r#"{"run":[],"heated":[]}"#);
+    assert_eq!(cool(r#""enable_box":0,"heated":[2]"#), r#"{"run":[],"heated":[2]}"#);
+}
+
+#[test]
 fn a_name_is_found_however_it_is_escaped() {
     let found = sent(
         "UPDATE_FILAMENT_INFORMATION",

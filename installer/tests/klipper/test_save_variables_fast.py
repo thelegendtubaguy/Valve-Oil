@@ -33,10 +33,6 @@ INITIAL = (
 )
 
 
-class Gcode:
-    error = CommandError
-
-
 class SaveVariables:
     """QIDI's save_variables: loadVariables as shipped."""
 
@@ -55,13 +51,11 @@ class SaveVariables:
             setattr(self, key, self.allVariables.get(key, default))
 
 
-class BoxExtras:
-    """QIDI's box_extras/box2base save_variable, as recovered from the
-    compiled modules."""
+class QidiSave:
+    """What a save by QIDI's Box modules leaves."""
 
     def __init__(self, save_variables):
         self.save_variables = save_variables
-        self.gcode = Gcode()
         self.saves = 0
 
     def save_variable(self, varname, value):
@@ -77,16 +71,8 @@ class BoxExtras:
             with open(sv.filename, "w") as f:
                 varfile.write(f)
         except Exception:
-            raise self.gcode.error("Unable to save variable %s as %s" % (varname, value))
+            raise CommandError("Unable to save variable %s as %s" % (varname, value))
         sv.loadVariables()
-
-
-class Printer:
-    def __init__(self, objects):
-        self.objects = objects
-
-    def lookup_object(self, name, default=None):
-        return self.objects.get(name, default)
 
 
 def state(save_vars):
@@ -97,102 +83,26 @@ def state(save_vars):
     )
 
 
-class BoxSaveTest(unittest.TestCase):
-    """QIDI's Box modules save variables without SAVE_VARIABLE; the faster
-    save must leave the same file and values."""
-
-    def setUp(self):
-        root = Path(tempfile.mkdtemp())
-        self.addCleanup(lambda: [p.unlink() for p in root.iterdir()] and root.rmdir())
-        self.root = root
-
-    def printer(self, name):
-        path = self.root / name
-        path.write_text(INITIAL, encoding="utf-8")
-        save_vars = SaveVariables(str(path))
-        box = BoxExtras(save_vars)
-        fast = object.__new__(save_variables_fast.SaveVariablesFast)
-        fast.printer = Printer({"box_extras": box})
-        fast.save_vars = save_vars
-        fast.gcode = Gcode()
-        return save_vars, box, fast
-
-    def test_saves_match_qidi(self) -> None:
-        qidi_vars, qidi_box, _ = self.printer("qidi.cfg")
-        fast_vars, fast_box, fast = self.printer("fast.cfg")
-        fast._patch_vendor_saves()
-        fast._patch_vendor_saves()
-
-        saves = [
-            ("last_load_slot", "slot1"),
-            ("last_load_slot", "slot1"),
-            # QIDI writes the name as given; the file keeps the saved
-            # lowercase value and moves it to where the name sorts.
-            ("BOX_DRYING_ROLL_ENABLE", 0),
-            ("BOX_DRYING_ROLL_ENABLE", 0),
-            ("New_Key", 5),
-            ("runout_0", 0),
-            ("slot3", -2),
-            ("box_count", 3),
-            ("retry_step", "EXTRUDER_LOAD1_slot3"),
-            ("diff_mv", 0.07),
-            ("nested", {"a": [1, (2, 3)], 4: None}),
-            ("quote", "it's \"q\"\nnext"),
-        ]
-        for varname, value in saves:
-            with self.subTest(save=(varname, value)):
-                qidi_box.save_variable(varname, value)
-                fast_box.save_variable(varname, value)
-                self.assertEqual(state(fast_vars), state(qidi_vars))
-        self.assertEqual(fast_box.saves, 0)
-
+class SaveVariableCommandTest(unittest.TestCase):
     def test_a_save_is_on_storage_before_it_replaces_the_file(self) -> None:
         # Renamed in unflushed, the new file can come back empty after a power cut.
-        save_vars, box, fast = self.printer("fast.cfg")
-        fast._patch_vendor_saves()
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: [p.unlink() for p in root.iterdir()] and root.rmdir())
+        path = root / "saved_variables.cfg"
+        path.write_text(INITIAL, encoding="utf-8")
+        fast = object.__new__(save_variables_fast.SaveVariablesFast)
+        fast.save_vars, fast.original = SaveVariables(str(path)), None
         events = []
         replace = os.replace
         with mock.patch.object(os, "fsync", side_effect=lambda fd: events.append(("fsync", os.fstat(fd).st_ino))), \
                 mock.patch.object(os, "replace", side_effect=lambda source, target: (
                     events.append(("replace", os.stat(source).st_ino)), replace(source, target))):
-            box.save_variable("box_count", 3)
+            fast.cmd_SAVE_VARIABLE(types.SimpleNamespace(get={"VARIABLE": "box_count", "VALUE": "3"}.get,
+                                                         error=CommandError))
         self.assertEqual([kind for kind, _ in events], ["fsync", "replace"])
         self.assertEqual(events[0][1], events[1][1])
-        self.assertEqual(save_vars.allVariables["box_count"], 3)
+        self.assertEqual(fast.save_vars.allVariables["box_count"], 3)
 
-    def test_unchanged_save_leaves_the_file_alone(self) -> None:
-        save_vars, box, fast = self.printer("fast.cfg")
-        fast._patch_vendor_saves()
-        for unchanged in ((("runout_0", 0), ("enable_box", 1), ("retry_step", None)),
-                          (("BOX_DRYING_ROLL_ENABLE", 0), ("BOX_DRYING_ROLL_ENABLE", 0))):
-            box.save_variable(*unchanged[0])
-            os.utime(save_vars.filename, ns=(0, 0))
-            for varname, value in unchanged:
-                box.save_variable(varname, value)
-            self.assertEqual(os.stat(save_vars.filename).st_mtime_ns, 0)
-
-    def test_values_the_file_cant_hold_exactly_go_to_qidi(self) -> None:
-        for value in ("50%", {1, 2}, float("nan"), b"x"):
-            with self.subTest(value=value):
-                save_vars, box, fast = self.printer("fast.cfg")
-                fast._patch_vendor_saves()
-                try:
-                    box.save_variable("odd", value)
-                except Exception:
-                    pass
-                self.assertEqual(box.saves, 1)
-
-    def test_other_save_variables_go_to_qidi(self) -> None:
-        save_vars, box, fast = self.printer("fast.cfg")
-        fast._patch_vendor_saves()
-        box.save_variables = SaveVariables(save_vars.filename)
-
-        box.save_variable("slot3", 1)
-
-        self.assertEqual(box.saves, 1)
-
-
-class SaveVariableCommandTest(unittest.TestCase):
     def test_matches_qidi_handler(self) -> None:
         root = Path(tempfile.mkdtemp())
         path = root / "saved_variables.cfg"
@@ -217,7 +127,7 @@ class SaveVariableCommandTest(unittest.TestCase):
 
         for name, value in (("last_load_slot", "'slot5'"), ("z_offset", "0.05"), ("enable_box", "1")):
             fast.cmd_SAVE_VARIABLE(Command({"VARIABLE": name, "VALUE": value}))
-            BoxExtras(qidi_vars).save_variable(name, ast.literal_eval(value))
+            QidiSave(qidi_vars).save_variable(name, ast.literal_eval(value))
             self.assertEqual(state(save_vars), state(qidi_vars))
 
 
@@ -280,7 +190,6 @@ class QidiSaveVariablesTest(unittest.TestCase):
         ("nested", "{'a': [1, (2, 3)], 4: None}"), ("quote", "\"it's \\\"q\\\"\""), ("diff_mv", "0.07"),
         ("filament_slot3", "2"), ("vo_spoolman_spools", "{'slot0': 3}"),
     )
-    BOX_SAVES = (("last_load_slot", "slot2"), ("BOX_DRYING_ROLL_ENABLE", 0), ("value_t1", "slot1"), ("slot3", -2))
 
     def setUp(self):
         root = Path(tempfile.mkdtemp())
@@ -302,8 +211,6 @@ class QidiSaveVariablesTest(unittest.TestCase):
         fast = object.__new__(save_variables_fast.SaveVariablesFast)
         fast.save_vars = save_vars
         fast.original = save_vars.cmd_SAVE_VARIABLE
-        fast.gcode = Gcode()
-        fast.printer = Printer({"box_extras": BoxExtras(save_vars)})
         return fast
 
     def test_save_variable_matches_qidi(self) -> None:
@@ -333,24 +240,11 @@ class QidiSaveVariablesTest(unittest.TestCase):
                 self.assertEqual(errors[1], errors[0])
                 self.assertEqual(state(fast_vars), state(qidi))
 
-    def test_box_saves_match_qidi(self) -> None:
-        qidi, fast_vars = self.load("qidi.cfg"), self.load("fast.cfg")
-        qidi_box = BoxExtras(qidi)
-        fast = self.fast(fast_vars)
-        fast._patch_vendor_saves()
-        fast_box = fast.printer.lookup_object("box_extras")
-        for name, value in self.BOX_SAVES:
-            with self.subTest(save=(name, value)):
-                qidi_box.save_variable(name, value)
-                fast_box.save_variable(name, value)
-                self.assertEqual(state(fast_vars), state(qidi))
-        self.assertEqual(fast_box.saves, 0)
-
 
 class RandomSavesTest(unittest.TestCase):
-    """Box modules save about 20 variables at a Box print start and about 8 per tool change, so the faster saves write
-    the file's text directly and answer unchanged saves from their last check. Whatever mix of saves a print sends,
-    the file and the values Klipper reports must be what QIDI's saves leave."""
+    """A Box print start saves about 20 variables and a tool change about 8, so the faster save writes the file's text
+    directly. Whatever mix of saves a print sends, the file and the values Klipper reports must be what QIDI's saves
+    leave."""
 
     def test_random_saves_leave_what_qidi_leaves(self) -> None:
         root = Path(tempfile.mkdtemp())
@@ -368,7 +262,7 @@ class RandomSavesTest(unittest.TestCase):
 
         def qidi_save(save_vars, varname, value):
             try:
-                BoxExtras(save_vars).save_variable(varname, value)
+                QidiSave(save_vars).save_variable(varname, value)
             except Exception as e:
                 return type(e).__name__
             return None
@@ -394,60 +288,37 @@ class RandomSavesTest(unittest.TestCase):
             return {rng.choice(("a", 1, 2.5, None)): random_value(depth + 1) for _ in range(rng.randrange(3))}
 
         names = ("runout_0", "slot3", "enable_box", "retry_step", "last_load_slot", "box_count", "new_key",
-                 "BOX_COUNT", "Slot3", "z_offset", "vo_spoolman_spools", "diff_mv")
+                 "z_offset", "vo_spoolman_spools", "diff_mv")
         for run in range(40):
             qidi_path, fast_path = root / ("qidi%d.cfg" % run), root / ("fast%d.cfg" % run)
             qidi_path.write_text(INITIAL, encoding="utf-8")
             fast_path.write_text(INITIAL, encoding="utf-8")
             qidi_vars, fast_vars = SaveVariables(str(qidi_path)), SaveVariables(str(fast_path))
-            box = BoxExtras(fast_vars)
             fast = object.__new__(save_variables_fast.SaveVariablesFast)
-            fast.printer = Printer({"box_extras": box})
             fast.save_vars = fast_vars
-            fast.gcode = Gcode()
-            fast.original = lambda gcmd: BoxExtras(fast_vars).save_variable(
+            fast.original = lambda gcmd: QidiSave(fast_vars).save_variable(
                 gcmd.get("VARIABLE"), ast.literal_eval(gcmd.get("VALUE")))
-            fast._patch_vendor_saves()
-            held = None
             for step in range(60):
                 varname = rng.choice(names)
-                choice = rng.random()
-                if choice < .3:
-                    # The value already saved, the most common Box save.
-                    value = copy.deepcopy(qidi_vars.allVariables.get(varname.lower(), 0))
-                elif choice < .4 and held is not None:
-                    # A Box module changes a list it saved before and saves it again.
-                    held[1].append(rng.randrange(9))
-                    varname, value = held
-                else:
-                    value = random_value()
+                # Often the value already saved, the most common save.
+                value = copy.deepcopy(qidi_vars.allVariables.get(varname, 0)) if rng.random() < .3 else random_value()
+                text = repr(value)
                 with self.subTest(run=run, step=step, save=(varname, value)):
-                    if rng.random() < .25 and varname == varname.lower():
-                        text = repr(value)
-                        if varname in qidi_vars.allVariables and repr(qidi_vars.allVariables[varname]) == text:
-                            # SAVE_VARIABLE leaves the file alone for the value it already has.
-                            before = state(fast_vars)
-                            fast.cmd_SAVE_VARIABLE(Command({"VARIABLE": varname, "VALUE": text}))
-                            self.assertEqual(state(fast_vars), before)
-                            continue
-                        qidi = qidi_save(qidi_vars, varname, ast.literal_eval(text)) \
-                            if _literal(text) else "CommandError"
-                        try:
-                            fast.cmd_SAVE_VARIABLE(Command({"VARIABLE": varname, "VALUE": text}))
-                            outcome = None
-                        except Exception as e:
-                            outcome = type(e).__name__
-                        if not _literal(text):
-                            outcome = "CommandError" if outcome else None
-                    else:
-                        qidi = qidi_save(qidi_vars, varname, copy.deepcopy(value))
-                        try:
-                            box.save_variable(varname, value)
-                            outcome = None
-                        except Exception as e:
-                            outcome = type(e).__name__
-                        if type(value) is list and rng.random() < .5:
-                            held = (varname, value)
+                    command = Command({"VARIABLE": varname, "VALUE": text})
+                    if varname in qidi_vars.allVariables and repr(qidi_vars.allVariables[varname]) == text:
+                        # SAVE_VARIABLE leaves the file alone for the value it already has.
+                        before = state(fast_vars)
+                        fast.cmd_SAVE_VARIABLE(command)
+                        self.assertEqual(state(fast_vars), before)
+                        continue
+                    qidi = qidi_save(qidi_vars, varname, ast.literal_eval(text)) if _literal(text) else "CommandError"
+                    try:
+                        fast.cmd_SAVE_VARIABLE(command)
+                        outcome = None
+                    except Exception as e:
+                        outcome = type(e).__name__
+                    if not _literal(text):
+                        outcome = "CommandError" if outcome else None
                     self.assertEqual(outcome, qidi)
                     self.assertEqual(state(fast_vars), state(qidi_vars))
 

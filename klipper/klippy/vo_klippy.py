@@ -29,6 +29,8 @@ SYMBOLS = ("vo_bulk_ring_bytes", "vo_bulk_ring_init", "vo_bulk_ring_sink",
            "vo_box_status_bytes", "vo_box_status_init",
            "vo_box_library_read", "vo_box_status_update",
            "vo_box_command", "vo_box_slot_read",
+           "vo_box_feed_bytes", "vo_box_feed_init", "vo_box_feed",
+           "vo_box_lights", "vo_box_heat_left",
            "vo_sweep_bytes", "vo_sweep_init", "vo_sweep_append",
            "vo_sweep_stop", "vo_sweep_generate")
 

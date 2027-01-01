@@ -38,8 +38,9 @@ SOURCES = {
     Q2_FIRMWARE: ("Qidi-Q2-Defaults", "3bc54e2c31fe43ead9a0c1f14b2e07d06875fbdb"),
 }
 URL = "https://raw.githubusercontent.com/thelegendtubaguy/{repository}/{commit}/klipper/klippy/{path}"
-# QIDI's modules Valve Oil's Klipper has its own of, by firmware, with those that only the replaced ones load. The
-# printers don't run them. Only the tests that compare Valve Oil's with them, or run an uninstalled printer, do.
+# QIDI's modules Valve Oil's Klipper has its own of, by firmware, with those that only the replaced ones load, and QIDI's
+# box_config.py, which loads some of them. The printers don't run them. Only the tests that compare Valve Oil's with
+# them, or run an uninstalled printer, do.
 REPLACED = {firmware: {
     "extras/aht20_f.so": "370e737caad9aee2af97cc90c5217da93d2fb91bef1370128140abfe6b75014b",
     "extras/box_rfid.so": "6a196c69b79a70fe97eabfaeec84be9fbbd061a6bb7618fe773853f9a890fe78",
@@ -62,6 +63,33 @@ REPLACED["smart5-01.01.02.01"] = {
     "extras/box_device.so": "06e94b877eb3b86774273f438f7ea3351226354f37106995eb8bf2f7490fbada",
     "extras/box_protocol.so": "e737641579b9a0a7b402dc08f8269dc4fc1665700c584aaea67fdcf8dd828add",
 }
+for _firmware, _files in {
+    "01.01.07.02": {
+        "extras/box_autofeed.so": "03a38b456e1d95b3bd26fe5133f2a9714a2bd31bd0881d439040ea5a885b17da",
+        "extras/box_extras.so": "e055928801a6958f9b42bb0d4c8f24e9e490cf7761bcb07c6899fb95ef045b25",
+        "extras/box_stepper.so": "aedb3ea85c40d51d888acf148beb904c7b3175b20591c33606c0ccf774c38d75",
+        "extras/box_config.py": "4b6778d985facbd52443375bec0cf7cc2927defdad6e8a4b7ef12759d4246221",
+    },
+    "01.01.02.02": {
+        "extras/box_autofeed.so": "03a38b456e1d95b3bd26fe5133f2a9714a2bd31bd0881d439040ea5a885b17da",
+        "extras/box_extras.so": "17076e7222952df198a41bd0c2c527d2aff50029d467b9ea8c747e5a69b487f0",
+        "extras/box_stepper.so": "c622d664d8e2cdecf01d4347b7fbf5c96ba3ba25ff83adabb4c1b3c760f65401",
+        "extras/box_config.py": "261f1e69f54a42715de76c2e841c88db6c4da30ee509d06be2101d99cbd03da9",
+    },
+    "smart5-01.01.02.01": {
+        "extras/box_autofeed.so": "b97bbbcfb686aea460bf405b6d1b3e460bd76ef64d1a26b72e12b81f9f701c6d",
+        "extras/box_extras.so": "2d0228552d50dfe28e443745b7b54a0e36603c5f524376555b69375a4e67a8da",
+        "extras/box_stepper.so": "6adf93a01d6a8969e4bffa85d01d9130f503676aca65d77f130bb8e7e902df56",
+        "extras/box_config.py": "261f1e69f54a42715de76c2e841c88db6c4da30ee509d06be2101d99cbd03da9",
+    },
+    Q2_FIRMWARE: {
+        "extras/box_autofeed.so": "03a38b456e1d95b3bd26fe5133f2a9714a2bd31bd0881d439040ea5a885b17da",
+        "extras/box_extras.so": "9246a7cd4508660bd1f137afa46835102bbb8116af4eb9f72735ffa1530883ab",
+        "extras/box_stepper.so": "a4605558372251f45408cffb9816ef1d597467cd7c2ec15c2e901d8ec16e2aed",
+        "extras/box_config.py": "261f1e69f54a42715de76c2e841c88db6c4da30ee509d06be2101d99cbd03da9",
+    },
+}.items():
+    REPLACED[_firmware].update(_files)
 # Where the modules are, set for the container the tests run in.
 FOLDER_ENV = "VO_QIDI_MODULES"
 
@@ -84,8 +112,9 @@ def builds(firmware: str) -> dict:
     from installer.runtime.manifest import load_manifest
 
     if firmware == Q2_FIRMWARE:
-        return {"extras/" + name: sha256 for name, sha256 in q2_builds().items()
-                if name.endswith(".so") and name != "c_helper.so" and module_name("extras/" + name) not in UNUSED_MODULES}
+        pinned = {"extras/" + name: sha256 for name, sha256 in q2_builds().items()
+                  if name.endswith(".so") and name != "c_helper.so" and module_name("extras/" + name) not in UNUSED_MODULES}
+        return {**pinned, **REPLACED[firmware]}
     manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
     for key, files in manifest.system_optimizations.klipper_tree.qidi_modules:
         if key == firmware:
@@ -123,20 +152,17 @@ def fetch() -> Path:
     return root
 
 
-# Python modules in klippy/extras that import QIDI's by name, so each firmware needs its own import of them.
-IMPORTS_QIDIS = ("box_config",)
-# The replaced modules that import others of them. Two take what an old tag's numbers mean from the status module.
+# The replaced modules that import others of them. The Box's own ask the status module for a slot with nothing saved, and
+# two others for what an old tag's numbers mean.
 IMPORTS = {"box_rfid": ("multi_color_controller",), "box2base": ("multi_color_controller",), "box_device": ("box_protocol",),
+           "box_extras": ("multi_color_controller",), "box_stepper": ("box_extras",), "box_config": ("box_stepper",),
            "box485_multicolor": ("box_protocol", "box_device", "box485_rack", "box485_buffer")}
-BOX_MODULES = ("box",)
 
 
 class Modules:
-    """One firmware's compiled modules in Klipper's extras package.
+    """One firmware's modules of QIDI's, each imported once, as Python loads a compiled module once.
 
-    Every firmware's modules have the same names, so a printer built after another's takes the names over (activate).
-    Each firmware keeps one import of each, as Python loads a compiled module once. Valve Oil's modules add to QIDI's
-    classes, and a printer starts with them as QIDI ships them, so activate also puts back what was changed."""
+    Every firmware's have the same names, and Klipper's own have them too, so no module stays in sys.modules."""
 
     _loaded: dict = {}
 
@@ -148,44 +174,16 @@ class Modules:
             if not self.path.is_dir():
                 raise RuntimeError(f"QIDI's modules aren't in {self.path}; run the flow tests with "
                                    "scripts/run_installer_core_tests.py, which fetches them")
-            # The Box's. The rest need Python packages only the printers have, and box_hardware's objects stand for them.
-            # Klipper's own box_rfid is in the tree, and QIDI's in the folder with the rest, for the tests that compare
-            # them. Python finds the tree's first.
-            self.names = sorted({path.split("/")[1].split(".")[0] for path in builds(firmware)
-                                 if path.split("/")[1].startswith(BOX_MODULES) and path not in REPLACED[firmware]}
-                                | set(IMPORTS_QIDIS))
-            self.modules, self.original, self.replaced = {}, {}, {}
+            self.replaced = {}
         return cls._loaded[firmware]
 
-    def activate(self):
-        package = importlib.import_module("extras")
-        others = {str(modules.path) for modules in self._loaded.values()}
-        package.__path__[:] = [path for path in package.__path__ if path not in others] + [str(self.path)]
-        for name in self.names:
-            sys.modules.pop("extras." + name, None)
-            if hasattr(package, name):
-                delattr(package, name)
-        for name, module in self.modules.items():
-            sys.modules["extras." + name] = module
-            setattr(package, name, module)
-            self._restore(name, module)
-        importlib.invalidate_caches()
-        # All of them now, before a Valve Oil module adds to one.
-        for name in self.names if not self.modules else ():
-            module = self.modules[name] = importlib.import_module("extras." + name)
-            self.original[name] = (dict(vars(module)), {
-                item: dict(vars(item)) for item in vars(module).values()
-                # A compiled module's classes name it without its package.
-                if isinstance(item, type) and item.__module__ in (name, module.__name__)})
-
-    def load(self, name) -> types.ModuleType:
-        return self.modules[name]
-
     def load_replaced(self, name) -> types.ModuleType:
-        """QIDI's NAME, which Valve Oil's Klipper has its own of, for a test that compares the two. It finds the rest of
-        QIDI's modules and Klipper's in Klipper's extras package, and takes no name from the tree's."""
+        """QIDI's NAME, which Valve Oil's Klipper has its own of. It finds Klipper's modules in Klipper's extras package,
+        and the ones of QIDI's it imports (IMPORTS) ahead of them."""
         if name not in self.replaced:
-            loader = importlib.machinery.ExtensionFileLoader(f"extras.{name}", str(self.path / f"{name}.so"))
+            source = self.path / f"{name}.py"
+            loader = importlib.machinery.SourceFileLoader(f"extras.{name}", str(source)) if source.exists() \
+                else importlib.machinery.ExtensionFileLoader(f"extras.{name}", str(self.path / f"{name}.so"))
             module = importlib.util.module_from_spec(importlib.util.spec_from_file_location(
                 loader.name, loader.path, loader=loader))
             imports = {other: self.load_replaced(other) for other in IMPORTS.get(name, ())}
@@ -204,26 +202,11 @@ class Modules:
             self.replaced[name] = module
         return self.replaced[name]
 
-    def _restore(self, name, module):
-        names, classes = self.original[name]
-        for key in [key for key in vars(module) if key not in names]:
-            delattr(module, key)
-        for key, value in names.items():
-            if vars(module)[key] is not value:
-                setattr(module, key, value)
-        for item, attributes in classes.items():
-            for key in [key for key in vars(item) if key not in attributes]:
-                delattr(item, key)
-            for key, value in attributes.items():
-                if key not in ("__dict__", "__weakref__") and vars(item).get(key) is not value:
-                    setattr(item, key, value)
-
 
 def load_replaced(firmware, name) -> types.ModuleType:
     """QIDI's NAME on a firmware (Modules.load_replaced), in a test that builds no printer first."""
-    modules = Modules(firmware)
-    modules.activate()
-    return modules.load_replaced(name)
+    importlib.import_module("extras")
+    return Modules(firmware).load_replaced(name)
 
 
 if __name__ == "__main__":

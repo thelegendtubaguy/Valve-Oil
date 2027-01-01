@@ -918,7 +918,7 @@ Forbidden patterns:
 
 Condition: `nozzle at the rear wiper after a Valve Oil wipe`
 
-Source: `installer/klipper/printers/plus5/nozzle_motion.cfg:70-78`
+Source: `installer/klipper/printers/plus5/nozzle_motion.cfg:70-82`
 
 Direct visible macro calls in branch slice:
 

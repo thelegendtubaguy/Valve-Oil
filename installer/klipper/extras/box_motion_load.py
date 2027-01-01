@@ -302,7 +302,8 @@ class LoadFlows:
         """Heat again before a heated flow's failed step runs again, as
         QIDI's retry did, when the nozzle cooled or its target fell since.
         This part turns it off when it can't tell the hub's slot, and so do
-        the engine's HEAT_LEFT, Klipper's idle timeout, and the operator."""
+        the engine 5 minutes after a failure, Klipper's idle timeout, and the
+        operator."""
         if flow.current_step not in SELF_HEATED:
             self._heat_again(flow)
 

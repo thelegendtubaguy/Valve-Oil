@@ -26,6 +26,7 @@ PROGRAM_ENV = "VO_SERVICES_BIN"
 LIBRARY_ENV = "VO_KLIPPY_LIB"
 # The Klipper tests with a class that runs only where LIBRARY_ENV names a build of the library
 LIBRARY_TESTS = ("installer.tests.klipper.test_aht20_f_native",
+                 "installer.tests.klipper.test_box_motion_feed",
                  "installer.tests.klipper.test_box_rfid",
                  "installer.tests.klipper.test_box_rfid_native",
                  "installer.tests.klipper.test_usb_tag_reader",

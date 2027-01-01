@@ -450,13 +450,6 @@ The warning level SHALL be the saved variable `vo_box_humidity_threshold` from 1
 - **WHEN** a print raised a humidity warning for Box 1 and Box 1 then reads below the warning level
 - **THEN** the warning is gone
 
-### Requirement: Box temperatures in status updates
-Valve Oil's status update pass SHALL report each Box's `box_extras` `aht20_temp` as its last reported value until the reading moves 0.1 °C from it. Macros SHALL read the current value.
-
-#### Scenario: Box temperature wobble
-- **WHEN** a Box's temperature changes by less than 0.1 °C from the value last reported and nothing else in the Box status changes
-- **THEN** no `box_extras` update is sent; once it moves 0.1 °C, or another Box field changes, the update carries the Box list with the temperatures last reported or newly moved
-
 ### Requirement: Box heater sensors stop polling after a shutdown
 Once Klipper has shut down, Valve Oil's Klipper SHALL NOT read a Box's AHT20, a measurement under way included, so Klipper stays in its shutdown state with the original reason.
 
@@ -967,8 +960,8 @@ Each library entry SHALL be Valve Oil's, Valve Oil's edited by the operator, or 
 - **WHEN** a release ships an entry whose ID an operator entry on that printer already holds
 - **THEN** the operator's entry keeps the ID, the shipped entry isn't added on that printer, and the filament list says which shipped entry was left out and why
 
-### Requirement: QIDI's Box code reads the library
-In Klipper, every filament lookup of the Box status and of QIDI's Box code SHALL give the library's entry, so slot status, temperature comparisons, and loads use the library's values. Valve Oil SHALL NOT write QIDI's filament files. If the library can't be read, they SHALL use QIDI's own list and the console SHALL say so.
+### Requirement: The Box reads the library
+In Klipper, every filament lookup of the Box status, flows, and commands SHALL give the library's entry, so slot status, temperature comparisons, and loads use the library's values. Valve Oil SHALL NOT write QIDI's filament files. If the library can't be read, they SHALL use QIDI's own list and the console SHALL say so.
 
 #### Scenario: An operator filament in a Box slot
 - **WHEN** a slot holds an operator entry that QIDI's files don't have, and the Box loads it

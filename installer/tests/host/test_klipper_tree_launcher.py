@@ -565,11 +565,15 @@ class PackageTreeTests(unittest.TestCase):
                     extra_modules=[(REPO_ROOT / "installer" / module.source, module.destination)
                                    for module in manifest.install.extra_modules],
                     qidi_modules=dict(modules))
-                for name in ("closed_loop", "aht20_f", "box_rfid", "multi_color_controller"):
+                for name in ("closed_loop", "aht20_f", "box_rfid", "multi_color_controller", "box_extras", "box_autofeed"):
                     self.assertEqual([path for path in tree.expected() if path.startswith(f"klippy/extras/{name}.")],
                                      [f"klippy/extras/{name}.py"])
                 self.assertEqual({klipper_tree.module_name(path[len("klippy/"):]) for path in tree.expected()}
                                  & klipper_tree.UNUSED_MODULES, set())
+                # QIDI's of every Box module is on the printer, and none keeps the tree from being installed.
+                self.assertLess({f"extras/{name}" for name in (
+                    "box_stepper", "box_extras", "box_autofeed", "box_rfid", "multi_color_controller", "aht20_f",
+                    "box2base")}, tree.passed_over())
                 # The two QIDI modules it works with.
                 self.assertLess({"klippy/extras/cl_interface.so", "klippy/extras/upgrade_motor.so"},
                                 set(tree.expected()))

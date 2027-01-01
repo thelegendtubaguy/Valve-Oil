@@ -12,22 +12,9 @@
 # Variable names and values whose trip through the file is not exact, and any
 # error, go to QIDI's handler unchanged.
 #
-# QIDI's Box modules save their own variables the same slow way, without
-# SAVE_VARIABLE, through box_extras' save_variable. Box print start saves about
-# 20 variables, most of them unchanged, which held Klipper's main loop for
-# 1.3 s, and every tool change saves about 8 more. That method gets the same
-# treatment. It writes a name
-# as given and let the file lowercase it, so a name whose lowercase form is
-# already saved keeps the saved value and moves to where the name sorts; the
-# faster save reproduces that, and falls back to QIDI's method for anything
-# else it can't reproduce exactly.
-#
 # The file's text is written directly, the bytes ConfigParser writes for
 # names it would only lowercase and values with no "%" or line break, in a
-# tenth of the time; anything else goes through ConfigParser as before. A Box
-# save of the value already saved, the most common save, is answered from
-# the last full check of the same saved variables when it names a saved
-# variable in lowercase with an exact value of the same type and text.
+# tenth of the time; anything else goes through ConfigParser as before.
 #
 # Valve Oil's own variables were named tltg_ before 26.11.18.2 and are vo_
 # now. When Klipper starts, each tltg_ variable whose vo_ name isn't saved yet
@@ -49,7 +36,7 @@ import os
 import re
 
 NAME = re.compile(r"[a-z0-9_]+\Z")
-VENDOR_NAME = re.compile(r"[A-Za-z0-9_]+\Z")
+FILE_NAME = re.compile(r"[A-Za-z0-9_]+\Z")
 _SCALARS = (str, int, bool, type(None))
 # Saved for a "%". Text gets two of them, so a name saved with one of its own
 # reads back unchanged. pressure_curve.py saves one, and refuses names with it.
@@ -135,7 +122,7 @@ def _file_text(items):
     "%", which it checks, or a line break, which it indents."""
     lines = {}
     for name, text in items:
-        if type(name) is not str or not VENDOR_NAME.match(name) \
+        if type(name) is not str or not FILE_NAME.match(name) \
                 or type(text) is not str or "%" in text or "\n" in text:
             return None
         # A later name equal to an earlier one once lowercased replaces its
@@ -213,8 +200,6 @@ class SaveVariablesFast:
             desc=getattr(self.save_vars, "cmd_SAVE_VARIABLE_help", None))
         # Modules that call the handler directly, such as box feed motion.
         self.save_vars.cmd_SAVE_VARIABLE = self.cmd_SAVE_VARIABLE
-        self.printer.register_event_handler("klippy:connect",
-                                            self._patch_vendor_saves)
 
     def _copy_earlier_names(self):
         save_vars = self.save_vars
@@ -278,105 +263,6 @@ class SaveVariablesFast:
         save_vars.allVariables = variables
         if name in getattr(save_vars, "default_values", {}):
             setattr(save_vars, name, value)
-
-    # ------------------------------------------------------------ Box saves
-    def _patch_vendor_saves(self):
-        owner = self.printer.lookup_object("box_extras", None)
-        original = getattr(owner, "save_variable", None)
-        if not callable(original) \
-                or getattr(original, "_vo_save_variables_fast", False):
-            return
-        try:
-            owner.save_variable = self._vendor_save(owner, original)
-        except (AttributeError, TypeError):
-            logging.info("vo_save_variables_fast: box_extras.save_variable "
-                         "can't be replaced; its saves are unchanged")
-
-    def _vendor_save(self, owner, original):
-        def save_variable(varname, value):
-            if getattr(owner, "save_variables", None) is not self.save_vars \
-                    or not self._save_vendor_value(varname, value):
-                return original(varname, value)
-        save_variable._vo_save_variables_fast = True
-        return save_variable
-
-    # The saved variables a Box save last checked whole and found sorted,
-    # lowercase, and exact, and how many there were then.
-    _checked = (None, 0)
-
-    def _unchanged(self, current, varname, value):
-        """Whether a Box save of varname would find value already saved,
-        from the last full check of these saved variables. That check gives the
-        same answer again for a lowercase name already saved, a value of the
-        same type and text, and the same variables since."""
-        checked, count = self._checked
-        if current is not checked or len(current) != count \
-                or varname not in current:
-            return False
-        saved = current[varname]
-        return type(value) is type(saved) and _exact(value) \
-            and repr(value) == repr(saved)
-
-    def _save_vendor_value(self, varname, value):
-        """Save as QIDI's Box modules do. Returns False to leave the save to
-        QIDI's method."""
-        save_vars = self.save_vars
-        current = save_vars.allVariables
-        if type(current) is not dict or type(varname) is not str \
-                or not VENDOR_NAME.match(varname):
-            return False
-        if self._unchanged(current, varname, value):
-            return True
-        variables = dict(current)
-        variables[varname] = value
-        try:
-            items = sorted(variables.items())
-        except TypeError:
-            return False
-        # QIDI writes the names in this order and the file lowercases them;
-        # a later name equal to an earlier one once lowercased replaces its
-        # value but keeps its place.
-        saved = {}
-        texts = {}
-        for name, val in items:
-            if type(name) is not str or not VENDOR_NAME.match(name) \
-                    or not _exact(val):
-                return False
-            text = repr(val)
-            if "%" in text:
-                return False
-            key = name.lower()
-            saved[key] = val
-            texts[key] = text
-        key = varname.lower()
-        if list(saved) == list(current) \
-                and texts[key] == repr(current[key]) \
-                and all(saved[k] is current[k] for k in saved if k != key):
-            # Found sorted, unless a capital in varname sorted it first.
-            if varname == key:
-                self._checked = (current, len(current))
-            return True
-        try:
-            file_text = _config_text(list(texts.items()))
-        except Exception:
-            return False
-        try:
-            _write(save_vars.filename, file_text)
-        except Exception:
-            logging.exception("Unable to save variable")
-            raise self.gcode.error("Unable to save variable %s as %s"
-                                   % (varname, value))
-        # New objects with the defaults refreshed, as QIDI's reload leaves:
-        # the value the Box module passed, which it may change later, too.
-        save_vars.allVariables = variables = _plain_copy(saved)
-        # Checked whole, but names that sort among capitals were lowercased
-        # where they stood, and the next save sorts them again.
-        names = list(variables)
-        if names == sorted(names):
-            self._checked = (variables, len(variables))
-        for name, default in getattr(save_vars, "default_values", {}).items():
-            setattr(save_vars, name, variables.get(name, default))
-        return True
 
 
 def load_config(config):

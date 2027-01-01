@@ -128,7 +128,6 @@ class FilamentLibraryTests(unittest.TestCase):
         printer, library, filaments = self.start()
         self.assertEqual(library.get_status(0), {"available": True})
         self.assertEqual(self.top(filaments, "QFJ00"), 285)
-        self.assertEqual(filaments.get_filament_name_by_id("QFJ00"), "PETG HT")
         self.assertEqual(filaments.list_name(), "the filament library")
         self.assertEqual(library.by_id("QFJ00"), {"id": "QFJ00", "name": "MyBrand PETG HT", "entry": OWN[2]})
         self.assertEqual(json.loads(filaments.text()), library.entries())
@@ -137,7 +136,7 @@ class FilamentLibraryTests(unittest.TestCase):
     def test_slot_status_names_the_library_filament(self):
         """QIDI's touchscreen labels a Box slot from the slot status, and Valve Oil UI and the VO screen read it too.
         A slot holding an operator filament named nothing before, and an edited filament showed QIDI's values. An
-        edit while Klipper runs shows too, though QIDI keeps what it showed until the slot's saved values change."""
+        edit while Klipper runs shows too."""
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 printer = FlowPrinter(printer_id, box=BoxSetup(boxes=1, enable_box=1),
@@ -195,7 +194,6 @@ class FilamentLibraryTests(unittest.TestCase):
         _printer, _library, filaments = self.start()
         self.assertEqual((filaments.entries(), filaments.text()), ({}, "{}"))
         self.assertIsNone(filaments.get_filament_info_by_id("QFA00"))
-        self.assertEqual(filaments.get_filament_name_by_id("QFA00"), "Unknown")
 
     def test_a_tags_id_and_name_lead_to_the_filament_that_had_them(self):
         """A pair that two filaments had is that of the one that had it on this printer, and one that doesn't settle

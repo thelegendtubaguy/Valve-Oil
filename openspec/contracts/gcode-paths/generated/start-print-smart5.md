@@ -899,7 +899,7 @@ Forbidden patterns:
 
 Condition: `Valve Oil cleanup sweeping across the chute so wiped waste drops`
 
-Source: `installer/klipper/printers/smart5/nozzle_motion.cfg:87-101`
+Source: `installer/klipper/printers/smart5/nozzle_motion.cfg:87-105`
 
 Direct visible macro calls in branch slice:
 

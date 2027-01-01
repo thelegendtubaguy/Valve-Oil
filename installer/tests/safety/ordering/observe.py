@@ -25,7 +25,7 @@ from pathlib import Path
 
 import greenlet
 
-from installer.tests.gcode_flow import hardware, qidi, qidi_modules
+from installer.tests.gcode_flow import hardware, qidi
 
 FLOW, PRINT = "flow", "print"
 OPERATOR, SENSOR = "operator:", "sensor:"
@@ -58,9 +58,8 @@ def fed_slots(printer) -> set:
 
 
 def is_qidis(module) -> bool:
-    """Whether a callback's module is one QIDI compiled, which names itself without Klipper's extras package, or the
-    harness's sensors, whose presses its callbacks run in."""
-    return module == qidi.__name__ or "." not in module and module.startswith(qidi_modules.BOX_MODULES)
+    """Whether a callback is the harness's sensors', whose presses the Box's callbacks run in."""
+    return module == qidi.__name__
 
 
 def callback_actor(callback) -> str:
@@ -332,15 +331,6 @@ class Observer:
     def _wrap_box_motors(self):
         vendor = self.printer.vendor
         observer = self
-        for slot, stepper in vendor.steppers.items():
-            do_move = stepper.do_move
-
-            def traced_do_move(distance, speed, accel, *args, _slot=slot, _do_move=do_move):
-                observer.record("box_move", slot=_slot, distance=distance, who="qidi",
-                                in_probe=observer.reactor.monotonic() < observer.probe_until,
-                                in_use=observer.slot_in_use(_slot), fed=_slot in fed_slots(observer.printer))
-                return _do_move(distance, speed, accel, *args)
-            stepper.do_move = traced_do_move
         generation = self.printer.step_generation
         trapq_append = generation.trapq_append
         slots = {}

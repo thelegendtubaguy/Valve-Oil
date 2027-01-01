@@ -3,10 +3,11 @@ what a comparison of the two runs.
 
 Klipper's own code runs, as in box_sensor.py: its reactor, its query and SPI commands, and the message encoding. The
 readers, the tags, and each Box's link are box_reader.py's. A slot is what QIDI's box_stepper hands the reader's
-start_rfid_read: its name, its label, the reactor, and box_extras.save_variable, which are all QIDI's module takes from
-it. The flow tests run both modules under the real box_stepper."""
+start_rfid_read: its name and its label, and for QIDI's module the reactor and box_extras.save_variable, which are all it
+takes from a slot. The flow tests run both modules under the real box_stepper."""
 from __future__ import annotations
 
+import ast
 import itertools
 import types
 
@@ -22,7 +23,7 @@ class Printer:
 
     def __init__(self, reader_module, *, boxes=1, valve_oil=False, ffi=None):
         self.reactor = box_sensor.Reactor(self._pass)
-        self.handlers, self.objects = {}, {"gcode": self, "pins": self}
+        self.handlers, self.objects = {}, {"gcode": self, "pins": self, "save_variables": self}
         self.objects["configfile"] = types.SimpleNamespace(deprecate_mcu_code=lambda *args: None)
         self.console, self.crashes, self.shutdown, self.saved = [], [], None, []
         self.links, self.boards, self.readers, self.modules = [], {}, [], []
@@ -85,6 +86,13 @@ class Printer:
         self.console.append(message)
 
     respond_raw = respond_info
+
+    def create_gcode_command(self, command, commandline, params):
+        return types.SimpleNamespace(get=params.__getitem__)
+
+    def cmd_SAVE_VARIABLE(self, gcmd):
+        """Klipper's save_variables."""
+        self.extras.save_variable(gcmd.get("VARIABLE"), ast.literal_eval(gcmd.get("VALUE")))
 
     def invoke_shutdown(self, message):
         if self.shutdown is None:

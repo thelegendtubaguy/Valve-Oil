@@ -191,9 +191,6 @@ class PrintFlows:
     # QIDI's commands this part runs instead of QIDI's (design D1), taken at
     # klippy:ready.
     COMMANDS = tuple(DESCS)
-    # QIDI's triggers this part handles (design D2), as (trigger, method).
-    # vo_box_motion_insert dispatches the inlet and hub sensors here.
-    CUTS = ()
 
     def __init__(self, box):
         self.box = box
@@ -208,8 +205,6 @@ class PrintFlows:
         for name in self.COMMANDS:
             box.takeover.command(name, getattr(self, "cmd_" + name),
                                  DESCS[name])
-        for trigger, method in self.CUTS:
-            box.takeover.cut(trigger, getattr(self, method))
         # Klipper resets the print file at every print start and cancel.
         # vo-actor: a print starting or ended; drops only a flow that waits,
         # paused, and turns the hotend off only with no print running or
@@ -359,8 +354,8 @@ class PrintFlows:
         if slot is None:
             return True
         feed = self.box.feed
-        if feed is not None and feed.armed is not None:
-            feed.stop(feed.armed[1])
+        if feed is not None and feed.armed_slot is not None:
+            feed.stop(feed.armed_slot)
         if not self._purge_rest(slot, flow):
             return False
         self.engine.save_none_loaded()

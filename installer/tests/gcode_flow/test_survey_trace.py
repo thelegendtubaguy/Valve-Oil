@@ -49,17 +49,19 @@ class SurveyTraceTests(checks.FlowTestCase):
         write_saved_variables(saved, setup, {})
         return uninstalled_printer("max4", setup, saved, filament_detected=True)
 
+    def as_on_the_printer(self, name):
+        """QIDI's module NAME where Python has it on that printer, and the tracer looks."""
+        return patch.dict(sys.modules, {
+            "extras." + name: qidi_modules.Modules(FIRMWARE["max4"]).load_replaced(name)})
+
     def test_a_box_unload_is_logged_nested_and_runs_as_without_the_tracer(self):
         untraced = self.stock_printer()
         untraced.idle()
         untraced.trace.clear()
         untraced.command("UNLOAD_FILAMENT_CONTROL SLOT=0 COLD=0")
 
-        stock = self.stock_printer()
-        # Where Python has it on that printer, and the tracer looks.
-        qidis = qidi_modules.Modules(FIRMWARE["max4"]).load_replaced("multi_color_controller")
-        with patch.dict(sys.modules, {"extras.multi_color_controller": qidis}):
-            printer, trace, log = self.traced(printer=stock)
+        with self.as_on_the_printer("multi_color_controller"):
+            printer, trace, log = self.traced(printer=self.stock_printer())
         printer.trace.clear()
         printer.command("UNLOAD_FILAMENT_CONTROL SLOT=0 COLD=0")
         printer.reactor.advance(printer.reactor.monotonic() + 2.)
@@ -79,7 +81,8 @@ class SurveyTraceTests(checks.FlowTestCase):
         self.assertTrue(any(text.startswith("status save_variables.last_load_slot") for text in body))
 
     def test_the_dump_names_each_command_and_which_objects_are_qidis(self):
-        printer, trace, log = self.traced()
+        with self.as_on_the_printer("box_extras"):
+            printer, trace, log = self.traced(printer=self.stock_printer())
         lines = self.lines(trace, log)
         dumps = {line.split(" ")[4]: line.split(" ", 5)[5] for line in lines if " dump " in line}
         self.assertTrue({"objects", "commands", "mux_commands", "endpoints", "event_handlers", "timers",

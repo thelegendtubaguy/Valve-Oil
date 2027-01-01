@@ -261,18 +261,12 @@ class StartUpRead:
 
 
 class Slot:
-    """QIDI's box_stepper for a slot: its inlet sensor (r_endstop_state, 0 with filament) and its slot read, which
+    """Klipper's box_config.BoxSlot for a slot: its inlet sensor (r_endstop_state, 0 with filament) and its slot read, which
     feeds the slot toward the hub while its reader polls (harness, material-metadata.md)."""
 
     def __init__(self, printer, name):
         self.printer, self.stepper_name, self.reactor, self.r_endstop_state = printer, name, printer.reactor, 1
         self.stepper_label = box_rfid.slot_label(int(name[4:]))
-        self.box_extras = types.SimpleNamespace(save_variable=self.save)
-
-    def save(self, name, value):
-        self.printer.saved.append((name, value))
-        variables = self.printer.save_variables
-        variables.allVariables = {**variables.allVariables, name: value}
 
     def cmd_SLOT_RFID_READ(self, gcmd):
         """vo_box_motion's hub_run with a read: the spool turns for the run to the hub and back."""
@@ -289,8 +283,8 @@ class Slot:
 class SaveVariables:
     """Klipper's save_variables: QIDI's SAVE_VARIABLE replaces allVariables on every save."""
 
-    def __init__(self, variables):
-        self.allVariables, self.saves = variables, []
+    def __init__(self, variables, saved):
+        self.allVariables, self.saves, self.saved = variables, [], saved
 
     def cmd_SAVE_VARIABLE(self, gcmd):
         import ast
@@ -298,6 +292,8 @@ class SaveVariables:
             raise CommandError("Unable to save variable")
         name, value = gcmd.get("VARIABLE"), ast.literal_eval(gcmd.get("VALUE"))
         self.saves.append((name, value))
+        if name.startswith(("filament_slot", "color_slot")):
+            self.saved.append((name, value))
         self.allVariables = {**self.allVariables, name: value}
 
 
@@ -310,7 +306,7 @@ class Printer:
         self.command_error = CommandError
         self.start_up = StartUpRead(self)
         # Slot 7's spool sits on the rollers with no filament fed, unless a test feeds it.
-        self.save_variables = SaveVariables({"slot7": 0, "filament_slot7": "QFA90", "color_slot7": ["228332"]})
+        self.save_variables = SaveVariables({"slot7": 0, "filament_slot7": "QFA90", "color_slot7": ["228332"]}, self.saved)
         self.slot6, self.slot7 = Slot(self, "slot6"), Slot(self, "slot7")
         self.slot_reads = []
         # vo_box_rfid, and hub_run's moves: (speed, acceleration) to the hub and back, and how long both take.
@@ -520,7 +516,7 @@ class BoxRfidTests(unittest.TestCase):
 
     @property
     def saved(self):
-        """The slot and block of each read that set a slot, by what it saved."""
+        """The slot and block of each read or answer that set a slot, by what it saved."""
         filaments, colors = self.printer.saved[::2], self.printer.saved[1::2]
         for (filament, _), (color, _) in zip(filaments, colors):
             self.assertEqual((filament[:13], color[:10]), ("filament_slot", "color_slot"))
@@ -1026,7 +1022,7 @@ class BoxRfidTests(unittest.TestCase):
         variables["color_slot7"] = colors[:4]  # what QIDI's read of the written tag saves
         self.read_slot()
         self.assertEqual(self.printer.save_variables.allVariables["color_slot7"], colors)
-        self.assertEqual(self.saved, [self.holds(qidi_block("QFX00", colors[:4]))])
+        self.assertEqual(self.saved[1:], [self.holds(qidi_block("QFX00", colors[:4]))])
 
     def test_answering_sets_the_slot_and_writes_the_tag_as_it_next_comes_past(self):
         """The answer sets the slot's filament and colors at once, and starts QIDI's read of the slot, which feeds its
@@ -1042,7 +1038,7 @@ class BoxRfidTests(unittest.TestCase):
         self.assertEqual(len(self.printer.slot_reads), 1)
         block = qidi_block("QFX00", ["FF0000"])
         self.assertEqual(bytes(tag.memory[16:64]), block + name_field("Mine"))
-        self.assertEqual(self.saved, [self.holds(block)])
+        self.assertEqual(self.saved[1:], [self.holds(block)])
         self.assertEqual(self.printer.events[-1][3], tag.uid.hex().upper())
         self.assertEqual(self.blank_tags(module), [])
         self.assertEqual(variables[box_rfid.BLANK_TAGS], {})
@@ -1071,7 +1067,7 @@ class BoxRfidTests(unittest.TestCase):
         self.printer.commands["VO_BOX_RFID_BLANK_TAG"](Gcmd(SLOT=7, FILAMENT="QFX00", COLORS="ff0000"))
         self.assertEqual(len(missed), 1)
         self.assertEqual(len(self.printer.slot_reads), 1)
-        self.assertEqual(self.saved, [self.holds(qidi_block("QFX00", ["FF0000"]))])
+        self.assertEqual(self.saved[1:], [self.holds(qidi_block("QFX00", ["FF0000"]))])
 
     def test_a_read_that_ends_before_a_written_tag_comes_past_again_is_followed_by_one_more(self):
         """On the Plus 5 (2026-12-20) QIDI's read of 1B ended when its feed did, before the tag that was written as it
@@ -1083,7 +1079,7 @@ class BoxRfidTests(unittest.TestCase):
         self.printer.reactor.advance(1)
         self.assertEqual(len(missed), 1)
         self.assertEqual(len(self.printer.slot_reads), 2)
-        self.assertEqual(self.saved, [self.holds(qidi_block("QFX00", ["FF0000"]))])
+        self.assertEqual(self.saved[1:], [self.holds(qidi_block("QFX00", ["FF0000"]))])
 
     def test_reads_after_a_write_stop_once_one_more_has_run(self):
         tag = Tag("ntag", BLANK_NTAG)

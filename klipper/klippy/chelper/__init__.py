@@ -480,6 +480,15 @@ defs_vo_klippy = """
     int32_t vo_box_command(const uint8_t *call, uint32_t len
         , const uint8_t *library, uint32_t library_len
         , uint8_t *out, uint32_t room);
+    size_t vo_box_feed_bytes(void);
+    int32_t vo_box_feed_init(void *state, size_t bytes);
+    int32_t vo_box_feed(void *state, const uint8_t *call, uint32_t len
+        , double step, uint8_t *out, uint32_t room);
+    int32_t vo_box_lights(const int8_t *states, uint32_t slots, double now
+        , uint8_t *levels);
+    double vo_box_heat_left(int32_t has_failed, int64_t sets_since
+        , double target, int32_t flow_runs, int32_t flow_waits
+        , int32_t prints, int32_t command_runs);
     int32_t vo_box_slot_read(int32_t end, const uint8_t *block, int32_t slot
         , uint8_t *out, uint32_t room);
 

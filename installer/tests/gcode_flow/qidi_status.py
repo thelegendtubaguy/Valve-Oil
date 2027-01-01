@@ -1,61 +1,65 @@
-"""QIDI's own multi_color_controller on a flow test's printer, beside Valve Oil's that Klipper has in its place."""
+"""QIDI's own multi_color_controller, on an uninstalled printer beside the flow test's, whose Box it is shown."""
 from __future__ import annotations
 
-import contextlib
-import functools
 from unittest.mock import patch
 
+from installer.tests.gcode_flow import hardware
+from installer.tests.gcode_flow.box_modules_runs import stock_printer
 from installer.tests.gcode_flow.printer import FlowPrinter
-from installer.tests.gcode_flow.qidi import RS485, STATUS, filament_database, filament_list
+from installer.tests.gcode_flow.qidi import STATUS
+
+import gcode  # noqa: E402  (Klipper's)
 
 
 class QidiStatus:
-    """QIDI's module on a printer that runs Valve Oil's. Its commands and endpoints are kept here, and it runs only when
-    a test has it."""
+    """QIDI's module, with all of QIDI's Box modules, as an uninstalled printer runs them."""
 
-    def __init__(self, printer, config):
-        self.printer = printer
-        self.endpoints = {}
-        module = printer.vendor.modules.load_replaced(STATUS)
-        module.MaterialDatabaseJosn = functools.partial(filament_database(printer.printer_id),
-                                                        file_path=str(filament_list(printer)))
-        webhooks = printer.lookup_object("webhooks")
-        ready = []
-        with patch.object(printer.gcode, "register_command") as register, \
-                patch.object(webhooks, "register_endpoint",
-                             lambda path, handler: self.endpoints.__setitem__(path, handler)), \
-                patch.object(printer, "register_event_handler",
-                             lambda event, handler: ready.append(handler) if event == "klippy:ready" else None):
-            self.controller = module.load_config(config.getsection(STATUS))
-            self.commands = {call.args[0]: call.args[1] for call in register.call_args_list}
-            # Without a USB Box it makes the status from QIDI's RS-485 modules, which look each other up as Klipper starts.
-            self.rs485 = {section: printer.vendor.qidis_rs485(section).load_config(config.getsection(section))
-                          for section in RS485}
+    def __init__(self, printer):
+        self.valve_oils = printer
+        # The handlers of QIDI's module, by name. Klipper keeps a command's wrapped.
+        self.commands, self.endpoints = {}, {}
+        with self._kept(gcode.GCodeDispatch, "register_command", self.commands), \
+                self._kept(hardware.Webhooks, "register_endpoint", self.endpoints):
+            self.printer = stock_printer(printer.printer_id, printer.box_setup, printer.variables())
+        self.printer.idle()
+        self.controller = self.printer.vendor.controller
 
-        def start():
-            with self.in_place():
-                for handler in ready:
-                    handler()
-        printer.register_event_handler("klippy:ready", start)
+    @staticmethod
+    def _kept(owner, name, handlers):
+        register = getattr(owner, name)
 
-    @contextlib.contextmanager
-    def in_place(self):
-        """QIDI's box_extras finds QIDI's module, which its status is made of, and nothing it kept from Valve Oil's."""
-        printer, extras = self.printer, self.printer.vendor.box_extras
-        qidis = {STATUS: self.controller, **self.rs485}
-        own = {name: printer.objects.get(name) for name in qidis}
-        forget = extras._filament_info_cache.clear if extras is not None else lambda: None
-        forget()
-        printer.objects.update(qidis)
-        try:
-            yield
-        finally:
-            printer.objects.update(own)
-            forget()
+        def note(self, what, handler, *args, **kwargs):
+            if type(getattr(handler, "__self__", None)).__module__.split(".")[-1] == STATUS:
+                handlers[what] = handler
+            return register(self, what, handler, *args, **kwargs)
+        return patch.object(owner, name, note)
+
+    def see(self):
+        """Show QIDI's modules the Box, the saved variables, and the sensors of Valve Oil's printer."""
+        own, qidis = self.valve_oils, self.printer
+        qidis.lookup_object("save_variables").allVariables = own.lookup_object("save_variables").allVariables
+        sensor = "filament_switch_sensor filament_switch_sensor"
+        qidis.lookup_object(sensor).runout_helper.filament_present = \
+            own.lookup_object(sensor).runout_helper.filament_present
+        for name, heater in own.lookup_object("heaters").heaters.items():
+            qidis.lookup_object("heaters").heaters[name].target_temp = heater.target_temp
+        for name, found in own.objects.items():
+            if name.split()[0] == "box_stepper":
+                qidis.lookup_object(name).r_endstop_state = found.r_endstop_state
+        extras = qidis.lookup_object("box_extras", None)
+        if extras is not None:
+            extras.b_endstop_state = own.lookup_object("box_extras").b_endstop_state
+            # It keeps the temperature sensors it found, and each slot's filament while the saved values read the same.
+            extras._box_aht_cache[:] = [own.lookup_object("aht20_f heater_box%d" % (number + 1), None)
+                                        for number in range(len(extras._box_aht_cache))]
+            extras._filament_info_cache.clear()
 
 
 class PrinterWithQidiStatus(FlowPrinter):
-    def _load_section(self, config, section):
-        super()._load_section(config, section)
-        if section == STATUS:
-            self.qidi = QidiStatus(self, config)
+    _qidi = None
+
+    @property
+    def qidi(self):
+        if self._qidi is None:
+            self._qidi = QidiStatus(self)
+        return self._qidi

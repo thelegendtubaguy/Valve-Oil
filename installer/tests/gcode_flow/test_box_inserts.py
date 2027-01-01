@@ -144,7 +144,6 @@ class InsertTests(checks.FlowTestCase):
                 self.assertFalse(printer.status("vo_box_motion")["busy"])
                 # Valve Oil's own run, with none of QIDI's.
                 self.assertNotIn("RELOAD_ALL", [command.name for command in printer.trace])
-                self.assertEqual(printer.vendor.slot_loads, [])
                 checks.assert_no_errors(self, printer)
 
     def test_a_tag_read_knows_while_its_slots_spool_turns(self):
@@ -402,7 +401,6 @@ class InsertTests(checks.FlowTestCase):
                 for slot in ("slot1", "slot3"):
                     self.assert_hub_run(hub_run(printer, slot), expected_hub_run(printer, slot, reads=False))
                     self.assertEqual(printer.variables()[slot], 1)
-                self.assertEqual((printer.vendor.slot_loads, printer.vendor.qidi_moves), ([], []))
                 checks.assert_no_errors(self, printer)
 
     def test_reload_all_first_runs_valve_oils_grab_and_not_qidis(self):
@@ -415,7 +413,6 @@ class InsertTests(checks.FlowTestCase):
 
                 self.assertEqual([move.distance for move in moves(printer, "slot1")], [GRAB])
                 self.assertEqual(printer.variables()["slot1"], 3)
-                self.assertEqual((printer.vendor.slot_loads, printer.vendor.qidi_moves), ([], []))
                 checks.assert_no_errors(self, printer)
 
     def test_a_run_that_never_reaches_the_hub_saves_the_slot_failed_and_leaves_the_rest_grabbed(self):
@@ -472,7 +469,6 @@ class InsertTests(checks.FlowTestCase):
                 lines = "\n".join(printer.responses.lines)
                 self.assertIn("The start-up Box tag read leaves out 1B.", lines)
                 self.assertIn("The start-up Box tag read finished", lines)
-                self.assertEqual(printer.vendor.ran("INIT_RFID_READ"), [])
                 self.assertFalse(rfid.init_read)
                 checks.assert_no_errors(self, printer)
 

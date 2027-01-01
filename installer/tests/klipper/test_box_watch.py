@@ -98,8 +98,8 @@ class BoxMotion:
 
     def __init__(self, mcu: Mcu) -> None:
         self.motion = types.SimpleNamespace(trapq=object())
-        self.device = types.SimpleNamespace(stopped=None)
-        self.feed = types.SimpleNamespace(devices={mcu: self.device})
+        self.device = types.SimpleNamespace(mcu=mcu, stopped=None)
+        self.feed = types.SimpleNamespace(devices={0: self.device})
 
 
 class EnableTracking:
