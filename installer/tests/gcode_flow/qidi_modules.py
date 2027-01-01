@@ -44,7 +44,13 @@ _AHT20 = "370e737caad9aee2af97cc90c5217da93d2fb91bef1370128140abfe6b75014b"
 _DRIVERS = {"extras/cl_interface.so": "6bb1aa52b15371f8122b9be3e1454b744e00c00990ab65b14bd05031ee23e378",
             "extras/upgrade_motor.so": "e7a958f7e94be289a4c5d76fdff05d67fb0503370c3ce695c345243b03e726fe"}
 _STALL = {"extras/cuc.so": "afcc4d7d6669f2430fc421776413d7b83ddcd586fce0cf89adc949df8f368372"}
-REPLACED = {firmware: {"extras/aht20_f.so": _AHT20} for firmware in SOURCES}
+# The load cell's, the same on every firmware (installer/tests/load_cell/)
+LOAD_CELL = {
+    "extras/air.cpython-39-aarch64-linux-gnu.so": "6d7af36d1061216b7aa5f1cd0eb9ae1c25158f8df9926ec7e69be7e411c67d69",
+    "extras/cs1237.cpython-39-aarch64-linux-gnu.so": "7beb56413a902356d0aee2d0580e820342083b3b7f7194d1f5d7217f4b7ff4b5",
+    "extras/hx711.cpython-39-aarch64-linux-gnu.so": "8109cbbf207c0cca9707ae28d75444c8f9e4ef65bfa8e4d2bf7e7d4b12a37221",
+}
+REPLACED = {firmware: {"extras/aht20_f.so": _AHT20, **LOAD_CELL} for firmware in SOURCES}
 REPLACED["smart5-01.01.02.01"]["extras/aht20_f.so"] = "43b24623c3a9628a7222f94a93e5ccb02e8c5540c5c99120125ea6aea5edfca1"
 REPLACED["01.01.07.02"].update(_DRIVERS)
 REPLACED["smart5-01.01.02.01"].update(_STALL)

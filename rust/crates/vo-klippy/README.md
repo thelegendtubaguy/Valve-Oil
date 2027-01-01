@@ -3,9 +3,9 @@
 `vo_klippy.so` is a library Valve Oil's Klipper loads with cffi. It decodes the accelerometer's `sensor_bulk_data`
 messages, which Python did at about 0.2 of a core on a Max 4 streaming the LIS2DW at 1600 Hz. It also plans the
 resonance test's moves, which took Klippy's one core through the toolhead's lookahead on a Max 4 until the boards ran
-out of steps. It reads each QIDI Box's temperature and humidity sensor in place of QIDI's compiled `aht20_f.so`, runs
-the Max 4's X and Y motor drivers in place of `closed_loop.so` and `cl_interface.so`, and the Smart 5's motors in place
-of `cuc.so`.
+out of steps. It reads each QIDI Box's temperature and humidity sensor in place of QIDI's compiled `aht20_f.so`, and the
+toolhead's load cell, which is the probe, in place of `cs1237.so`. It runs the Max 4's X and Y motor drivers in place of
+`closed_loop.so` and `cl_interface.so`, and the Smart 5's motors in place of `cuc.so`.
 
 Klipper's serial thread hands each matching message block to `vo_bulk_ring_sink`, which keeps its sequence and data in
 a ring in memory Klippy allocates (`vo_bulk_ring_bytes`, `vo_bulk_ring_init`). The message never reaches Python. Once
@@ -152,6 +152,72 @@ functions (`src/stall.rs`) check every number it's told, since it has no highest
 can't use. They also check what it says of a touch before `klippy/extras/cuc.py` hands `homing.py` the time of the
 stall. The mainboard must have stopped watching, the time must be within the touch, and two touches in a row that end as
 they begin fail the home.
+
+## Load cell
+
+The `vo_lc_` functions (`src/load_cell.rs`) are Klippy's side of the toolhead's load cell, which is the probe and Z's
+endstop. The board zeroes it, watches it and stops Z. These functions make its commands, check its replies, ask again
+when one is lost, know whether it's configured, decide what a touch came to, and have every text.
+`klippy/extras/probe_air.py` does what they say and has the calls into Klipper.
+
+```c
+struct vo_lc_setup {       /* the board's clock rate, oids, threshold in uV, and message ids */
+    double frequency; uint32_t oid, trsync_oid, threshold;
+    int32_t commands[8];   /* the ids of vo_lc_command()'s */
+    uint32_t prefix_lens[6]; /* the id and oid bytes of vo_lc_reply()'s */
+};
+struct vo_lc_run {         /* one operation in progress */
+    int32_t op; uint64_t clock;
+    int32_t action;        /* 0 done, 1 send, 2 send and wait for the acknowledgement, 3 wait */
+    uint32_t len; uint8_t data[64];
+    double pause;
+    int32_t value;         /* counts, or a configuration */
+    uint32_t homing, trigger_clock;
+    char text[80];         /* for the log or the console */
+    uint32_t place, asked; /* the library's own */
+};
+struct vo_lc_console { const char *name, *help; int32_t op; };
+int32_t vo_lc_config(double delta_v, int32_t one_board);
+double vo_lc_millivolts(int32_t counts);
+const char *vo_lc_command(uint32_t place);
+const char *vo_lc_reply(uint32_t place);
+int32_t vo_lc_console(uint32_t place, struct vo_lc_console *command);
+size_t vo_lc_bytes(void);
+int32_t vo_lc_init(void *state, size_t bytes, const struct vo_lc_setup *setup);
+void *vo_lc_mailbox(void *state, uint32_t place);
+void vo_lc_sink(void *mailbox, double eventtime, uint8_t *data, int32_t len);
+int32_t vo_lc_next(void *state, struct vo_lc_run *run);
+int32_t vo_lc_touch(void *state, const struct vo_lc_run *run, uint32_t reason, uint64_t now, uint64_t *trigger);
+const char *vo_lc_message(int32_t code);
+```
+
+- An operation is a struct of the caller's. `vo_lc_next` moves it on and leaves in it what to do next, until it's done
+  or returns the code of what went wrong. `vo_lc_message` has the operator's words for a code.
+- Each of the board's six replies has a mailbox, one word the serial thread writes and Klippy's thread reads. A reply
+  that isn't exactly what the board's dictionary says never gets there. The query is then asked again after 10, 20, 40,
+  80 and 160 ms, as Klipper does.
+- `vo_lc_touch` takes a contact only when Klipper's trigger synchronisation ended with one, and the board says it has
+  stopped watching, at a clock between the start of the touch and now.
+- The threshold is whole microvolts from 1 to 20,000. 0 would turn the board's trigger off.
+
+## Z home
+
+`vo_zh_next` (`src/z_home.rs`) decides the last touches of a Z home. `klippy/vo_z_home.py` zeroes a struct, calls it with
+where each touch made contact, and does what `action` says.
+
+```c
+struct vo_zh_check {
+    int32_t action;        /* 1 touch, 2 the touch that sets Z 0, 3 done, 4 failed */
+    uint32_t zero;         /* zero the load cell before the touch, once the nozzle is up */
+    uint32_t lifts;        /* lift to `lift` first */
+    uint32_t count, failed; double lift, heights[3]; /* mm */
+    char text[320];        /* for the log, or the error */
+};
+int32_t vo_zh_next(struct vo_zh_check *check, double height);
+```
+
+- Two checking touches and the last one have to be within 0.03 mm of each other. QIDI compares only the first two.
+- After a check fails, each touch starts from a zero of its own. After 10 in a row the home fails.
 
 ## Tests
 

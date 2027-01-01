@@ -780,16 +780,25 @@ On the Q2, Valve Oil's macros SHALL use QIDI's Q2 homing sequence, positions, wi
 - **AND** print start clears the resume temperature `RESUME_PRINT` kept from an earlier pause
 - **AND** the prime line and every pack move keep out of the front-left corner QIDI's Q2 slicer profile keeps clear for the cutter
 
-### Requirement: Z homing's check stops
-After Z homes, QIDI's check touches the bed twice and repeats while the two touches disagree by 0.03 mm or more. Valve Oil SHALL fail homing with an error after 10 such pairs in a row instead of repeating them without end, and SHALL keep QIDI's check and its re-zero of the bed sensor until then.
+### Requirement: Z 0 comes from touches that agree
+After Z's first touch, homing SHALL touch the bed three more times, and the last of them sets Z 0. All three SHALL be within 0.03 mm of each other, which is QIDI's own limit for the first two. When they aren't, homing SHALL repeat the check, with the load cell zeroed off the bed before each touch, and SHALL fail with an error after 10 checks in a row that fail. A home that fails SHALL leave Z unhomed. This holds for every home of Z, whoever asks for it, on every printer.
 
-#### Scenario: The touches agree within 10 pairs
-- **WHEN** a checking pair agrees within 0.03 mm before 10 pairs in a row have disagreed
-- **THEN** Z homes as it does with QIDI's check
+#### Scenario: The touches agree
+- **WHEN** the two checking touches and the last one are within 0.03 mm of each other
+- **THEN** Z homes with the last touch at Z 0, in the time and with the commands of QIDI's check
+
+#### Scenario: The last touch ends in the air
+- **WHEN** the load cell's rest drifts past the threshold after the checking touches, such as on a nozzle that is still warming up, or one reading is far off
+- **THEN** Z 0 isn't set from that touch, and homing checks again from new zeros
+
+#### Scenario: The checking touches disagree
+- **WHEN** the two checking touches are 0.03 mm or more apart
+- **THEN** homing makes no last touch, and checks again from new zeros
 
 #### Scenario: The touches never agree
-- **WHEN** 10 checking pairs in a row disagree by 0.03 mm or more
-- **THEN** homing fails with an error saying how far the last pair disagreed, and Z isn't moved again
+- **WHEN** 10 checks in a row fail
+- **THEN** homing fails with an error that says how far apart the last touches were and what to check
+- **AND** Z isn't homed, and nothing moves it until the next home
 
 ### Requirement: Every printer homes X and Y in the same order, clear of the rear
 Valve Oil's homing SHALL home Y, then X in every full or X/Y home, on every supported printer, from anywhere the toolhead can be, then both again except on the Max 4, whose every X or Y home already touches twice. Each touch SHALL keep the printer's own homing currents, back-offs, homing modes, and speeds, and the Max 4's closed-loop handling and X/Y homing guard. X SHALL never move behind the bed's rear edge while it homes. The command order is in `openspec/contracts/gcode-paths/`.

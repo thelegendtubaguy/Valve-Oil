@@ -27,8 +27,8 @@ QIDI_MODULES = REPO_ROOT / "installer/tests/gcode_flow/qidi_modules.py"
 BASE_IMAGE = "python:3.9-slim-bullseye@sha256:b9e06687fbfc57f6fe563e94e4c8751e39513dde89afc120dc6f56afe5ffc761"
 PLATFORM = "linux/arm64"
 MODULES_ENV = "VO_QIDI_MODULES"
-# The build of vo_klippy.so the motor tests use (installer/tests/motors/)
-PASSED_ENV = ("VO_KLIPPY_LIB",)
+# What the motor and load cell tests read (installer/tests/motors/, installer/tests/load_cell/)
+PASSED_ENV = ("VO_KLIPPY_LIB", "VO_LOAD_CELL_ALL")
 
 
 def requirements() -> list[str]:

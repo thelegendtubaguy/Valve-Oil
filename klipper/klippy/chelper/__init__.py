@@ -473,6 +473,61 @@ defs_vo_klippy = """
     int32_t vo_cuc_ended(struct vo_cuc_touches *touches
         , const struct vo_cuc_touch *touch, uint64_t *clock);
     const char *vo_cuc_message(int32_t code);
+
+    struct vo_lc_setup {
+        double frequency;
+        uint32_t oid;
+        uint32_t trsync_oid;
+        uint32_t threshold;
+        int32_t commands[8];
+        uint32_t prefix_lens[6];
+    };
+    struct vo_lc_run {
+        int32_t op;
+        uint64_t clock;
+        int32_t action;
+        uint32_t len;
+        uint8_t data[64];
+        double pause;
+        int32_t value;
+        uint32_t homing;
+        uint32_t trigger_clock;
+        char text[80];
+        uint32_t place;
+        uint32_t asked;
+    };
+    struct vo_lc_console {
+        const char *name;
+        const char *help;
+        int32_t op;
+    };
+    int32_t vo_lc_config(double delta_v, int32_t one_board);
+    double vo_lc_millivolts(int32_t counts);
+    const char *vo_lc_command(uint32_t place);
+    const char *vo_lc_reply(uint32_t place);
+    int32_t vo_lc_console(uint32_t place, struct vo_lc_console *command);
+    size_t vo_lc_bytes(void);
+    int32_t vo_lc_init(void *state, size_t bytes
+        , const struct vo_lc_setup *setup);
+    void *vo_lc_mailbox(void *state, uint32_t place);
+    void vo_lc_sink(void *mailbox, double eventtime, uint8_t *data
+        , int32_t len);
+    int32_t vo_lc_next(void *state, struct vo_lc_run *run);
+    int32_t vo_lc_touch(void *state, const struct vo_lc_run *run
+        , uint32_t reason, uint64_t now, uint64_t *trigger);
+    const char *vo_lc_message(int32_t code);
+
+    struct vo_zh_check {
+        int32_t action;
+        uint32_t zero;
+        uint32_t lifts;
+        uint32_t count;
+        uint32_t failed;
+        double lift;
+        double heights[3];
+        char text[320];
+    };
+    int32_t vo_zh_next(struct vo_zh_check *check, double height);
 """
 
 defs_all = [

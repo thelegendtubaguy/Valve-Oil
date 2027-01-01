@@ -121,6 +121,7 @@ CHECKS = (
                  "installer/klipper/extras/step_loss_monitor.py", "installer/tests/klipper/test_step_loss_monitor.py",
                  "installer/tests/klipper/closed_loop_*", "installer/tests/klipper/test_closed_loop*.py",
                  "installer/tests/klipper/test_homing_guard.py", "installer/tests/klipper/test_phase_correction.py",
+                 "klipper/klippy/vo_z_home.py", "klipper/printers/smart5/klippy/extras/homing.py",
                  "LICENSES/vo-services-crates.txt",
                  # Built into the VO screen.
                  "scripts/fonts/Montserrat-VF.ttf", "scripts/fonts/NotoSansSC-VF.ttf", "scripts/fonts/MPLUS1-VF.ttf", "ui/public/favicon.svg",
@@ -139,6 +140,15 @@ CHECKS = (
                  "klipper/klippy/chelper/", "klipper/klippy/extras/cl_interface.py", "klipper/klippy/extras/closed_loop.py",
                  "klipper/klippy/extras/homing.py", "klipper/printers/", "installer/klipper/extras/homing_guard.py",
                  "installer/tests/motors/", "installer/tests/klipper/closed_loop_drivers.py", "scripts/check_motors.py"),
+          ignore=("*.md",), lane="rust"),
+    # The load-cell probe and the Z home, ours and QIDI's, on the toolhead board's firmware in an emulator. They need the
+    # printers' vo_klippy.so, so CI runs them where it builds that.
+    Check("load-cell", (PY, "scripts/check_load_cell.py"),
+          paths=("rust/crates/vo-klippy/", "klipper/klippy/vo_klippy.py", "klipper/klippy/vo_z_home.py",
+                 "klipper/klippy/mcu.py", "klipper/klippy/chelper/", "klipper/klippy/extras/probe_air.py",
+                 "klipper/klippy/extras/probe.py", "klipper/klippy/extras/homing.py", "klipper/printers/",
+                 "firmware/thr-open/", "installer/tests/load_cell/", "scripts/check_open_thr_firmware.py",
+                 "scripts/check_load_cell.py"),
           ignore=("*.md",), lane="rust"),
     # Moonruster in place of QIDI's Moonraker, both under systemd, and Moonruster's license notices. It runs where CI builds
     # the program, as the network share's check does.

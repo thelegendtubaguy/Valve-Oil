@@ -30,7 +30,7 @@ const OID: u32 = 3;
 const PREFIX_LEN: u32 = 3;
 
 /// Klipper's `encode_int` (msgblock.c).
-fn encode_int(out: &mut Vec<u8>, v: u32) {
+pub(crate) fn encode_int(out: &mut Vec<u8>, v: u32) {
     let sv = v as i32;
     let bytes = if (-(1 << 5)..3 << 5).contains(&sv) {
         1
@@ -61,7 +61,7 @@ fn crc16(bytes: &[u8]) -> u16 {
 }
 
 /// A block around a message: length, sequence byte, the message, CRC, and sync.
-fn frame_block(message: &[u8]) -> Vec<u8> {
+pub(crate) fn frame_block(message: &[u8]) -> Vec<u8> {
     let mut block = vec![(message.len() + 5) as u8, 0x10];
     block.extend_from_slice(message);
     let crc = crc16(&block);

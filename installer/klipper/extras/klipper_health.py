@@ -8,11 +8,11 @@
 # Box loads, which left three each, its main thread was busy most of the time
 # even while idle, and a Box motor move missed the 50 ms window its endstop
 # sync allows ("Communication timeout during homing"), ending a print. QIDI's
-# load-cell probe (probe_air, extras/air) reports a failed endstop sync as
-# "WEIGHT sensor error", the timeout included, so that error gets the context
-# too. Valve Oil's THR firmware also ends a probe with the probe's own
-# sensor-error reason when the load cell stops giving usable readings, which
-# QIDI's never does, and the report then says so instead. Its status feeds the
+# load-cell probe (probe_air) reports a failed endstop sync as "WEIGHT sensor
+# error", the timeout included, so that error gets the context too. Valve
+# Oil's THR firmware also ends a probe with the probe's own sensor-error
+# reason when the load cell stops giving usable readings, which QIDI's never
+# does, and the report then says so instead. Its status feeds the
 # timer count and main-thread load to Valve Oil UI's and Fluidd's load charts.
 #
 # Endstop syncs: a homing move across boards stays armed only while each
@@ -1583,12 +1583,12 @@ class KlipperHealth:
             "vo_motion_queuing:late_step_gen", self._late_step_gen)
 
     def _connect(self):
-        air = sys.modules.get("extras.air")
-        if air is not None and not _wrap_home_wait(
-                getattr(air, "WeighEndstopWrapper", None),
+        probe_air = sys.modules.get("extras.probe_air")
+        if probe_air is not None and not _wrap_home_wait(
+                getattr(probe_air, "LoadCellEndstop", None),
                 PROBE_SYNC_ERROR, PROBE_SYNC_FAILURE):
-            logging.info("vo_klipper_health: QIDI's load-cell probe is not "
-                         "as expected; its endstop sync failures are not "
+            logging.info("vo_klipper_health: The load-cell probe is not as "
+                         "expected; its endstop sync failures are not "
                          "reported")
         for name in STATUS_COPIERS:
             obj = self.printer.lookup_object(name, None)

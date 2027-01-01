@@ -248,7 +248,7 @@ The Box's auto-feed drove a slot's motor while Klipper was moving that slot, fed
 
 ### Toolhead load-cell readings lost
 
-Two parts of QIDI's code asked the toolhead's load cell for a reading at the same moment, and both lost it (`Data error, discard the data value=999.9` in `klippy.log`). A Box load around that time can stop with `QDE_004_024`, the filament failed to enter the extruder, whether or not it did. Check the filament at the nozzle and run the load again. [Report it](#reporting-a-problem) if it recurs.
+Two parts of QIDI's code asked the toolhead's load cell for a reading at the same moment, and both lost it (`Data error, discard the data value=999.9` in `klippy.log`). A Box load around that time can stop with `QDE_004_024`, the filament failed to enter the extruder, whether or not it did. Only releases that ran QIDI's load-cell module have this. Update Valve Oil, check the filament at the nozzle, and run the load again.
 
 ### A board stopped taking Klipper's commands
 
@@ -263,6 +263,8 @@ Turn the printer off and reseat the board's cable at both ends. Where screws hol
 ### The load cell stopped giving readings
 
 Homing or probing stopped with `WEIGHT sensor error`, and the console says `Load-cell probe stopped because the load cell gave no usable readings`. The toolhead board stopped the move because it couldn't tell whether the nozzle touched the bed. Turn the printer off, reseat the toolhead's cables, and home again. If it comes back, contact QIDI support about the load cell. When the console says `Load-cell probe endstop sync failure` instead, a board or Klipper answered too late. [Report it](#reporting-a-problem) if it keeps happening.
+
+`The toolhead's load cell can't be set up` in the console as Klipper starts means it didn't answer, and Z won't home until it does. Turn the printer off and reseat the toolhead's cables.
 
 ### A board's connection keeps losing Klipper's commands
 

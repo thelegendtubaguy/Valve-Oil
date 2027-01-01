@@ -830,40 +830,33 @@ class Feeds:
         self.offsets[slot] = 0.
 
 
-class LoadCell:
+class LoadCell(hardware.LoadCellEndstop):
     """[probe_air]'s load cell. It responds while the extruder pushes filament whose tip is respond_after mm or more past
-    the toolhead sensor, by default at the nozzle, or never with respond_after None. read_mv() is its reading:
-    the unloaded reading of hardware.Probe's WEIGHTING_DEBUG_QUERY, plus response_mv while it responds. The size or
-    sign of a real response isn't recorded.
+    the toolhead sensor, by default at the nozzle, or never with respond_after None. A response adds response_mv
+    to the unloaded reading. The size or sign of a real response isn't recorded.
 
-    It is also the probe's CS1237 sensor helper (probe.mcu_probe._sensor_helper) as QIDI's get_probe_mv reads it:
-    query_cs1237_end_cmd.send([oid, 0, 0]), the command `query_cs1237_read oid=%c reg=%u read_len=%u` in cs1237.so,
-    answers {"data": ...}, the reading's signed 24-bit count, little-endian, in the
+    It is also what probe_air.py gives QIDI's own Box modules (its QidiReadings), whose get_probe_mv sends
+    query_cs1237_end_cmd [oid, 0, 0] and reads {"data": ...}, the reading's signed 24-bit count, little-endian, in the
     first three of four bytes, at 2.5 / 128 / (2^23 - 1) V a count (harness, 2026-12-22, box_extras.so on the Max 4
     build). queries counts the reads."""
-
-    MV_PER_COUNT = 2.5 / 128 / ((1 << 23) - 1) * 1000
 
     def __init__(self, box):
         self.box = box
         self.respond_after = Path().nozzle - Path().toolhead
         # QIDI's check drops a reading 1 mV or more off its baseline.
         self.response_mv = .5
-        self.oid = 0
-        self.query_cs1237_end_cmd = self
+        self._sensor_helper = self.query_cs1237_end_cmd = self
         self.queries = 0
 
     def send(self, data=(), minclock=0, reqclock=0):
         # Klipper raises IndexError for a command with a parameter missing (msgproto.py MessageFormat.encode).
         if list(data) != [self.oid, 0, 0]:
             raise HarnessGap("query_cs1237_end_cmd sent %r, not [oid, reg 0, read_len 0]" % (data,))
-        self.queries += 1
-        counts = int(round(self.read_mv() / self.MV_PER_COUNT))
-        return {"oid": self.oid, "data": (counts % (1 << 24)).to_bytes(3, "little") + bytes(1)}
+        return {"oid": self.oid, "data": (self.read_counts() % (1 << 24)).to_bytes(4, "little")}
 
     @property
     def baseline_mv(self):
-        return hardware.Probe.UNLOADED_COUNTS * 2.5 / 128 / ((1 << 23) - 1) * 1000
+        return self.UNLOADED_COUNTS * self.MV_PER_COUNT
 
     def responding(self, eventtime=None):
         box = self.box
@@ -873,8 +866,13 @@ class LoadCell:
         return any(f.tip >= box.path(slot).toolhead + self.respond_after for slot, f in box.filaments.items()) \
             or box.external is not None and box.external >= self.respond_after
 
-    def read_mv(self, eventtime=None):
+    def reading(self, eventtime=None):
+        """What it reads, mV."""
         return self.baseline_mv + (self.response_mv if self.responding(eventtime) else 0.)
+
+    def read_counts(self):
+        self.queries += 1
+        return int(round(self.reading() / self.MV_PER_COUNT))
 
 
 class Inlets(MutableSet):
@@ -1011,8 +1009,7 @@ class BoxHardware:
     def _connect(self):
         probe = self.printer.lookup_object("probe_air", None)
         if probe is not None:
-            probe.load_cell = self.load_cell
-            probe.mcu_probe = type("McuProbe", (), {"_sensor_helper": self.load_cell})()
+            probe.mcu_probe = self.load_cell
         if self.mcus:
             extruder = self.printer.lookup_object("extruder")
             self.extruder = ExtruderMotor(self, extruder)

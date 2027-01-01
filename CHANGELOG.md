@@ -25,6 +25,8 @@
 - **Preheat** and **Control → Temperatures** on the VO screen now reach every temperature preset.
 - **Preheat**, **Tune**, the heater chart, **Pause at layer**, and **Leave out** on the VO screen are off while Klipper isn't ready, as in Valve Oil UI.
 - The USB tab in **Files** on the VO screen no longer disappears for a moment.
+- A Z home or probe that loses the toolhead board's answer no longer leaves Z standing still for the moves after it, with the nozzle on the bed.
+- A Z home no longer sets Z 0 in the air when the load cell drifts while it homes, such as on a nozzle that is still warming up. The touch that sets Z 0 now has to agree with the two before it. When it doesn't, homing checks again, and it stops with an error if the touches never agree.
 - A QIDI Box whose temperature sensor stops answering no longer shuts Klipper down and ends the print. The Box's heater turns off within about a second, and if the sensor doesn't come back within a few seconds, the heat ends and the console says why.
 - A Box load that fails after its retries no longer leaves the slot's motor switched on, which kept it warm until a later move or the idle timeout.
 - A filament load or unload that fails with no print running no longer leaves the nozzle hot for hours. It turns off after 5 minutes unless you've set its temperature since, and **Retry** heats it again.

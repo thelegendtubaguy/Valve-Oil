@@ -1,9 +1,12 @@
-# Valve Oil: loads vo_klippy.so, Valve Oil's Rust library for Klippy's
-# busiest paths, such as decoding accelerometer data off the serial thread
-# and making and planning the resonance test's moves.
-# Klippy runs without it, on the Python paths, as QIDI's own Klipper does. A
-# QIDI Box's temperature sensor (extras/aht20_f.py) has no Python path, so the
-# Box doesn't heat then.
+# Valve Oil: loads vo_klippy.so, Valve Oil's Rust library for the toolhead
+# load cell (extras/probe_air.py), the touches of a Z home (vo_z_home.py), a
+# QIDI Box's temperature sensor (extras/aht20_f.py) and Klippy's busiest
+# paths, such as decoding accelerometer data off the serial thread and making
+# and planning the resonance test's moves.
+# The busiest paths have Python ones for a Klippy without the library, as
+# QIDI's own Klipper runs. The Box's sensor has none, so a Box doesn't heat
+# then. The load cell has none, so Klippy doesn't start then on a printer
+# whose probe it is.
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import array, logging, os
@@ -29,7 +32,11 @@ SYMBOLS = ("vo_bulk_ring_bytes", "vo_bulk_ring_init", "vo_bulk_ring_sink",
            "vo_cld_ready", "vo_cld_command_name", "vo_cld_command_help",
            "vo_cld_command_value",
            "vo_cuc_numbers", "vo_cuc_current", "vo_cuc_look",
-           "vo_cuc_ended", "vo_cuc_message")
+           "vo_cuc_ended", "vo_cuc_message",
+           "vo_lc_config", "vo_lc_command", "vo_lc_reply",
+           "vo_lc_console", "vo_lc_millivolts", "vo_lc_bytes",
+           "vo_lc_init", "vo_lc_mailbox", "vo_lc_sink", "vo_lc_next",
+           "vo_lc_touch", "vo_lc_message", "vo_zh_next")
 
 _tried = False
 _loaded = None
@@ -44,8 +51,7 @@ def lib_path():
 def _load():
     path = lib_path()
     if not os.path.exists(path):
-        logging.info("vo_klippy: %s isn't there; using the Python paths",
-                     path)
+        logging.info("vo_klippy: %s isn't there", path)
         return None
     try:
         # chelper's declarations include this library's, parsed when the
@@ -56,8 +62,7 @@ def _load():
         for name in SYMBOLS:
             getattr(lib, name)
     except Exception:
-        logging.exception("vo_klippy: can't load %s; using the Python paths",
-                          path)
+        logging.exception("vo_klippy: can't load %s", path)
         return None
     logging.info("vo_klippy: loaded %s", path)
     return ffi, lib

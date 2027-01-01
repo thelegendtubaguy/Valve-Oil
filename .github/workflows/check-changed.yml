@@ -78,7 +78,7 @@ jobs:
           fi
       - name: Plan
         id: plan
-        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests --skip rust --skip shares --skip motors --skip moonruster --plan --github-output "$GITHUB_OUTPUT"
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests --skip rust --skip shares --skip motors --skip load-cell --skip moonruster --plan --github-output "$GITHUB_OUTPUT"
       - if: steps.plan.outputs.node == 'true' || steps.plan.outputs.openspec == 'true'
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
@@ -123,7 +123,7 @@ jobs:
       - name: Install test requirements
         run: python3 -m pip install -r installer/tests/requirements.txt
       - name: Run checks
-        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests --skip rust --skip shares --skip motors --skip moonruster
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests --skip rust --skip shares --skip motors --skip load-cell --skip moonruster
 
   # Each core test's time last run, which the shards plan from. One job restores the latest, so the shards plan alike,
   # also when only a failed one is run again: the times stay with the run.
@@ -280,7 +280,7 @@ jobs:
       - *base
       - name: Plan
         id: plan
-        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only rust --only shares --only motors --only bundle --plan --github-output "$GITHUB_OUTPUT"
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only rust --only shares --only motors --only load-cell --only bundle --plan --github-output "$GITHUB_OUTPUT"
       - name: Name this source's build
         id: key
         env:
@@ -339,8 +339,11 @@ jobs:
       - name: Plan the motors' check
         id: motors
         run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only motors --plan --github-output "$GITHUB_OUTPUT"
+      - name: Plan the load cell's check
+        id: load-cell
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only load-cell --plan --github-output "$GITHUB_OUTPUT"
       # Each file is checked against its pinned sha256 before a run uses it.
-      - if: steps.motors.outputs.run == 'true'
+      - if: steps.motors.outputs.run == 'true' || steps.load-cell.outputs.run == 'true'
         name: Restore QIDI's modules
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -349,6 +352,8 @@ jobs:
           restore-keys: qidi-modules-
       - name: Check the motors
         run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only motors
+      - name: Check the load cell
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only load-cell
       - name: Plan the Moonruster check
         id: moonruster-check
         run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only moonruster --plan --github-output "$GITHUB_OUTPUT"
