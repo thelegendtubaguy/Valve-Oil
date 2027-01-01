@@ -15,12 +15,10 @@ import unittest
 from pathlib import Path
 
 from installer.runtime import closed_loop_firmware
-from installer.tests.helpers import REPO_ROOT, load_source, temp_path
+from installer.tests.helpers import REPO_ROOT, temp_path
 from installer.tests.klipper.closed_loop_drivers import (ADDRS, HARDWARE_1_3, VERSION_13, VERSION_15, Driver, Printer,
                                                          driver_module, frame)
-from installer.tests.klipper_fakes import KLIPPY
 
-closed_loop = driver_module()
 FRAMES = json.loads(Path(__file__).with_name("closed_loop_frames.json").read_text(encoding="utf-8"))
 STOCK = {"run_current": 1500, "hold_current": 800, "home_current": 700, "microstep": 32, "query_cycle": 10,
          "homing_trigger_sval": 400, "homing_trigger_eval": 4, "trigger_current": 400, "trigger_time": 2,
@@ -47,6 +45,7 @@ MISSES = _Misses()
 
 
 def setUpModule():
+    driver_module()     # Skips it all without the library
     logging.getLogger().addHandler(MISSES)
     logging.getLogger().setLevel(logging.INFO)
 
@@ -65,7 +64,7 @@ def load(printer=None, **options):
     printer = printer or Printer()
     MISSES.missed.clear()
     for axis, addr in ADDRS.items():
-        printer.load(closed_loop, "closed_loop " + axis, addr=addr, **{**STOCK, **options})
+        printer.load(driver_module(), "closed_loop " + axis, addr=addr, **{**STOCK, **options})
     return printer
 
 
@@ -102,7 +101,7 @@ class LoadTest(unittest.TestCase):
                 printer = Printer()
                 for axis in ADDRS:
                     section = "closed_loop " + axis
-                    printer.load(closed_loop, section, **parsed[section])
+                    printer.load(driver_module(), section, **parsed[section])
                     self.assertEqual({name for name in parsed[section] if (section, name) not in printer.options_read},
                                      set())
                 printer.start()
@@ -135,9 +134,9 @@ class LoadTest(unittest.TestCase):
     def test_what_loading_tells_the_bus(self) -> None:
         self.assertEqual(load().bus.name2addr, ADDRS)
         printer = Printer()
-        printer.load(closed_loop, "closed_loop x", addr=1, **STOCK)
+        printer.load(driver_module(), "closed_loop x", addr=1, **STOCK)
         with self.assertRaisesRegex(configparser.Error, "addr 1 can't be used: another driver has that address"):
-            printer.load(closed_loop, "closed_loop y", addr=1, **STOCK)
+            printer.load(driver_module(), "closed_loop y", addr=1, **STOCK)
 
 
 class CommandTest(unittest.TestCase):
