@@ -1400,7 +1400,8 @@ class UnhomeTest(unittest.TestCase):
             register_command=lambda name, handler, desc=None: commands.__setitem__(name, handler))
         toolhead = types.SimpleNamespace(get_kinematics=lambda: kin)
         objects = {"gcode": gcode, "toolhead": toolhead}
-        printer = types.SimpleNamespace(lookup_object=lambda name, default=None: objects[name])
+        printer = types.SimpleNamespace(lookup_object=lambda name, default=None: objects[name],
+                                        register_event_handler=lambda event, handler: None)
         homing_guard.HomedAxes(printer)
         commands["_VO_UNHOME"](ShiftGcmd(AXES=axes))
 

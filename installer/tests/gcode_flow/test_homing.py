@@ -126,6 +126,45 @@ class HomingTests(checks.FlowTestCase):
                     self.assertEqual(known(printer), axes, command)
                 checks.assert_no_errors(self, printer)
 
+    def test_a_failed_home_leaves_no_made_up_position_homed(self):
+        """A home that failed outside a print left the axes it hadn't found at made-up positions Klipper counted as
+        homed. QIDI's `G28 O`, which a load and a cut start with, skips homed axes, so the next move to the chute left
+        from where the toolhead wasn't."""
+        for printer_id in PRINTERS:
+            for home, before, kept in (("G28", "", ""), ("G28", "xyz", ""), ("G28 X Y", "xyz", "z")):
+                if home == "G28 X Y" and printer_id != "max4":
+                    continue  # Only the Max 4's X/Y home makes positions up.
+                with self.subTest(printer=printer_id, home=home, homed=before):
+                    printer = FlowPrinter(printer_id, box=BoxSetup())
+                    printer.idle()
+                    printer.toolhead.homed.intersection_update(before)
+                    report = printer.gcode.register_command("_VO_HOME_SHIFT_REPORT", None)
+
+                    def fail(gcmd):
+                        raise gcmd.error("the home failed")
+                    printer.gcode.register_command("_VO_HOME_SHIFT_REPORT", fail)
+                    with self.assertRaisesRegex(printer.command_error, "the home failed"):
+                        printer.command(home)
+                    printer.gcode.register_command("_VO_HOME_SHIFT_REPORT", None)
+                    printer.gcode.register_command("_VO_HOME_SHIFT_REPORT", report)
+                    self.assertEqual(printer.status("toolhead")["homed_axes"], kept)
+                    since = len(printer.trace)
+                    printer.command("MOVE_TO_TRASH")
+                    homes = [command.line for command in printer.trace[since:] if command.name.upper() == "G28.6245197"]
+                    self.assertTrue(homes)
+                    self.assertTrue(checks.at_chute(printer, printer.toolhead.get_position()[:2]))
+
+    def test_an_error_after_a_home_keeps_its_axes_homed(self):
+        """Only a position no home has found goes with an error."""
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = FlowPrinter(printer_id, box=BoxSetup())
+                printer.idle()
+                printer.command("G28")
+                with self.assertRaises(printer.command_error):
+                    printer.command("G1 X9999 F3000")
+                self.assertEqual(printer.status("toolhead")["homed_axes"], "xyz")
+
     def test_every_home_logs_both_motors(self):
         """A report of a print that carried on beside its part after a power loss couldn't be settled, since the log had
         neither both motors' angles at one standstill nor where the toolhead stood before the home. Every X/Y home logs

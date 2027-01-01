@@ -321,6 +321,11 @@ Valve Oil's homing SHALL leave an axis it didn't home counted as homed only if i
 - **WHEN** a print is cancelled or fails while a home, on any printer, has given axes made-up positions it hasn't found yet
 - **THEN** nothing moves, and the next move to the chute, cut, or print homes those axes first
 
+#### Scenario: A home that fails outside a print
+- **WHEN** a home ends with an error and it had given axes made-up positions it hadn't found
+- **THEN** those axes are not homed from then on, so the next load, cut, or move to the chute homes them first
+- **AND** axes the home had already found, or that were homed before and it hadn't touched, stay homed
+
 ### Requirement: X/Y homing guard
 On printers with QIDI's closed-loop X/Y drivers, the X/Y homing guard SHALL stop an X or Y homing touch whose motor falls behind before its driver reports the end of the axis, and QIDI's closed-loop homing SHALL back off and touch again, homing X first when Y is stopped twice. The guard SHALL be on unless its saved variable turns it off, and during a homing move SHALL send only the position-error query, and only to the other X/Y motor's driver.
 

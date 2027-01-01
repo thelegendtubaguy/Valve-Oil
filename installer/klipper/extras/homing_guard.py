@@ -962,10 +962,16 @@ class HomedAxes:
     home then left Z counted as homed where Klipper last had it, even with
     the motors turned off since, and an X-only home did the same to Y. The
     Max 4's homing ends with this command for the axes it didn't home and
-    that weren't homed before."""
+    that weren't homed before.
+
+    An error that ends a home does the same to the axes the home gave a
+    made-up position and hadn't found, which `_vo_printer` lists in
+    `homing_positions_unknown`. QIDI's `G28 O`, which a load and a cut start
+    with, skips the axes Klipper counts as homed."""
 
     def __init__(self, printer):
         self.printer = printer
+        printer.register_event_handler("gcode:command_error", self._failed)
         printer.lookup_object("gcode").register_command(
             "_VO_UNHOME", self.cmd_UNHOME,
             desc="Makes Klipper count the listed axes as not homed")
@@ -974,8 +980,18 @@ class HomedAxes:
         axes = gcmd.get("AXES", "").lower()
         if not set(axes) <= set("xyz"):
             raise gcmd.error("AXES must be made of X, Y, and Z")
-        if not axes:
-            return
+        if axes:
+            self._unhome(axes)
+
+    def _failed(self):
+        macro = self.printer.lookup_object("gcode_macro _vo_printer", None)
+        name = "homing_positions_unknown"
+        unknown = macro.variables.get(name) if macro is not None else None
+        if unknown:
+            self._unhome(unknown)
+            macro.variables = dict(macro.variables, **{name: ""})
+
+    def _unhome(self, axes):
         kin = self.printer.lookup_object("toolhead").get_kinematics()
         kin.clear_homing_state(axes)
         logging.info("vo_homing_guard: %s counted as not homed",
