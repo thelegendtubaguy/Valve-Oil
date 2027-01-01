@@ -6,7 +6,7 @@ Valve Oil puts its own firmware on the printer's boards, with fixes for QIDI's: 
 
 | Board | QIDI Max 4 | QIDI Plus 5 | QIDI Smart 5 | QIDI Q2 |
 |---|---|---|---|---|
-| Toolhead board (THR) | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.7` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.7` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.7` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.7` |
+| Toolhead board (THR) | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.8` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.8` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.8` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.8` |
 | Mainboard | [Valve Oil's](#mainboard-firmware), `02.01.01.12-valve-oil.1` | QIDI's, `02.01.01.12` | [Valve Oil's](#mainboard-firmware), `02.01.01.110-valve-oil.2` | QIDI's, `02.01.01.09`, [left alone](#mainboard-firmware) |
 | USB QIDI Box | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` |
 | Closed-loop X/Y motor drivers | [QIDI's, updated with a QIDI firmware update](#closed-loop-motor-drivers) | none | none | none |

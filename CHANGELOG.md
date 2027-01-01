@@ -35,6 +35,7 @@
 - The printer now looks for updates every 6 hours, or as often as you chose. A check ran every hour.
 - Testers can run Moonruster, a Moonraker server written in Rust that uses less memory, in place of QIDI's Moonraker with `./moonruster.sh on`. It's off unless you turn it on, and QIDI's takes over again if it doesn't run. See [Trying Moonruster](docs/moonruster.md).
 - The Smart 5's mainboard firmware is now `02.01.01.110-valve-oil.2`. QIDI's sends Klipper a status message many times a second that is meant to go out every 5 seconds, which took processor time. An update flashes it by itself, so keep the printer powered on.
+- The toolhead board's firmware is now `open-valve-oil.8`. Reading the accelerometer, as input shaper calibration does, keeps the board busy about a quarter as long. An update flashes it by itself, so keep the printer powered on.
 - Installing or updating puts QIDI's own `homing.py` back in QIDI's Klipper, which runs again after an uninstall. A `homing.py` you changed yourself is left alone and no longer stops an install or uninstall.
 - The console again names the resonance test it runs and its settings.
 - Messages now call the external spool "the external spool" instead of "5A" or "slot16".
