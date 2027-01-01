@@ -475,7 +475,7 @@ class StartTest(unittest.TestCase):
             printer.start()
         self.assert_ready(printer)
         printer = load()
-        printer.objects["closed_loop x"]._get = lambda *args, **kwargs: 1 / 0
+        printer.objects["closed_loop x"]._run = lambda *args, **kwargs: 1 / 0
         with self.assertLogs(level="ERROR"):
             printer.start()
         self.assert_ready(printer)

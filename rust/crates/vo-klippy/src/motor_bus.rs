@@ -66,6 +66,12 @@ fn whole(frame: &[u8], start: u8) -> Option<(u8, &[u8])> {
     (frame.len() >= SHORTEST && first == start && sum(body) == last).then_some((address, content))
 }
 
+/// A whole reply, as the driver's address and what follows it: the function, its data, and the sum.
+pub(crate) fn whole_reply(frame: &[u8]) -> Option<(u8, &[u8])> {
+    let (address, _) = whole(frame, REPLY)?;
+    Some((address, frame.get(2..)?))
+}
+
 /// Writes a request: the function, its data, and the sum. Its length, or None for one that is too long.
 pub(crate) fn write_frame(address: u8, function: u8, data: &[u8], into: &mut [u8; MAX_FRAME]) -> Option<usize> {
     let len = data.len() + SHORTEST;

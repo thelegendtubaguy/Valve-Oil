@@ -387,6 +387,58 @@ defs_vo_klippy = """
         , size_t len, struct vo_mbus_heard *heard);
     void vo_mbus_stop(void *state);
     const char *vo_mbus_message(int32_t code);
+
+    struct vo_cld_config {
+        uint32_t address;
+        uint32_t run_current;
+        uint32_t home_current;
+        uint32_t microstep;
+        uint32_t homing_trigger_sval;
+        uint32_t homing_trigger_eval;
+        uint32_t trigger_current;
+        uint32_t trigger_time;
+        uint32_t trigger_speed;
+        uint32_t batch;
+        double query_cycle;
+        uint8_t axis;
+    };
+    struct vo_cld_action {
+        int32_t kind;
+        uint32_t len;
+        double until;
+        uint8_t data[48];
+        char text[640];
+    };
+    struct vo_cld_status {
+        const char *state;
+        char version[16];
+        char hardware[8];
+        int32_t answers;
+        int32_t has_temperature;
+        int32_t temperature;
+        int32_t has_faults;
+        char faults[96];
+    };
+    size_t vo_cld_bytes(void);
+    size_t vo_cld_job_bytes(void);
+    int32_t vo_cld_init(void *state, size_t bytes
+        , const struct vo_cld_config *config);
+    int32_t vo_cld_begin(void *state, void *job, size_t bytes, int32_t kind
+        , uint32_t command, double first, double second);
+    int32_t vo_cld_step(void *job, double now, int32_t stopped
+        , const uint8_t *reply, size_t len, struct vo_cld_action *action);
+    int32_t vo_cld_hear(void *state, int32_t stopped, const uint8_t *data
+        , size_t len, struct vo_cld_action *action);
+    int32_t vo_cld_status(void *state, struct vo_cld_status *status);
+    int32_t vo_cld_homes(void *state);
+    void vo_cld_set_homes(void *state, int32_t homes);
+    void vo_cld_motor_off(void *state);
+    int32_t vo_cld_is_set_up(void *state);
+    double vo_cld_ready(void *state, double now);
+    const char *vo_cld_command_name(uint32_t command);
+    const char *vo_cld_command_help(uint32_t command);
+    const char *vo_cld_command_value(uint32_t command, uint32_t value
+        , uint32_t *highest);
 """
 
 defs_all = [
