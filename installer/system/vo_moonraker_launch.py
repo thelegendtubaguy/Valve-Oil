@@ -1,16 +1,18 @@
 # vo:moonraker-launcher
-"""Starts Moonruster or QIDI's Moonraker for moonraker.service, once the operator has turned Moonruster on.
+"""Starts Moonruster or QIDI's Moonraker for moonraker.service.
 
-`moonruster.sh on` puts this beside the program in a folder of /usr/local/lib/vo-moonruster, with the drop-in
-moonraker.service.d/vo-moonruster.conf that runs it (installer/runtime/moonruster.py):
+An install or update, or `moonruster.sh on`, puts this beside the program in a folder of /usr/local/lib/vo-moonruster,
+with the drop-in moonraker.service.d/vo-moonruster.conf that runs it (installer/runtime/moonruster.py):
 
   start <sha256> <QIDI's command>   ExecStart=, which becomes one of the two servers, so they never run together
   stopped                           ExecStopPost=, which counts the crashes
 
 QIDI's Moonraker starts, as QIDI's unit starts it, when the program is missing or isn't the one with that hash, when
 the note can't be read or written, after STARTS starts in a row that didn't answer for STEADY_SECONDS, and after CRASHES
-crashes in an hour. It then stays until `moonruster.sh on` runs again or an update brings another program. The note,
-printer_data/.vo_moonruster.json, holds the counts, which server started last, and when and why it went back.
+crashes in an hour. It then stays until `moonruster.sh on` runs again or an update brings another program. It also
+starts while an install restarts Moonraker to see that QIDI's runs with its changes. The note,
+printer_data/.vo_moonruster.json, holds the counts, which server started last, and when and why it went back. A start
+in a boot that ended without a stop, once Moonruster had answered, was ended by the power and doesn't count.
 
 Moonruster gets systemd's watchdog, which ends it when it stops answering, and a limit on its memory, which MemoryMax=
 can't give it as the printers' kernels have no memory cgroups. QIDI's Moonraker gets neither.
@@ -25,6 +27,7 @@ import sys
 import time
 
 NOTE = "/home/qidi/printer_data/.vo_moonruster.json"
+BOOT_ID = "/proc/sys/kernel/random/boot_id"
 PROGRAM = os.path.join(os.path.dirname(os.path.abspath(__file__)), "moonruster")
 ADDRESS = ("127.0.0.1", 7125)
 STARTS, STEADY_SECONDS, POLL_SECONDS = 2, 60, 5
@@ -38,17 +41,28 @@ REASONS = {
     "exec": "The Moonruster program couldn't be started.",
     "starts": "Moonruster started twice without answering for a minute.",
     "crashes": "Moonruster stopped by itself three times within an hour.",
+    "install": "Moonruster didn't start, or didn't connect to Klipper, when it was turned on.",
 }
 
 
-def new_note(sha256):
-    return {"program": sha256, "running": None, "starts": 0, "answered": False, "crashes": [], "fell_back": None}
+def new_note(sha256, before=None):
+    """The note for a program, after the note `before` of the program it replaces.
+
+    "accepted" are the sections of moonraker.conf the operator turned Moonruster on without, and "failed" how many
+    programs in a row QIDI's Moonraker took over from. The installer reads both."""
+    before = before or {}
+    note = {"program": sha256, "running": None, "starts": 0, "answered": False, "crashes": [], "fell_back": None,
+            "accepted": before.get("accepted", []), "failed": before.get("failed", 0) if before.get("fell_back") else 0}
+    if before.get("only_qidi"):
+        note["only_qidi"] = True
+    return note
 
 
 def read_note():
     with open(NOTE, encoding="utf-8") as handle:
         note = json.load(handle)
-    if not (isinstance(note, dict) and set(new_note("")) <= set(note) and type(note["starts"]) is int
+    if not (isinstance(note, dict) and {"program", "running", "starts", "answered", "crashes", "fell_back"} <= set(note)
+            and type(note["starts"]) is int
             and isinstance(note["crashes"], list) and all(type(at) in (int, float) for at in note["crashes"])):
         raise ValueError("not a note")
     return note
@@ -79,10 +93,17 @@ def is_program(sha256):
     return digest.hexdigest() == sha256
 
 
+def boot_id():
+    try:
+        with open(BOOT_ID, encoding="utf-8") as handle:
+            return handle.read().strip()
+    except OSError:
+        return None
+
+
 def fall_back(note, reason, now):
-    note.update(running="qidi", fell_back={"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
-                                           "reason": REASONS[reason]})
-    sys.stderr.write("QIDI's Moonraker starts in place of Moonruster. %s\n" % REASONS[reason])
+    note["fell_back"] = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "reason": REASONS[reason]}
+    note["failed"] = note.get("failed", 0) + 1
 
 
 def choose(sha256, now):
@@ -93,10 +114,13 @@ def choose(sha256, now):
         note = new_note(sha256)
         fall_back(note, "note", now)
     if note["program"] != sha256:
-        note = new_note(sha256)  # an update brought another program
-    note["crashes"] = recent(note["crashes"], now)
-    if note["fell_back"]:
-        note["running"] = "qidi"
+        note = new_note(sha256, note)  # an update brought another program
+    boot = boot_id()
+    if note["answered"] and note["running"] == "moonruster" and note.get("boot") != boot:
+        note["starts"] = max(0, note["starts"] - 1)
+    note.update(running="qidi", answered=False, boot=boot, crashes=recent(note["crashes"], now))
+    if note["fell_back"] or note.get("only_qidi"):
+        pass
     elif not is_program(sha256):
         fall_back(note, "program", now)
     elif note["starts"] >= STARTS:
@@ -104,11 +128,12 @@ def choose(sha256, now):
     elif len(note["crashes"]) >= CRASHES:
         fall_back(note, "crashes", now)
     else:
-        note.update(running="moonruster", starts=note["starts"] + 1, answered=False)
+        note.update(running="moonruster", starts=note["starts"] + 1)
     try:
         write_note(note)
     except OSError:
         if note["running"] == "moonruster":
+            note["running"] = "qidi"
             fall_back(note, "note", now)
     return note
 
@@ -183,8 +208,11 @@ def start(sha256, command, execve=os.execve):
             except OSError:
                 limit_memory(unlimited)
                 set_watchdog(0)
+                note["running"] = "qidi"
                 fall_back(note, "exec", time.time())
                 write_note(note)
+        if note["fell_back"]:
+            sys.stderr.write("QIDI's Moonraker starts in place of Moonruster. %s\n" % note["fell_back"]["reason"])
     except Exception as error:  # noqa: BLE001 - whatever happens, a Moonraker starts
         sys.stderr.write("QIDI's Moonraker starts. The launcher failed with %r\n" % error)
     execve(command[0], command, {name: value for name, value in os.environ.items() if name != "NOTIFY_SOCKET"})
@@ -198,7 +226,7 @@ def stopped(result, now):
     if result != "success":
         note["crashes"] = recent(note["crashes"], now) + [now]
     elif note["answered"]:
-        note["starts"] = max(0, note["starts"] - 1)
+        note.update(starts=max(0, note["starts"] - 1), answered=False)
     write_note(note)
 
 

@@ -757,15 +757,11 @@ pub(crate) mod tests {
         connection
     }
 
-    /// A new folder for a test, named apart from every earlier run's.
+    /// A new folder for a test.
     pub fn temp(name: &str) -> std::path::PathBuf {
         static NUMBER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("vo-filaments-{name}-{}-{nanos}-{number}", std::process::id()));
+        let dir = crate::test_folder::root().join(format!("filaments-{name}-{number}"));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

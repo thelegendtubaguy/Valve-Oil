@@ -22,8 +22,10 @@ const RELEASE_METADATA: &str = "/home/qidi/valve-oil/RELEASE_METADATA.yaml";
 const BOX_CFG: &str = "/home/qidi/printer_data/config/box.cfg";
 const CACHE: &str = "/home/qidi/.cache/valve-oil";
 const FIRMWARE_UPDATE_RESULT: &str = "/home/qidi/printer_data/.vo_firmware_update_result.json";
-/// Which server moonraker.service last started, once the operator turned Moonruster on (vo_moonraker_launch.py).
+/// Which server moonraker.service last started, once an install turned Moonruster on (vo_moonraker_launch.py).
 const MOONRUSTER_NOTE: &str = "/home/qidi/printer_data/.vo_moonruster.json";
+/// There once the operator turned Moonruster off.
+const MOONRUSTER_OFF: &str = "/home/qidi/printer_data/.vo_moonruster_off";
 const SUPPORT_ISSUE_TEMPLATE: &str = "bug-report.yml";
 const SUPPORT_ISSUE_PRINTERS: [&str; 5] = ["QIDI Max 4", "QIDI Plus 5", "QIDI Smart 5", "QIDI Q2", "QIDI Q2C"];
 const MAX_ISSUE_URL: usize = 8000;
@@ -183,7 +185,10 @@ pub fn printer_details(status: &Value, manifest: Option<&Value>) -> String {
     lines.push(format!("Time zone: {}", super::time_zone::current()));
     lines.push(super::clock::details(&status["clock"]));
     lines.push(klipper_line(&status["klipper"]));
-    lines.push(moonraker_line(read_json(MOONRUSTER_NOTE, 65536).as_ref()));
+    lines.push(moonraker_line(
+        read_json(MOONRUSTER_NOTE, 65536).as_ref(),
+        host(MOONRUSTER_OFF).exists(),
+    ));
     match fs::read_to_string(host("/proc/swaps")) {
         Ok(swaps) => lines.push(format!("zram: {}", if swaps.contains("zram") { "on" } else { "off" })),
         Err(_) => lines.push("zram: unknown".into()),
@@ -206,14 +211,14 @@ fn klipper_line(klipper: &Value) -> String {
     line
 }
 
-/// Which Moonraker runs, and when and why QIDI's took over from Moonruster.
-fn moonraker_line(note: Option<&Value>) -> String {
-    let Some(note) = note else {
-        return "Moonraker: QIDI's".into();
-    };
+/// Which Moonraker runs, and whose choice that is, or when and why QIDI's took over from Moonruster.
+fn moonraker_line(note: Option<&Value>, off: bool) -> String {
+    let note = note.unwrap_or(&Value::Null);
     match (note["fell_back"]["at"].as_str(), note["fell_back"]["reason"].as_str()) {
+        _ if off => "Moonraker: QIDI's, as the operator turned Moonruster off".into(),
         (Some(at), Some(reason)) => format!("Moonraker: QIDI's, in place of Moonruster since {at}; {reason}"),
-        _ => "Moonraker: Moonruster".into(),
+        _ if note["running"] == "moonruster" => "Moonraker: Moonruster".into(),
+        _ => "Moonraker: QIDI's".into(),
     }
 }
 
@@ -859,12 +864,18 @@ mod tests {
 
     #[test]
     fn the_moonraker_line_says_when_and_why_qidis_took_over() {
-        assert_eq!(moonraker_line(None), "Moonraker: QIDI's");
-        let mut note = json!({"running": "moonruster", "fell_back": null});
-        assert_eq!(moonraker_line(Some(&note)), "Moonraker: Moonruster");
+        assert_eq!(moonraker_line(None, false), "Moonraker: QIDI's");
+        assert_eq!(
+            moonraker_line(None, true),
+            "Moonraker: QIDI's, as the operator turned Moonruster off"
+        );
+        let mut note = json!({"running": null, "fell_back": null});
+        assert_eq!(moonraker_line(Some(&note), false), "Moonraker: QIDI's");
+        note["running"] = json!("moonruster");
+        assert_eq!(moonraker_line(Some(&note), false), "Moonraker: Moonruster");
         note["fell_back"] = json!({"at": "2026-12-31T09:12:41Z", "reason": "Moonruster stopped by itself."});
         assert_eq!(
-            moonraker_line(Some(&note)),
+            moonraker_line(Some(&note), false),
             "Moonraker: QIDI's, in place of Moonruster since 2026-12-31T09:12:41Z; Moonruster stopped by itself."
         );
     }

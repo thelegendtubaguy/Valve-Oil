@@ -36,12 +36,19 @@
 - A notification keeps its photo when a test message is sent at the same time.
 - Paired printers in groups of five or more now see each other's slots and statistics on time.
 - The printer now looks for updates every 6 hours, or as often as you chose. A check ran every hour.
-- Testers can run Moonruster, a Moonraker server written in Rust that uses less memory, in place of QIDI's Moonraker with `./moonruster.sh on`. It's off unless you turn it on, and QIDI's takes over again if it doesn't run. See [Trying Moonruster](docs/moonruster.md).
+- Moonruster, a Moonraker server written in Rust, now runs in place of QIDI's Moonraker, and uses about a quarter of its memory and less than half of its processor time. QIDI's stays when `moonraker.conf` has something Moonruster can't use, and takes over again if Moonruster doesn't run. `./moonruster.sh off` keeps QIDI's. See [Moonruster](docs/moonruster.md).
 - The Smart 5's mainboard firmware is now `02.01.01.110-valve-oil.2`. QIDI's sends Klipper a status message many times a second that is meant to go out every 5 seconds, which took processor time. An update flashes it by itself, so keep the printer powered on.
 - The toolhead board's firmware is now `open-valve-oil.8`. Reading the accelerometer, as input shaper calibration does, keeps the board busy about a quarter as long. An update flashes it by itself, so keep the printer powered on.
 - Installing or updating puts QIDI's own `homing.py` back in QIDI's Klipper, which runs again after an uninstall. A `homing.py` you changed yourself is left alone and no longer stops an install or uninstall.
 - The console again names the resonance test it runs and its settings.
 - Messages now call the external spool "the external spool" instead of "5A" or "slot16".
+- A camera with a mistyped address no longer keeps Valve Oil UI's Home from opening, with **Pause** and **Cancel** on it. The camera says it's unavailable, and the rest of Home shows.
+- A camera that stops answering, such as while it restarts, now comes back on its own. Valve Oil UI gave up after about 12 seconds.
+- Home and Tune in Valve Oil UI now also show HLS streams, IP cameras, and a camera's own web page. **Add camera** no longer offers WebRTC, which Valve Oil UI can't show. See [Other cameras](docs/valve-oil-ui.md#other-cameras).
+- The [OctoEverywhere](docs/addons.md#octoeverywhere) add-on is now 5.5.2, with more reliable connections, uploads, and webcam streaming, and fixes for memory use that grew over time.
+- The [Obico](docs/addons.md#obico) add-on is now 2.2.10. It reconnects on its own after the network drops its connection, where the printer used to show as offline until the add-on restarted. Moving the toolhead from Obico no longer leaves the printer in relative mode when the move is refused.
+- The [Tailscale](docs/addons.md#tailscale) add-on is now 1.106.6.
+- Notifications can go to 19 more services, such as Adafruit IO, GatewayAPI, and Todoist Comms.
 
 ## 26.12.30.1
 - **Control → Lubricate**, in Valve Oil UI and on the VO screen, helps you oil the X and Y rods and grease the Z screws. The printer homes, moves the toolhead and bed out of the way, and then spreads the oil or lowers and raises the bed when you say so. Home shows a line when it's time, which you can skip or turn off. See [Oiling the rods and greasing the screws](docs/tools.md#oiling-the-rods-and-greasing-the-screws).

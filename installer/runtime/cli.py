@@ -1100,7 +1100,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--keep-stock-screen", action="store_true", help=argparse.SUPPRESS)
     # screen: try the VO screen again after it fell back, as the status service runs it for VO UI (screen_switch.py).
     parser.add_argument("--source", choices=list(touchscreen.SOURCES), default="console", help=argparse.SUPPRESS)
-    parser.add_argument("--keep-system-optimizations", action="store_true", help="During uninstall, keep the DNS, APT, Rockchip root-mount, VPN, Bluetooth, and AI service changes.")
+    parser.add_argument("--keep-system-optimizations", action="store_true", help="During uninstall, keep the DNS, APT, Rockchip root-mount, VPN, Bluetooth, desktop login, and AI service changes.")
     parser.add_argument("--reboot-host", action="store_true", help="Authorize a pending managed host OS reboot after successful uninstall; install reboots without it.")
     parser.add_argument("--require-klipper-idle", action="store_true", help=argparse.SUPPRESS)
     # complete-host-reboot: the operator approved this reboot (uninstall), so it doesn't wait for a ready Klipper.

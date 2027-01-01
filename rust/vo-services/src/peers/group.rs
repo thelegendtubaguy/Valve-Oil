@@ -782,7 +782,7 @@ pub mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     pub fn folder(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("vo-peers-{name}-{}", std::process::id()));
+        let dir = crate::test_folder::root().join(format!("peers-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

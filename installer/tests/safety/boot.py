@@ -15,6 +15,8 @@ then runs each step of `STEPS` in the order systemd would reach them:
 - `klipper`: klipper.service's command, through the installed launcher (`vo_klipper_launch.py`) when Valve Oil's
   drop-in runs it, run for real with exec caught, so the boot knows which Klipper starts and from which klippy.py. An
   earlier release's launcher may still start QIDI's Klipper.
+- `moonraker`: moonraker.service's command, through the installed launcher (`vo_moonraker_launch.py`) when Moonruster's
+  drop-in runs it, run for real with exec caught: it must start QIDI's Moonraker, or a whole Moonruster.
 - `screen`: which touchscreen app starts, through the installed start check (`vo_screen_check.py`) as each app's
   ExecCondition= runs it.
 - `auto_update`: one tick of the hourly check when its timer is enabled and its unit's condition holds, with no newer
@@ -428,6 +430,22 @@ def step_klipper(boot: Boot) -> None:
                            + (f" ({_status_code(status)})" if status.is_file() else ""))
 
 
+def step_moonraker(boot: Boot) -> None:
+    from installer.runtime import moonruster
+    from installer.tests.host import moonraker_unit
+
+    root = boot.printer.root
+    try:
+        command = moonraker_unit.start(root)
+    except Exception as exc:  # noqa: BLE001 - a launcher that fails starts no Moonraker, and systemd runs it again
+        boot.report.problem("S1.3", f"{moonraker_unit.SERVICE} can't start: {type(exc).__name__}: {exc}")
+        return
+    server = moonraker_unit.server(root)
+    if server == "moonruster" and boot.host(command[0]).read_bytes() != moonruster.PROGRAM.read_bytes():
+        boot.report.problem("S1.3", f"{moonraker_unit.SERVICE} starts {command[0]}, which isn't the program installed")
+    boot.report.log.append(f"moonraker: {server}'s starts")
+
+
 def _status_code(status: Path) -> str | None:
     record = json.loads(status.read_text())
     # Earlier releases' launchers wrote "code".
@@ -532,6 +550,7 @@ STEPS: list[tuple[str, Callable[[Boot], None]]] = [
     ("host_reboot", step_host_reboot),
     ("boot_animation", step_boot_animation),
     ("klipper", step_klipper),
+    ("moonraker", step_moonraker),
     ("screen", step_screen),
     ("auto_update", step_auto_update),
 ]

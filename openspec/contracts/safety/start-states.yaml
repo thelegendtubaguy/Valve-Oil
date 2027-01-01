@@ -23,6 +23,8 @@ operations:
     text: The USB drive's install, from the launcher's unpack of the drive's bundle to the installer's USB mode.
   - name: migrate
     text: The move from the tltg names, which every run starts with, on its own.
+  - name: moonruster
+    text: "`./moonruster.sh off`, which puts QIDI's Moonraker back, and `./moonruster.sh on` after it."
   - name: firmware_update
     text: >-
       `./install.sh` on the newest QIDI firmware this release updates the printer from, which starts QIDI's firmware

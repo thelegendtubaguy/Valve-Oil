@@ -220,11 +220,11 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 | base64 | 0.22.1 | MIT OR Apache-2.0 | <https://github.com/marshallpierce/rust-base64> |
 | base64 | 0.23.1 | MIT OR Apache-2.0 | <https://github.com/marshallpierce/rust-base64> |
 | bitflags | 1.3.2 | MIT/Apache-2.0 | <https://github.com/bitflags/bitflags> |
-| bitflags | 2.13.2 | MIT OR Apache-2.0 | <https://github.com/bitflags/bitflags> |
+| bitflags | 2.13.4 | MIT OR Apache-2.0 | <https://github.com/bitflags/bitflags> |
 | bytemuck | 1.25.2 | Zlib OR Apache-2.0 OR MIT | <https://github.com/Lokathor/bytemuck> |
 | bytes | 1.12.2 | MIT | <https://github.com/tokio-rs/bytes> |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 | <https://github.com/rust-lang/cfg-if> |
-| chunked_transfer | 1.5.0 | MIT OR Apache-2.0 | <https://github.com/frewsxcv/rust-chunked-transfer> |
+| chunked_transfer | 1.6.0 | MIT OR Apache-2.0 | <https://tangled.org/rwell.org/rust-chunked-transfer> |
 | core_maths | 0.1.1 | MIT | <https://github.com/robertbastian/core_maths> |
 | crc32fast | 1.5.6 | MIT OR Apache-2.0 | <https://github.com/srijs/rust-crc32fast> |
 | data-url | 0.3.2 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
@@ -239,15 +239,15 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 | gcd | 2.3.0 | MIT/Apache-2.0 | <https://github.com/frewsxcv/rust-gcd> |
 | getrandom | 0.2.17 | MIT OR Apache-2.0 | <https://github.com/rust-random/getrandom> |
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 | <https://github.com/rust-lang/hashbrown> |
-| hashlink | 0.12.2 | MIT OR Apache-2.0 | <https://github.com/djc/hashlink> |
+| hashlink | 0.12.3 | MIT OR Apache-2.0 | <https://github.com/djc/hashlink> |
 | http | 1.6.0 | MIT OR Apache-2.0 | <https://github.com/hyperium/http> |
 | httparse | 1.10.1 | MIT OR Apache-2.0 | <https://github.com/seanmonstar/httparse> |
-| httpdate | 1.0.3 | MIT OR Apache-2.0 | <https://github.com/pyfisch/httpdate> |
+| httpdate | 1.0.4 | MIT OR Apache-2.0 | <https://github.com/pyfisch/httpdate> |
 | imagesize | 0.13.0 | MIT | <https://github.com/Roughsketch/imagesize> |
-| indexmap | 2.14.2 | Apache-2.0 OR MIT | <https://github.com/indexmap-rs/indexmap> |
+| indexmap | 2.15.0 | Apache-2.0 OR MIT | <https://github.com/indexmap-rs/indexmap> |
 | itoa | 1.0.19 | MIT OR Apache-2.0 | <https://github.com/dtolnay/itoa> |
 | kurbo | 0.11.3 | Apache-2.0 OR MIT | <https://github.com/linebender/kurbo> |
-| libc | 0.2.191 | MIT OR Apache-2.0 | <https://github.com/rust-lang/libc> |
+| libc | 0.2.192 | MIT OR Apache-2.0 | <https://github.com/rust-lang/libc> |
 | libm | 0.2.16 | MIT | <https://github.com/rust-lang/compiler-builtins> |
 | libsqlite3-sys | 0.40.0 | MIT | <https://github.com/rusqlite/rusqlite> |
 | log | 0.4.35 | MIT OR Apache-2.0 | <https://github.com/rust-lang/log> |
@@ -262,7 +262,7 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 | pico-args | 0.5.0 | MIT | <https://github.com/RazrFalcon/pico-args> |
 | png | 0.17.16 | MIT OR Apache-2.0 | <https://github.com/image-rs/image-png> |
 | primal-check | 0.3.4 | MIT OR Apache-2.0 | <https://github.com/huonw/primal> |
-| proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | <https://github.com/dtolnay/proc-macro2> |
+| proc-macro2 | 1.0.113 | MIT OR Apache-2.0 | <https://github.com/dtolnay/proc-macro2> |
 | quote | 1.0.47 | MIT OR Apache-2.0 | <https://github.com/dtolnay/quote> |
 | rand | 0.10.5 | MIT OR Apache-2.0 | <https://github.com/rust-random/rand> |
 | rand_core | 0.10.1 | MIT OR Apache-2.0 | <https://github.com/rust-random/rand_core> |
@@ -272,18 +272,18 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 | roxmltree | 0.20.0 | MIT OR Apache-2.0 | <https://github.com/RazrFalcon/roxmltree> |
 | rusqlite | 0.43.0 | MIT | <https://github.com/rusqlite/rusqlite> |
 | rustfft | 6.4.1 | MIT OR Apache-2.0 | <https://github.com/ejmahler/RustFFT> |
-| rustls | 0.23.48 | Apache-2.0 OR ISC OR MIT | <https://github.com/rustls/rustls> |
+| rustls | 0.23.49 | Apache-2.0 OR ISC OR MIT | <https://github.com/rustls/rustls> |
 | rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 | <https://github.com/rustls/pki-types> |
 | rustls-webpki | 0.103.17 | ISC | <https://github.com/rustls/webpki> |
 | rustybuzz | 0.20.1 | MIT | <https://github.com/harfbuzz/rustybuzz> |
-| serde | 1.0.229 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
-| serde_core | 1.0.229 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
-| serde_json | 1.0.157 | MIT OR Apache-2.0 | <https://github.com/serde-rs/json> |
+| serde | 1.0.230 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
+| serde_core | 1.0.230 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
+| serde_json | 1.0.158 | MIT OR Apache-2.0 | <https://github.com/serde-rs/json> |
 | sha1_smol | 1.0.1 | BSD-3-Clause | <https://github.com/mitsuhiko/sha1-smol> |
 | simd-adler32 | 0.3.10 | MIT | <https://github.com/mcountryman/simd-adler32> |
 | simplecss | 0.2.2 | Apache-2.0 OR MIT | <https://github.com/linebender/simplecss> |
-| siphasher | 1.0.4 | MIT OR Apache-2.0 | <https://github.com/jedisct1/rust-siphash> |
-| smallvec | 1.16.6 | MIT OR Apache-2.0 | <https://github.com/smallvec/smallvec> |
+| siphasher | 1.0.6 | MIT OR Apache-2.0 | <https://github.com/jedisct1/rust-siphash> |
+| smallvec | 1.16.8 | MIT OR Apache-2.0 | <https://github.com/smallvec/smallvec> |
 | strength_reduce | 0.2.4 | MIT OR Apache-2.0 | <http://github.com/ejmahler/strength_reduce> |
 | strict-num | 0.1.1 | MIT | <https://github.com/RazrFalcon/strict-num> |
 | subtle | 2.6.1 | BSD-3-Clause | <https://github.com/dalek-cryptography/subtle> |
@@ -296,7 +296,7 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 | tiny_http | 0.12.2 | MIT OR Apache-2.0 | <https://github.com/tiny-http/tiny-http> |
 | transpose | 0.2.3 | MIT OR Apache-2.0 | <https://github.com/ejmahler/transpose> |
 | ttf-parser | 0.25.1 | MIT OR Apache-2.0 | <https://github.com/harfbuzz/ttf-parser> |
-| turbojpeg | 1.5.1 | Unlicense OR MIT | <https://github.com/honzasp/rust-turbojpeg> |
+| turbojpeg | 1.6.0 | Unlicense OR MIT | <https://github.com/honzasp/rust-turbojpeg> |
 | turbojpeg-sys | 1.2.0 | Unlicense OR MIT | <https://github.com/honzasp/rust-turbojpeg/turbojpeg-sys> |
 | unicode-bidi-mirroring | 0.4.0 | MIT/Apache-2.0 | <https://github.com/RazrFalcon/unicode-bidi-mirroring> |
 | unicode-ccc | 0.4.0 | MIT/Apache-2.0 | <https://github.com/RazrFalcon/unicode-ccc> |
@@ -304,8 +304,8 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 | unicode-properties | 0.1.5 | (MIT OR Apache-2.0) AND Unicode-3.0 | <https://github.com/unicode-rs/unicode-properties> |
 | unicode-script | 0.5.9 | MIT OR Apache-2.0 | <https://github.com/unicode-rs/unicode-script> |
 | untrusted | 0.9.0 | ISC | <https://github.com/briansmith/untrusted> |
-| ureq | 3.6.0 | MIT OR Apache-2.0 | <https://github.com/algesten/ureq> |
-| ureq-proto | 0.7.2 | MIT OR Apache-2.0 | <https://github.com/algesten/ureq-proto> |
+| ureq | 3.6.1 | MIT OR Apache-2.0 | <https://github.com/algesten/ureq> |
+| ureq-proto | 0.7.3 | MIT OR Apache-2.0 | <https://github.com/algesten/ureq-proto> |
 | usvg | 0.45.1 | Apache-2.0 OR MIT | <https://github.com/linebender/resvg> |
 | utf8-zero | 0.8.1 | MIT OR Apache-2.0 | <https://github.com/algesten/utf8-zero> |
 | xmlwriter | 0.1.0 | MIT | <https://github.com/RazrFalcon/xmlwriter> |
