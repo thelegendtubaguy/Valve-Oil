@@ -1,9 +1,9 @@
 # Valve Oil: the Max 4's closed-loop X and Y motor drivers
 #
-# It replaces QIDI's compiled closed_loop.so. QIDI's cl_interface.so still
-# owns the bus to the drivers. It sends one request at a time, frees the bus
-# 0.5 s after a request nothing answered, and raises each reply as the event
-# "cl:x" or "cl:y".
+# It replaces QIDI's compiled closed_loop.so. cl_interface.py owns the bus to
+# the drivers. It sends one request at a time, gives up on one after 0.5 s
+# without an answer, and raises each whole reply as the event "cl:x" or
+# "cl:y".
 #
 # A driver can boot on settings other than printer.cfg's, so each driver is
 # set up and read back in klippy:connect, before Klipper is ready, and checked
@@ -32,8 +32,6 @@ HARDWARE_1_3 = 0x13
 # the position error, which the homing guard and step-loss monitor ask for.
 UNLOGGED = (0x39, READ_TEMPERATURE)
 
-REPLY_TIME = .5        # cl_interface's, whatever timeout it's given
-REPLY_MARGIN = .1
 MAX_UNANSWERED = 3     # requests in a row that end an attempt
 ATTEMPT_TIME = 2.      # for one driver, so that ready isn't held up for long
 SETTING_TRIES = 3
@@ -247,7 +245,6 @@ class ClosedLoop:
         self.homes = 0
         # Requests
         self.lock = self.reactor.mutex()
-        self.waiting = None
         self.unanswered = 0
         self.deadline = 0.
         self.starting = True
@@ -255,15 +252,13 @@ class ClosedLoop:
         self.notes = []
         self.poll_timer = None
         self.cl = self.printer.load_object(config, "cl_interface")
-        self.cl.register_closedloop_addr(self.addr, self.name)
-        self.cl.register_closedloop_name(self.addr, self.name)
+        self.cl.register_driver(config, self.addr, self.name)
         self.printer.load_object(config, "heaters").register_monitor(config)
         self.status = None
         self._publish()
         self._register_commands()
         self.printer.register_event_handler("klippy:connect", self._connect)
         self.printer.register_event_handler("klippy:ready", self._ready)
-        self.printer.register_event_handler("klippy:shutdown", self._wake)
         # vo-actor: a fault the driver reports, print or not. It stops Klipper
         # as QIDI's module does. While the driver is first set up it doesn't.
         self.printer.register_event_handler("cl:" + self.name,
@@ -315,9 +310,7 @@ class ClosedLoop:
                                                 or not self.state_unanswered)
             self.state_unanswered = True
             self.working = False
-        frame = bytes((0xfa, self.addr, code)) + data
-        self.cl.send_command(self.addr,
-                             frame + bytes((sum(frame) & 0xff,)))
+        return self.cl.request(self.cl.frame(self.addr, code, data))
     def _ask(self, code, data=b"", length=5, deadline=None, polling=False):
         """Send a request and wait for its reply. None without one, or when
         nothing may be sent. A length of None takes a reply of any."""
@@ -325,32 +318,21 @@ class ClosedLoop:
             now = self.reactor.monotonic()
             if self._blocked(now) or polling and self.homes:
                 return None
-            # cl_interface doesn't say when a request goes unanswered, and
-            # each one ahead can hold this one up as long.
-            ahead = len(self.cl.send_queue) + bool(self.cl.awaiting_response)
-            until = now + REPLY_TIME * (ahead + 1) + REPLY_MARGIN
-            if deadline is not None:
-                if now >= deadline:
-                    return None
-                until = min(until, deadline)
-            completion = self.reactor.completion()
-            self.waiting = (code, length, completion)
+            if deadline is not None and now >= deadline:
+                return None
             try:
-                self._send(code, data)
-                return completion.wait(until)
+                completion = self._send(code, data)
+                reply = completion.wait(self.reactor.NEVER if deadline is None
+                                        else deadline)
             except Exception:
                 logging.exception("closed_loop %s: request failed", self.name)
                 return None
-            finally:
-                # Runs as RESTART ends a wait too, so it mustn't send
-                self.waiting = None
+            if reply is None or length not in (None, len(reply)):
+                return None
+            return reply
     def _blocked(self, now):
         return (self.batch or self.printer.is_shutdown()
                 or now < self.quiet_until)
-    def _wake(self, reply=None):
-        waiting, self.waiting = self.waiting, None
-        if waiting is not None:
-            waiting[2].complete(reply)
     def _begin(self):
         self.unanswered = 0
         self.deadline = self.reactor.monotonic() + ATTEMPT_TIME
@@ -400,10 +382,6 @@ class ClosedLoop:
         elif code == HOMING_STATE and length == 5:
             self.state_unanswered = False
             self.working = self.leaving and data[3] != 0
-        waiting = self.waiting
-        if (waiting is not None and waiting[0] == code
-            and waiting[1] in (None, length)):
-            self._wake(data)
     def _status_reply(self, code):
         self.code = code
         self._publish()

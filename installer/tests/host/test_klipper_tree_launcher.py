@@ -565,14 +565,11 @@ class PackageTreeTests(unittest.TestCase):
                     extra_modules=[(REPO_ROOT / "installer" / module.source, module.destination)
                                    for module in manifest.install.extra_modules],
                     qidi_modules=dict(modules))
-                for name in ("closed_loop", "aht20_f"):
+                for name in ("closed_loop", "aht20_f", "cl_interface"):
                     self.assertEqual([path for path in tree.expected() if path.startswith(f"klippy/extras/{name}.")],
                                      [f"klippy/extras/{name}.py"])
                 self.assertEqual({klipper_tree.module_name(path[len("klippy/"):]) for path in tree.expected()}
                                  & klipper_tree.UNUSED_MODULES, set())
-                # The two QIDI modules it works with.
-                self.assertLess({"klippy/extras/cl_interface.so", "klippy/extras/upgrade_motor.so"},
-                                set(tree.expected()))
 
     def test_the_package_tree_has_moonrakers_config_and_docs_folders(self):
         # Moonraker warns `Supplied path (/home/qidi/vo-klipper/config) for (config_examples) is invalid` without them.

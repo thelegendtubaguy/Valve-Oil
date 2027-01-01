@@ -6,11 +6,12 @@ import types
 import unittest
 
 from installer.tests.helpers import load_source
-from installer.tests.klipper.closed_loop_drivers import ADDRS, HARDWARE_1_3, VERSION_13, VERSION_15, Driver, Printer
+from installer.tests.klipper.closed_loop_drivers import ADDRS, HARDWARE_1_3, VERSION_13, VERSION_15, Driver, Printer, \
+    driver_module
 from installer.tests.klipper.test_homing_guard import AXES, Endstop, Stepper, homing_guard
 from installer.tests.klipper_fakes import KLIPPY
 
-closed_loop = load_source("vo_test_closed_loop", KLIPPY / "extras/closed_loop.py")
+closed_loop = driver_module()
 OTHER = {"x": "y", "y": "x"}
 MOTORS_OFF = "SET_STEPPER_ENABLE STEPPER=stepper_x ENABLE=0\nSET_STEPPER_ENABLE STEPPER=stepper_y ENABLE=0"
 RIGHT = {"run_current": 1500, "home_current": 700, "microsteps": 32, "trigger": (400, 4), "tlr_error": 0}

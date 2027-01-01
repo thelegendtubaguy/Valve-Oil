@@ -363,6 +363,30 @@ defs_vo_klippy = """
     };
     int64_t vo_sweep_generate(const struct vo_sweep_gen *gen, double *out
         , uint64_t capacity);
+
+    struct vo_mbus_step {
+        uint32_t unanswered;
+        uint32_t len;
+        uint8_t data[48];
+        double wait;
+    };
+    struct vo_mbus_heard {
+        int32_t kind;
+        uint32_t address;
+        uint32_t ends;
+    };
+    size_t vo_mbus_bytes(void);
+    int32_t vo_mbus_init(void *state, size_t bytes);
+    int32_t vo_mbus_register(void *state, uint32_t address);
+    int32_t vo_mbus_add(void *state, const uint8_t *data, size_t len
+        , int32_t expects_reply);
+    int32_t vo_mbus_frame(uint32_t address, uint32_t function
+        , const uint8_t *data, size_t len, uint8_t *into);
+    int32_t vo_mbus_next(void *state, double now, struct vo_mbus_step *step);
+    int32_t vo_mbus_hear(void *state, double now, const uint8_t *data
+        , size_t len, struct vo_mbus_heard *heard);
+    void vo_mbus_stop(void *state);
+    const char *vo_mbus_message(int32_t code);
 """
 
 defs_all = [

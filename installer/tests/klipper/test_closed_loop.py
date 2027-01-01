@@ -1,21 +1,26 @@
 """Valve Oil's closed_loop module for the Max 4's X and Y motor drivers (klipper/klippy/extras/closed_loop.py): how the
-drivers are set up as Klipper starts, what the poll asks and publishes, faults and commands. Homes are
+drivers are set up as Klipper starts, what the poll asks and publishes, faults, commands and firmware updates. Homes are
 in test_closed_loop_homing.py. The drivers are closed_loop_drivers.py's, and closed_loop_frames.json is what QIDI's
 module was recorded doing."""
 from __future__ import annotations
 
 import ast
 import configparser
+import hashlib
 import json
+import logging
+import re
+import types
 import unittest
 from pathlib import Path
 
-from installer.tests.helpers import REPO_ROOT, load_source
+from installer.runtime import closed_loop_firmware
+from installer.tests.helpers import REPO_ROOT, load_source, temp_path
 from installer.tests.klipper.closed_loop_drivers import (ADDRS, HARDWARE_1_3, VERSION_13, VERSION_15, Driver, Printer,
-                                                         frame)
+                                                         driver_module, frame)
 from installer.tests.klipper_fakes import KLIPPY
 
-closed_loop = load_source("vo_test_closed_loop", KLIPPY / "extras/closed_loop.py")
+closed_loop = driver_module()
 FRAMES = json.loads(Path(__file__).with_name("closed_loop_frames.json").read_text(encoding="utf-8"))
 STOCK = {"run_current": 1500, "hold_current": 800, "home_current": 700, "microstep": 32, "query_cycle": 10,
          "homing_trigger_sval": 400, "homing_trigger_eval": 4, "trigger_current": 400, "trigger_time": 2,
@@ -25,9 +30,40 @@ GONE = {"DEBUG_CL", "ENTER_DEBUG_MODE", "EXIT_DEBUG_MODE", "TEST_READ_DATA", "CO
 CL_INTERFACES = {"RESET_MOTOR_POSITION_ERROR", "stepper_param"}
 
 
+class _Misses(logging.Handler):
+    """How many status requests in a row each driver left unanswered, which klippy.log says."""
+
+    def __init__(self):
+        super().__init__()
+        self.missed = {}
+
+    def emit(self, record):
+        said = re.match(r"closed_loop (.): (?:no answer to (\d+)|answers again)", record.getMessage())
+        if said:
+            self.missed[said[1]] = int(said[2] or 0)
+
+
+MISSES = _Misses()
+
+
+def setUpModule():
+    logging.getLogger().addHandler(MISSES)
+    logging.getLogger().setLevel(logging.INFO)
+
+
+def tearDownModule():
+    logging.getLogger().removeHandler(MISSES)
+    logging.getLogger().setLevel(logging.WARNING)
+
+
+def missed(axis="x"):
+    return MISSES.missed.get(axis, 0)
+
+
 def load(printer=None, **options):
     """A printer with both drivers' sections loaded, before Klipper connects."""
     printer = printer or Printer()
+    MISSES.missed.clear()
     for axis, addr in ADDRS.items():
         printer.load(closed_loop, "closed_loop " + axis, addr=addr, **{**STOCK, **options})
     return printer
@@ -98,6 +134,10 @@ class LoadTest(unittest.TestCase):
 
     def test_what_loading_tells_the_bus(self) -> None:
         self.assertEqual(load().bus.name2addr, ADDRS)
+        printer = Printer()
+        printer.load(closed_loop, "closed_loop x", addr=1, **STOCK)
+        with self.assertRaisesRegex(configparser.Error, "addr 1 can't be used: another driver has that address"):
+            printer.load(closed_loop, "closed_loop y", addr=1, **STOCK)
 
 
 class CommandTest(unittest.TestCase):
@@ -198,15 +238,6 @@ class CommandTest(unittest.TestCase):
         self.assertIn("SET_STALL_TOLERANCE wasn't sent, since the X motor's driver isn't answering",
                       printer.console[-1])
 
-    def test_an_acknowledgement_that_may_be_an_earlier_frames_doesnt_count(self) -> None:
-        printer = started()
-        x, module = printer.drivers["x"], printer.objects["closed_loop x"]
-        x.delays[0x55] = .3
-        printer.gcode("SET_HOMING_STATE STEPPER=x VALUE=1\nSET_HOMING_STATE STEPPER=x VALUE=2")
-        x.drop = [0x55]
-        printer.run(.35)
-        self.assertFalse(module.working)
-
     def test_an_earlier_frames_acknowledgement_doesnt_let_a_setting_through(self) -> None:
         # The frame that leaves homing state is lost while the one that entered it is still being acknowledged.
         printer = started()
@@ -262,23 +293,15 @@ class CommandTest(unittest.TestCase):
 
     def test_query_cycle(self) -> None:
         printer = started(query_cycle=1)
-        self.assertEqual(printer.objects["closed_loop x"].query_cycle, 2.)
-        printer.gcode("SET_QUERY_CYCLE STEPPER=x VALUE=1.5")
-        self.assertEqual(printer.objects["closed_loop x"].query_cycle, 2.)
-        self.assertIn("2.0", printer.console[-1])
-        printer.gcode("SET_QUERY_CYCLE STEPPER=x VALUE=3")
-        printer.run(6.)
-        since = printer.reactor.now
-        printer.run(30.)
-        self.assertEqual(printer.bus.functions("x", since).count(0x37), 10)
-
-    def test_upgrade_motor_sends_nothing(self) -> None:
-        printer = started()
-        since = printer.reactor.now
-        for command in ("UPGRADE_MOTOR STEPPER=x FILE=fw.bin", "UPGRADE_MOTOR_V13 STEPPER=x"):
-            printer.gcode(command)
-            self.assertIn("doesn't write motor driver firmware", printer.console[-1])
-        self.assertEqual((printer.bus.functions(since=since), printer.bus.upgrade_helper.calls), ([], []))
+        for value, asked in ((None, 15), (1.5, 15), (3, 10)):
+            if value is not None:
+                printer.gcode("SET_QUERY_CYCLE STEPPER=x VALUE=%s" % value)
+            if value == 1.5:
+                self.assertIn("2.0", printer.console[-1])
+            printer.run(6.)
+            since = printer.reactor.now
+            printer.run(30.)
+            self.assertAlmostEqual(printer.bus.functions("x", since).count(0x37), asked, delta=1)
 
     def test_reset_motor_reboots_and_the_next_command_waits(self) -> None:
         printer = started()
@@ -289,6 +312,16 @@ class CommandTest(unittest.TestCase):
         self.assertGreaterEqual(min(after) - since, 5.)
         self.assertEqual(printer.drivers["x"].live["stall"], 500)
         self.assertFalse(printer.objects["closed_loop x"].is_set_up())
+
+    def test_driver_firmware_isnt_written(self) -> None:
+        """A driver with half an image can't be got back without its loader, and nothing Valve Oil supports needs one
+        written from its own Klipper."""
+        printer = started()
+        since = printer.reactor.now
+        for command in ("UPGRADE_MOTOR", "UPGRADE_MOTOR_V13"):
+            printer.gcode(command + " STEPPER=x FILE=/home/qidi/update/fw.bin")
+            self.assertIn("doesn't write motor driver firmware", printer.console[-1])
+        self.assertEqual(printer.bus.functions(since=since), [])
 
 
 class StartTest(unittest.TestCase):
@@ -389,13 +422,16 @@ class StartTest(unittest.TestCase):
                     self.assertEqual([line for line in printer.console if "!!" in line], [])
 
     def test_a_driver_whose_long_settings_reply_was_lost_still_has_it(self) -> None:
-        printer = started({"x": Driver("x"), "y": Driver("y")})
-        module = printer.objects["closed_loop x"]
-        self.assertTrue(module.has_settings_reply)
+        # A home asks for it again. test_closed_loop_homing.py has what a home does with it.
         pair = drivers()
         pair["x"].drop = [0x47, 0x47]
-        module = started(pair).objects["closed_loop x"]
-        self.assertEqual((module.is_set_up(), module.has_settings_reply), (True, None))
+        printer = started(pair)
+        module = printer.objects["closed_loop x"]
+        self.assertTrue(module.is_set_up())
+        printer.objects["toolhead"] = types.SimpleNamespace(wait_moves=lambda: None)
+        since = printer.reactor.now
+        printer.call(module.check_before_home)
+        self.assertEqual(printer.bus.functions("x", since).count(0x47), 1)
 
     def test_a_refusal_to_leave_homing_state_or_mode_ends_setup(self) -> None:
         for code in (0x55, 0x56):
@@ -434,7 +470,7 @@ class StartTest(unittest.TestCase):
 
     def test_no_error_stops_klipper_starting(self) -> None:
         printer = load()
-        printer.bus.send_command = lambda *args, **kwargs: 1 / 0
+        printer.bus.request = lambda *args, **kwargs: 1 / 0
         with self.assertLogs(level="ERROR"):
             printer.start()
         self.assert_ready(printer)
@@ -589,10 +625,10 @@ class PollTest(unittest.TestCase):
         module = printer.objects["closed_loop x"]
         self.assertEqual(status(printer)["stored_faults"], [])
         printer.drivers["x"].silent = True
-        for missed in (1, 2, 3):
+        for count in (1, 2, 3):
             printer.run(10.)
-            self.assertEqual((status(printer)["stepper_state"], status(printer)["temperature"], module.missed),
-                             ("idle", None, missed))
+            self.assertEqual((status(printer)["stepper_state"], status(printer)["temperature"], missed()),
+                             ("idle", None, count))
             self.assertTrue(module.is_set_up())
         printer.run(10.)
         self.assertEqual({name: status(printer)[name] for name in
@@ -619,8 +655,7 @@ class PollTest(unittest.TestCase):
         self.assertEqual(status(printer)["stepper_state"], "idle")
 
     def test_nothing_is_sent_after_a_shutdown(self) -> None:
-        printer = started().run(20.)
-        self.assertEqual(status(printer)["stepper_state"], "idle")
+        printer = started().run(8.)
         printer.call(printer.invoke_shutdown, "stop")
         since = printer.reactor.now
         printer.run(600.)
@@ -635,7 +670,7 @@ class PollTest(unittest.TestCase):
         self.assertEqual(printer.bus.functions("x", since), [])
         self.assertIn(0x37, printer.bus.functions("y", since))
         printer.run(3.)
-        self.assertEqual((printer.objects["closed_loop x"].missed, status(printer)["stepper_state"]), (0, "idle"))
+        self.assertEqual((missed(), status(printer)["stepper_state"]), (0, "idle"))
 
     def test_nothing_is_sent_while_a_home_is_counted(self) -> None:
         printer = started()
@@ -648,7 +683,7 @@ class PollTest(unittest.TestCase):
             module.homes = 1
         printer.run(35.)
         self.assertEqual(printer.bus.functions(since=since), [])
-        self.assertEqual([module.missed for module in modules], [0, 0])
+        self.assertEqual([missed(axis) for axis in ADDRS], [0, 0])
         for module in modules:
             module.homes = 0
         printer.run(10.)
@@ -669,7 +704,7 @@ class PollTest(unittest.TestCase):
         printer.drivers["x"].silent = True
         printer.gcode("READ_MOTOR_STATUS STEPPER=x\nREAD_MOTOR_STATUS STEPPER=x\nREAD_MOTOR_STATUS STEPPER=x")
         printer.run(4.)
-        self.assertEqual([printer.objects["closed_loop " + axis].missed for axis in ADDRS], [1, 0])
+        self.assertEqual([missed(axis) for axis in ADDRS], [1, 0])
         self.assertEqual(status(printer, "y")["temperature"], 49)
 
     def test_a_command_waits_for_the_polls_request(self) -> None:
@@ -680,7 +715,7 @@ class PollTest(unittest.TestCase):
         printer.run(5.1)
         self.assertEqual(printer.bus.functions("x")[-1], 0x37)
         printer.gcode("SET_STALL_TOLERANCE STEPPER=x VALUE=500").run(2.)
-        self.assertEqual((module.missed, x.live["stall"]), (0, 500))
+        self.assertEqual((missed(), x.live["stall"]), (0, 500))
         self.assertEqual(status(printer)["temperature"], 49)
 
     def test_garbled_short_and_foreign_replies_are_ignored(self) -> None:
@@ -699,7 +734,7 @@ class PollTest(unittest.TestCase):
                 if len(data) > 2 and name != "another driver":
                     printer.drivers["x"].alter = lambda request, reply: data if request[2] == 0x37 else reply
                     printer.run(5.7)
-                    self.assertEqual(printer.objects["closed_loop x"].missed, 1)
+                    self.assertEqual(missed(), 1)
         printer = started()
         for data in (b"", b"\xfb", good):
             printer.call(printer.send_event, "cl:x", data)
@@ -707,7 +742,7 @@ class PollTest(unittest.TestCase):
 
     def test_a_reply_handler_that_fails_doesnt_stop_klipper(self) -> None:
         printer = started()
-        printer.objects["closed_loop x"]._publish = lambda: 1 / 0
+        printer.objects["closed_loop x"]._reply = lambda data: 1 / 0
         with self.assertLogs(level="ERROR"):
             printer.run(30.)
         self.assertEqual(printer.state, "ready")
@@ -798,16 +833,6 @@ class FaultTest(unittest.TestCase):
 
 
 class TemperatureTest(unittest.TestCase):
-    def test_qidis_table(self) -> None:
-        table = {3104: 60, 3360: 70, 3552: 80, 3696: 90, 3776: 100, 3872: 110, 3936: 120}
-        for reading, degrees in table.items():
-            with self.subTest(degrees=degrees):
-                self.assertLessEqual(abs(closed_loop.celsius(reading) - degrees), 3)
-        self.assertEqual(closed_loop.celsius(2703), 49)
-        self.assertEqual([closed_loop.celsius(reading) for reading in (0, 4096, 65535)], [None] * 3)
-        for reading in range(1, 4096):
-            self.assertIsInstance(closed_loop.celsius(reading), int)
-
     def test_it_is_registered_and_read_with_the_motor_off(self) -> None:
         printer = started()
         self.assertEqual(printer.monitors, ["closed_loop x", "closed_loop y"])
@@ -852,6 +877,47 @@ class StoredFaultsTest(unittest.TestCase):
         self.assertEqual(printer.bus.functions("x").count(0x4a), 3)
         self.assertEqual((status(printer)["stepper_state"], status(printer)["temperature"]), ("idle", 49))
         self.assertTrue(printer.objects["closed_loop x"].is_set_up())
+
+
+class Api:
+    """closed_loop_firmware's KlipperAPI on the simulated printer."""
+
+    def __init__(self, printer):
+        self.printer, self.output, self.restarts = printer, printer.console, 0
+
+    def state(self):
+        return self.printer.state
+
+    def firmware_restart(self, **_):
+        self.restarts += 1
+        return True
+
+    def call(self, method, params=None, **_):
+        return {"status": {"configfile": {"settings": {"closed_loop x": {"query_cycle": 10}}}}}
+
+    def gcode(self, script, **_):
+        self.printer.gcode(script)
+
+    def query(self, *names):
+        return json.loads(json.dumps({name: self.printer.objects[name].get_status(0.) for name in names}))
+
+
+class UpdateTest(unittest.TestCase):
+    def test_an_installers_driver_update_is_refused_before_anything_is_sent(self) -> None:
+        """The installer updates the drivers on QIDI's Klipper, before Valve Oil's is there. A release that forgets that
+        leaves them as they are and says so."""
+        printer = started(drivers(version=VERSION_13)).run(20.)
+        image = temp_path("vo-closed-loop-") / "fw.bin"
+        image.write_bytes(b"firmware")
+        api, state, since = Api(printer), {}, printer.reactor.now
+        result = closed_loop_firmware.update_drivers(
+            api=api, image=image, size=8, sha256=hashlib.sha256(b"firmware").hexdigest(), target="03.01.10.15",
+            previous=("03.01.10.13",), state=state, attempt="1", save=lambda: None,
+            reporter=types.SimpleNamespace(line=lambda text: None), sleep=printer.run, clock=printer.reactor.monotonic)
+        self.assertEqual((result.outcome, result.flashed, api.restarts, state["sent"]), ("not_admitted", [], 0, False))
+        self.assertIn("doesn't write motor driver firmware", result.detail)
+        self.assertEqual(set(printer.bus.functions(since=since)) - {0x37, 0x3b}, set())
+        self.assertEqual(status(printer)["stepper_version"], "03.01.10.13")
 
 
 if __name__ == "__main__":

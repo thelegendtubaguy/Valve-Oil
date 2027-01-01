@@ -19,7 +19,10 @@ SYMBOLS = ("vo_bulk_ring_bytes", "vo_bulk_ring_init", "vo_bulk_ring_sink",
            "vo_aht20_bytes", "vo_aht20_init", "vo_aht20_sink",
            "vo_aht20_step",
            "vo_sweep_bytes", "vo_sweep_init", "vo_sweep_append",
-           "vo_sweep_stop", "vo_sweep_generate")
+           "vo_sweep_stop", "vo_sweep_generate",
+           "vo_mbus_bytes", "vo_mbus_init", "vo_mbus_register",
+           "vo_mbus_add", "vo_mbus_frame", "vo_mbus_next", "vo_mbus_hear",
+           "vo_mbus_stop", "vo_mbus_message")
 
 _tried = False
 _loaded = None

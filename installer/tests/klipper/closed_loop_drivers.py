@@ -1,5 +1,7 @@
-"""Stand-ins for the Max 4's X and Y closed-loop drivers and the bus to them (QIDI's cl_interface and upgrade_motor),
-from what the drivers' firmware and QIDI's modules were seen to do (openspec/observations/qidi-platform.md).
+"""The Max 4's X and Y closed-loop drivers and the mainboard between them and Klipper, from what their firmware was seen
+to do (openspec/observations/qidi-platform.md). The bus module in between is Valve Oil's own, cl_interface.py, with a
+build of vo_klippy.so that VO_KLIPPY_LIB names. A test that needs it is skipped without one, and
+scripts/check_vo_services.py runs them all.
 
 A test that runs a Klipper module with these:
 
@@ -26,8 +28,8 @@ bus.functions("x") only their function codes.
 Where a Driver takes function codes, such as `refuses`, a (function code, frame length) pair names one form of a
 request, so STORE_CURRENT is the 6-byte 0x83 alone.
 
-With klipper_fakes.Reactor, make Bus(printer, reactor, drivers) alone. printer then needs send_event() and
-is_shutdown(). A pause on that reactor delivers the replies due by then, and so does Bus.run_due()."""
+With klipper_fakes.Reactor, make Bus(printer, reactor, drivers) alone. printer then needs send_event(),
+register_event_handler(), get_reactor() and is_shutdown(). A pause on that reactor delivers the replies due by then, and so does Bus.run_due()."""
 from __future__ import annotations
 
 import configparser
@@ -36,16 +38,15 @@ import itertools
 import os
 import sys
 import types
+import unittest
 
 from installer.tests.helpers import load_source
-from installer.tests.klipper_fakes import KLIPPY
+from installer.tests.klipper_fakes import KLIPPY, load_vo_klippy
 
 ADDRS = {"x": 1, "y": 3}
 VERSION_15, VERSION_13 = bytes((0x91, 0x0a, 0x00, 0x0f)), bytes((0x91, 0x0a, 0x00, 0x0d))
 STORE_CURRENT = (0x83, 6)
 HARDWARE_1_3 = bytes((0x13, 0x0a, 0x00, 0x19))
-# cl_interface frees the bus this long after a request nothing answered, whatever timeout send_command is given.
-REPLY_TIMEOUT = .5
 
 
 def frame(addr, *body, start=0xfa):
@@ -117,7 +118,7 @@ class Driver:
         self.held = self.stuck = False
         self.stored = [0xff] * 5
         self.temperature = 2703       # 0x3B's reading, about 49 degrees
-        # Firmware updates.
+        # 0x50's, which QIDI's updater sends. One in its loader answers nothing.
         self.silenced = self.in_loader = False
         # The coil angle, (position error - 3.125 * raw encoder) mod 1024, is 8 counts a step from where the driver last
         # took it from its encoder.
@@ -360,122 +361,57 @@ class Driver:
                 + bytes.fromhex("01 01 00 00 01 ff 00 00 00 3c 00 ff 00 00 20 00 01 02") + home + stall)
 
 
-class UpgradeHelper:
-    """QIDI's upgrade_motor, with the times of a real transfer. `outcomes` says how each transfer ends, "success" when
-    it has none left: "loader silent" for a driver that never takes a packet, or "never returns" for one that doesn't come
-    back after it."""
+def _module(name):
+    """An extra with the library, or a skipped test without one."""
+    if not os.environ.get("VO_KLIPPY_LIB"):
+        raise unittest.SkipTest("needs VO_KLIPPY_LIB")
+    key = "vo_test_cl_" + name
+    if key not in sys.modules:
+        mcu = types.ModuleType("mcu")
+        mcu.get_printer_mcu = lambda printer, name: printer.bus_mcu
+        sys.modules[key] = load_source(key, KLIPPY / ("extras/%s.py" % name),
+                                       stand_ins={"mcu": mcu, "vo_klippy": load_vo_klippy("vo_test_cl_vo_klippy")})
+    return sys.modules[key]
 
-    PREPARE, TRANSFER, SETTLE, ASK_EVERY = 4.2, 21., 10., 3.
-    LOADER_TIMEOUT, RETURN_TIMEOUT = 20., 60.
 
-    def __init__(self, bus):
-        self.bus, self.outcomes, self.sessions, self.status = bus, [], {}, {}
-        self.image_version = VERSION_15
-        self.calls = []
+def bus_module():
+    return _module("cl_interface")
 
-    def register_gcode(self, gcode, name):
-        self.calls.append(("register_gcode", name))
-        self.gcode = gcode
-        for command, hardware in (("UPGRADE_MOTOR", 16), ("UPGRADE_MOTOR_V13", 19)):
-            gcode.register_mux_command(command, "STEPPER", name,
-                                       lambda gcmd, hardware=hardware: self._cmd_upgrade(gcmd, name, hardware))
 
-    def _cmd_upgrade(self, gcmd, name, hardware):
-        gcmd.get("FILE")
-        addr = self.bus.name2addr[name]
-        # UPGRADE_MOTOR also goes to a driver whose version isn't known, such as one left in its loader.
-        match = self.bus.check_version_match(addr, hardware)["result"]
-        if match != "True" and (hardware == 19 or match != "VERSION_NOT_OK"):
-            gcmd.respond_info("Hardware version mismatch")
-        elif self.bus.is_any_upgrading():
-            gcmd.respond_info("Upgrade already in progress")
-        else:
-            gcmd.respond_info("Begin upgrade %s stepper: %s" % (name, gcmd.get("FILE")))
-            self.start_upgrade(addr, gcmd.get("FILE"), version=hardware)
+def driver_module():
+    return _module("closed_loop")
 
-    def start_upgrade(self, addr, path, version=16):
-        self.calls.append(("start_upgrade", addr))
-        bus, driver = self.bus, self.bus.by_addr[addr]
-        outcome = self.outcomes.pop(0) if self.outcomes else "success"
-        bus.mark_upgrading(addr)
-        for request in (frame(0, 0x50, 2), frame(0, 0xa6, 2), frame(addr, 0x50, 1)):
-            bus._queue(addr, request)
-        reactor = bus.reactor
-        reactor.pause(reactor.monotonic() + self.PREPARE)
-        driver.in_loader = True
-        bus.clear_send_queue()
-        bus.upgrade_mode = True
-        session = self.sessions[addr] = {"outcome": outcome, "started": bus.now(), "sent": None}
-        if outcome == "loader silent":
-            bus._at(self.LOADER_TIMEOUT, lambda: self._time_out(addr, session))
-        else:
-            bus._at(self.TRANSFER, lambda: self._sent(addr, session))
 
-    def _sent(self, addr, session):
-        session["sent"] = self.bus.now()
-        self.bus.upgrade_mode = False
-        driver = self.bus.by_addr[addr]
-        if session["outcome"] == "success":
-            driver.version = self.image_version
-            driver.boot()
-        else:
-            driver.silent = True
-        self.bus._at(self.SETTLE, lambda: self._ask(addr, session))
-        self.bus._at(self.RETURN_TIMEOUT, lambda: self._time_out(addr, session))
+class _BusConfig:
+    """The stock [cl_interface] section."""
 
-    def _ask(self, addr, session):
-        if self.sessions.get(addr) is session:
-            self.bus._queue(addr, frame(addr, 0x37))
-            self.bus._at(self.ASK_EVERY, lambda: self._ask(addr, session))
+    error = configparser.Error
 
-    def _time_out(self, addr, session):
-        if self.sessions.get(addr) is session:
-            self.status[addr] = {"is_upgrading": False, "percentage": self._percentage(session), "status": "timeout"}
-            self.bus.clear_upgrade(addr)
+    def __init__(self, printer):
+        self.printer = printer
 
-    def _percentage(self, session):
-        if session["sent"] is not None:
-            return 99.
-        if session["outcome"] == "loader silent":
-            return 0.
-        return float(int(98 * min(1., (self.bus.now() - session["started"]) / self.TRANSFER)))
+    def get_printer(self):
+        return self.printer
 
-    def get_upgrade_status(self, addr):
-        session = self.sessions.get(addr)
-        if session is None:
-            return dict(self.status.get(addr, {"is_upgrading": False, "percentage": 0., "status": "idle"}))
-        return {"is_upgrading": True, "percentage": self._percentage(session),
-                "status": "in_progress" if session["sent"] is None else "await_motor_status"}
+    def get_name(self):
+        return "cl_interface"
 
-    def complete_upgrade(self, addr):
-        self.calls.append(("complete_upgrade", addr))
-        self.sessions[addr]    # KeyError without a session, as QIDI's
-        self.status[addr] = {"is_upgrading": False, "percentage": 100., "status": "success"}
-        self.gcode.respond_info("[✓] Stepper %d upgrade successful!" % addr)
-        self.bus.clear_upgrade(addr)
+    def get(self, option, default=None):
+        return default
 
-    def clear_upgrade(self, addr):
-        self.sessions.pop(addr, None)
+    getint = get
 
 
 class Bus:
-    """QIDI's cl_interface with the drivers behind it. It sends one request at a time and goes on at any frame from the
-    driver it asked, or after REPLY_TIMEOUT without one, which it tells nobody."""
+    """The bus module on a mainboard with the drivers behind it. What it isn't told of, it passes on to the module."""
 
     def __init__(self, printer, reactor, drivers):
         self.printer, self.reactor, self.drivers = printer, reactor, dict(drivers)
         self.by_addr = {driver.addr: driver for driver in self.drivers.values()}
-        self.name2addr = {axis: driver.addr for axis, driver in self.drivers.items()}
-        self.device_properties, self.upgrading_addrs = {}, set()
-        self.send_queue, self.awaiting_response = [], False
-        self.upgrade_mode = False     # the bus at the loader's speed, where a driver gets nothing else
         self.qidi_mainboard = False   # QIDI's mainboard firmware holds most replies back 50 ms
         self.lost = False             # the mainboard passes nothing on, as in Klipper's batch mode
         self.sent = []
         self.unknown = []             # requests no driver is known to answer, or with a wrong checksum
-        self.sent_into_upgrade = []   # requests from anything but the updater while an update ran
-        self._asked, self._request = None, 0
-        self.upgrade_helper = UpgradeHelper(self)
         self._time = Timeline()
         # klipper_fakes.Reactor leaves timers to the test, so there a pause runs what's due.
         self._own_reactor = hasattr(reactor, "on_pause")
@@ -483,13 +419,41 @@ class Bus:
             reactor.on_pause = self._pause
         for driver in self.drivers.values():
             driver.clock = reactor.monotonic
+        printer.bus_mcu = self
+        printer.bus_config = _BusConfig(printer)
+        self._handlers, self._receive = [], None
+        self.module = bus_module().ClosedLoopInterface(printer.bus_config)
+        for configure in self._handlers:
+            configure()
 
+    def __getattr__(self, name):
+        if name == "module":
+            raise AttributeError(name)
+        return getattr(self.module, name)
+
+    # ------------------------------------------------------------------ the mainboard, as Klipper's MCU object
+    def create_oid(self):
+        return 0
+
+    def register_config_callback(self, callback):
+        self._handlers.append(callback)
+
+    def add_config_cmd(self, command):
+        pass
+
+    def lookup_command(self, command, cq=None):
+        return types.SimpleNamespace(send=lambda data: self._transmit(bytes(data[1])))
+
+    def register_serial_response(self, callback, message, oid=None):
+        self._receive = callback
+
+    # ------------------------------------------------------------------ for the test
     def now(self):
         return self.reactor.monotonic()
 
     def functions(self, axis=None, since=0.):
         """The function codes sent, 0x00's reads by the setting read."""
-        addr = None if axis is None else self.name2addr[axis]
+        addr = None if axis is None else ADDRS[axis]
         return [data[2] or data[3] for when, data in self.sent if when >= since and addr in (None, data[1])]
 
     def _at(self, delay, action):
@@ -500,6 +464,9 @@ class Bus:
 
     def run_due(self):
         self._time.run(self.now())
+        timer = self.module.timer
+        if self._own_reactor and timer.waketime <= self.now():
+            timer.waketime = timer.callback(self.now())
 
     def _pause(self, waketime):
         self.reactor.now = max(self.reactor.now, waketime)
@@ -507,77 +474,9 @@ class Bus:
         while self.reactor.callbacks:
             self.reactor.callbacks.pop(0)(self.reactor.now)
 
-    # ------------------------------------------------------------------ cl_interface's calls
-    def register_closedloop_addr(self, addr, name):
-        if addr in (0, 255) or addr in self.device_properties:
-            raise configparser.Error("closedloop addr 0x%.2X already registered" % addr)
-        self.device_properties[addr] = {}
-
-    def register_closedloop_name(self, addr, name):
-        self.name2addr[name] = addr
-
-    def register_device_property(self, addr, name, value):
-        self.device_properties.setdefault(addr, {})[name] = value
-
-    def get_device_property(self, addr, name):
-        return self.device_properties.get(addr, {}).get(name)
-
-    def check_version_match(self, addr, prefix):
-        if not self.get_device_property(addr, "version_ok"):
-            return {"result": "VERSION_NOT_OK"}
-        is_1_3 = self.get_device_property(addr, "hd_version") == 19
-        return {"result": "True" if is_1_3 == (prefix == 19) else "VERSION_MISMATCH"}
-
-    def is_upgrading(self, addr):
-        return addr in self.upgrading_addrs
-
-    def is_any_upgrading(self):
-        return bool(self.upgrading_addrs)
-
-    def mark_upgrading(self, addr):
-        self.upgrading_addrs.add(addr)
-
-    def clear_upgrade(self, addr):
-        self.upgrade_mode = False
-        self.upgrading_addrs.discard(addr)
-        self.upgrade_helper.clear_upgrade(addr)
-        for request in (frame(0, 0xa6, 3), frame(0, 0x50, 3)):
-            self._queue(addr, request)
-
-    def clear_send_queue(self):
-        del self.send_queue[:]
-
-    def get_status(self, eventtime=None):
-        return {"upgrading_addrs": sorted(self.upgrading_addrs)}
-
-    def send_command(self, addr, msg, expects_response=True, timeout=.5):
-        if self.upgrading_addrs:
-            self.sent_into_upgrade.append(bytes(msg))
-        self._queue(addr, bytes(msg), expects_response)
-
-    # ------------------------------------------------------------------ the bus
-    def _queue(self, addr, msg, expects_response=True):
-        self.send_queue.append((addr, msg, expects_response))
-        self._send_next()
-
-    def _send_next(self):
-        while self.send_queue and not self.awaiting_response:
-            addr, msg, expects_response = self.send_queue.pop(0)
-            if expects_response:
-                self.awaiting_response, self._asked = True, addr
-                self._request += 1
-                request = self._request
-                self._at(REPLY_TIMEOUT, lambda request=request: self._free(request))
-            self._transmit(msg)
-
-    def _free(self, request):
-        if self.awaiting_response and request == self._request:
-            self.awaiting_response = False
-            self._send_next()
-
     def _transmit(self, msg):
         self.sent.append((self.now(), msg))
-        if self.lost or self.upgrade_mode or self.printer.is_shutdown():
+        if self.lost or self.printer.is_shutdown():
             return
         if len(msg) < 4 or msg[0] != 0xfa or msg[-1] != sum(msg[:-1]) & 0xff:
             self.unknown.append(msg)
@@ -604,14 +503,13 @@ class Bus:
         """A frame from the bus, a driver's reply or whatever a test puts there."""
         if self.lost or self.printer.is_shutdown():
             return
-        data = bytes(data)
-        addr = data[1]    # IndexError on a frame this short, as in QIDI's
-        if addr not in self.by_addr:
-            return
-        if self.awaiting_response and self._asked == addr:
-            self.awaiting_response = False
-        self.printer.send_event("cl:" + self.by_addr[addr].axis, data)
-        self._send_next()
+        waiting = len(self.reactor.callbacks) if self._own_reactor else 0
+        self._receive({"rx_data": bytes(data)})
+        if self._own_reactor:
+            # That reactor's tests pause in a callback, where its callbacks don't run
+            for callback in self.reactor.callbacks[waiting:]:
+                self.reactor.callbacks.remove(callback)
+                callback(self.now())
 
 
 # --------------------------------------------------------------------------- a Klipper to run modules in
@@ -707,13 +605,13 @@ class Printer:
         self.state, self.shutdowns, self.connect_error, self.ready_after = "startup", [], None, None
         self.handlers, self.console, self.options_read, self.monitors = {}, [], {}, []
         self.command_error = _klippy_module("gcode").CommandError
-        self.bus = Bus(self, self.reactor, self.drivers)
-        self.bus.lost = "debugoutput" in self.start_args
-        self.objects = {"cl_interface": self.bus, "stepper_enable": StepperEnable(self),
+        self.objects = {"stepper_enable": StepperEnable(self),
                         "heaters": types.SimpleNamespace(register_monitor=lambda config: self.monitors.append(
                             config.get_name())),
                         "configfile": types.SimpleNamespace(warnings=[])}
         self.gcode_dispatch = self.objects["gcode"] = _klippy_module("gcode").GCodeDispatch(self)
+        self.bus = self.objects["cl_interface"] = Bus(self, self.reactor, self.drivers)
+        self.bus.lost = "debugoutput" in self.start_args
         self.gcode_dispatch.register_output_handler(self.console.append)
         self.gcode_dispatch.register_command("M400", lambda gcmd: None)
         self.gcode_dispatch.register_command(
@@ -732,7 +630,7 @@ class Printer:
         return self.objects[section]
 
     def load_drivers(self, **options):
-        module = load_source("vo_test_closed_loop", KLIPPY / "extras/closed_loop.py")
+        module = driver_module()
         for axis in self.drivers:
             self.load(module, "closed_loop " + axis, **{"addr": ADDRS[axis], **STOCK_OPTIONS, **options})
         return module

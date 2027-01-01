@@ -37,8 +37,12 @@ URL = "https://raw.githubusercontent.com/thelegendtubaguy/{repository}/{commit}/
 # QIDI's modules Valve Oil's Klipper has its own of, by firmware. The printers don't run them, and only the tests that
 # compare Valve Oil's with them do.
 _AHT20 = "370e737caad9aee2af97cc90c5217da93d2fb91bef1370128140abfe6b75014b"
+# The Max 4's motor drivers'
+_DRIVERS = {"extras/cl_interface.so": "6bb1aa52b15371f8122b9be3e1454b744e00c00990ab65b14bd05031ee23e378",
+            "extras/upgrade_motor.so": "e7a958f7e94be289a4c5d76fdff05d67fb0503370c3ce695c345243b03e726fe"}
 REPLACED = {firmware: {"extras/aht20_f.so": _AHT20} for firmware in SOURCES}
 REPLACED["smart5-01.01.02.01"]["extras/aht20_f.so"] = "43b24623c3a9628a7222f94a93e5ccb02e8c5540c5c99120125ea6aea5edfca1"
+REPLACED["01.01.07.02"].update(_DRIVERS)
 # Where the modules are, set for the container the tests run in.
 FOLDER_ENV = "VO_QIDI_MODULES"
 
