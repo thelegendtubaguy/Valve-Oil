@@ -324,7 +324,7 @@ Valve Oil SHALL publish the running Box flow: its steps, the current step, wheth
 - **THEN** both screens show the paused step, the error and its code, and offer Retry and Stop
 
 ### Requirement: Box flow retry and stop
-A failed Box flow step, or one that raises an error, SHALL pause the flow on that step with the hotend target unchanged. `FLOW_RETRY` SHALL rerun the step, first heating again at the chute for a heated flow whose hotend target has fallen since, and `FLOW_STOP` SHALL end the flow and return without blocking later G-code, turning the hotend off only when no print is running or paused.
+A failed Box flow step, or one that raises an error, SHALL pause the flow on that step with the hotend target unchanged. `FLOW_RETRY` SHALL rerun the step, first heating again at the chute for a heated flow whose nozzle or hotend target has fallen below the flow's temperature, and `FLOW_STOP` SHALL end the flow and return without blocking later G-code, turning the hotend off only when no print is running or paused.
 
 #### Scenario: Retrying a failed tool change after the nozzle cooled
 - **WHEN** a print paused on a failed tool-change step, which turned the nozzle off, and `FLOW_RETRY` runs
@@ -349,6 +349,29 @@ A failed Box flow step, or one that raises an error, SHALL pause the flow on tha
 #### Scenario: A step raises an error
 - **WHEN** a step raises an error, such as a communication timeout from a Box motor move
 - **THEN** the flow pauses on that step, the console says `Step <step> failed. Pausing flow.`, and `FLOW_RETRY` and `FLOW_STOP` apply
+
+### Requirement: Heat left on by a failed Box load or unload
+With no print running or paused, Valve Oil SHALL turn the hotend off 5 minutes after a load, unload, or eject failed and left it on, and say so on the console, with the failed step still there to retry or stop. It SHALL do nothing if the hotend's target was set since by anything else, or if a print or another flow runs by then. While another command runs, it SHALL wait for that to end.
+
+#### Scenario: Nobody comes back
+- **WHEN** a load fails with no print and nothing else happens for 5 minutes
+- **THEN** the hotend target is set to 0, and a later retry, load, or heated unload heats the nozzle and waits before anything feeds or pulls
+
+#### Scenario: A retry as the nozzle turns off
+- **WHEN** `FLOW_RETRY` runs just before, as, or just after the 5 minutes end
+- **THEN** the step runs with the nozzle at the flow's temperature
+
+#### Scenario: The operator takes over the heat
+- **WHEN** the hotend's target is set after the failure, also to the same temperature
+- **THEN** it stays as set
+
+#### Scenario: A paused print
+- **WHEN** a load fails while a print is paused
+- **THEN** the hotend is left as it is
+
+#### Scenario: Waiting for the external spool
+- **WHEN** the external spool's load waits for its filament
+- **THEN** it hasn't failed, and the hotend stays on
 
 ### Requirement: Box unload and eject with the nozzle cold
 Valve Oil SHALL run `UNLOAD_FILAMENT_CONTROL` and `EJECT_FILAMENT_CONTROL` of a Box slot or the external spool without heating the hotend while no print is running or paused, with `COLD=1` or no `COLD`. `COLD=0` SHALL heat as before. Cold extruder retracts SHALL pass as during a cold cut, and extrusion below `min_extrude_temp` SHALL still be refused.

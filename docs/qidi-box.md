@@ -542,9 +542,9 @@ Slots are numbered from 0, so `slot0` is 1A, `slot1` is 1B, and `slot4` is 2A. I
 
 ## Failed Box loads and unloads
 
-When a step of a Box load, unload, or eject fails, it pauses with a line such as `Step BOX_LOAD failed. Pausing flow.`, usually after an error that says why, such as `Code:QDE_004_005; Message:1B has no filament at its inlet. Insert filament, then retry.` If the nozzle was heated, it stays hot. The Box card in Valve Oil UI and the VO screen's **Box** tab show the failed step with **Retry** and **Stop**. Fluidd's Box card doesn't. The console works too:
+When a step of a Box load, unload, or eject fails, it pauses with a line such as `Step BOX_LOAD failed. Pausing flow.`, usually after an error that says why, such as `Code:QDE_004_005; Message:1B has no filament at its inlet. Insert filament, then retry.` If the nozzle was heated, it stays hot, and with no print running or paused it turns off after 5 minutes unless you've set its temperature since. The Box card in Valve Oil UI and the VO screen's **Box** tab show the failed step with **Retry** and **Stop**. Fluidd's Box card doesn't. The console works too:
 
-- **Retry**, or `FLOW_RETRY`, repeats the failed step. If the load, unload, or eject had heated the nozzle and it has been turned off since, it heats again first.
+- **Retry**, or `FLOW_RETRY`, repeats the failed step. If the load, unload, or eject had heated the nozzle and it has cooled or been turned off since, it heats again first.
 - **Stop**, or `FLOW_STOP`, ends the load, unload, or eject. With no print running or paused, it also turns the nozzle off.
 
 With QIDI's code, `FLOW_STOP` never finished and only a Klipper restart got the printer back. It now finishes straight away. A step that ends with an error, such as `Communication timeout during homing` from a Box motor, is now paused like a failed step, so Retry and Stop work. A load, unload, or eject outside a print also switches to absolute positioning first, which stops `Move out of range` failures after something left relative positioning on.
