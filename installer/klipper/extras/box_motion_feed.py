@@ -51,6 +51,20 @@
 #   full, a print starts or resumes, a load, or VO_BOX_FEED_RETRY. With no
 #   print running and filament at the inlet, vo_box_motion's feed_stopped
 #   names the slot meanwhile, for Valve Oil UI and the VO screen.
+# - A buffer switch stuck on full never asks, so the Box never pushes and the
+#   print runs dry with no error (issue #1090). QIDI's Q2 geared the slot to
+#   the extruder, which hid such a switch. So each check measures how far the
+#   extruder has pulled while printing since the buffer last asked or filled,
+#   the feed was last armed, or a flow or Box move last ran, and past 50 mm it
+#   pauses the print. vo_load_alert reports the pause as `box_buffer`, and the
+#   UIs say how to check the buffer. A working buffer asked within 28 mm of a
+#   load's end and 22 mm of filling (flow records, Max 4 and Plus 5,
+#   2026-12-31). A push longer than the default and a jog toward the toolhead
+#   overfill it, so they add what they push. The pull is the motor's own
+#   position, since the queued one runs seconds ahead. The feed stays armed, so
+#   the Box pushes as soon as the switch asks, also while paused. A resume
+#   measures again. With the slot's inlet clear, the extruder pulls the tail
+#   freely and nothing is measured.
 # - The Box only pushes, so a retract by hand (VO_RETRACT LENGTH= SPEED=, the
 #   UIs' Retract) turns the loaded slot's and the extruder's motors together,
 #   as an unload does. The slot pulls back as far and as fast, and the buffer
@@ -95,11 +109,11 @@ class BoxFeed:
         # The library and its state, None without it
         self.native = self.state = None
         # Each Box's feed device, by Box, and what the library last said: the
-        # slot that is fed, the one that is stuck, each Box's bound slot, and
-        # whether each Box is fed.
+        # slot that is fed, the one that is stuck, the one whose buffer never
+        # asked, each Box's bound slot, and whether each Box is fed.
         self.devices = {}
-        self.view = {"armed": None, "stuck": None, "wants": 0, "bound": [],
-                     "fed": []}
+        self.view = {"armed": None, "stuck": None, "silent": None, "wants": 0,
+                     "bound": [], "fed": []}
         self.gcode.register_command(
             "VO_RETRACT", self.cmd_RETRACT,
             desc="Retract LENGTH mm at SPEED mm/s, and the loaded QIDI Box "
@@ -213,12 +227,8 @@ class BoxFeed:
         if self.native is None:
             return
         try:
-            armed = self.view["armed"]
-            if what == "pushed" and armed is not None:
-                runout = self.printer.lookup_object("vo_box_runout_continue",
-                                                    None)
-                if runout is not None:
-                    facts["inlet"] = runout.inlet_filament(armed)
+            if what == "pushed":
+                facts["inlet"] = self._inlet()
             self._run(what, on=self._motors_on(), **facts)
         except Exception:
             logging.exception("vo_box_motion: the Box feed's %s failed", what)
@@ -272,6 +282,18 @@ class BoxFeed:
             logging.error("vo_box_motion: the pause for slot %d, which its "
                           "Box can't feed, failed: %s", slot, e)
 
+    def _do_pause_silent(self, slot, line):
+        # vo-actor: a print that runs dry because the buffer never asked; the
+        # pause waits for the G-code lock and for the print to still run.
+        self.reactor.register_async_callback(
+            lambda eventtime: self._pause_silent(slot, line))
+
+    def _pause_silent(self, slot, line):
+        self._do_info(line)
+        self._do_raw("!! " + line)
+        self._do_pause(slot)
+        self._happened("silent_paused", slot=slot)
+
     def _do_arm(self, slot):
         self.arm(slot, self._is_free)
 
@@ -296,6 +318,25 @@ class BoxFeed:
         """Whether no flow or Box move runs, and SLOT isn't geared."""
         return not self._is_busy() and not self.owner.motion.geared(slot)
 
+    def _inlet(self):
+        """Whether filament is at the fed slot's inlet, or None."""
+        armed = self.view["armed"]
+        runout = self.printer.lookup_object("vo_box_runout_continue", None)
+        if armed is None or runout is None:
+            return None
+        return runout.inlet_filament(armed)
+
+    def _pull_facts(self, eventtime):
+        """Where the extruder's motor is, mm, while a fed slot prints."""
+        if self.view["armed"] is None \
+                or print_state(self.printer) != "printing":
+            return {}
+        mcu = self.printer.lookup_object("mcu")
+        extruder = self.printer.lookup_object("extruder")
+        return {"extruder": extruder.find_past_position(
+                    mcu.estimated_print_time(eventtime)),
+                "inlet": self._inlet()}
+
     def _loaded_facts(self):
         """What tells which slot is loaded to the toolhead."""
         engine, variables = self.owner.engine, saved_variables(self.printer)
@@ -312,9 +353,19 @@ class BoxFeed:
     def _check(self, eventtime):
         if self.printer.is_shutdown():
             return self.reactor.NEVER
-        self._happened("check", busy=self._is_busy(), geared=self._geared(),
-                       **self._loaded_facts())
+        try:
+            facts = dict(self._loaded_facts(), **self._pull_facts(eventtime))
+        except Exception:
+            logging.exception("vo_box_motion: checking the Box feed failed")
+        else:
+            self._happened("check", busy=self._is_busy(),
+                           flow=self.owner.engine.flow is not None,
+                           geared=self._geared(), **facts)
         return self.reactor.monotonic() + CHECK_TIME
+
+    def jog(self, slot, moved):
+        """SLOT was jogged MOVED mm, negative back toward the spool."""
+        self._happened("jog", slot=slot, moved=moved, **self._loaded_facts())
 
     # ----------------------------------------------------------- commands
     def cmd_FEED_RETRY(self, gcmd):
@@ -359,6 +410,12 @@ class BoxFeed:
         """The slot its Box stopped feeding, while the operator has to be
         told, or None."""
         return self.view["stuck"]
+
+    @property
+    def silent(self):
+        """The slot a print is pausing or paused for because the buffer never
+        asked, or None."""
+        return self.view["silent"]
 
     @property
     def wants(self):

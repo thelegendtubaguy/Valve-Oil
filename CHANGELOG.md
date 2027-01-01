@@ -1,6 +1,7 @@
 # Changelog
 
 ## 26.12.31.1
+- A print from a QIDI Box now pauses when the Box's buffer doesn't ask for filament for about 50 mm. Before, the print ran dry with no error. The pause says where the buffer is, what to check, and what to do. See [When the Box isn't feeding filament](docs/qidi-box.md#when-the-box-isnt-feeding-filament).
 - Box slots, the external spool, and spools can now have several colors, for dual color, tricolor, and gradient filaments. Valve Oil UI and the VO screen show all of them, side by side or blending. Before, a black and red silk showed as black. Colors read from a tag show by themselves. Set them yourself for any other spool, up to eight. The spool library keeps them for when the spool's tag is read again. See [Filaments with several colors](docs/qidi-box.md#filaments-with-several-colors) and [issue #1063](https://github.com/thelegendtubaguy/valve-oil/issues/1063).
 - With **When a spool runs out** set to **Same type and color**, a print no longer carries on from a spool that shares only its first color, such as from a black spool to a black and red one.
 - After a Klipper error, a print no longer resumes by itself. That happened when a board dropped off the printer's USB, the nozzle didn't heat as expected, or Klipper's move queue overflowed. Klipper restarts, the heaters stay off, and Valve Oil UI and the VO screen offer to resume the print.

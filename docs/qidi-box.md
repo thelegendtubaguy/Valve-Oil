@@ -675,6 +675,19 @@ When a spool won't turn, because its filament is wrapped or something caught the
 
 The slot is marked **Tangled** on the Box card and the VO screen. A Tangled slot isn't loaded, listed, or picked as a backup, and still ejects. Once its spool turns freely, press **Clear Tangled**, or run `VO_BOX_TANGLE_CLEAR SLOT=<n>`. To carry on from the same spool instead, free its filament during the pause and press **Resume**. That clears the mark too.
 
+### When the Box isn't feeding filament
+
+During a print, the Box pushes filament only when its buffer asks. The buffer is the spring-loaded part after the Box's hub, where the slots' tubes join. If its switch is stuck on full, the Box never pushes and the nozzle runs dry, though loads still work. The print pauses once the extruder has pulled about 50 mm without the buffer asking.
+
+Look at where the buffer sits. Tight filament pulls it to the end of its travel, and the Box should push more there.
+
+- **It's at that end.** Its switch or wiring has failed. Cancel the print, ask QIDI for the part, and print from the external spool until it's fixed.
+- **It's stuck anywhere else.** Free it, check that the tubes are pushed all the way in, and press **Resume**. Check the part first, since its last lines may be missing.
+
+With the filament unloaded, the buffer should move freely and spring back.
+
+The print pauses again if you resume and the buffer still doesn't ask.
+
 ## Runouts during Box loads and unloads
 
 A runout during a Box unload inside a resume or the print-start load used to be handled minutes later, once new filament was loaded. The print paused for nothing, or an idle printer homed and reported `Auto reload failed`. The runout is now handled only if the toolhead sensor still reports no filament and the print is still running.
