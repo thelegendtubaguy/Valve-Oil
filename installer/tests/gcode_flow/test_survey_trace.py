@@ -80,8 +80,8 @@ class SurveyTraceTests(checks.FlowTestCase):
         self.assertTrue({"objects", "commands", "mux_commands", "endpoints", "event_handlers", "timers",
                          "vendor_modules", "start_args"} <= set(dumps), sorted(dumps))
         objects = tracer.json.loads(dumps["objects"])
-        self.assertTrue(objects["multi_color_controller"]["vendor"])
-        self.assertIn("attrs", objects["multi_color_controller"])
+        self.assertTrue(objects["box_extras"]["vendor"])
+        self.assertIn("attrs", objects["box_extras"])
         self.assertFalse(objects["toolhead"]["vendor"])
         commands = tracer.json.loads(dumps["commands"])
         self.assertIn("UNLOAD_FILAMENT_CONTROL", commands)

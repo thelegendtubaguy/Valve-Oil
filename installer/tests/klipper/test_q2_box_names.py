@@ -44,16 +44,6 @@ HOOKS = {
     },
     "box_slot_jog": {"status": ("print_stats.state",)},
     "box_loaded_slot": {"status": ("multi_color_controller.box.b_endstop_state",)},
-    "box_filament_guard": {
-        "methods": ("multi_color_controller.MaterialDatabase.get_fila_id",
-                    "multi_color_controller.BaseAdapter.set_filament_information"),
-        "unproven": ("extre", "material_db"),
-    },
-    "filament_library": {
-        "methods": ("multi_color_controller.MaterialDatabaseJosn.get_filament_info_by_id",
-                    "multi_color_controller.MaterialDatabaseJosn.get_max_temp_id"),
-        "unproven": ("fila_json", "material_data", "_id_to_name_map"),
-    },
     "box_spool_roll": {
         "status": ("print_stats.state", "heater_generic heater_box1.target",
                    "save_variables.variables.slot_sync", "save_variables.variables.last_load_slot"),
@@ -231,8 +221,6 @@ class Q2BoxNamesTest(unittest.TestCase):
         # This build has BOX_START_DRYING and BOX_STOP_DRYING, not the Max 4 01.01.06 pair.
         self.assertEqual(sorted((set(heat.START_COMMANDS) | set(heat.STOP_COMMANDS)) & commands),
                          ["BOX_START_DRYING", "BOX_STOP_DRYING"])
-        self.assertTrue(has_method("multi_color_controller.MultiColorController.cmd_BOX_START_DRYING"))
-        self.assertTrue(has_method("multi_color_controller.MultiColorController.cmd_disable_box_heater"))
         self.assertIn("box_extras", Q2["objects"])
         self.assertIn("heater_generic heater_box1", Q2["objects"])
         # On the Q2, PRINT_END and DISABLE_BOX_HEATER are the commands wrapped; nothing defines _KM_IDLE_TIMEOUT,

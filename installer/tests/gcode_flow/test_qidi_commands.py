@@ -1,4 +1,4 @@
-"""Every command QIDI's Box modules register, sent from the console. Several shut Klipper down on an error of their own.
+"""Every command QIDI's Box modules register, and those of Valve Oil's Box status, sent from the console. Several shut Klipper down on an error of their own.
 The safety check's ordering part sends one command for all those that leave the same state, so one that shut Klipper
 down hid the others."""
 from __future__ import annotations
@@ -9,6 +9,10 @@ from installer.tests.gcode_flow import checks
 from installer.tests.gcode_flow.printer import FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
 
+# Klipper's multi_color_controller's, which QIDI's compiled one had.
+STATUS_COMMANDS = ("BOX_TEMP_SET", "DISABLE_BOX_HEATER", "EXTRUSION_AND_FLUSH", "SET_BOX_TEMP_CONTROL",
+                   "SET_ENABLE_AUTO_RELOAD", "SET_ENABLE_INIT_READ_RFID", "SET_ENABLE_RFID_READ",
+                   "UPDATE_FILAMENT_INFORMATION")
 LOADED = dict(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", current_tool=0)
 
 
@@ -21,7 +25,7 @@ class QidiCommandTests(checks.FlowTestCase):
             printer.idle()
             return printer
         printer = built()
-        commands = sorted(printer.vendor.registered)
+        commands = sorted({*printer.vendor.registered, *STATUS_COMMANDS})
         self.assertGreater(len(commands), 60)
         for command in commands:
             for line in (command, command + " SLOT=0", command + " SLOT=slot0"):

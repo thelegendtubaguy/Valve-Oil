@@ -77,7 +77,6 @@ import json
 import logging
 import os
 import re
-import sys
 
 import configfile
 
@@ -120,6 +119,7 @@ FILAMENT_POLL = 5.
 # second while Valve Oil UI, the VO screen or Fluidd is connected.
 SETTLED_POLL = 5.
 SLOT_LETTERS = "ABCD"
+EXTERNAL_SLOT = 16
 MESH_MACRO = "gcode_macro BED_MESH_CALIBRATE"
 OWN_MESH_MACRO_FILE = os.path.join("vo-macros", "bed_mesh.cfg")
 
@@ -378,41 +378,19 @@ class PrinterWarnings:
         }, name, report) for number, name, report in self.box_reports]
 
     def _unknown_slots(self, eventtime):
-        """(where, filament ID) for each slot whose filament QIDI resolved
-        to nothing: an ID with no type and no temperatures."""
-        def unknown(info):
-            filament_id = info.get("filament_id") if isinstance(info, dict) else None
-            return (isinstance(filament_id, str) and filament_id.strip()
-                    and not info.get("filament_type") and not info.get("max_temp"))
-        found = []
-        extras = self.printer.lookup_object("box_extras", None)
-        if extras is not None:
-            # The status Klipper's subscription pass reads anyway, when it's
-            # the one asking, since QIDI's Box status takes milliseconds.
-            current = getattr(sys.modules.get("webhooks"), "status_pass", None)
-            status = current[1]("box_extras") \
-                if current is not None and current[0] == eventtime \
-                else extras.get_status(eventtime)
-            boxes = status.get("boxes")
-            for number, box in enumerate(boxes if isinstance(boxes, list) else [], 1):
-                infos = box.get("filament_info") if isinstance(box, dict) else None
-                for position, info in enumerate(infos if isinstance(infos, list) else []):
-                    index = info.get("index", position) if isinstance(info, dict) else position
-                    if unknown(info) and index in range(len(SLOT_LETTERS)):
-                        found.append(("slot %d%s" % (number, SLOT_LETTERS[index]),
-                                      info["filament_id"].strip()))
+        """(where, filament ID) for each slot with a filament the library
+        doesn't know: an ID with no type and no temperatures."""
         controller = self.printer.lookup_object("multi_color_controller", None)
-        if controller is not None:
-            # The controller's extra is its external spool adapter's status,
-            # a small part of the controller's.
-            adapter = getattr(controller, "extre", None)
-            if callable(getattr(adapter, "get_status", None)):
-                extra = adapter.get_status(eventtime)
-            else:
-                extra = controller.get_status(eventtime).get("extra")
-            info = extra.get("filament_info") if isinstance(extra, dict) else None
-            if unknown(info):
-                found.append(("the external spool", info["filament_id"].strip()))
+        spools = {} if controller is None else controller.spools(eventtime)
+        found = []
+        for slot, info in sorted(spools.items()):
+            filament_id = info.get("filament_id")
+            if (isinstance(filament_id, str) and filament_id.strip()
+                    and not info.get("filament_type") and not info.get("max_temp")):
+                found.append((
+                    "the external spool" if slot == EXTERNAL_SLOT else
+                    "slot %d%s" % (slot // 4 + 1, SLOT_LETTERS[slot % 4]),
+                    filament_id.strip()))
         return found
 
     def _unknown_filament(self, eventtime):

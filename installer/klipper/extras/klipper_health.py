@@ -37,13 +37,10 @@
 # probing, with the least time any board had left, so a printer that comes
 # close shows it before a sync fails.
 #
-# Status copies: QIDI's multi_color_controller status, which Moonraker reads
-# every second, deep-copies its flattened Box status, a dict of about 440
-# strings, numbers, and lists, which takes about half of the status's 11 ms.
-# Klipper's macros deep-copy each object's whole status the first time a
-# macro reads it, such as 48 ms for printer.configfile, which QIDI's start,
-# end, and startup macros read many times. In both modules copy.deepcopy is
-# replaced with a plain copy of the same dicts, lists, tuples, and values,
+# Status copies: Klipper's macros deep-copy each object's whole status the
+# first time a macro reads it, such as 48 ms for printer.configfile, which
+# QIDI's start, end, and startup macros read many times. copy.deepcopy is
+# replaced there with a plain copy of the same dicts, lists, tuples, and values,
 # several times faster; anything else still goes to copy.deepcopy.
 #
 # Late MCU commands: a command that takes effect at an MCU clock, such as a
@@ -191,9 +188,9 @@ ICOUNT_FIELDS = ("cts", "dsr", "rng", "dcd", "rx", "tx", "frame",
                  "overrun", "parity", "brk", "buf_overrun")
 UART_ERRORS = ("frame", "overrun", "parity", "brk", "buf_overrun")
 LINK_ERRORS = ("bytes_retransmit", "bytes_invalid")
-# Objects whose modules deep-copy whole statuses: QIDI's Box status, and
-# Klipper's macro access to every object's status.
-STATUS_COPIERS = ("multi_color_controller", "gcode_macro")
+# The object whose module deep-copies whole statuses: Klipper's macro access
+# to every object's status.
+STATUS_COPIERS = ("gcode_macro",)
 # Command parameters holding the MCU clock a command takes effect at.
 CLOCK_PARAMS = ("clock", "report_clock")
 # A command less than this ahead of its MCU when sent is reported: the

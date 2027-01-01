@@ -3,12 +3,13 @@ loads it, and runs on the Box hardware in box_hardware.py.
 
 Vendor holds that hardware with where the filament is, and reads back what QIDI's modules did. It has no behaviour of
 QIDI's of its own. Tests set the filament and the hardware (inlets, hub_slot, insert, pull, caught, hardware), and
-read QIDI's objects (box_extras, controller, steppers).
+read QIDI's objects (box_extras, steppers) and the Box's status (controller), Valve Oil's in Klipper.
 """
 from __future__ import annotations
 
 import configparser
 import functools
+import importlib
 import re
 import sys
 from dataclasses import dataclass, field
@@ -96,10 +97,16 @@ def write_saved_variables(path: Path, box: BoxSetup, extra: dict):
 
 
 def filament_database(printer_id):
-    """QIDI's class of a printer's filament list, made with file_path=, the list's JSON file."""
-    modules = qidi_modules.Modules(qidi_modules.FIRMWARE[printer_id])
-    modules.activate()
-    return modules.load("multi_color_controller").MaterialDatabaseJosn
+    """The class QIDI's own Box status has of a printer's filament list, which runs again after an uninstall. Made with
+    file_path=, the list's JSON file."""
+    module = qidi_modules.Modules(qidi_modules.FIRMWARE[printer_id]).load_replaced(STATUS)
+    return getattr(module.MaterialDatabaseJosn, "func", module.MaterialDatabaseJosn)
+
+
+def filament_list(printer) -> Path:
+    """QIDI's filament list for a printer's firmware, which QIDI Client's folder holds on the printer."""
+    return (REPO_ROOT / "installer/stock" / f"qidi-{printer.printer_id}-defaults" / "firmwares"
+            / printer.firmware.rsplit("-", 1)[-1] / "filament_config" / "filament-0.4.json")
 
 
 def _slot_number(slot):
@@ -125,8 +132,10 @@ def _slot_motor(config, units_in_radians=False):
 
 klipper_stepper.PrinterStepper = _slot_motor
 
-# The config sections whose modules QIDI compiled, and box_config, Klipper's own, which builds each Box's slots.
-SECTIONS = ("multi_color_controller", "box_extras", "box_config", "box2base", "box485", "box_autofeed")
+# The config sections whose modules QIDI compiled, and Klipper's own that work with them: box_config, which builds each
+# Box's slots, and multi_color_controller, the Box's status.
+SECTIONS = ("box_extras", "box_config", "box2base", "box485", "box_autofeed")
+STATUS = "multi_color_controller"
 
 
 class Vendor:
@@ -138,6 +147,8 @@ class Vendor:
         self.setup = printer.box_setup
         self.modules = qidi_modules.Modules(printer.firmware)
         self.modules.activate()
+        # Without Valve Oil a printer runs QIDI's own Klipper, with QIDI's module for everything.
+        self.stock = not config.has_section("vo_box_motion")
         self.box_extras = None
         self.controller = None
         self.steppers: dict = {}
@@ -166,15 +177,24 @@ class Vendor:
         if module == "ai_func_manager":
             self.printer.add_object(section, _AiFuncManager())
             return True
+        printer = self.printer
+        if module == STATUS:
+            if self.stock:
+                loaded = self.modules.load_replaced(STATUS)
+                loaded.MaterialDatabaseJosn = functools.partial(filament_database(printer.printer_id),
+                                                                file_path=str(filament_list(printer)))
+            else:
+                loaded = importlib.import_module("extras." + STATUS)
+                loaded.FILAMENT_LIST = str(filament_list(printer))
+            self.controller = printer.objects[section] = loaded.load_config(config.getsection(section))
+            if printer.slow_ready:
+                reactor = printer.get_reactor()
+                printer.register_event_handler(
+                    "klippy:ready", lambda: reactor.pause(reactor.monotonic() + printer.slow_ready))
+            return True
         if module not in SECTIONS:
             return False
-        printer = self.printer
         loaded = self.modules.load(module)
-        if module == "multi_color_controller":
-            # QIDI's filament list, which QIDI Client's folder holds on the printer.
-            database = (REPO_ROOT / "installer/stock" / f"qidi-{printer.printer_id}-defaults" / "firmwares"
-                        / printer.firmware.rsplit("-", 1)[-1] / "filament_config" / "filament-0.4.json")
-            loaded.MaterialDatabaseJosn = functools.partial(loaded.MaterialDatabaseJosn, file_path=str(database))
         handlers = dict(self.gcode.ready_gcode_handlers)
         init = getattr(loaded, "load_config_prefix" if len(section.split()) > 1 else "load_config")
         loading = init(config.getsection(section))
@@ -182,13 +202,7 @@ class Vendor:
         for command, handler in list(self.gcode.ready_gcode_handlers.items()):
             if handlers.get(command) is not handler:
                 self._watch_command(command, handler)
-        if module == "multi_color_controller":
-            self.controller = loading
-            if printer.slow_ready:
-                reactor = printer.get_reactor()
-                printer.register_event_handler(
-                    "klippy:ready", lambda: reactor.pause(reactor.monotonic() + printer.slow_ready))
-        elif module == "box_extras":
+        if module == "box_extras":
             self.box_extras = loading
         elif module == "box_config":
             self._added_box()

@@ -511,7 +511,9 @@ class Printer:
             mcu: {"oid": 22 + n, "cmd_mcb_abort": Command(self.feed_log, "mcb_auto_abort"),
                   "cmd_set_limit_a": Command(self.feed_log, "set_limit_a")} for n, mcu in enumerate(mcus)})
         self.sensor = types.SimpleNamespace(runout_helper=types.SimpleNamespace(sensor_enabled=True))
+        self.endpoints = {}
         self.objects = {
+            "webhooks": types.SimpleNamespace(register_endpoint=self.endpoints.__setitem__),
             "gcode": self.gcode, "toolhead": Toolhead(self), "stepper_enable": StepperEnable(),
             "save_variables": SaveVariables(variables), "motion_queuing": self.machine,
             "box_extras": types.SimpleNamespace(b_endstop_timer=hub.relay, e_endstop_timer=toolhead.relay),

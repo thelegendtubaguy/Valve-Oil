@@ -12,6 +12,7 @@ import types
 import unittest
 
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
+from installer.tests.gcode_flow.qidi_status import PrinterWithQidiStatus
 from installer.tests.gcode_flow.qidi import BoxSetup
 from installer.tests.klipper.test_box_motion import MODULE, GCode, Printer
 from installer.tests.klipper_fakes import CommandError
@@ -357,16 +358,13 @@ class StopTests(unittest.TestCase):
         self.assertIsNone(box.engine.flow)
 
     def test_qidis_flow_stop_endpoint_stops_valve_oils_flow(self):
-        # QIDI's own handler stops the flow QIDI's code runs, which is never one.
-        path, qidi_calls = "multi_color_controller/flow_stop", []
-        webhooks = types.SimpleNamespace(_endpoints={path: qidi_calls.append})
-        printer, box = start(before_ready=lambda box: box.printer.objects.update(webhooks=webhooks))
+        # QIDI's Moonraker calls it.
+        printer, box = start()
         steps(box.engine, BOX_HEAT=lambda flow: box.engine.fail("stuck", QDE_LOAD))
         box.engine.run(1, 5)
-        webhooks._endpoints[path](None)
+        printer.endpoints["multi_color_controller/flow_stop"](None)
         self.assertIsNone(box.get_status()["task"]["flow_id"])
         self.assertEqual(printer.heaters.targets, [("extruder-heater", 0.)])
-        self.assertEqual(qidi_calls, [])
 
 
 class RestartTests(unittest.TestCase):
@@ -408,8 +406,8 @@ class RestartTests(unittest.TestCase):
 class FlowChoiceTests(unittest.TestCase):
     def test_flow_choice_follows_qidis_decision_table(self):
         for printer_id in PRINTERS:
-            printer = FlowPrinter(printer_id, box=BoxSetup(boxes=1, enable_box=1))
-            adapter = printer.vendor.controller.box_adapter
+            printer = PrinterWithQidiStatus(printer_id, box=BoxSetup(boxes=1, enable_box=1))
+            adapter = printer.qidi.controller.box_adapter
             sensor = printer.lookup_object("filament_switch_sensor filament_switch_sensor").runout_helper
             variables = printer.lookup_object("save_variables").allVariables
             for action, slot, toolhead, hub, loaded in itertools.product(
@@ -432,12 +430,12 @@ class FlowChoiceTests(unittest.TestCase):
     def test_every_flow_has_qidis_steps(self):
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
-                printer = FlowPrinter(printer_id, box=BoxSetup(boxes=1, enable_box=1))
+                printer = PrinterWithQidiStatus(printer_id, box=BoxSetup(boxes=1, enable_box=1))
                 # The Smart 5's flows have no EXT_BITE, whose filament its EXT_LOAD waits for instead.
                 left_out = ("EXT_BITE",) if printer_id == "smart5" else ()
                 self.assertEqual({flow: [step for step in found if step not in left_out]
                                   for flow, found in MODULE.FLOW_MAP.items() if flow not in VALVE_OIL_FLOWS},
-                                 printer.vendor.controller.task_queue_manager.FLOW_MAP)
+                                 printer.qidi.controller.task_queue_manager.FLOW_MAP)
 
     def test_where_qidi_has_no_flow_for_stranded_filament_valve_oil_pulls_it_back_first(self):
         printer, box = start()

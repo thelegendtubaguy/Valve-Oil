@@ -1,5 +1,5 @@
-"""QIDI's compiled Klipper modules (box_extras.so, box_stepper.so, multi_color_controller.so, and the rest), which the
-flow tests run as the printers do.
+"""QIDI's compiled Klipper modules (box_extras.so, box_stepper.so, box_autofeed.so, and the rest), which the flow tests
+run as the printers do.
 
 They are QIDI's own files, so the repository doesn't hold them. Each firmware's come from its Qidi-*-Defaults
 repository, at the commit below, and each must have the sha256 the printer's file has: installer/package.yaml pins them
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import importlib.util
 import json
 import os
 import sys
@@ -36,9 +37,14 @@ SOURCES = {
 URL = "https://raw.githubusercontent.com/thelegendtubaguy/{repository}/{commit}/klipper/klippy/{path}"
 # QIDI's modules Valve Oil's Klipper has its own of, by firmware. The printers don't run them, and only the tests that
 # compare Valve Oil's with them do.
-_AHT20 = "370e737caad9aee2af97cc90c5217da93d2fb91bef1370128140abfe6b75014b"
-REPLACED = {firmware: {"extras/aht20_f.so": _AHT20} for firmware in SOURCES}
-REPLACED["smart5-01.01.02.01"]["extras/aht20_f.so"] = "43b24623c3a9628a7222f94a93e5ccb02e8c5540c5c99120125ea6aea5edfca1"
+REPLACED = {firmware: {
+    "extras/aht20_f.so": "370e737caad9aee2af97cc90c5217da93d2fb91bef1370128140abfe6b75014b",
+    "extras/multi_color_controller.so": "f87e3141e1d4a6cc393b3fd6bc09f185490dd2cc641ac385eac74d91426d40a0",
+} for firmware in SOURCES}
+REPLACED["smart5-01.01.02.01"] = {
+    "extras/aht20_f.so": "43b24623c3a9628a7222f94a93e5ccb02e8c5540c5c99120125ea6aea5edfca1",
+    "extras/multi_color_controller.so": "caee552ffb7734e7ef3fd3b861ef5bad6f22e2bdacdf34a586de21fdaf316370",
+}
 # Where the modules are, set for the container the tests run in.
 FOLDER_ENV = "VO_QIDI_MODULES"
 
@@ -102,7 +108,7 @@ def fetch() -> Path:
 
 # Python modules in klippy/extras that import QIDI's by name, so each firmware needs its own import of them.
 IMPORTS_QIDIS = ("box_config", "box485")
-BOX_MODULES = ("box", "multi_color_controller")
+BOX_MODULES = ("box",)
 
 
 class Modules:
@@ -124,8 +130,9 @@ class Modules:
                                    "scripts/run_installer_core_tests.py, which fetches them")
             # The Box's. The rest need Python packages only the printers have, and box_hardware's objects stand for them.
             self.names = sorted({path.split("/")[1].split(".")[0] for path in builds(firmware)
-                                 if path.split("/")[1].startswith(BOX_MODULES)} | set(IMPORTS_QIDIS))
-            self.modules, self.original = {}, {}
+                                 if path.split("/")[1].startswith(BOX_MODULES) and path not in REPLACED[firmware]}
+                                | set(IMPORTS_QIDIS))
+            self.modules, self.original, self.replaced = {}, {}, {}
         return cls._loaded[firmware]
 
     def activate(self):
@@ -151,6 +158,14 @@ class Modules:
 
     def load(self, name) -> types.ModuleType:
         return self.modules[name]
+
+    def load_replaced(self, name) -> types.ModuleType:
+        """QIDI's module NAME, which Klipper has Valve Oil's in place of, for the tests that compare the two."""
+        if name not in self.replaced:
+            spec = importlib.util.spec_from_file_location("extras." + name, self.path / f"{name}.so")
+            module = self.replaced[name] = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+        return self.replaced[name]
 
     def _restore(self, name, module):
         names, classes = self.original[name]

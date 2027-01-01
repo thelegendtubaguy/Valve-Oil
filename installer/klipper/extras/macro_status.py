@@ -56,7 +56,7 @@ class MacroStatus:
             return {}
         try:
             # In Klipper's subscription pass, the status the pass reads once
-            # for every reader, as QIDI's Box controller takes milliseconds.
+            # for every reader.
             current = getattr(sys.modules.get("webhooks"), "status_pass", None)
             status = current[1](name) \
                 if current is not None and current[0] == eventtime \
@@ -81,7 +81,6 @@ class MacroStatus:
             return True
         if not self.vendor_flow():
             return False
-        # box485's status is tiny; multi_color_controller's is not.
         for name in ("box485", "multi_color_controller"):
             try:
                 if int(self._status(name, eventtime).get("box_count", 0)) > 0:
@@ -91,19 +90,6 @@ class MacroStatus:
         return False
 
     def loaded_slot(self, eventtime):
-        controller = self.printer.lookup_object("multi_color_controller", None)
-        if controller is None:
-            return ""
-        # With a USB Box, multi_color_controller reports box_extras'
-        # loaded_slot, which is the saved last_load_slot.
-        box_extras = self.printer.lookup_object("box_extras", None)
-        adapter = getattr(controller, "box_adapter", None)
-        save_vars = self.printer.lookup_object("save_variables", None)
-        variables = getattr(save_vars, "allVariables", None)
-        if box_extras is not None and getattr(controller, "_initialized", False) \
-                and getattr(adapter, "box1base", None) is box_extras \
-                and isinstance(variables, dict):
-            return variables.get("last_load_slot", "slot16")
         box = self._status("multi_color_controller", eventtime).get("box")
         return box.get("loaded_slot", "") if hasattr(box, "get") else ""
 

@@ -433,7 +433,8 @@ class Printer:
         if runout is not None:
             self.objects["vo_box_runout_continue"] = Runout(self, runout)
         self.endpoints = {"gcode/script": lambda request: self.gcode.run_script(request.get_str("script"))}
-        self.objects["webhooks"] = types.SimpleNamespace(_endpoints=self.endpoints)
+        self.objects["webhooks"] = types.SimpleNamespace(
+            _endpoints=self.endpoints, register_endpoint=self.endpoints.__setitem__)
         self.motion_queuing = MotionQueuing(self.ffi)
         self.objects["motion_queuing"] = self.motion_queuing
         self.handlers = {}
