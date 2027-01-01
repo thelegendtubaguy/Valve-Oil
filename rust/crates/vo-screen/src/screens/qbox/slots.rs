@@ -419,6 +419,9 @@ fn hints(ui: &Ui<Action>, b: &BoxModel, slot: &Slot) -> Vec<(String, Color)> {
     if a.hint.is_some() {
         out.push((model::stranded_hint(b, slot, ui.locale()), t.warn));
     }
+    if model::external_at_hub_hint(b, slot) {
+        out.push((say!(ui.locale(), "box.slot.external_at_hub").into(), t.warn));
+    }
     if let Some(wait) = b.slot_needs_firmware(slot.index) {
         out.push((needs_firmware_text(ui.locale(), wait), t.warn));
     }
