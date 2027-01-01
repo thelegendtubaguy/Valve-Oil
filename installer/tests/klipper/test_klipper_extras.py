@@ -781,7 +781,8 @@ class VelocityLimitTest(unittest.TestCase):
         self.assertEqual(self.run_command({"ACCEL": "5000"}), (565., []))
 
 
-pause_timeout = load_extra("pause_timeout")
+pause_timeout = load_extra("pause_timeout", "vo_test_extras.vo_pause_timeout", stand_ins={
+    "vo_test_extras": types.ModuleType("vo_test_extras"), "vo_test_extras.vo_lubricate": load_extra("lubricate")})
 
 # printer.cfg's [idle_timeout] G-code on every supported printer, as rendered.
 QIDI_IDLE_GCODE = ("    M118 Pause Timeout: Turn off heaters \n    #PRINT_END\n    M106 S0\n"
