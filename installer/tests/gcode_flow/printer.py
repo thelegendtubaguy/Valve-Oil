@@ -592,7 +592,8 @@ class FlowPrinter:
         installed = str(self.extras)
         if _INSTALLED_EXTRAS in extras.__path__:
             extras.__path__.remove(_INSTALLED_EXTRAS)
-        extras.__path__.insert(0, installed)
+        # Last, since QIDI's Klipper has modules of the same names as Valve Oil's, such as box_config
+        extras.__path__.append(installed)
         _INSTALLED_EXTRAS = installed
         name = "extras." + section.split()[0]
         module = importlib.import_module(name)
