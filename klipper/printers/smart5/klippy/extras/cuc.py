@@ -7,11 +7,16 @@
 # only Klipper's Python can do. It reads the config, sends the commands, and
 # is the endstop that homing.py homes X and Y with.
 #
+# QIDI's stall detector in the mainboard sees a stall once the motor has been
+# thrown back a cycle. Valve Oil's mainboard firmware has one that sees the
+# motor fall behind before that (firmware/smart5-mcu/stall.c), and this module
+# switches it on. Without it, QIDI's ends every touch.
+#
 # Without the library Klipper starts, and the motors get no current and don't
 # home.
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import functools, logging
+import functools, logging, struct
 import mcu, pins, vo_klippy
 
 GAINS = (("m_kp", 20.), ("m_ki", 2.), ("m_kd", 0.),
@@ -20,6 +25,50 @@ NO_LIBRARY = ("vo_klippy.so, a part of Valve Oil, can't be loaded, so the %s"
               " motor has no current and can't home. Reinstall Valve Oil.")
 # Given back for a trigger the mainboard can't be asked about
 NOT_A_TRIGGER = 5
+# A motor this many steps behind has stalled. 128 are an electrical cycle,
+# 0.78 mm of belt. On the test printer, 100 reads a second found a motor at
+# most 17 behind in free travel at 50 mm/s on a home's 0.45 to 0.5 A, and 20
+# on 0.4 A. A motor pulls hardest at 32, and past that it can still slip its
+# cycle once the steps stop. In simulation most do at 36 and none at 24, so
+# lower is better where the log's "until 20 ms before the end" leaves room.
+# The mainboard takes 24 to 90.
+STALL_LIMIT = 36
+
+class StallDetector:
+    """One motor's stall detector in Valve Oil's mainboard firmware."""
+    FIRMWARE = "02.01.01.110-valve-oil."
+    STATE, MAGIC, VERSION = 0x3af0, 0x4c545356, 1
+    MOTORS = {0: STATE + 16, 1: STATE + 80}     # mt: its words
+    # Of a motor's words, the first to read after a touch, and what follows
+    RESULTS, FORMAT = 8, "<ffIfiI"
+    ENDED_BY = ("nothing", "QIDI's detector", "Valve Oil's detector")
+    def __init__(self, printer, motor_mcu, motor):
+        """Raises unless the mainboard has it, and has taken the limit."""
+        version = str(motor_mcu.get_status().get("mcu_version"))
+        if not version.startswith(self.FIRMWARE):
+            raise ValueError("mainboard firmware %s has no other" % version)
+        from . import vo_mainboard_ram
+        self.ram = vo_mainboard_ram.reader(printer, motor_mcu)
+        found = self.ram.word(self.STATE), self.ram.word(self.STATE + 4)
+        if found != (self.MAGIC, self.VERSION):
+            raise ValueError("mainboard firmware %s has no other" % version)
+        self.words = self.MOTORS[motor]
+        found = self.ram.write(self.words, STALL_LIMIT)
+        if found != STALL_LIMIT:
+            raise ValueError("the mainboard has a limit of %d steps, not %d"
+                             % (found, STALL_LIMIT))
+    def last_touch(self):
+        """What the last touch was like, for the log."""
+        first = self.words + self.RESULTS
+        words = [self.ram.word(first + 4 * n)
+                 for n in range(struct.calcsize(self.FORMAT) // 4)]
+        furthest, before, ended, behind, count, ticks = struct.unpack(
+            self.FORMAT, struct.pack("<%dI" % len(words), *words))
+        return ("%s ended the touch %.3f s after it was armed, %.1f steps"
+                " behind at count %d. Furthest behind: %.1f steps, and %.1f"
+                " until 20 ms before the end"
+                % (self.ENDED_BY[ended], ticks * 20e-6, behind, count,
+                   furthest, before))
 
 class Motor:
     """[cuc x]. It is also the pin cuc_x:virtual_endstop."""
@@ -50,6 +99,11 @@ class Motor:
             if code:
                 raise config.error("[%s]: %s" % (config.get_name(),
                                                  self._message(code)))
+            if abs(self.numbers.threshold / 1000. - options["threshold"]) > .01:
+                logging.info("cuc %s: ec %s would stall at the wrong time, so"
+                             " the mainboard gets %.1f", self.name,
+                             options["threshold"],
+                             self.numbers.threshold / 1000.)
             self.touches = ffi.new("struct vo_cuc_touches *")
             self.touch = ffi.new("struct vo_cuc_touch *")
             self.number = ffi.new("uint32_t *")
@@ -60,6 +114,10 @@ class Motor:
             self.mcu.register_config_callback(self._build_config)
             self.printer.register_event_handler("stepper_enable:motor_off",
                                                 self._motors_off)
+            self.detector = None
+            if self.numbers.motor in StallDetector.MOTORS:
+                self.printer.register_event_handler("klippy:connect",
+                                                    self._find_detector)
         self.dispatch = mcu.CUCTriggerDispatch(self.mcu)
         self.printer.lookup_object("pins").register_chip("cuc_" + self.name,
                                                          self)
@@ -93,6 +151,30 @@ class Motor:
         self.current_cmd = mcu.lookup_command(
             "config_cuc_set_current_ref oid=%c mt=%u current=%u")
 
+    def _find_detector(self):
+        # Also after a restart of Klipper alone, which the mainboard keeps its
+        # limit through. Nothing in here may keep Klipper from starting.
+        self.detector = None
+        if self.mcu.is_fileoutput():
+            return
+        try:
+            self.detector = StallDetector(self.printer, self.mcu,
+                                          self.numbers.motor)
+        except Exception as e:
+            logging.info("cuc %s: homes with QIDI's stall detector: %s",
+                         self.name, e)
+            return
+        logging.info("cuc %s: homes with Valve Oil's stall detector, at %d"
+                     " steps behind", self.name, STALL_LIMIT)
+    def _log_touch(self):
+        # Only for the log, so nothing in here fails a home
+        if self.detector is None:
+            return
+        try:
+            logging.info("cuc %s: %s", self.name, self.detector.last_touch())
+        except Exception:
+            logging.exception("cuc %s: the touch can't be read", self.name)
+            self.detector = None
     def _motors_off(self, *args):
         # A failed home ends here, before the macro that gives the run current
         # back. Where a touch begins says nothing of the last one any more,
@@ -155,6 +237,9 @@ class Motor:
                 self.printer.get_reactor().monotonic()))
         touch.frequency = self.mcu.seconds_to_clock(1.)
         ended = self.lib.vo_cuc_ended(self.touches, touch, self.clock)
+        # Only now, since the clock above is the 32 bits nearest to this time,
+        # and a mainboard that doesn't answer takes a while
+        self._log_touch()
         if ended < 0:
             raise self.printer.command_error(self._message(ended))
         return self.mcu.clock_to_print_time(self.clock[0]) if ended else 0.

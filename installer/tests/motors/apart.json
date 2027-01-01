@@ -309,9 +309,14 @@
  },
  "stall_home_z": {
   "seen": [
-   "steps[1].took: 9.71517 -> 9.71519"
+   "steps[1].took: 172.67067 -> 172.67079",
+   "steps[1].triggers[1][0]: 71.4065 -> 71.40652",
+   "steps[1].triggers[2][0]: 100.18489 -> 100.18493",
+   "steps[1].triggers[3][0]: 128.96311 -> 128.96317",
+   "steps[1].triggers[4][0]: 157.74123 -> 157.74131",
+   "steps[1].triggers[5][0]: 186.51928 -> 186.51938"
   ],
-  "all": "c3ed976d350996b7b890797d79725a509ef5af781d29790dbaee7f463c623372"
+  "all": "b9f4a90aa6502e78624016c13ef7eaa6bc83d82c0c2d0b155823f396d8a253c3"
  },
  "stall_commands": {
   "seen": [
@@ -562,16 +567,8 @@
   "all": "fb57ff979694b46d44275b3c378ce4983d56eb291e8823e7d4b17e7dc8242e71"
  },
  "stall_config_mt_3": {
-  "seen": [
-   "steps[1].took: 28.40907 -> 2.18128",
-   "steps[1].error: \"SECOND_HOME: retries over limit[10], fail\" -> \"Error during homing stepper_x: the motor looked stalled twice in a row as soon as it began to move, so homing stopped. Check that the toolhead moves freely and that the motor's cable is in, then home again\"",
-   "steps[1].position[0]: \"48.0\" -> \"278.5\"",
-   "steps[1].steps[0]: 164100 -> 8205",
-   "steps[1].steps[1]: 164100 -> 8205",
-   "steps[1].toolhead[0]: 1149.984375 -> 199.999219",
-   "steps[1].triggers: [[1.21461, 1], [2.62265, 1], [4.03069, 1], [5.43869, 1], [6.84669, 1], [8.2547, 1], [9.6627, 1], [11.0707, 1], [12.4787, 1], [13.88671, 1], [15.29471, 1], [16.70271, 1], [18.11071, 1], [19.51871, 1], [20.92672, 1], [22.33472, 1], [23.74272, 1], [25.15072, 1], [26.55872, 1], [27.96673, 1]] -> [[1.21461, 1], [2.62265, 1]]"
-  ],
-  "all": "4b974e644f7a75fee7a658a963701f593e52604ef11455ae9c2b393da45a47a9"
+  "seen": [],
+  "all": "b9e82e353c2845ff0d4a8ee32ca3ed2b6ad1ed96614881a00054c8dd7c590ab8"
  },
  "stall_config_mt_4": {
   "seen": [
@@ -600,6 +597,12 @@
    "steps[2].klipper[1]: \"Option 'ec' in section 'cuc x' must have minimum of 0.001\\n\" -> \"[cuc x]: the stall threshold is from 0.001 to 1000\\n\""
   ],
   "all": "2d507e647c443936382259595f658a60e83973f42283fbfe05c43f59cb6248a2"
+ },
+ "stall_config_ec_500": {
+  "seen": [
+   "steps[0].thresholds.x: 500000 -> 25000"
+  ],
+  "all": "4aa360d19a2179ad8dce3699155b88ce41d7a7022cbc02ef1e063c6d205d41d9"
  },
  "stall_config_ec_5000000": {
   "seen": [

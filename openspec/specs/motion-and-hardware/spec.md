@@ -494,6 +494,10 @@ On the Smart 5, whose mainboard drives the X, Y and Z motors itself and has no h
 - **THEN** Klipper doesn't start, and the error names the section and the value's limits
 - **AND** the mainboard isn't shut down for it
 
+#### Scenario: A stall threshold that can't tell a stall
+- **WHEN** Klipper starts with an `ec` from 0.001 to 1000 that is below 8 or above 25
+- **THEN** Klipper starts, the mainboard gets 8 or 25, and `klippy.log` says so
+
 #### Scenario: A home that fails
 - **WHEN** an X or Y home ends with an error while X and Y have their homing current
 - **THEN** both get their run current as the motors turn off, where QIDI's module waits for the next home that works
@@ -512,6 +516,14 @@ On the Smart 5, an X or Y touch SHALL end where the mainboard saw the motor stal
 #### Scenario: The motor stalls at the end of the axis
 - **WHEN** X or Y homes and its motor stalls
 - **THEN** the axis is taken to be where the toolhead was at the mainboard's time of the stall
+
+#### Scenario: The mainboard has Valve Oil's stall detector
+- **WHEN** Klipper connects to a mainboard whose firmware has Valve Oil's stall detector, also after a restart
+- **THEN** it sets the limit of X and Y and reads it back, and `klippy.log` has how far behind the motor was after each touch
+
+#### Scenario: The mainboard doesn't have it or can't be asked
+- **WHEN** the mainboard runs other firmware, or the limit can't be written or read back
+- **THEN** Klipper starts, X and Y home with QIDI's stall detector, and `klippy.log` says so
 
 #### Scenario: The account of a touch is lost or can't be true
 - **WHEN** the mainboard doesn't answer how a touch ended, says it is still watching, or gives a time outside the touch

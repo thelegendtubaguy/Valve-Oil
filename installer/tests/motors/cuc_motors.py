@@ -10,11 +10,19 @@ is marked `assumed`.
   has no other use for its error reason.
 - From `clock` on, a detector that has seen a stall triggers the trigger sync. The board only looks while `query_cuc` has
   its timer running, every 2 ms.
-- A stall is a voltage (volts squared, in thousandths) under the threshold for 13 of the control loop's periods of 20 us.
-  By the code a motor at rest looks the same. Printers home all the same, though the detector is armed 0.05 s before the
-  motor turns, so something keeps that from counting. What does isn't known, and this board doesn't count it (assumed).
+- A stall is a voltage (volts squared, in thousandths) over the threshold for 13 of the control loop's periods of 20 us.
+  A motor at rest or held against the frame needs less than one that turns. The voltage jumps once the motor has been
+  thrown back a cycle, 6 to 10 ms after it stopped.
+- Only X and Y are checked. Z's detector can be armed, and never sees anything.
+
+With `valve_oil`, it also has the stall detector of Valve Oil's firmware (firmware/smart5-mcu/stall.c), which Klipper
+switches on through `debug_write`. scripts/check_smart5_mcu_firmware.py runs the real one in emulation.
 """
 from __future__ import annotations
+
+import json
+import struct
+import zlib
 
 from .board import MainBoard
 
@@ -24,9 +32,13 @@ MICROSTEPS = (16, 32, 64)
 ARM_AFTER = .2
 LOOK = .002
 SEEN_AFTER = 13 * 20e-6
-# Where each motor meets the end of its axis, and how far past it the motor is before its voltage falls. Assumed
-ENDS = {"x": (0, -2.), "y": (1, -4.), "z": (2, 0.)}
+# Where X and Y meet the end of their axis, and how far past it the steps are as the voltage jumps. Assumed
+ENDS = {"x": (0, -2.), "y": (1, -4.)}
 GIVE = .35
+# Valve Oil's detector: its state, and the steps behind for each mm past the end
+STATE, MAGIC = 0x3AF0, 0x4C545356
+MOTOR_WORDS = {"y": STATE + 16, "x": STATE + 80}
+STEPS_PER_MM = 128 / .78
 
 
 class _Home:
@@ -59,6 +71,8 @@ class Smart5Board(MainBoard):
         self.toolhead = lambda when: None
         self.stalled = self._stalled        # stalled(axis, when), for a test to change
         self.home_state = lambda state: state
+        self.firmware = None                # A build of Valve Oil's, or QIDI's
+        self.writes = lambda addr, value: value  # What a word is after a debug_write, for a test to change
         self.highest = {}                   # The most current each motor was ever told to take, A
         super().__init__(world, pins)
 
@@ -66,6 +80,25 @@ class Smart5Board(MainBoard):
         super().power_on()
         self.homes, self.currents, self.thresholds = {}, {}, {}
         self.polling = False
+        self.words = {STATE: MAGIC, STATE + 4: 1} if getattr(self, "firmware", None) == 3 else {}
+
+    def flash(self, build):
+        """Valve Oil's firmware of that build in place of QIDI's."""
+        found = json.loads(zlib.decompress(self.identify))
+        found["version"] = f"02.01.01.110-valve-oil.{build}"
+        self.identify, self.firmware = zlib.compress(json.dumps(found).encode()), build
+        self.parser = self.proto.MessageParser()
+        self.parser.process_identify(self.identify)
+        self.power_on()
+
+    def limits(self):
+        return {axis: self.words.get(word, 0) for axis, word in MOTOR_WORDS.items()}
+
+    def do_debug_read(self, now, order, addr):
+        self.reply("debug_result", val=self.words.get(addr, 0))
+
+    def do_debug_write(self, now, order, addr, val):
+        self.words[addr] = self.writes(addr, val)
 
     def _current(self, motor, amperes):
         self.currents[MOTORS[motor]] = amperes
@@ -146,22 +179,52 @@ class Smart5Board(MainBoard):
     def _poll(self, oid, home, polls, when):
         if self.homes.get(oid) is not home or home.polls != polls or self.is_shutdown:
             return
-        self.at(when + LOOK, lambda later: self._poll(oid, home, polls, later))
+        look = LOOK / 4 if self.firmware == 3 else LOOK
+        self.at(when + look, lambda later: self._poll(oid, home, polls, later))
         if home.armed_at is None or when < home.armed_at:
             return
         home.homing = 1
+        behind = self._behind(home.axis, when)
+        if self.firmware == 3 and home.axis in MOTOR_WORDS and when >= home.begin:
+            limit = self.words.get(MOTOR_WORDS[home.axis], 0)
+            if limit and behind > max(24, min(limit, 90)):
+                self._note(home, when, 2, behind)
+                self._end(home, when)
+                return
         if not self.stalled(home.axis, when):
             home.seen_from = None
         elif home.seen_from is None:
             home.seen_from = when
         if home.seen_from is not None and when >= max(home.seen_from + SEEN_AFTER, home.begin):
-            home.trigger_clock = self.clock(when) & 0xFFFFFFFF
-            home.armed_at, home.homing = None, 0
-            self.trigger(when, home.trsync, home.reason)
+            self._note(home, when, 1, behind)
+            self._end(home, when)
+
+    def _end(self, home, when):
+        home.trigger_clock = self.clock(when) & 0xFFFFFFFF
+        home.armed_at, home.homing = None, 0
+        self.trigger(when, home.trsync, home.reason)
+
+    def _note(self, home, when, by, behind):
+        """What Valve Oil's detector keeps of a touch."""
+        if self.firmware == 3 and home.axis in MOTOR_WORDS:
+            words = struct.unpack("<6I", struct.pack("<ffIfiI", behind, 12., by, behind, 0,
+                                                     round((when - home.armed_at) / 20e-6)))
+            first = MOTOR_WORDS[home.axis] + 8
+            self.words.update((first + 4 * index, word) for index, word in enumerate(words))
+
+    def _behind(self, axis, when):
+        """Steps the motor is behind: a few on its way, and all that are sent once it's at the end."""
+        place = self.toolhead(when)
+        if place is None or axis not in ENDS:
+            return 0.
+        number, end = ENDS[axis]
+        return 12. + max(0., end - place[number]) * STEPS_PER_MM
 
     def _stalled(self, axis, when):
         place = self.toolhead(when)
-        if place is None or axis not in ENDS:
+        if axis not in ENDS:
+            return False
+        if place is None:
             return True
         number, end = ENDS[axis]
         return place[number] < end - GIVE and self.toolhead(when - LOOK)[number] != place[number]

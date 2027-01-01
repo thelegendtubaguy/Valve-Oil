@@ -92,7 +92,16 @@ fn what_would_shut_the_mainboard_down_is_refused() {
             Err(VO_CUC_ERR_THRESHOLD)
         );
     }
-    assert_eq!((threshold(0.001), threshold(1000.0)), (Ok(1), Ok(1_000_000)));
+    // A threshold that can't tell a stall is brought to one that can, and Klipper starts.
+    for (volts, sent) in [
+        (0.001, 8000),
+        (8.0, 8000),
+        (13.0, 13000),
+        (25.0, 25000),
+        (1000.0, 25000),
+    ] {
+        assert_eq!(threshold(volts), Ok(sent));
+    }
     for gain in [-0.1, 1001.0, f64::NAN] {
         let mut gains = STOCK.gains;
         gains[5] = gain;

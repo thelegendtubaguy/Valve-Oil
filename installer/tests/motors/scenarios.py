@@ -8,11 +8,13 @@ what the console said.
 from __future__ import annotations
 
 SCENARIOS = {}
+# What only Valve Oil's modules do, which test_stall_detector.py checks
+OWN = {}
 
 
-def on(printer, name=None, **setup):
+def on(printer, name=None, scenarios=SCENARIOS, **setup):
     def register(function):
-        SCENARIOS[name or function.__name__] = {"printer": printer, "run": function, **setup}
+        scenarios[name or function.__name__] = {"printer": printer, "run": function, **setup}
         return function
     return register
 
@@ -556,3 +558,43 @@ for _name, _changes in {
     on("smart5", "stall_config_" + _name, changes=_changes)(_stall_config)
 for _name, _pin in {"inverted": "!cuc_x:virtual_endstop", "pulled_up": "^cuc_x:virtual_endstop", "another": "cuc_x:endstop"}.items():
     on("smart5", "stall_pin_" + _name, changes=[("stepper_x", "endstop_pin", _pin)])(rest)
+
+
+# The stall detector of Valve Oil's mainboard firmware (firmware/smart5-mcu/stall.c)
+
+def _flashed(build, **changes):
+    """With that build of Valve Oil's firmware, and attributes of the board changed."""
+    def before(run):
+        run.board.flash(build)
+        for name, value in changes.items():
+            setattr(run.board, name, value)
+    return before
+
+
+def _homes(run):
+    run.note(limits=run.board.limits())
+    run.step("G28 X Y")
+    run.step("G28 X Y")
+
+
+for _name, _before in {
+    "qidis_firmware": lambda run: None, "the_build_before": _flashed(2), "this_build": _flashed(3),
+    "a_write_that_fails": _flashed(3, writes=lambda addr, value: 0),
+    "no_answer": _flashed(3, drop=lambda name, params: name == "debug_result"),
+}.items():
+    on("smart5", "detector_with_" + _name, OWN, before=_before)(_homes)
+
+
+@on("smart5", scenarios=OWN, before=_flashed(3))
+def detector_that_goes_quiet(run):
+    """The mainboard answers as Klipper starts, and not about its touches."""
+    run.board.drop = lambda name, params: name == "debug_result"
+    _homes(run)
+
+
+for _reason in ("restart", "firmware_restart"):
+    def _restarts(run, reason=_reason):
+        _homes(run)
+        run.restart(reason)
+        run.wait(1.)
+    on("smart5", "detector_after_" + _reason, OWN, before=_flashed(3), then=_homes)(_restarts)
