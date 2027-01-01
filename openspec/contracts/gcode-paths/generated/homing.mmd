@@ -12,6 +12,8 @@ flowchart TD
   branch_xy_home_y_x --> _VO_HOME_Y_AND_BACKOFF["_VO_HOME_Y_AND_BACKOFF"]
   branch_xy_home_y_x --> _VO_HOME_X_AND_BACKOFF["_VO_HOME_X_AND_BACKOFF"]
   branch_xy_home_y_x --> _VO_RESTORE_XY_HOMING_STATE["_VO_RESTORE_XY_HOMING_STATE"]
+  homing_override --> branch_made_up_positions_count_as_unhomed["made_up_positions_count_as_unhomed"]
+  _VO_PREP_XY_HOME --> branch_xy_prep_says_which_positions_it_made_up["xy_prep_says_which_positions_it_made_up"]
   homing_override --> branch_lone_x_homes_y_first["lone_x_homes_y_first"]
   homing_override --> branch_z_alone_from_the_safe_point["z_alone_from_the_safe_point"]
   branch_z_alone_from_the_safe_point --> _VO_HOME_Z_FROM_SAFE_POINT_RAW["_VO_HOME_Z_FROM_SAFE_POINT_RAW"]

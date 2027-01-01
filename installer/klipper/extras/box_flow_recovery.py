@@ -1091,6 +1091,9 @@ class BoxFlowRecovery:
                                 if present), key=slot_number)
         recorded = variables.get(HUB_SLOT_VARIABLE, "")
         last = variables.get("last_load_slot", EXTERNAL_SLOT)
+        if recorded == EXTERNAL_SLOT:
+            return (None, "the filament at the Box hub is the external "
+                          "spool's. Pull it out of the hub by hand")
         named = []
         for slot, why in ((recorded, "the last slot to feed filament to "
                                      "the hub"),

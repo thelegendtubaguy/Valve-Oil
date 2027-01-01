@@ -11,7 +11,7 @@ Contract: `openspec/contracts/gcode-paths/homing.path.json`
 
 Condition: `X, Y, and Z are homed, or Z alone before X and Y are; Y first, straight forward from the chute`
 
-Source: `installer/klipper/printers/max4/homing.cfg:143-150`
+Source: `installer/klipper/printers/max4/homing.cfg:154-161`
 
 Direct visible macro calls in branch slice:
 
@@ -41,7 +41,7 @@ Forbidden patterns:
 
 Condition: `X and Y, or X alone, are homed without Z; Y first, straight forward from the chute`
 
-Source: `installer/klipper/printers/max4/homing.cfg:151-157`
+Source: `installer/klipper/printers/max4/homing.cfg:162-168`
 
 Direct visible macro calls in branch slice:
 
@@ -64,11 +64,43 @@ Forbidden patterns:
 - `_VO_HOME_Z_FROM_SAFE_POINT`
 - `G28`
 
+### made_up_positions_count_as_unhomed
+
+Condition: `every homing request; an axis a home gave a made-up position counts as unhomed until a home finds it`
+
+Source: `installer/klipper/printers/max4/homing.cfg:104-128`
+
+Direct visible macro calls in branch slice:
+
+- none
+
+Ordered invariants:
+
+- `{% set known = homed|reject('in', printer["gcode_macro _vo_printer"].homing_positions_unknown|string)|join() %}`
+- `{% set xy_homed = 'x' in known and 'y' in known %}`
+
+### xy_prep_says_which_positions_it_made_up
+
+Condition: `before any home but Z alone; the axes it gives made-up positions are marked before Klipper counts them as homed`
+
+Source: `installer/klipper/printers/max4/homing.cfg:16-23`
+
+Direct visible macro calls in branch slice:
+
+- none
+
+Ordered invariants:
+
+- `VARIABLE=homing_positions_unknown`
+- `SET_KINEMATIC_POSITION Z=280`
+- `SET_KINEMATIC_POSITION X=150`
+- `SET_KINEMATIC_POSITION Y=150`
+
 ### lone_x_homes_y_first
 
 Condition: `X alone; _VO_PREP_XY_HOME makes Y's position up too, so it is an X/Y home, Y first`
 
-Source: `installer/klipper/printers/max4/homing.cfg:118-120`
+Source: `installer/klipper/printers/max4/homing.cfg:129-131`
 
 Direct visible macro calls in branch slice:
 
@@ -86,7 +118,7 @@ Forbidden patterns:
 
 Condition: `Z alone with X and Y already homed`
 
-Source: `installer/klipper/printers/max4/homing.cfg:164-167`
+Source: `installer/klipper/printers/max4/homing.cfg:175-178`
 
 Direct visible macro calls in branch slice:
 
@@ -108,7 +140,7 @@ Forbidden patterns:
 
 Condition: `the end of every homing request; nothing after it can raise and leave homing acceleration set`
 
-Source: `installer/klipper/printers/max4/homing.cfg:179-180`
+Source: `installer/klipper/printers/max4/homing.cfg:193-194`
 
 Direct visible macro calls in branch slice:
 
@@ -126,7 +158,7 @@ Forbidden patterns:
 
 Condition: `before X or Y homes; X and Y are nudged only when a caller asks, and homing never does`
 
-Source: `installer/klipper/printers/max4/homing.cfg:10-39`
+Source: `installer/klipper/printers/max4/homing.cfg:10-44`
 
 Direct visible macro calls in branch slice:
 
@@ -152,7 +184,7 @@ Forbidden patterns:
 
 Condition: `after X or Y has homed`
 
-Source: `installer/klipper/printers/max4/homing.cfg:68-78`
+Source: `installer/klipper/printers/max4/homing.cfg:73-83`
 
 Direct visible macro calls in branch slice:
 
@@ -195,7 +227,7 @@ Forbidden patterns:
 
 Condition: `homing_override's Z home`
 
-Source: `installer/klipper/printers/max4/homing.cfg:82-92`
+Source: `installer/klipper/printers/max4/homing.cfg:87-97`
 
 Direct visible macro calls in branch slice:
 

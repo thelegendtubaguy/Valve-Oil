@@ -54,6 +54,36 @@
       ]
     },
     {
+      "name": "made_up_positions_count_as_unhomed",
+      "source_section": "homing_override",
+      "condition": "every homing request; an axis a home gave a made-up position counts as unhomed until a home finds it",
+      "slice": {
+        "start": "{% set known =",
+        "end": "{% set full_home ="
+      },
+      "must_include_order": [
+        "{% set known = homed|reject('in', printer[\"gcode_macro _vo_printer\"].homing_positions_unknown|string)|join() %}",
+        "{% set xy_homed = 'x' in known and 'y' in known %}"
+      ],
+      "must_not_include": []
+    },
+    {
+      "name": "xy_prep_says_which_positions_it_made_up",
+      "source_macro": "_VO_PREP_XY_HOME",
+      "condition": "before any home but Z alone; the axes it gives made-up positions are marked before Klipper counts them as homed",
+      "slice": {
+        "start": "{% set unknown =",
+        "end": "SET_STEPPER_ENABLE"
+      },
+      "must_include_order": [
+        "VARIABLE=homing_positions_unknown",
+        "SET_KINEMATIC_POSITION Z=280",
+        "SET_KINEMATIC_POSITION X=150",
+        "SET_KINEMATIC_POSITION Y=150"
+      ],
+      "must_not_include": []
+    },
+    {
       "name": "lone_x_homes_y_first",
       "source_section": "homing_override",
       "condition": "X alone; _VO_PREP_XY_HOME makes Y's position up too, so it is an X/Y home, Y first",

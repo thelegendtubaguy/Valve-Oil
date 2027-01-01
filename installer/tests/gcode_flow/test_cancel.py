@@ -386,6 +386,79 @@ class CancelTests(checks.FlowTestCase):
                     self.assertEqual(printer.lookup_object("fan_generic cooling_fan").speed, 0.)
 
 
+    def stop_in_a_home(self, printer, home, at, action):
+        """Prints a file whose start runs `home`, and runs `action` in it just after Y's first touch, where Moonraker's
+        cancel can break in. Returns the moves made after it."""
+        stopped = {}
+        report = printer.gcode.gcode_handlers["_VO_HOME_SHIFT_REPORT"]
+
+        def stop(gcmd):
+            report(gcmd)
+            if not stopped:
+                stopped["moves"] = len(printer.toolhead.moves)
+                action(gcmd)
+                # QIDI's cancel ends the script it breaks into.
+                raise gcmd.error("stopped")
+        printer.gcode.register_command("_VO_HOME_SHIFT_REPORT", None)
+        printer.gcode.register_command("_VO_HOME_SHIFT_REPORT", stop)
+        printer.start_print(home + "\nG1 X140 Y100 E1 F3000", nozzle=PRINT_TEMPERATURE, at=at)
+        self.assertIn("moves", stopped)
+        return printer.toolhead.moves[stopped["moves"]:]
+
+    def assert_made_up_axes_home_next(self, printer):
+        """The next move to the chute homes X and Y first, where it skipped an axis Klipper counted as homed."""
+        for axis in "xy":
+            self.assertNotIn(axis, printer.status("toolhead")["homed_axes"])
+        since = len(printer.trace)
+        printer.command("MOVE_TO_TRASH")
+        homes = [command.line for command in printer.trace[since:] if command.name.upper() == "G28.6245197"]
+        self.assertTrue(homes)
+        self.assertTrue(checks.at_chute(printer, printer.toolhead.get_position()[:2]))
+
+    def test_stop_while_a_home_has_not_found_the_axes_moves_nothing(self):
+        """A full home first gives X, Y, and Z made-up positions, which Klipper counts as homed, and the Max 4's X/Y
+        home gives X and Y them. A cancel between the Y and X homes parked from X150 on a Max 4 and ground both
+        motors against the frame for 300 mm (issue #1080's klippy.log)."""
+        for printer_id in FIRMWARE:
+            for home in ("G28", "G28 X Y") if printer_id == "max4" else ("G28",):
+                with self.subTest(printer=printer_id, home=home):
+                    printer = self.printer(printer_id)
+                    moves = self.stop_in_a_home(printer, home, (100., 100., 2.), lambda gcmd:
+                                                printer.gcode.run_script_from_command("CANCEL_PRINT"))
+                    self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+                    self.assertEqual(moves, [])
+                    self.assert_made_up_axes_home_next(printer)
+
+    def test_a_print_error_while_a_home_has_not_found_the_axes_moves_nothing(self):
+        """The error cancel's bed drop waits for a full home to find the axes, as the cancel's park does."""
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                printer = self.printer(printer_id)
+                moves = self.stop_in_a_home(printer, "G28", (100., 100., 2.), lambda gcmd: None)
+                self.assertEqual(moves, [])
+                self.assert_made_up_axes_home_next(printer)
+
+    def test_a_finished_home_lets_the_cancel_park_again(self):
+        """After a stopped home, the next one finds the axes, so a cancel parks as usual, also on the Max 4 after an
+        X/Y home that leaves Z not homed."""
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                printer = self.printer(printer_id)
+                printer.command("_VO_PREP_XY_HOME SET_Z=1 MOVE_Z=5")
+                printer.command("G28")
+                stopped = self.stop_while_printing(printer)
+                checks.assert_no_errors(self, printer)
+                self.assert_parked(printer, stopped, drop=BED_DROP, chute=True)
+            with self.subTest(printer=printer_id, home="X and Y, Z not homed"):
+                printer = self.printer(printer_id)
+                printer.command("M84")
+                printer.command("G28 X Y")
+                self.assertEqual(printer.status("toolhead")["homed_axes"], "xy")
+                stopped = self.stop_while_printing(printer, homed=set("xy"))
+                checks.assert_no_errors(self, printer)
+                self.assert_parked(printer, stopped, drop=0., chute=True)
+
+
 class Q2CancelTests(CancelTests):
     """The Q2's cancel goes into its waste chute as every printer's does, diagonally to the chute's entrance in front
     of the bed's rear edge and then in. The chute sits in a pocket behind the bed that the toolhead may enter and
@@ -457,45 +530,6 @@ class Q2CancelTests(CancelTests):
         checks.assert_rear_moves_around_the_chute(self, printer)
         self.assertTrue(checks.at_chute(printer, printer.toolhead.get_position()[:2]))
         self.single_axis(printer.toolhead.moves[moves:])
-
-    def test_stop_while_homing_has_not_found_the_axes_moves_nothing(self):
-        """The Q2's full home first sets X, Y, and Z to made-up positions, which Klipper counts as homed, then homes
-        them. A cancel in between would drop the bed and go for the chute from where the toolhead isn't."""
-        printer = self.printer("q2")
-        stopped = {}
-
-        def stop(gcmd):
-            printer.gcode.run_script_from_command("_VO_PREP_XY_HOME SET_Z=1 MOVE_Z=5")
-            stopped["moves"] = len(printer.toolhead.moves)
-            printer.gcode.run_script_from_command("CANCEL_PRINT")
-        printer.gcode.register_command("_TEST_STOP", stop)
-        printer.start_print(PRINT, nozzle=PRINT_TEMPERATURE, at=(150., 150., 2.))
-        checks.assert_no_errors(self, printer)
-        self.assertEqual(printer.status("print_stats")["state"], "cancelled")
-        self.assertEqual(printer.toolhead.moves[stopped["moves"]:], [])
-
-    def test_a_print_error_while_homing_has_not_found_the_axes_moves_nothing(self):
-        """The error cancel's bed drop waits for the Q2's full home to find the axes, as the cancel's park does."""
-        printer = self.printer("q2")
-        stopped = {}
-
-        def fail(gcmd):
-            printer.gcode.run_script_from_command("_VO_PREP_XY_HOME SET_Z=1 MOVE_Z=5")
-            stopped["moves"] = len(printer.toolhead.moves)
-            raise gcmd.error("test print error")
-        printer.gcode.register_command("_TEST_STOP", fail)
-        printer.start_print(PRINT, nozzle=PRINT_TEMPERATURE, at=(150., 150., 2.))
-        self.assertEqual(printer.status("print_stats")["state"], "cancelled")
-        self.assertIn("!! test print error", printer.responses.errors)
-        self.assertEqual(printer.toolhead.moves[stopped["moves"]:], [])
-
-    def test_a_finished_home_lets_the_cancel_park_again(self):
-        printer = self.printer("q2")
-        printer.command("G28")
-        stopped = self.stop_while_printing(printer)
-        checks.assert_no_errors(self, printer)
-        self.assert_parked(printer, stopped, drop=BED_DROP, chute=True)
-
 
 
 if __name__ == "__main__":

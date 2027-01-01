@@ -377,6 +377,8 @@ class LoadFlows:
         return self.eject(flow.slot)
 
     def ext_heat(self, flow):
+        # Before the wait, so filament pushed in while it heats counts.
+        flow.data.setdefault("hub_clear", not self.engine.hub_filament())
         if not self.engine.printing():
             self.engine.run_gcode("DISABLE_ALL_SENSOR")
         if flow.cold:
@@ -401,6 +403,9 @@ class LoadFlows:
         script += ["M400", "_KM_BEEP_IF_AVAILABLE BEEPS=8",
                    "M118 Unload finish"]
         self.engine.run_gcode("\n".join(script))
+        if self.engine.external_at_hub():
+            self._respond("Box: pull the external spool's filament out of the "
+                          "Box hub by hand. No Box slot loads until it's out.")
         return True
 
     def ext_bite(self, flow):
@@ -410,6 +415,7 @@ class LoadFlows:
         wait stays off until the filament is there."""
         engine = self.engine
         engine.save_none_loaded()
+        self._record_external_at_hub(flow)
         if engine.toolhead_filament():
             self._heat_again(flow)
             return True
@@ -437,6 +443,25 @@ class LoadFlows:
                                 "and try again.")
         flow.waiting = True
         return False
+
+    def _record_external_at_hub(self, flow):
+        """Record the external spool as the hub's when its filament came in
+        through the Box hub: the hub was clear as its load started, and no
+        Box slot's move has brought filament there since."""
+        engine = self.engine
+        if flow.data.get("hub_clear") and engine.hub_filament() \
+                and not self.variables().get(engine.HUB_RECORD):
+            engine.save(engine.HUB_RECORD, EXTERNAL)
+            logging.info("vo_box_motion: the external spool's filament goes "
+                         "through the Box hub")
+
+    def _forget_external_at_hub(self):
+        """Clear that record once the hub reads clear. Nothing of the Box's
+        moves when the operator pulls the external spool's filament out."""
+        engine = self.engine
+        if self.variables().get(engine.HUB_RECORD) == EXTERNAL \
+                and not engine.hub_filament():
+            engine.save(engine.HUB_RECORD, "")
 
     def ext_load(self, flow):
         # The toolhead can have been moved while the load waited.
@@ -1096,6 +1121,7 @@ class LoadFlows:
         if current is not None and not current.paused:
             raise gcmd.error("A Box flow is running at %s. Wait for it to "
                              "finish." % (current.current_step,))
+        self._forget_external_at_hub()
         if action == engine.LOAD:
             engine.refuse_in_running_print(gcmd)
             if slot == external and engine.print_paused() \
@@ -1141,6 +1167,11 @@ class LoadFlows:
                     "Box load of %s not run: %s. %s"
                     % (self._label(slot), refusal,
                        self.box.feed.remedy(slot)))
+            if action == engine.LOAD and engine.external_at_hub():
+                message = "Box load of %s not run: %s, then try again." % (
+                    self._label(slot), engine.EXTERNAL_AT_HUB)
+                logging.info("vo_box_motion: %s", message)
+                raise gcmd.error(message)
         rest = self.box.prints.run_out()
         if rest is not None and self._rest_of_run_out(action, slot, rest):
             return
@@ -1231,7 +1262,9 @@ class LoadFlows:
             return ("filament is at the toolhead and the Box hub, but no slot "
                     "is recorded as loaded. Unload it first")
         if slot == engine.EXTERNAL_SLOT:
-            return "no filament is at the toolhead"
+            return "no filament is at the toolhead" + (
+                ". Pull the external spool's filament out of the Box hub by "
+                "hand" if engine.external_at_hub() else "")
         return ("%s's filament isn't fed past the Box hub, so there's "
                 "nothing to unload. It's already in the Box; Eject removes "
                 "it" % (self._label(slot),))

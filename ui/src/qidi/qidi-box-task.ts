@@ -207,22 +207,29 @@ export const qidiBoxHubSensor = (printer: Status): number | null => {
   return num(printer.box_extras?.b_endstop_state) ?? num(record(printer.multi_color_controller?.box).b_endstop_state)
 }
 
+// The external spool's filament went in through the Box hub, as its load recorded in vo_box_hub_slot. It's then the
+// external spool's filament that the hub sensor sees, not a Box slot's.
+export const qidiBoxExternalAtHub = (printer: Status): boolean => {
+  return qidiBoxHubSensor(printer) === 0 &&
+    qidiBoxSlotNumber(record(printer.save_variables?.variables).vo_box_hub_slot) === QIDI_BOX_EXTERNAL_SLOT
+}
+
 // Filament stopped between the hub and the toolhead, outside a print: the hub sensor sees it and the toolhead
 // sensor doesn't. Valve Oil's Unload and Eject then pull back the slot at the hub, even while a failed
 // flow is paused.
 export const qidiBoxStranded = (printer: Status): boolean => {
   return printer['filament_switch_sensor filament_switch_sensor']?.filament_detected === false &&
-    qidiBoxHubSensor(printer) === 0 &&
+    qidiBoxHubSensor(printer) === 0 && !qidiBoxExternalAtHub(printer) &&
     !printActive(printer)
 }
 
-// With a Box connected, filament the toolhead sensor detects while the hub sensor is clear can't be a Box slot's, so
+// With a Box connected, filament the toolhead sensor detects while the hub has none of a Box slot's can't be one's, so
 // it's the external spool's, outside a print. QIDI refuses its unload while it still records a Box slot as loaded;
 // Valve Oil's unload of slot 16 records the external spool first.
 export const qidiBoxExternalAtToolhead = (printer: Status): boolean => {
   const hub = qidiBoxHubSensor(printer)
   return printer['filament_switch_sensor filament_switch_sensor']?.filament_detected === true &&
-    hub != null && hub !== 0 &&
+    hub != null && (hub !== 0 || qidiBoxExternalAtHub(printer)) &&
     !printActive(printer)
 }
 
@@ -238,6 +245,8 @@ export const qidiBoxStrandedRecovery = (printer: Status): boolean => {
 // at the hub or the last-loaded slot, each only while its inlet has filament, then the only slot with filament at
 // its inlet. Two different named slots can't be told apart.
 export const qidiBoxHubSlot = (printer: Status, slots: Pick<QidiBoxSlot, 'index' | 'present'>[]): number | null => {
+  if (qidiBoxExternalAtHub(printer)) return null
+
   const variables = record(printer.save_variables?.variables)
   const present = slots.filter(slot => slot.index !== QIDI_BOX_EXTERNAL_SLOT && slot.present).map(slot => slot.index)
   const named = [...new Set([boxSlot(variables.vo_box_hub_slot), boxSlot(variables.last_load_slot)])]
@@ -250,7 +259,7 @@ export const qidiBoxHubSlot = (printer: Status, slots: Pick<QidiBoxSlot, 'index'
 
 // The slot feeding the extruder. QIDI's slot_sync names the Box slot synced to the extruder, but QIDI leaves it at
 // 'slot-1' while a Box slot is printing or unloading. With no slot synced and filament at the toolhead, filament at
-// the hub is the Box slot's, picked as for the hub; otherwise it's the external spool's, which doesn't pass the hub.
+// the hub is the Box slot's, picked as for the hub; otherwise, or with its own at the hub, it's the external spool's.
 export const qidiBoxLoadedSlot = (printer: Status, slots: Pick<QidiBoxSlot, 'index' | 'present'>[]): number | null => {
   const sync = record(printer.save_variables?.variables).slot_sync
   const slot = qidiBoxSlotNumber(sync)
@@ -258,5 +267,5 @@ export const qidiBoxLoadedSlot = (printer: Status, slots: Pick<QidiBoxSlot, 'ind
   if (slot != null) return slot
   if (sync !== 'slot-1' || printer['filament_switch_sensor filament_switch_sensor']?.filament_detected !== true) return null
 
-  return qidiBoxHubSensor(printer) === 0 ? qidiBoxHubSlot(printer, slots) : QIDI_BOX_EXTERNAL_SLOT
+  return qidiBoxHubSensor(printer) === 0 && !qidiBoxExternalAtHub(printer) ? qidiBoxHubSlot(printer, slots) : QIDI_BOX_EXTERNAL_SLOT
 }

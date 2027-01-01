@@ -122,15 +122,20 @@ impl Client {
         body: Option<&Value>,
         timeout: Duration,
     ) -> Result<(u16, Vec<u8>), ureq::Error> {
+        let json = body.is_some();
         let body = match body {
             Some(body) => ureq::SendBody::from_json(body)?,
             None => ureq::SendBody::none(),
         };
-        let request = ureq::http::Request::builder()
+        let mut request = ureq::http::Request::builder()
             .method(method)
             .uri(format!("{}{}", self.base, path))
-            .header(header, value)
-            .body(body)?;
+            .header(header, value);
+        if json {
+            // ureq adds it only to requests its own builder makes.
+            request = request.header("Content-Type", "application/json");
+        }
+        let request = request.body(body)?;
         let request = self
             .agent
             .configure_request(request)

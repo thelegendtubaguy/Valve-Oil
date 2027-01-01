@@ -10,9 +10,10 @@
 # Each Valve Oil slot move that brings filament to the hub sensor records its
 # slot as vo_box_hub_slot, and one that leaves the hub clear clears it.
 # vo_box_motion's insert and load parts and vo_box_slot_jog record their
-# moves. An unload with no slot recorded as loaded pulls back the recorded
-# slot, or the only slot with filament, and otherwise says how to name the
-# slot (vo_box_motion_load).
+# moves. The external spool's filament can go through the hub too, and its load
+# then records slot16 (vo_box_motion_load). An unload with no slot recorded as
+# loaded pulls back the recorded slot, or the only slot with filament, and
+# otherwise says how to name the slot (vo_box_motion_load).
 
 import logging
 
