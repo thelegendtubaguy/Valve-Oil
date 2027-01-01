@@ -95,9 +95,9 @@ def usb_shape(box):
     buffer = {"buffer_hall0_adc": 0, "buffer_hall1_adc": 0, "buffer_photo0": False, "buffer_photo1": False,
               "buffer_version": ""}
     dropped = {"box%d_%s" % (number, name) for number in range(4) for name in RS485_BOX_FIELDS} | set(RS485_FIELDS)
-    # The Smart 5's has no loaded_slot.
-    return {"loaded_slot": "slot16", **{name: value for name, value in box.items() if name not in dropped},
-            **USB_FIELDS, **buffer}
+    usb = {**{name: value for name, value in box.items() if name not in dropped}, **USB_FIELDS, **buffer}
+    # The Smart 5's loaded_slot is None, and the other printers' is the external spool.
+    return {**usb, "loaded_slot": usb["loaded_slot"] or "slot16"}
 
 
 def slot(number, spool):

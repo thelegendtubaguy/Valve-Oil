@@ -678,6 +678,10 @@ def path_slots(printer):
             items = list(container.items())
         elif isinstance(container, list):
             items = list(enumerate(container))
+        elif "cffi" in type(container).__module__:
+            # A compiled library, whose attributes are its functions and hold no path. Reading them all asks the
+            # library for each that Klipper's chelper lists, and vo_klippy.so hasn't all of them.
+            return
         else:
             attributes = getattr(container, "__dict__", None)
             if attributes is None or isinstance(container, type) or callable(container):
