@@ -27,6 +27,8 @@ QIDI_MODULES = REPO_ROOT / "installer/tests/gcode_flow/qidi_modules.py"
 BASE_IMAGE = "python:3.9-slim-bullseye@sha256:b9e06687fbfc57f6fe563e94e4c8751e39513dde89afc120dc6f56afe5ffc761"
 PLATFORM = "linux/arm64"
 MODULES_ENV = "VO_QIDI_MODULES"
+# The build of vo_klippy.so the motor tests use (installer/tests/motors/)
+PASSED_ENV = ("VO_KLIPPY_LIB",)
 
 
 def requirements() -> list[str]:
@@ -87,4 +89,5 @@ def command(argv: list[str], tree: Path = REPO_ROOT) -> list[str]:
             "-v", f"{modules}:/qidi-modules:ro", "-e", f"{MODULES_ENV}=/qidi-modules",
             # Compiled Python is kept for the run's other workers, outside the checkout.
             "-e", "HOME=/tmp", "-e", "PYTHONPYCACHEPREFIX=/tmp/pycache",
+            *(part for name in PASSED_ENV if os.environ.get(name) for part in ("-e", name)),
             image, "python", *argv]

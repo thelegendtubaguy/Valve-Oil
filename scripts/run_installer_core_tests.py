@@ -45,7 +45,8 @@ PARTS = ("native", "printer")
 DURATIONS = REPO_ROOT / "build/test-durations.json"
 PRINTER_DURATIONS = REPO_ROOT / "build/printer-test-durations.json"
 # The modules of the fake printer, which need the printers' Python and QIDI's modules.
-FAKE_PRINTER = ("installer.tests.gcode_flow.printer", "installer.tests.gcode_flow.qidi")
+FAKE_PRINTER = ("installer.tests.gcode_flow.printer", "installer.tests.gcode_flow.qidi",
+                "installer.tests.motors.compare")
 # Where each worker notes the Valve Oil modules it saw send G-code (gcode_senders.py's SEEN_ENV).
 SENDERS_ENV = "VO_GCODE_SENDERS"
 # The safety checks send every operator command there is, and only when their cache of what each does is gone, which
