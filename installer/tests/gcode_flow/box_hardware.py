@@ -1505,3 +1505,85 @@ class BoxHardware:
             reactor.register_callback(lambda eventtime: vendor.press_hub(), when)
         else:
             reactor.register_callback(lambda eventtime: self.printer.report_filament_detected(state), when)
+
+
+class Rs485Box:
+    """QIDI's RS-485 Box on its USB adapter, as pyserial's Serial opens it for QIDI's box485. No such Box has been seen
+    on a printer. The frames, command numbers, and answers are what box485_multicolor.so sends and accepts (harness,
+    2026-12-31; openspec/observations/qidi-box/rs485-stack.md): a Box answers discovery with its chip ID and the address
+    it is given, and acknowledges the rest. Its status and temperatures aren't simulated, so QIDI's software takes
+    it for offline now and then. With answers=False the adapter is some other device's, which stays silent."""
+
+    PORT = "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"
+    CHIP_ID = bytes(range(0xB0, 0xBC))
+    GET_UUID, UUID_ACK, SET_ADDRESS, ADDRESS_ACK, ACK = 1, 2, 3, 4, 16
+    MULTICOLOR = 1
+
+    def __init__(self, *, answers=True):
+        self.answers = answers
+        self.plugged = True
+        # Each port QIDI's software tried to open, and the commands it sent, by number.
+        self.opened: list[str] = []
+        self.commands: list[int] = []
+        self.incoming = bytearray()
+
+    def open(self, port=None, *args, **kwargs):
+        """pyserial's Serial(port, baud, ...)."""
+        import serial
+
+        self.opened.append(port)
+        if port != self.PORT or not self.plugged:
+            raise serial.SerialException("could not open port %s" % (port,))
+        return self
+
+    @staticmethod
+    def frame(address, command, payload=b""):
+        """AA 55, address, command, payload length, payload, and a CRC-16/ARC of it all, big-endian."""
+        body = b"\xaa\x55" + bytes([address, command, len(payload)]) + payload
+        crc = 0
+        for byte in body:
+            crc ^= byte
+            for _ in range(8):
+                crc = (crc >> 1) ^ 0xA001 if crc & 1 else crc >> 1
+        return body + crc.to_bytes(2, "big")
+
+    def _connected(self):
+        import serial
+
+        if not self.plugged:
+            raise serial.SerialException("device disconnected")
+
+    @property
+    def in_waiting(self):
+        self._connected()
+        return len(self.incoming)
+
+    def read(self, size=1):
+        self._connected()
+        data = bytes(self.incoming[:size])
+        del self.incoming[:size]
+        return data
+
+    def write(self, data):
+        self._connected()
+        address, command, payload = data[2], data[3], bytes(data[5:-2])
+        self.commands.append(command)
+        if self.answers and command == self.GET_UUID:
+            self.incoming += self.frame(0, self.UUID_ACK, self.CHIP_ID + bytes([self.MULTICOLOR]))
+        elif self.answers and command == self.SET_ADDRESS:
+            self.incoming += self.frame(payload[-1], self.ADDRESS_ACK, payload)
+        elif self.answers and address:
+            self.incoming += self.frame(address, self.ACK, bytes([command, 0]))
+        return len(data)
+
+    def reset_input_buffer(self):
+        self.incoming.clear()
+
+    def reset_output_buffer(self):
+        pass
+
+    def flush(self):
+        pass
+
+    def close(self):
+        pass
