@@ -27,7 +27,9 @@ SYMBOLS = ("vo_bulk_ring_bytes", "vo_bulk_ring_init", "vo_bulk_ring_sink",
            "vo_cld_step", "vo_cld_hear", "vo_cld_status", "vo_cld_homes",
            "vo_cld_set_homes", "vo_cld_motor_off", "vo_cld_is_set_up",
            "vo_cld_ready", "vo_cld_command_name", "vo_cld_command_help",
-           "vo_cld_command_value")
+           "vo_cld_command_value",
+           "vo_cuc_numbers", "vo_cuc_current", "vo_cuc_look",
+           "vo_cuc_ended", "vo_cuc_message")
 
 _tried = False
 _loaded = None

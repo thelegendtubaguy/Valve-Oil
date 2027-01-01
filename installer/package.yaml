@@ -1513,7 +1513,6 @@ system_optimizations:
         extras/box_rfid.so: {size: 883064, sha256: ee9b9ac2304cb6502ea5fdf1ec039e3fe2bce23d40ca716858d5c40a3724ddbc}
         extras/box_stepper.so: {size: 4392424, sha256: 6adf93a01d6a8969e4bffa85d01d9130f503676aca65d77f130bb8e7e902df56}
         extras/cs1237.cpython-39-aarch64-linux-gnu.so: {size: 1029424, sha256: 7beb56413a902356d0aee2d0580e820342083b3b7f7194d1f5d7217f4b7ff4b5}
-        extras/cuc.so: {size: 285904, sha256: afcc4d7d6669f2430fc421776413d7b83ddcd586fce0cf89adc949df8f368372}
         extras/hx711.cpython-39-aarch64-linux-gnu.so: {size: 737352, sha256: 8109cbbf207c0cca9707ae28d75444c8f9e4ef65bfa8e4d2bf7e7d4b12a37221}
         extras/multi_color_controller.so: {size: 5341752, sha256: caee552ffb7734e7ef3fd3b861ef5bad6f22e2bdacdf34a586de21fdaf316370}
       # Q2 01.01.03.04

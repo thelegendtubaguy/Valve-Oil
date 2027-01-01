@@ -118,7 +118,7 @@ IGNORED_SECTIONS = {
     "screws_tilt_adjust": "bed screw calibration",
     "bed_screws": "bed screw calibration",
     "d_bus_service_manager": "QIDI's D-Bus link to the touchscreen",
-    "cl_interface": "the Max 4's closed-loop driver link, looked up only when present",
+    "cl_interface": "the Max 4's closed-loop driver link, looked up only when present. installer/tests/motors/ runs it",
     "smart_output_pin": "QIDI's light and camera pins",
     "motor_constants": "the Q2's stepper motor constants",
 }

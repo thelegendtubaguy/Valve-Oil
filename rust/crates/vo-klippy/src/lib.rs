@@ -17,6 +17,7 @@ pub mod aht20;
 pub mod closed_loop;
 pub mod motor_bus;
 mod round;
+pub mod stall;
 pub mod sweep;
 
 use core::ffi::c_void;

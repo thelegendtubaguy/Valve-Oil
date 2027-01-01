@@ -565,7 +565,10 @@ class PackageTreeTests(unittest.TestCase):
                     extra_modules=[(REPO_ROOT / "installer" / module.source, module.destination)
                                    for module in manifest.install.extra_modules],
                     qidi_modules=dict(modules))
-                for name in ("closed_loop", "aht20_f", "cl_interface"):
+                own = ["closed_loop", "aht20_f", "cl_interface"]
+                if manifest.printer_for_firmware(firmware).id == "smart5":
+                    own.append("cuc")
+                for name in own:
                     self.assertEqual([path for path in tree.expected() if path.startswith(f"klippy/extras/{name}.")],
                                      [f"klippy/extras/{name}.py"])
                 self.assertEqual({klipper_tree.module_name(path[len("klippy/"):]) for path in tree.expected()}

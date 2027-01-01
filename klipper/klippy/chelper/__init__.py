@@ -439,6 +439,40 @@ defs_vo_klippy = """
     const char *vo_cld_command_help(uint32_t command);
     const char *vo_cld_command_value(uint32_t command, uint32_t value
         , uint32_t *highest);
+
+    struct vo_cuc_options {
+        int32_t motor;
+        int32_t microsteps;
+        double current;
+        double threshold;
+        double gains[6];
+    };
+    struct vo_cuc_numbers {
+        uint32_t motor;
+        uint32_t microsteps;
+        uint32_t current;
+        uint32_t after_restart;
+        uint32_t threshold;
+        uint32_t gains[6];
+    };
+    struct vo_cuc_touches {
+        uint32_t short_ones;
+    };
+    struct vo_cuc_touch {
+        int32_t reason;
+        int32_t watching;
+        uint32_t clock;
+        uint64_t began;
+        uint64_t now;
+        double frequency;
+    };
+    int32_t vo_cuc_numbers(const struct vo_cuc_options *options
+        , struct vo_cuc_numbers *into);
+    int32_t vo_cuc_current(double amperes, uint32_t *into);
+    uint32_t vo_cuc_look(uint64_t began, uint64_t again);
+    int32_t vo_cuc_ended(struct vo_cuc_touches *touches
+        , const struct vo_cuc_touch *touch, uint64_t *clock);
+    const char *vo_cuc_message(int32_t code);
 """
 
 defs_all = [
