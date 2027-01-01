@@ -1863,6 +1863,27 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         self.assertFalse((root / cpu_governor.FILE.lstrip("/")).exists())
         self.assertFalse((root / adb_usb_only.FILE.lstrip("/")).exists())
 
+    def test_a_service_that_failed_is_turned_off_and_uninstall_turns_it_on(self):
+        # lightdm fails at each boot of QIDI's image, and systemd calls it failed until the next one, stopped or not.
+        paths, manifest, env, root = self._host_context()
+        state = root / "systemd/lightdm.json"
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], "failed")
+        apply = dict(paths=paths, spec=manifest.system_optimizations, reporter=PlainReporter(io.StringIO()),
+                     input_stream=io.StringIO(), environ=env, source="test", run=fake_host_run(root),
+                     urlopen=moonraker_urlopen())
+        with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=("service_lightdm",)):
+            ledger = apply_system_optimizations(
+                ledger={"policy": {"system_optimizations": "enabled", "ai_detection": "keep_enabled"},
+                        "restore_preimages": {}, "actions": []}, **apply)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["enabled"], "disabled")
+        preimage = ledger["restore_preimages"]["service_lightdm"]
+        system_optimizations._restore_service(preimage, root=root, sudo_password=None, run=fake_host_run(root))
+        for active in ("failed", "inactive"):
+            state.write_text(json.dumps({**json.loads(state.read_text(encoding="utf-8")), "active": active}), encoding="utf-8")
+            self.assertTrue(system_optimizations._operation_matches_preimage(
+                "service_lightdm", preimage=preimage, spec=manifest.system_optimizations, paths=paths, root=root,
+                run=fake_host_run(root)))
+
     def test_compensation_journal_blocks_until_all_services_recover(self):
         paths, manifest, env, root = self._host_context()
         calls = {"fail_apply": True, "fail_restore": True}

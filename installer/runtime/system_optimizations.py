@@ -101,7 +101,8 @@ SYSTEM_JOURNAL = ".vo_system_journal.json"
 SYSTEMD_ENABLED_STATES = frozenset({"enabled", "enabled-runtime", "linked", "linked-runtime", "alias", "masked", "masked-runtime", "static", "indirect", "disabled", "generated", "transient", "bad"})
 SYSTEMD_ACTIVE_STATES = frozenset({"active", "reloading", "inactive", "failed", "activating", "deactivating", "maintenance", "unknown"})
 SERVICE_DISABLED_ENABLED_STATES = frozenset({"disabled", "masked", "masked-runtime"})
-SERVICE_DISABLED_ACTIVE_STATES = frozenset({"inactive"})
+# A unit that failed before it was stopped stays "failed" until the next boot.
+SERVICE_DISABLED_ACTIVE_STATES = frozenset({"inactive", "failed"})
 MOONRAKER_METADATA_OPERATION = "moonraker_metadata_3mf_plate_index"
 MOONRAKER_METADATA_PATCH_MARKER = "def _3mf_selected_plate_index(xml_data: str) -> int:"
 ROCKCHIP_ROOT_SYNC_OPERATION = "rockchip_root_sync"
@@ -4320,7 +4321,10 @@ def _operation_matches_preimage(
         return isinstance(item, dict) and _file_matches_preimage(item, root=root)
     if operation_id.startswith("service_"):
         current = _service_state(str(preimage.get("service", "")), root=root, run=run)
-        return all(current.get(key) == preimage.get(key) for key in ("exists", "enabled", "active"))
+        # One that failed may be back as stopped, and fails again when it next starts.
+        return all(current.get(key) == preimage.get(key) for key in ("exists", "enabled")) and (
+            current.get("active") == preimage.get("active")
+            or {current.get("active"), preimage.get("active")} <= SERVICE_DISABLED_ACTIVE_STATES)
     if operation_id in touchscreen_files.OPERATIONS:
         files, folders = _touchscreen_files_left(operation_id, preimage, root=root)
         return not files and not any(_empty_directory(_map_path(root, folder)) for folder in folders)

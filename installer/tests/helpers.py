@@ -289,7 +289,9 @@ def fake_system_root(
     (root / "systemd").mkdir()
     for service in ("xl2tpd", "bluetooth", "lightdm", "algo_app.service"):
         (root / "systemd" / f"{service}.json").write_text(
-            json.dumps({"exists": True, "service": service, "enabled": "enabled", "active": "active"}, sort_keys=True),
+            # lightdm has failed by the end of each boot.
+            json.dumps({"exists": True, "service": service, "enabled": "enabled",
+                        "active": "failed" if service == "lightdm" else "active"}, sort_keys=True),
             encoding="utf-8",
         )
     if include_moonraker_cache:
