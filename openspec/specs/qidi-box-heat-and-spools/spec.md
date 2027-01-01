@@ -269,9 +269,9 @@ Valve Oil SHALL treat a printer whose only QIDI Box connects through an RS-485 a
 - **THEN** Valve Oil UI, the VO screen, and Fluidd show the warning until it is gone and Klipper has restarted
 - **AND** a USB Box on the same printer works as it does without it
 
-#### Scenario: An RS-485 Box drops off during a print
-- **WHEN** an RS-485 Box that answered is unplugged while a print uses the external spool
-- **THEN** Klipper keeps running, and if QIDI's software pauses the print, **Resume** finishes it
+#### Scenario: An RS-485 Box fails during a print
+- **WHEN** an RS-485 Box that answered is unplugged or reports an error during a print
+- **THEN** the print goes on, although QIDI's software would pause it
 
 #### Scenario: Automatic update on a printer with an RS-485 Box
 - **WHEN** an automatic update runs on a printer whose Valve Oil or QIDI software has an RS-485 Box connected

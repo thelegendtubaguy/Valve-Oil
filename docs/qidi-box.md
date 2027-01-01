@@ -692,8 +692,6 @@ See [Fixes](fixes.md#qidi-box-disconnects) for what this project changes, and [T
 
 Valve Oil doesn't support a QIDI Box, buffer, or filament rack that connects through a USB-to-RS-485 adapter. The printer works without it. Prints use the external spool, or a USB Box if you have one, and the warning `Your RS-485 QIDI Box isn't supported.` shows while it's connected.
 
-Unplug its USB adapter and restart Klipper. While it's connected, QIDI's software pauses a print with `QDE_004_058`, `Detected BOX offline`, if the Box drops off. Press **Resume** to go on.
-
 A new install asks `Install without the RS-485 Box?` before it changes anything. If filament from that Box is in the toolhead, unload it before you say yes. If you say no, or the installer can't ask, such as with `--yes`, nothing is installed. An update doesn't ask.
 
 If you have one, open a [GitHub issue](https://github.com/thelegendtubaguy/valve-oil/issues) and attach a [support bundle](troubleshooting.md#reporting-a-problem), which says what was found. To use the Box in the meantime, [uninstall](install.md#uninstall) Valve Oil.

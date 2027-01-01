@@ -7,6 +7,9 @@
 # - says whether one is connected, which QIDI's box485 knows once a device has
 #   answered it. vo_printer_warnings warns about it then, and the support
 #   bundle names it. Reading it costs a look at an object, with no timer;
+# - keeps that Box from pausing a print. QIDI's code pauses one when the Box
+#   drops off or reports an error or a tangle, although the print doesn't use
+#   the Box;
 # - keeps box485 from opening a Klipper MCU's serial port. box485 polls its
 #   port for reads, so pointed at a Box's Klipper port it takes that MCU's
 #   replies and the Box drops;
@@ -91,6 +94,57 @@ def _patch_manager(cls):
     return original_connect
 
 
+class _Passthrough:
+    """Another object with some of its methods replaced."""
+
+    def __init__(self, target, **replaced):
+        self._target = target
+        self.__dict__.update(replaced)
+
+    def __getattr__(self, name):
+        return getattr(self._target, name)
+
+
+def _keep_from_pausing(device):
+    """QIDI's BoxDevice pauses with its printer's pause_resume and then a
+    PAUSE script, which has the cut and the move to the chute before it for a
+    tangle."""
+    printer, gcode = device.printer, device.gcode
+
+    def lookup_object(name, *args, **kwargs):
+        found = printer.lookup_object(name, *args, **kwargs)
+        if name != "pause_resume" or not hasattr(found, "send_pause_command"):
+            return found
+        return _Passthrough(found, send_pause_command=lambda: None)
+
+    def without_pause(run):
+        def run_script(script):
+            if "PAUSE" not in script.split():
+                return run(script)
+            logging.info("vo_box485_monitor: an RS-485 Box that prints don't"
+                         " use asked for a pause, which was left out: %r",
+                         script)
+        return run_script
+
+    device.printer = _Passthrough(printer, lookup_object=lookup_object)
+    device.gcode = _Passthrough(
+        gcode, run_script=without_pause(gcode.run_script),
+        run_script_from_command=without_pause(gcode.run_script_from_command))
+
+
+def _patch_device(cls):
+    if getattr(cls, PATCH_MARKER, False):
+        return
+    original_init = cls.__init__
+
+    def __init__(self, *args, **kwargs):
+        original_init(self, *args, **kwargs)
+        _keep_from_pausing(self)
+
+    cls.__init__ = __init__
+    setattr(cls, PATCH_MARKER, True)
+
+
 class Box485Monitor:
     def __init__(self, config):
         self.printer = config.get_printer()
@@ -113,8 +167,9 @@ class Box485Monitor:
 
     def _install_patch(self):
         try:
-            from . import box485_multicolor
+            from . import box485_multicolor, box_device
             cls = box485_multicolor.Box485Manager
+            _patch_device(box_device.BoxDevice)
         except Exception as exc:
             logging.warning("vo_box485_monitor: box485_multicolor"
                             " unavailable: %s", exc)
