@@ -111,6 +111,13 @@ Valve Oil's [saved settings](settings.md#saved-settings) are in **Settings**, on
 
 The settings are saved in `crowsnest.conf`, where you can still edit them by hand.
 
+## Other cameras
+
+**Add camera** in **Settings → Camera and timelapse** adds a camera of your own, by its address. Home and Tune show it live. With more than one camera, press the camera's name on Home to choose which one shows, or to show two side by side.
+
+- **HLS Stream** doesn't play in Firefox on a computer. Use Chrome, Edge, or Safari.
+- WebRTC streams aren't supported. Programs such as go2rtc and MediaMTX also offer the camera as HLS, and go2rtc as MJPEG. Use one of those addresses.
+
 ## Network
 
 **Settings → Network** shows whether the printer is on Wi-Fi or Ethernet, with its address on each, and lists the Wi-Fi networks it can reach, strongest first, with the one it's on marked **Connected**. It looks again each time the section opens, and **Scan** looks again. The list comes from the printer's own Wi-Fi, as the touchscreen's Wi-Fi page does. The Smart 5 shows no Ethernet, since its board's Ethernet port is inside the case.

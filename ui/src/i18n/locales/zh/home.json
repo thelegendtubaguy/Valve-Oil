@@ -136,6 +136,7 @@
     "camera": "摄像头",
     "layers": "层",
     "unavailable": "摄像头不可用",
+    "cant_play": "此浏览器无法播放该摄像头的视频流",
     "full_screen": "全屏",
     "change": "更换摄像头，当前为 {{name}}",
     "side_by_side": "并排显示",

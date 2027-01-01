@@ -41,8 +41,16 @@ export function stopImage(el: HTMLImageElement | null) {
   el?.removeAttribute('src')
 }
 
+/** Stops a video's download, which goes on after the `<video>` leaves the page, as an image's does. */
+export function stopVideo(el: HTMLVideoElement | null) {
+  el?.removeAttribute('src')
+  el?.load()
+}
+
 /** A ref for an `<img>` showing a stream, which ends the stream when the image leaves the page. */
 export const stopOnRemove = (el: HTMLImageElement | null) => () => stopImage(el)
+/** The same for a `<video>`. */
+export const stopVideoOnRemove = (el: HTMLVideoElement | null) => () => stopVideo(el)
 
 /**
  * Counts the times `live` has turned on, for a stream's address, so a stream that comes back starts on a new

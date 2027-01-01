@@ -505,11 +505,7 @@ mod tests {
 
     #[test]
     fn the_filament_library_goes_in_whole_with_what_its_log_holds() {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("vo-bundle-filaments-{}-{nanos}", std::process::id()));
+        let dir = crate::test_folder::root().join("bundle-filaments");
         fs::create_dir_all(&dir).unwrap();
         let database = dir.join("filaments.db");
         let writer = Connection::open(&database).unwrap();

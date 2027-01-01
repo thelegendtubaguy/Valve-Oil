@@ -136,6 +136,7 @@
     "camera": "Kamera",
     "layers": "Rétegek",
     "unavailable": "Kamera nem érhető el",
+    "cant_play": "Ez a böngésző nem tudja lejátszani a kamera közvetítését",
     "full_screen": "Teljes képernyő",
     "change": "Kameraváltás · {{name}}",
     "side_by_side": "Egymás mellett",

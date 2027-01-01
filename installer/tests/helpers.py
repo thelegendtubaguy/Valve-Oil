@@ -286,7 +286,7 @@ def fake_system_root(
     gif.parent.mkdir(parents=True)
     gif.write_bytes(b"old")
     (root / "systemd").mkdir()
-    for service in ("xl2tpd", "bluetooth", "algo_app.service"):
+    for service in ("xl2tpd", "bluetooth", "lightdm", "algo_app.service"):
         (root / "systemd" / f"{service}.json").write_text(
             json.dumps({"exists": True, "service": service, "enabled": "enabled", "active": "active"}, sort_keys=True),
             encoding="utf-8",

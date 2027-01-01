@@ -35,7 +35,7 @@ PREFIX = "apprise-"
 UNPACKING = ".unpacking-"
 MAX_ERROR = 300
 # Services that show or log a message on the computer Apprise runs on, which here is the printer.
-LOCAL_SERVICES = {"dbus", "glib", "gnome", "kde", "macosx", "qt", "syslog", "windows"}
+LOCAL_SERVICES = {"dbus", "glib", "gnome", "kde", "macosx", "qt", "swiftdialog", "syslog", "windows"}
 KINDS = ("info", "success", "warning", "failure")
 PLACEHOLDER = re.compile(r"{(\w+)}")
 
