@@ -804,6 +804,30 @@ After Z's first touch, homing SHALL touch the bed three more times, and the last
 - **THEN** homing fails with an error that says how far apart the last touches were and what to check
 - **AND** Z isn't homed, and nothing moves it until the next home
 
+### Requirement: X and Y homes end at one spot
+A home ends where the motor's stall is noticed, up to 0.1 mm early or late, while a motor can stand only where its electrical cycle lets it, every 0.78 mm of belt. After every home that leaves X and Y homed, and with the toolhead standing still, Valve Oil's Klipper SHALL read both motors' electrical angles and SHALL correct its X and Y position so that the motors stand where they stood after this printer's first homes. It SHALL move nothing for it, and a home SHALL NOT fail for it.
+
+#### Scenario: The first homes
+- **WHEN** fewer than five homes since Valve Oil first ran, or since the axes' end positions or the motors' steps changed, agree on where the motors stand
+- **THEN** a home stays as it ended, and where the motors stand is saved with Klipper's variables
+
+#### Scenario: A home once that's learned
+- **WHEN** each motor stands within 0.3 of a cycle of where it should
+- **THEN** Klipper's X and Y are corrected by what the two motors are off
+- **AND** `klippy.log` and `vo_homes.log` say by how much
+
+#### Scenario: A home too far off to tell
+- **WHEN** a motor stands further off than that, which could be from either side
+- **THEN** the home stays as it ended, and both logs say so
+
+#### Scenario: The belts were tightened
+- **WHEN** the last 20 homes agree on a place further than 0.2 of a cycle from the one learned
+- **THEN** the homes after them are corrected to the new one
+
+#### Scenario: A motor's angle can't be read
+- **WHEN** the driver or the mainboard doesn't answer, or phase correction doesn't know it
+- **THEN** the home stays as it ended, and `klippy.log` says why
+
 ### Requirement: Every printer homes X and Y in the same order, clear of the rear
 Valve Oil's homing SHALL home Y, then X in every full or X/Y home, on every supported printer, from anywhere the toolhead can be, then both again except on the Max 4, whose every X or Y home already touches twice. Each touch SHALL keep the printer's own homing currents, back-offs, homing modes, and speeds, and the Max 4's closed-loop handling and X/Y homing guard. X SHALL never move behind the bed's rear edge while it homes. The command order is in `openspec/contracts/gcode-paths/`.
 

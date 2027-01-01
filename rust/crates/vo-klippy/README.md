@@ -219,6 +219,24 @@ int32_t vo_zh_next(struct vo_zh_check *check, double height);
 - Two checking touches and the last one have to be within 0.03 mm of each other. QIDI compares only the first two.
 - After a check fails, each touch starts from a zero of its own. After 10 in a row the home fails.
 
+
+## X and Y homes
+
+`vo_exact_home` (`src/exact_home.rs`) says how far off an X/Y home was. `extras/vo_exact_home.py` reads where both motors stand in their electrical cycles, fills in `cycle`, `at`, and what it saved of earlier homes (`known`, `learned`, `count`, `seen`), and calls it once a home. It then moves Klipper's position back by `off` when `action` is 1, and saves `known`, `learned`, `count`, and `seen` for the next home.
+
+```c
+struct vo_exact_home {
+    double cycle[2];      // each motor's electrical cycle, mm of its belt
+    double at[2];         // Klipper's position for each motor less its place in its cycle
+    double learned[2];    // what `at` should be, once `known` isn't 0
+    double seen[20][2];   // the last homes' `at`, the oldest first
+    uint32_t known, count;
+    int32_t action;       // 0 still learning, 1 `off` is known, 2 too far off to tell
+    double off[2];
+};
+int32_t vo_exact_home(struct vo_exact_home *home);
+```
+
 ## QIDI Box status
 
 The `vo_box_` functions (`src/box_status.rs`) make the status clients read as `multi_color_controller`. Klippy's module

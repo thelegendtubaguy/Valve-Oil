@@ -32,6 +32,7 @@
 - A QIDI Box no longer stays hot when a print that went on from the external spool ends with an error.
 - A filament load or unload that fails with no print running no longer leaves the nozzle hot for hours. It turns off after 5 minutes unless you've set its temperature since, and **Retry** heats it again.
 - On the Max 4, a garbled reply from an X or Y motor driver no longer shuts Klipper down and ends the print.
+- X and Y now end at the same spot after every home. Homing notices the frame up to 0.1 mm early or late, and Klipper now corrects its position for that by where the motors stand. The first five homes teach it where that is on your printer. `vo_homes.log` has each correction.
 - On the Smart 5, homing now stops with an error when X or Y looks stalled as soon as it moves. Before, it pushed the toolhead away up to ten times first. A home also fails when the mainboard's answer about it is missing or can't be right.
 - On the Smart 5, an X or Y home that fails no longer leaves both motors on about a third of their current until the next good home, so moves without homing don't skip steps.
 - `SET_CUC_CURRENT` on the Smart 5 now refuses a current outside 0.1 to 2.0625 A, and its messages are in English.
