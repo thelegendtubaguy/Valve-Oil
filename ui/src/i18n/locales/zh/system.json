@@ -362,7 +362,7 @@
       "journal_moonraker": "Moonraker 的服务日志",
       "journal_vo_status": "Valve Oil 状态服务：更新、Wi-Fi、诊断",
       "journal_vo_screen": "VO screen，触摸屏应用",
-      "journal_vo_box_monitor": "监视 Box 的 RS-485 链路",
+      "journal_vo_box_monitor": "监视 USB Box 的连接和断开",
       "journal_vo_qidi_agent": "Valve Oil 为 QIDI 云代理提供的替代实现",
       "status_services": "Klipper 和 Moonraker 是否正在运行",
       "failed": "失败的服务",

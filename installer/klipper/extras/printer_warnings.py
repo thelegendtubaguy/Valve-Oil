@@ -48,6 +48,9 @@
 # USB Box it leaves out of box.cfg because Klipper can't start with its
 # firmware, by its number and USB product, and each gets a warning.
 #
+# Also says when QIDI's RS-485 Box is connected, which Valve Oil doesn't
+# support, from Klipper's box485 (klipper/klippy/extras/box485.py).
+#
 # Also says when a Box in box.cfg isn't on the Valve Oil Box firmware, so
 # Valve Oil leaves it out of loads and feeding, from vo_box_motion
 # (installer/klipper/extras/box_motion_feed.py), and when box.cfg sets up no
@@ -77,7 +80,6 @@ import json
 import logging
 import os
 import re
-import sys
 
 import configfile
 
@@ -120,6 +122,7 @@ FILAMENT_POLL = 5.
 # second while Valve Oil UI, the VO screen or Fluidd is connected.
 SETTLED_POLL = 5.
 SLOT_LETTERS = "ABCD"
+EXTERNAL_SLOT = 16
 MESH_MACRO = "gcode_macro BED_MESH_CALIBRATE"
 OWN_MESH_MACRO_FILE = os.path.join("vo-macros", "bed_mesh.cfg")
 
@@ -378,41 +381,19 @@ class PrinterWarnings:
         }, name, report) for number, name, report in self.box_reports]
 
     def _unknown_slots(self, eventtime):
-        """(where, filament ID) for each slot whose filament QIDI resolved
-        to nothing: an ID with no type and no temperatures."""
-        def unknown(info):
-            filament_id = info.get("filament_id") if isinstance(info, dict) else None
-            return (isinstance(filament_id, str) and filament_id.strip()
-                    and not info.get("filament_type") and not info.get("max_temp"))
-        found = []
-        extras = self.printer.lookup_object("box_extras", None)
-        if extras is not None:
-            # The status Klipper's subscription pass reads anyway, when it's
-            # the one asking, since QIDI's Box status takes milliseconds.
-            current = getattr(sys.modules.get("webhooks"), "status_pass", None)
-            status = current[1]("box_extras") \
-                if current is not None and current[0] == eventtime \
-                else extras.get_status(eventtime)
-            boxes = status.get("boxes")
-            for number, box in enumerate(boxes if isinstance(boxes, list) else [], 1):
-                infos = box.get("filament_info") if isinstance(box, dict) else None
-                for position, info in enumerate(infos if isinstance(infos, list) else []):
-                    index = info.get("index", position) if isinstance(info, dict) else position
-                    if unknown(info) and index in range(len(SLOT_LETTERS)):
-                        found.append(("slot %d%s" % (number, SLOT_LETTERS[index]),
-                                      info["filament_id"].strip()))
+        """(where, filament ID) for each slot with a filament the library
+        doesn't know: an ID with no type and no temperatures."""
         controller = self.printer.lookup_object("multi_color_controller", None)
-        if controller is not None:
-            # The controller's extra is its external spool adapter's status,
-            # a small part of the controller's.
-            adapter = getattr(controller, "extre", None)
-            if callable(getattr(adapter, "get_status", None)):
-                extra = adapter.get_status(eventtime)
-            else:
-                extra = controller.get_status(eventtime).get("extra")
-            info = extra.get("filament_info") if isinstance(extra, dict) else None
-            if unknown(info):
-                found.append(("the external spool", info["filament_id"].strip()))
+        spools = {} if controller is None else controller.spools(eventtime)
+        found = []
+        for slot, info in sorted(spools.items()):
+            filament_id = info.get("filament_id")
+            if (isinstance(filament_id, str) and filament_id.strip()
+                    and not info.get("filament_type") and not info.get("max_temp")):
+                found.append((
+                    "the external spool" if slot == EXTERNAL_SLOT else
+                    "slot %d%s" % (slot // 4 + 1, SLOT_LETTERS[slot % 4]),
+                    filament_id.strip()))
         return found
 
     def _unknown_filament(self, eventtime):
@@ -458,6 +439,22 @@ class PrinterWarnings:
                            None)
         return warnings({number for number, _, _ in self.box_reports}) \
             if callable(warnings) else []
+
+    def _rs485_box(self):
+        rs485 = self.printer.lookup_object("box485", None)
+        if rs485 is None or not rs485.is_connected():
+            return []
+        return [{
+            "id": "rs485_box_unsupported",
+            "level": "warning",
+            "title": "Your RS-485 QIDI Box isn't supported.",
+            "message": "Valve Oil can't use a QIDI Box, buffer, or filament"
+                       " rack that connects through an RS-485 adapter. Prints"
+                       " use the external spool, or a USB Box if you have one."
+                       " To help get it supported, open an issue at "
+                       + SUPPORT_ISSUE_URL + " and attach a support bundle"
+                       " from Valve Oil UI's System screen.",
+        }]
 
     def _klipper(self, eventtime):
         status = self.printer.lookup_object("vo_klipper", None)
@@ -810,6 +807,7 @@ class PrinterWarnings:
                 self.settled_next = (eventtime or 0.) + SETTLED_POLL
                 self.settled_warnings = (
                     self._input_shaper() + self._box_firmware()
+                    + self._rs485_box()
                     + self._klipper(eventtime) + self._moonruster())
             warnings = (self._probe_offset() + self._mesh_macro()
                         + self._step_loss()

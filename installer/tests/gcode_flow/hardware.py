@@ -592,9 +592,11 @@ class TrapqMove:
 class StepGeneration:
     """Klipper's C helper (chelper's ffi) and v0.14's motion_queuing for motion queues a Valve Oil module appends
     to: each queue keeps its moves. Steps are taken as generated up to the reactor's clock, and by a drip that ends
-    early up to `sent`, DRIP_TIME past it: a motor no endstop stops runs those on."""
+    early up to `sent`, DRIP_TIME past it: a motor no endstop stops runs those on. `serial` has the rest of chelper, which
+    works with the Boxes' serial links (box_reader.SerialFfi)."""
 
     DRIP_TIME = .1
+    serial = None
 
     def __init__(self, reactor):
         self.reactor = reactor
@@ -603,6 +605,11 @@ class StepGeneration:
         self.trapq_append_calls = 0
         # Called with the queue and the start of each move queued, whose first step Klipper switches its motors on for.
         self.on_move = lambda trapq, start: None
+
+    def __getattr__(self, name):
+        if self.serial is None:
+            raise AttributeError(name)
+        return getattr(self.serial, name)
 
     # chelper's ffi
     def gc(self, obj, free):

@@ -161,7 +161,7 @@ def coarse_state(run, deep=False):
         (stats.state, printer.lookup_object("pause_resume").is_paused,
          _coarse(manager.get_status(now), deep) if manager is not None else None),
         (vendor.hub_slot, tuple(sorted(vendor.inlets)), box_flow.current_step if box_flow else None,
-         box_flow.paused if box_flow else None, _drying(printer, now),
+         box_flow.paused if box_flow else None,
          sensor.get_status(now)["filament_detected"] if sensor is not None else None),
         _coarse(printer.variables(), deep),
         (run.observer.part_on_bed, run.observer.resume_pending is not None),
@@ -180,17 +180,9 @@ def coarse_state(run, deep=False):
     return hashlib.sha1(repr(state).encode()).hexdigest()
 
 
-def _drying(printer, now):
-    """The Boxes QIDI's own timed drying runs on."""
-    extras = printer.vendor.box_extras
-    boxes = extras.get_status(now)["boxes"] if extras is not None else []
-    return tuple(number for number, box in enumerate(boxes) if box["dry_state"])
-
-
 def _feeds(printer):
     """The slot Valve Oil's Box feed is armed on, and each slot a Box is feeding now."""
-    armed = printer.lookup_object("vo_box_motion").feed.armed
-    return (armed[1] if armed is not None else None, tuple(sorted(observe.fed_slots(printer))))
+    return printer.lookup_object("vo_box_motion").feed.armed_slot, tuple(sorted(observe.fed_slots(printer)))
 
 
 def _frame(gcode_move):
@@ -385,12 +377,12 @@ def _sensor_events(run, point):
         else:
             name = "%s inlet fills" % (slot,)
             work = (lambda r, s=slot: r.printer.vendor.insert(s))
-        found.append(Event("sensor", name, "box_stepper.BoxExtruderStepper.runout_button_callback",
+        found.append(Event("sensor", name, "the slot's inlet",
                            _in_callback(observe.SENSOR + name, work)))
     if vendor.box_extras is not None:
         loaded = vendor.variables().get("last_load_slot", EMPTY_SLOT)
         if vendor.hub_slot is not None:
-            found.append(Event("sensor", "hub clears", "box_extras.BoxExtras.b_button_callback",
+            found.append(Event("sensor", "hub clears", "the hub",
                                _in_callback(observe.SENSOR + "hub clears",
                                             lambda r: setattr(r.printer.vendor, "hub_slot", None))))
         if loaded in vendor.steppers and loaded in vendor.inlets and sensor is not None:
@@ -678,6 +670,10 @@ def path_slots(printer):
             items = list(container.items())
         elif isinstance(container, list):
             items = list(enumerate(container))
+        elif "cffi" in type(container).__module__:
+            # A compiled library, whose attributes are its functions and hold no path. Reading them all asks the
+            # library for each that Klipper's chelper lists, and vo_klippy.so hasn't all of them.
+            return
         else:
             attributes = getattr(container, "__dict__", None)
             if attributes is None or isinstance(container, type) or callable(container):

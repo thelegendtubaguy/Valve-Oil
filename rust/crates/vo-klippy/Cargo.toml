@@ -1,6 +1,6 @@
 [package]
 name = "vo-klippy"
-description = "A library Klippy loads with cffi to decode accelerometer bulk data, plan resonance test moves, read QIDI Box sensors, and run the X and Y motor drivers outside Python"
+description = "A library Klippy loads with cffi to decode accelerometer bulk data, plan resonance test moves, and run the QIDI Box, the load-cell probe, and the closed-loop motors outside Python"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

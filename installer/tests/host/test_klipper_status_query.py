@@ -172,18 +172,8 @@ class StatusQueryTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "waited for the subscription pass"):
             self.helper._handle_subscribe(Request({"print_stats": None}, Connection()))
 
-    def test_a_query_holds_box_temperatures_as_the_subscription_saw_them(self) -> None:
-        self.printer.objects["box_extras"] = Thing({"boxes": [{"aht20_temp": 30.0}]})
-        self.subscribe({"box_extras": None}, Connection())
-        self.status_pass()
-        for temperature, shown in ((30.04, 30.0), (30.2, 30.2)):
-            with self.subTest(temperature=temperature):
-                self.printer.objects["box_extras"].status = {"boxes": [{"aht20_temp": temperature}]}
-                self.assertEqual(self.query({"box_extras": ["boxes"]})["status"]["box_extras"]["boxes"],
-                                 [{"aht20_temp": shown}])
-
     def test_a_status_that_reads_another_reads_it_with_the_pass(self) -> None:
-        box = CountedThing({"boxes": [{"aht20_temp": 30.0}]})
+        box = CountedThing({"b_endstop_state": 1})
         seen = []
 
         class Reader:
@@ -201,17 +191,17 @@ class StatusQueryTests(unittest.TestCase):
         # The reader before box_extras, so it reads box_extras first.
         self.subscribe({"vo_reader": None, "box_extras": None}, ui)
         self.status_pass()
-        box.status = {"boxes": [{"aht20_temp": 30.04}]}
+        box.status = {"b_endstop_state": 0}
         self.status_pass()
 
         self.assertTrue(reader.assertion)
         self.assertEqual(box.calls, 2)
         self.assertIsNone(webhooks.status_pass)
-        # The reader saw the status the subscriber was sent, held temperature included.
-        self.assertEqual(seen[-1], {"boxes": [{"aht20_temp": 30.0}]})
+        # The reader saw the status the subscriber was sent.
+        self.assertEqual(seen[-1], {"b_endstop_state": 0})
         self.assertIs(seen[-1], self.helper.last_query["box_extras"])
-        self.assertEqual(ui.sent[0]["params"]["status"]["box_extras"], {"boxes": [{"aht20_temp": 30.0}]})
-        self.assertEqual(len(ui.sent), 1)
+        self.assertEqual([sent["params"]["status"].get("box_extras") for sent in ui.sent],
+                         [{"b_endstop_state": 1}, {"b_endstop_state": 0}])
 
     def test_the_pass_is_ended_when_a_status_fails(self) -> None:
         class Broken:

@@ -61,10 +61,12 @@ def _import_klipper_toolhead():
 _import_klipper_toolhead()
 
 from installer.tests.gcode_flow import box_hardware, gcode_senders, hardware, qidi, qidi_modules, sdcard  # noqa: E402
+from installer.tests.klipper import box_reader  # noqa: E402
 
 import chelper  # noqa: E402  (Klipper's)
 import configfile  # noqa: E402  (Klipper's)
 import pins as klipper_pins  # noqa: E402  (Klipper's)
+import vo_klippy  # noqa: E402  (Klipper's)
 import gcode as klipper_gcode  # noqa: E402  (Klipper's)
 import greenlet  # noqa: E402
 import jinja2  # noqa: E402
@@ -421,6 +423,7 @@ class FlowPrinter:
         # Klipper's C step generation, which Valve Oil's own slot moves append to (hardware.StepGeneration).
         self.step_generation = hardware.StepGeneration(self.reactor)
         self.add_object("motion_queuing", self.step_generation)
+        self.step_generation.serial = box_reader.SerialFfi(vo_klippy.get_lib()[0])
         chelper.get_ffi = lambda: (self.step_generation, self.step_generation)
         self.vendor = qidi.Vendor(self, config)
         self._add_boards(config)

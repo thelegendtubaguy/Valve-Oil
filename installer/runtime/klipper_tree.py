@@ -44,7 +44,7 @@ TREE_ROOT = "/home/qidi/vo-klipper"
 CHELPER_PAYLOAD_SUBDIR = "system/klipper_tree"
 CHELPER_PAYLOAD = Path(__file__).resolve().parents[1] / CHELPER_PAYLOAD_SUBDIR / "c_helper.so"
 # klipper/klippy/chelper's sources and the library scripts/build_klipper_chelper.py builds from them.
-CHELPER_SOURCES_SHA256 = "1a84f5049d711b239470665933ce41f0173676628fe3ed05a5c26ad768e26076"
+CHELPER_SOURCES_SHA256 = "d6f9ebf7039425b844ad9d8d67c717f23323a79e6615089ef10cb42207be7298"
 CHELPER_SHA256 = "00e42c1f4e3f81199c9ff1102b58a45bdc29323236575084397650bf7f94abcd"
 CHELPER_SIZE = 461768
 # Valve Oil's Rust library for Klipper, which scripts/build_vo_services.py builds from rust/crates/vo-klippy for the
@@ -65,14 +65,17 @@ MARKER = ".vo-klipper.json"
 MARKER_SCHEMA = 1
 QIDI_KLIPPY = "/home/qidi/klipper/klippy"
 QIDI_CHELPER = "chelper/c_helper.so"
-# QIDI's modules that no stock config, macro, or other module of QIDI's uses, by import path under klippy/. The tree
-# has none of them, whatever build the printer has. heater_feng is compiled only on Max 4s an earlier QIDI image left
-# it on. Only QIDI's own cl_interface used upgrade_motor, which writes the Max 4's motor driver firmware. A QIDI firmware
-# update does that with QIDI's Klipper (closed_loop_firmware.py). Only QIDI's own probe_air.py used air, cs1237 and
-# hx711, and the tree's reads the load cell itself.
+# QIDI's modules that nothing in the tree, a stock config, or a macro uses, by import path under klippy/. The tree has
+# no module of these names. heater_feng is compiled only on Max 4s an earlier QIDI image left it on. Only QIDI's own
+# probe_air.py used air, cs1237 and hx711, and the tree's reads the load cell itself. Only its cl_interface used
+# upgrade_motor, which writes the Max 4's motor driver firmware. A QIDI firmware update does that with QIDI's Klipper
+# (closed_loop_firmware.py). The ones from box485_multicolor to box_protocol run QIDI's RS-485 Box, for which the tree has
+# its own box485. The tree's box_config.py has the slots of QIDI's box_stepper.
 UNUSED_MODULES = frozenset({"extras/air", "extras/box_detect", "extras/cs1237", "extras/heater_air",
                             "extras/heater_air_core", "extras/heater_feng", "extras/hx711",
-                            "extras/motion_accuracy_calibration", "extras/upgrade_motor"})
+                            "extras/motion_accuracy_calibration", "extras/upgrade_motor",
+                            "extras/box485_multicolor", "extras/box485_buffer", "extras/box485_rack",
+                            "extras/box_device", "extras/box_protocol", "extras/box_stepper"})
 # The config sections those modules served. An operator who added one needs QIDI's Klipper for it.
 UNUSED_SECTIONS = frozenset({"heater_air", "heater_feng", "motion_accuracy_calibration"})
 # What differs where QIDI's compiled modules aren't the ones the tree was checked with, in Klipper's log folder for the

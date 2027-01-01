@@ -75,7 +75,7 @@ export const HOTEND_FAN_PINS = ['thr:pa15', 'thr:pb10']
 export const BOX_RUNOUT_MODES = ['pause', 'type', 'type_color'] as const
 export type BoxRunoutMode = (typeof BOX_RUNOUT_MODES)[number]
 
-/** A USB Box, which has QIDI's circulation fans in Klipper; an RS-485 Box runs its own. */
+/** A USB Box, which has QIDI's circulation fans in Klipper. */
 const usbBox = (c: VoSettingContext) => c.box && c.objects.some((o) => o.startsWith('box_heater_fan '))
 /** vo_quiet_hours, and one of `objects`, what the setting quiets, where any are given. */
 const quiet =

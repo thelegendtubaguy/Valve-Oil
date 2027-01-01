@@ -13,8 +13,8 @@ EXTERNAL_SLOT = 16
 def status_of(printer, name, eventtime=None):
     """The status of the object NAME, only to be read, or {} without the
     object or when it can't give one. In Klipper's subscription pass it's the
-    status the pass read once for every reader, as QIDI's Box controller
-    takes milliseconds."""
+    status the pass read once for every reader, as QIDI's Box status takes
+    milliseconds."""
     obj = printer.lookup_object(name, None)
     if obj is None or not hasattr(obj, "get_status"):
         return {}

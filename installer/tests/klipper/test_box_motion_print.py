@@ -53,8 +53,7 @@ class Feed:
     def __init__(self, unusable=()):
         self.stuck = None
         self.arms, self.stops, self.unusable = [], [], set(unusable)
-        # (device, slot), as BoxFeed.armed.
-        self.armed = None
+        self.armed_slot = None
 
     def usable(self, slot):
         return slot not in self.unusable
@@ -64,12 +63,12 @@ class Feed:
 
     def arm(self, slot):
         self.arms.append(slot)
-        self.armed = (None, slot)
+        self.armed_slot = slot
         return True
 
     def stop(self, slot):
         self.stops.append(slot)
-        self.armed = None
+        self.armed_slot = None
 
 
 class GCodeMove:
@@ -237,11 +236,11 @@ class ToolChangeTests(PrintFlowsTest):
         stopped_at = []
         stop = self.feed.stop
         self.feed.stop = lambda slot: (stopped_at.append((self.saved["extrude_state"], list(self.scripts))), stop(slot))
-        self.feed.armed = (None, 0)
+        self.feed.armed_slot = 0
         self.send("T_MANAGER", T=1)
         self.assertEqual(self.feed.stops, [0])
         self.assertEqual(stopped_at, [(1, ["SET_FILAMENT_SENSOR SENSOR=filament_switch_sensor ENABLE=0"])])
-        self.assertEqual(self.feed.armed, (None, 2))
+        self.assertEqual(self.feed.armed_slot, 2)
         # Another tool on the slot loaded keeps its feed.
         self.saved["value_t2"] = "slot2"
         self.send("T_MANAGER", T=2)
@@ -364,7 +363,7 @@ class PrintStartTests(PrintFlowsTest):
 
 
     def test_print_start_stops_another_slots_feed_before_the_tool_changes(self):
-        self.feed.armed = (None, 0)
+        self.feed.armed_slot = 0
         self.send("BOX_PRINT_START", EXTRUDER=1, HOTENDTEMP=230)
         self.assertEqual(self.feed.stops, [0])
         self.send("BOX_PRINT_START", EXTRUDER=1, HOTENDTEMP=230)

@@ -394,6 +394,14 @@ Wrap detection (`QDE_004_013`):
 
 ## RFID protocol
 
+Valve Oil's Klipper reads the Box's tags with its own `klippy/extras/box_rfid.py` and `vo_klippy.so`, written from what QIDI's `box_rfid.so` did on a simulated Box. `installer/tests/gcode_flow/test_box_rfid_recording.py` runs both of QIDI's builds, the Smart 5's and everyone else's, against the recording `installer/tests/klipper/box_rfid_recording.json`, and they do the same.
+
+- **Harness-recovered (2026-12-31):** the generated config makes each reader, and its only option is `cs_pin`. The SPI bus runs in mode 0 at 5 MHz. QIDI's other modules take nothing from a reader but `start_rfid_read(stepper)` and `stop_read()`. `box_stepper.so` calls both (`RFID_READ_BOX1`, `INIT_RFID_READ`), and `box_extras.so` only the first (an insert, `RELOAD_ALL RFID=1`). A load, an unload, and an insert while printing read nothing.
+- **Harness-recovered (2026-12-31):** `start_rfid_read` looks for a tag once in its caller, which waits for the Box's answer, then at once from a timer, and then every 0.3 s for 30 s. Every look is one `fm17550_read_card_cb`, sent through Klipper's reactor wait, so other timers run meanwhile. Each of `INIT_RFID_READ`'s four slots waits for the one before, about 32 s each without a tag.
+- **Harness-recovered (2026-12-31):** the second look that finds a tag ends the read, with any number of looks without one between the two. The look in the caller doesn't count. When both gave the same block the slot takes it, or, when it isn't QIDI's, zeros included, the console says `Unrecognized label read in 1A`. So a blank tag or one with other data ends the read at once. When the two blocks differ it ends without a word, and the slot gets neither. Without a tag it ends with `1A did not recognize the filament`, and so does `stop_read` while it runs. A read started on a reader that still runs one says so with the new slot's label.
+- **Harness-recovered (2026-12-31):** a look whose reply has another status than 1, no data, or too little counts as no tag. A lost reply is asked for again by Klipper, five times. When none comes, the error leaves the module's timer and Klipper shuts down with `Unhandled exception during run`. After a shutdown for another reason it keeps looking to the end of its 30 s.
+- **Harness-recovered (2026-12-31):** in the original layout byte 0 is 1 to 50 and byte 1 isn't 0. Any other byte 1 above 24 is the first color.
+
 `box_rfid.so` initializes each reader with:
 
 ```text

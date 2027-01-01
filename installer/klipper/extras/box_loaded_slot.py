@@ -27,7 +27,6 @@ class BoxLoadedSlot:
         self.gcode = self.printer.lookup_object("gcode")
 
     def hub_occupied(self):
-        # QIDI's Box adapter reads the hub filament sensor from box_extras;
         # 0 means filament is at the hub.
         extras = self.printer.lookup_object("box_extras", None)
         state = getattr(extras, "b_endstop_state", None)

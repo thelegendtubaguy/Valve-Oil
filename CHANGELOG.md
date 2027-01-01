@@ -34,8 +34,13 @@
 - On the Smart 5, homing now stops with an error when X or Y looks stalled as soon as it moves. Before, it pushed the toolhead away up to ten times first. A home also fails when the mainboard's answer about it is missing or can't be right.
 - `SET_CUC_CURRENT` on the Smart 5 now refuses a current outside 0.1 to 2.0625 A, and its messages are in English.
 - `UPGRADE_MOTOR` on the Max 4 no longer writes the X and Y motor drivers' firmware. QIDI's firmware updates do that.
+- A blank spool tag, or one Valve Oil doesn't know, no longer keeps the slot beside it from being read. With the Valve Oil Box firmware, a slot's read ended at any tag at the reader, even the one on the other slot's spool.
+- A QIDI Box that stops answering while it reads a spool's tag no longer shuts Klipper down. The slot keeps the filament it had.
+- A saved QIDI Box setting that can't be read, such as a Box count that isn't a number, no longer shuts Klipper down every time it starts.
+- Valve Oil's own Klipper modules now run the whole QIDI Box, and QIDI's compiled Box modules no longer load. Loads, prints, and prints sliced with QIDI's stock G-code work as before. QIDI's console commands that no macro, slicer, or screen sends are gone: `DIS_STEP`, `SLOT_PROMPT_MOVE`, `INIT_MAPPING_VALUE`, `CLEAR_RUNOUT_NUM`, `RFID_READ_BOX1`, `RUN_STEPPER`, `MCB_CONFIG`, `MCB_QUERY`, `MCB_AUTO_START`, `MCB_AUTO_ABORT`, `SET_LIMIT_A`, `INIT_BUFFER_STATE`, and `SET_INIT_ROTATION_DISTANCE`.
 - An update now refuses a config with QIDI's `[motion_accuracy_calibration]`, `[heater_feng]`, or `[heater_air]`, which no printer uses as shipped and Valve Oil's Klipper no longer has. Remove that section, then update again.
 - When an automatic update or **Update now** can't install Valve Oil's Klipper, Valve Oil UI now says why.
+- QIDI's RS-485 Box, which connects through a USB adapter, isn't supported, and Valve Oil now says so. A new install asks before it goes on without it, prints use the external spool, and a printer warning and the support bundle say when one is connected. `VO_RS_BOX_REPORT` and the RS-485 Box log are gone, and so is QIDI's `Can not find 485 device` line in `klippy.log`. See [RS-485 Boxes](docs/qidi-box.md#rs-485-boxes).
 - A Wi-Fi scan that gets stuck no longer blocks later ones, and **Disconnect** works in the SSH console after a large paste.
 - A notification keeps its photo when a test message is sent at the same time.
 - Paired printers in groups of five or more now see each other's slots and statistics on time.

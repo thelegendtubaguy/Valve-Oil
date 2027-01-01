@@ -367,7 +367,7 @@
       "journal_moonraker": "Moonraker szolgáltatásnaplója",
       "journal_vo_status": "Valve Oil állapotszolgáltatás – frissítések, Wi-Fi, diagnosztika",
       "journal_vo_screen": "A VO érintőkijelzős alkalmazása",
-      "journal_vo_box_monitor": "A Box RS-485 kapcsolatát figyeli",
+      "journal_vo_box_monitor": "Az USB-s Boxok csatlakoztatását és leválasztását figyeli",
       "journal_vo_qidi_agent": "A QIDI felhőügynökét helyettesítő Valve Oil-szolgáltatás",
       "status_services": "Fut-e a Klipper és a Moonraker",
       "failed": "Hibás szolgáltatások",

@@ -131,8 +131,8 @@ class Stepper:
 class Slot:
     def __init__(self, printer, number, inlet_empty):
         self.stepper = Stepper(printer, "slot%d" % number, "vendor-tq-%d" % number)
+        self.number = number
         self.r_endstop_state = 1 if inlet_empty else 0
-        self.next_cmd_time = 0.
 
 
 class Enable:
@@ -341,16 +341,13 @@ class BoxSpoolRollTests(unittest.TestCase):
                          ("vendor-tq-0", "vendor-sk"))
         self.assertFalse(box.stepper_enable.lookup_enable("slot0").enabled)
 
-    def test_motor_qidi_takes_mid_roll_is_left_running(self):
+    def test_a_motor_something_takes_mid_roll_is_left_running(self):
         box = Box()
         box.run(box.module.ROLL_INTERVAL)
         slot = box.slot(0)
         slot.stepper.set_trapq("vendor-tq-0")
-        slot.next_cmd_time = box.module.ROLL_INTERVAL + box.printer.clock_offset + 60.
         for second in range(int(box.module.ROLL_INTERVAL) + 1, int(box.module.ROLL_INTERVAL) + 90):
             box.printer.reactor.callback(float(second))
-            if second == int(box.module.ROLL_INTERVAL) + 30:
-                self.assertEqual(slot.stepper.get_stepper_kinematics(), box.roll.mover.sk)
         self.assertEqual(slot.stepper.get_trapq(), "vendor-tq-0")
         self.assertEqual(slot.stepper.get_stepper_kinematics(), "vendor-sk")
         self.assertIsNone(box.stepper_enable.lookup_enable("slot0").disabled_at)

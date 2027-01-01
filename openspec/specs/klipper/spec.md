@@ -167,7 +167,7 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 - **THEN** it removes the file, and when the file chose QIDI's Klipper, or couldn't be read, its output says that Valve Oil's Klipper runs from the next Klipper start
 
 #### Scenario: Compiled copies of the tree's own modules and unused modules are passed over
-- **WHEN** QIDI's `~/klipper/klippy` also holds an unlisted compiled module whose import name the tree has its own Python module for, such as `extras/closed_loop.so` or `extras/aht20_f.so` beside the tree's `extras/closed_loop.py` and `extras/aht20_f.py`, or one that no stock config, macro, or other QIDI module uses, such as `extras/box_detect.so`
+- **WHEN** QIDI's `~/klipper/klippy` also holds an unlisted compiled module whose import name the tree has its own Python module for, such as `extras/closed_loop.so`, `extras/box_rfid.so`, or `extras/multi_color_controller.so` beside the tree's `extras/closed_loop.py`, `extras/box_rfid.py`, and `extras/multi_color_controller.py`, or one that nothing in the tree, a stock config, or a macro uses, such as `extras/box_detect.so`, `extras/box_device.so`, or `extras/box_stepper.so`, whose slots the tree's `extras/box_config.py` has
 - **THEN** install, update, and the launcher's record of each start treat QIDI's modules as matching, whatever that file holds, and it isn't copied into the tree or named as not listed in the report
 - **AND** any other unlisted compiled module still counts as a difference
 
@@ -305,7 +305,7 @@ Valve Oil's configuration SHALL make `SAVE_VARIABLE` and the vendor Box modules'
 - **THEN** the file contents and the saved values Klipper reports match what QIDI's handler produces
 
 #### Scenario: Box print start and tool changes
-- **WHEN** `box_extras` or `box2base` `save_variable`, or `box485` `_save_variable`, saves retry, runout, slot, and tool-change variables, most of them unchanged
+- **WHEN** a Box flow saves retry, runout, slot, and tool-change variables, most of them unchanged
 - **THEN** only saves that change the file write it, and the file and saved values match what the vendor save produces, including a mixed-case name such as `BOX_DRYING_ROLL_ENABLE`
 
 ### Requirement: Klipper main-loop health
@@ -456,20 +456,12 @@ Valve Oil's macros SHALL NOT read `printer.configfile`, `printer.gcode`, `printe
 - **WHEN** a print's filament change and its temperature wait run
 - **THEN** the macros reach the same branches as before without copying the Box or configuration status
 
-#### Scenario: RS-485 Box
-- **WHEN** no `box_extras` exists and `T_MANAGER` is registered with a Box counted by `box485` or `multi_color_controller`
-- **THEN** the Box is available and the loaded slot is `multi_color_controller`'s `box.loaded_slot`
-
-#### Scenario: No Box
-- **WHEN** no `box_extras` exists and neither `box485` nor `multi_color_controller` counts a Box, or `T_MANAGER` is not registered
+#### Scenario: No USB Box
+- **WHEN** no `box_extras` exists, whether or not an RS-485 Box is connected
 - **THEN** no Box is available, and without `multi_color_controller` the loaded slot is empty
 
 ### Requirement: Light status copies
-Valve Oil's configuration SHALL copy `multi_color_controller`'s status, and each printer object's status a macro reads, without `copy.deepcopy` when it holds only plain dicts, lists, tuples, and values, and SHALL leave anything else to `copy.deepcopy`.
-
-#### Scenario: Box status for clients
-- **WHEN** Moonraker or a macro reads `multi_color_controller`'s status
-- **THEN** it receives the same values and types as with the vendor deep copy, unaffected by later vendor changes
+Valve Oil's configuration SHALL copy each printer object's status a macro reads without `copy.deepcopy` when it holds only plain dicts, lists, tuples, and values, and SHALL leave anything else to `copy.deepcopy`.
 
 #### Scenario: Macro reads a printer object
 - **WHEN** a stock or Valve Oil macro reads an object such as `printer.configfile` or `printer.toolhead`

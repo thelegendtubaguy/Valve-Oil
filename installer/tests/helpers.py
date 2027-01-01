@@ -653,7 +653,6 @@ def moonraker_urlopen(
     *,
     raw_payload=None,
     saved_variables_path: Path | None = None,
-    box_status: dict | None = None,
     heater_targets: dict[str, float] | None = None,
 ):
     payload = raw_payload
@@ -713,8 +712,6 @@ def moonraker_urlopen(
         if "/printer/gcode/script" in url:
             persist_script(request)
             return _JsonResponse({"result": "ok"})
-        if box_status is not None and "printer/objects/query?gcode=commands" in url:
-            return _JsonResponse({"result": {"status": box_status}})
         if "printer/objects/query?save_variables" in url:
             return _JsonResponse({"result": {"status": {"save_variables": {"variables": saved_variables()}}}})
         if "/machine/services/restart" in url:

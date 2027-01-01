@@ -565,7 +565,8 @@ class PackageTreeTests(unittest.TestCase):
                     extra_modules=[(REPO_ROOT / "installer" / module.source, module.destination)
                                    for module in manifest.install.extra_modules],
                     qidi_modules=dict(modules))
-                own = ["closed_loop", "aht20_f", "cl_interface"]
+                own = ["probe_air", "closed_loop", "cl_interface", "aht20_f", "box_rfid", "multi_color_controller",
+                       "box_extras", "box_autofeed", "box2base", "box485"]
                 if manifest.printer_for_firmware(firmware).id == "smart5":
                     own.append("cuc")
                 for name in own:
@@ -573,6 +574,10 @@ class PackageTreeTests(unittest.TestCase):
                                      [f"klippy/extras/{name}.py"])
                 self.assertEqual({klipper_tree.module_name(path[len("klippy/"):]) for path in tree.expected()}
                                  & klipper_tree.UNUSED_MODULES, set())
+                # QIDI's of every Box module is on the printer, and none keeps the tree from being installed.
+                self.assertLess({f"extras/{name}" for name in (
+                    "box_stepper", "box_extras", "box_autofeed", "box_rfid", "multi_color_controller", "aht20_f",
+                    "box2base")}, tree.passed_over())
 
     def test_the_package_tree_has_moonrakers_config_and_docs_folders(self):
         # Moonraker warns `Supplied path (/home/qidi/vo-klipper/config) for (config_examples) is invalid` without them.

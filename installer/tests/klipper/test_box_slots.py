@@ -171,9 +171,10 @@ BOX_MCU = BoxMcu()
 
 
 class Slot:
-    """QIDI's box_stepper slotN: the slot's motor and inlet sensor."""
+    """Klipper's box_config.BoxSlot: the slot's motor and inlet sensor."""
 
     def __init__(self, number):
+        self.number = number
         self.stepper = Stepper(number)
         self.runout_button = 0    # 0 with filament
 
@@ -182,7 +183,7 @@ class Slot:
 
 
 class BoxExtras:
-    """QIDI's box_extras: the Box hub sensor reads 0 with filament at the hub."""
+    """Klipper's box_extras: the Box hub sensor reads 0 with filament at the hub."""
 
     def __init__(self, box):
         self.box = box
@@ -756,56 +757,11 @@ class BoxLoadedSlotTests(QuietTestCase):
         self.assertIsNone(self.hub_slot(box))
 
 
-class Filaments:
-    """QIDI's filament-0.4.json lookups."""
-
-    listed = {"QFA00": ("QIDI", "PLA Basic"), "QFG01": ("QIDI", "PETG Tough")}
-
-    def get_fila_id(self, filament, vendor):
-        return next((key for key, entry in self.listed.items() if entry == (vendor, filament)), None)
-
-
-class ExternalSpool:
-    """QIDI's external spool adapter, which saves the ID it looked up before finding it has none."""
-
-    def __init__(self, material_db):
-        self.material_db = material_db
-        self.saved = {}
-
-    def set_filament_information(self, slot, color, filament, vendor):
-        filament_id = self.material_db.get_fila_id(filament, vendor)
-        self.saved["filament_" + slot] = str(filament_id)
-        return self.material_db.listed[filament_id]
-
-
-class BoxFilamentGuardTests(QuietTestCase):
-    def test_external_spool_keeps_its_filament_when_asked_for_one_qidi_doesnt_list(self):
-        external = ExternalSpool(Filaments())
-        gcode = GCode()
-        printer = Printer({"gcode": gcode, "multi_color_controller": types.SimpleNamespace(extre=external)})
-        load_extra("box_filament_guard").load_config(Config(printer))
-        printer.send_event("klippy:ready")
-        external.set_filament_information("slot16", "#ffffff", "PETG Tough", "QIDI")
-        self.assertEqual(external.saved, {"filament_slot16": "QFG01"})
-        external.set_filament_information("slot16", "#ffffff", "Mystery PETG", "Somebody")
-        self.assertEqual(external.saved, {"filament_slot16": "QFG01"})
-        self.assertTrue(gcode.responses)
-
-
 class WithoutBoxCodeTests(QuietTestCase):
     def test_klipper_gets_ready_when_qidis_box_code_is_missing_or_not_as_expected(self):
-        printers = {
-            "no QIDI controller": lambda controller: {},
-            "a controller without the parts Valve Oil wraps": lambda controller: {"multi_color_controller": controller},
-        }
-        for module in ("box_loaded_slot", "box_filament_guard"):
-            for name, objects in printers.items():
-                with self.subTest(module, printer=name):
-                    controller = types.SimpleNamespace()
-                    printer = Printer(dict(objects(controller), gcode=GCode()))
-                    load_extra(module).load_config(Config(printer))
-                    printer.send_event("klippy:ready")
-                    self.assertEqual(vars(controller), {})
+        printer = Printer({"gcode": GCode()})
+        load_extra("box_loaded_slot").load_config(Config(printer))
+        printer.send_event("klippy:ready")
 
 
 if __name__ == "__main__":

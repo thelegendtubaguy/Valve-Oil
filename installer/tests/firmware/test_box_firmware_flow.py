@@ -1170,6 +1170,34 @@ class BoardAdmissionTests(unittest.TestCase):
                                   "from the external spool.", text)
                     self.assertIn("Not supported yet: Box 1, not used until a release supports it", text)
 
+    def test_a_new_install_asks_before_it_goes_on_with_an_rs485_box_and_an_update_does_not(self):
+        """QIDI's RS-485 Box runs no Klipper, so no board read finds it. Its owner loses it with Valve Oil, and hears so
+        before a board is read or anything changes. An automatic update must not stop on it."""
+        supported = {"thr": ("admitted", "stock"), "mcu": ("admitted", "stock")}
+        for existing, flags, typed, installs in ((False, ["--yes"], "", False), (False, [], "no\n", False),
+                                                 (False, [], "yes\nyes\nyes\n", True), (True, ["--yes"], "", True)):
+            with self.subTest(existing=existing, flags=flags, typed=typed):
+                paths, printer, _ = self.fixture(supported, existing=existing)
+                env = build_env(paths.printer_data_root, moonraker_url=paths.moonraker_url)
+                counted = lambda paths, urlopen=None: True
+                output = io.StringIO()
+                with patch("installer.runtime.box_enablement.rs485_box_connected", side_effect=counted), \
+                        patch("installer.runtime.cli.board_preflight", side_effect=lambda **kwargs:
+                              board_firmware.board_preflight(**kwargs, **self.seams(printer))), \
+                        patch("installer.runtime.cli.ensure_klipper_ready_for_new_install"), \
+                        patch("installer.runtime.cli.run_install") as run_install, \
+                        patch("installer.runtime.cli.deliver_board_firmware"), \
+                        patch("installer.runtime.cli.repair_installer_ownership"), \
+                        patch("installer.runtime.cli.maybe_schedule_recommended_reboot"):
+                    code = main(["install", "--plain", *flags], bundle_root=REPO_ROOT, environ=env, stream=output,
+                                input_stream=io.StringIO(typed))
+                text = output.getvalue()
+                self.assertEqual((code, run_install.called), (0, True) if installs else (1, False), text)
+                self.assertEqual("Install without the RS-485 Box?" in text, not flags)
+                self.assertEqual("doesn't support QIDI's RS-485 Box, so nothing was installed" in text, not installs)
+                if not installs:
+                    self.assertEqual(printer.snapshots, [])
+
     def test_reading_the_boards_survives_the_terminal_and_starts_every_service_again(self):
         paths, printer, reporter = self.fixture({"thr": ("admitted", "stock"), "mcu": ("admitted", "stock")},
                                                 existing=True)

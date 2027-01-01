@@ -9,6 +9,9 @@
 //! `vo_aht20_` functions (`aht20.rs`) read a QIDI Box's temperature and humidity sensor. The `vo_lc_` functions
 //! (`load_cell.rs`) are Klippy's side of the toolhead's load cell, and `vo_zh_next` (`z_home.rs`) decides which touches
 //! of a Z home set Z 0.
+//! The `vo_box_` functions make the Box's status (`box_status.rs`), check its commands (`box_command.rs`), say when its slots are fed
+//! (`box_feed.rs`), what its lights show (`box_lights.rs`), and when the nozzle goes off after a load that failed
+//! (`box_heat_left.rs`).
 //!
 //! The library uses `core` alone, so it calls nothing from the C library of the process that loads it. Its release
 //! build is `no_std`. Builds that unwind (the workspace's checks) link `std` but use none of it, since a `no_std`
@@ -17,12 +20,20 @@
 #![cfg_attr(all(not(test), panic = "abort"), no_std)]
 
 pub mod aht20;
+pub mod box_command;
+pub mod box_feed;
+pub mod box_filament;
+pub mod box_heat_left;
+pub mod box_lights;
+pub mod box_status;
+pub mod box_tags;
 pub mod closed_loop;
-pub mod motor_bus;
 pub mod load_cell;
+pub mod motor_bus;
 mod round;
 pub mod stall;
 pub mod sweep;
+pub mod tag;
 mod text;
 pub mod z_home;
 
@@ -563,7 +574,8 @@ fn pack_live(rows: &[[f64; 4]], out: &mut [u8]) {
 #[cfg(all(not(test), panic = "abort"))]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
-    // Nothing here can panic, and with no C library there is no abort to call.
+    // Nothing here can panic, and with no C library there is no abort to call. The only panic the compiler leaves is
+    // an `async fn`'s for being polled after its end, and `tag::link` drops a walk that ends.
     loop {
         core::hint::spin_loop();
     }

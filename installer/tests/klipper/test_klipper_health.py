@@ -52,14 +52,14 @@ class Reactor:
 
 
 class BoxStatusCopyTest(unittest.TestCase):
-    """QIDI's multi_color_controller deep-copies its flattened Box status on
-    every get_status."""
+    """A module that deep-copies a status, as Klipper's gcode_macro does with
+    each object a macro reads."""
 
     def controller(self):
-        module = types.ModuleType("vo_test_multi_color_controller")
+        module = types.ModuleType("vo_test_status_copier")
         module.copy = copy
         source = (
-            "class MultiColorController:\n"
+            "class StatusCopier:\n"
             "    def __init__(self):\n"
             "        self.flat = {'loaded_slot': 'slot3', 'box_count': 2, 'temp': 29.5, 'ok': True,\n"
             "                     'retry_step': None, 'box0_color_rgb_str': ['#FF0000'],\n"
@@ -71,7 +71,7 @@ class BoxStatusCopyTest(unittest.TestCase):
         exec(source, module.__dict__)
         sys.modules[module.__name__] = module
         self.addCleanup(sys.modules.pop, module.__name__)
-        return module, module.MultiColorController()
+        return module, module.StatusCopier()
 
     def test_status_is_the_same_independent_copy(self) -> None:
         module, controller = self.controller()
