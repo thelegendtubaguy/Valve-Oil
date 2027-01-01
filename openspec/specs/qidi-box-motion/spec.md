@@ -229,6 +229,25 @@ When eight pushes in a row end with the buffer switch still asking, Valve Oil SH
 - **WHEN** the Box still rejects the push after every correction
 - **THEN** the feed stops, the console and `klippy.log` say the Box can't feed that slot with its feed settings, and a running print pauses, not marked as a tangled spool
 
+### Requirement: A Box whose buffer never asks
+While a print extrudes from a Box slot with filament at its inlet, and the extruder's motor has pulled more than 50 mm since the buffer switch last asked or filled, or since a load, Valve Oil SHALL pause the print. A feed length above the default and a jog toward the toolhead SHALL add what they push beyond it. The console, Valve Oil UI, the VO screen, and notifications SHALL say what the buffer is, where it is, what to check, how to test it, and what to do if it has failed. The feed SHALL stay armed during the pause. The slot SHALL NOT be marked Tangled. With the inlet clear, it SHALL NOT pause.
+
+#### Scenario: A buffer switch stuck on full
+- **WHEN** a print extrudes from 1A and the buffer switch never asks
+- **THEN** the print pauses once the extruder has pulled 50 mm, with the reason `box_buffer`
+
+#### Scenario: The buffer held by hand
+- **WHEN** the operator holds the buffer during the pause where tight filament pulls it, and its switch works
+- **THEN** the Box pushes filament
+
+#### Scenario: Resumed without a fix
+- **WHEN** the operator resumes and the buffer still doesn't ask
+- **THEN** the print pauses again once the extruder has pulled another 50 mm
+
+#### Scenario: A buffer that works
+- **WHEN** the buffer asks within 50 mm of pull throughout a print
+- **THEN** the print doesn't pause
+
 ### Requirement: Box motion settings
 Valve Oil SHALL let operators set, for all slots or one slot, the hub speed and acceleration, the fast length and speed, the approach speed, the load acceleration, the extruder retract length, the unload speed and acceleration, the park length, speed, and acceleration, and the feed speed, acceleration, and length, in Klipper saved variables. Each SHALL be bounded, and an unset or invalid setting SHALL use the length the printer measured, where there is one, or else its default.
 

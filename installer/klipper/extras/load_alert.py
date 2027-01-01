@@ -541,6 +541,10 @@ class LoadAlert:
             return "box_step", str(task.get("current_step") or "")
         if wait["step_loss"]:
             return "step_loss", ""
+        feed = getattr(self.printer.lookup_object("vo_box_motion", None),
+                       "feed", None)
+        if getattr(feed, "silent", None) is not None:
+            return "box_buffer", ""
         return "paused_by_print", ""
 
     def _end_pause(self):

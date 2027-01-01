@@ -83,6 +83,10 @@
       "body": "{{step}}. Corrigez-le depuis la carte de la Box, puis reprenez.",
       "raw": "Étape {{step}}"
     },
+    "box_buffer": {
+      "title": "La Box n’alimente plus en filament",
+      "body": "Son tampon n’a pas demandé de filament, la buse est donc probablement à sec. Le tampon est la pièce à ressort située après le hub de la Box, où les tubes des emplacements se rejoignent. Vérifiez qu’aucun filament n’y est coincé, qu’aucun fil n’est débranché et qu’il revient en place. Maintenez-le ensuite là où un filament tendu le tire. Si la Box pousse du filament, reprenez. Sinon, le capteur du tampon ou son câblage est en panne : annulez et imprimez depuis la bobine externe jusqu’à la réparation."
+    },
     "step_loss": {
       "title": "Un moteur a sauté des pas",
       "body": "La tête n’est peut-être plus à sa position. Reprendre refait d’abord l’origine de X et Y."

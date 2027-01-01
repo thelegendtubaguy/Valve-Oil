@@ -19,6 +19,16 @@ STUCK = "\n".join(("G1 X140 Y150 F12000", "G1 X150 E0.5 F3000", "TEST_BUFFER ASK
                    "G1 X160 E0.5 F3000"))
 
 
+def pull(length, every=None):
+    """A print that extrudes LENGTH mm at 5 mm/s, with the buffer asking every EVERY mm and then filling."""
+    lines = ["G1 X140 Y150 F12000"]
+    for mm in range(0, length, 5):
+        if every and mm and mm % every == 0:
+            lines += ["TEST_BUFFER ASK=1", "G4 P700", "TEST_BUFFER ASK=0"]
+        lines += ["G1 X%d E5 F1200" % (140 + 20 * (mm // 5 % 2 == 0)), "M400"]
+    return "\n".join(["M83"] + lines)
+
+
 def printer_with_box(printer_id, version=box_hardware.VALVE_OIL_FIRMWARE, **setup):
     """A printer with one Box running `version`, slot0 loaded to the toolhead for tool 0."""
     printer = FlowPrinter(printer_id, box=BoxSetup(**ONE_SLOT, box_firmware=version, **setup))
@@ -350,6 +360,54 @@ class BoxFeedTests(checks.FlowTestCase):
                 self.assertEqual(printer.vendor.codes, [WRAP])
                 printer.responses.lines[:] = [line for line in printer.responses.lines if WRAP not in line]
                 checks.assert_no_errors(self, printer)
+
+    def test_a_buffer_that_never_asks_pauses_the_print_and_says_what_to_check(self):
+        """Issue #1090: a Q2's buffer switch read full all the time, and its prints ran dry with no error."""
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer, box = printer_with_box(printer_id)
+                self.heat(printer)
+                settle(printer)
+                printer.start_print(pull(200))
+                self.assertEqual(printer.status("print_stats")["state"], "paused")
+                self.assertEqual(feed(printer).silent, 0)
+                said = [line for line in printer.responses.errors if "buffer hasn't asked" in line]
+                self.assertEqual(len(said), 1)
+                self.assertIn("isn't feeding 1A", said[0])
+                self.assertIn("after the Box's hub", said[0])
+                pulled = int(said[0].split("extruder pulled ")[1].split(" mm")[0])
+                self.assertTrue(50 < pulled <= 65, pulled)
+                settle(printer, 5.)
+                self.assertEqual(printer.status("vo_load_alert")["pause"]["reason"], "box_buffer")
+                self.assertNotIn(WRAP, " ".join(printer.responses.errors))
+                # The feed stays armed, so the buffer held by hand gets a push during the pause.
+                before = box.feeds.feeds
+                box.set_buffer(asking=True)
+                settle(printer, 1.)
+                box.set_buffer(asking=False)
+                self.assertGreater(box.feeds.feeds, before)
+                printer.responses.lines[:] = [line for line in printer.responses.lines if line != said[0]]
+                checks.assert_no_errors(self, printer)
+
+    def test_a_print_whose_buffer_asks_or_whose_tail_is_in_the_tube_isnt_paused(self):
+        cases = {"asks": (pull(300, every=40), True, ""), "tail": (pull(200), False, ""),
+                 "long push": (pull(100), True, "VO_BOX_MOTION FEED_LENGTH=100"),
+                 "jogged": (pull(100), True, "\n".join(["VO_BOX_SLOT_JOG SLOT=0 DISTANCE=30"] * 2))}
+        for printer_id in PRINTERS:
+            for name, (gcode, inlet, before) in cases.items():
+                with self.subTest(printer=printer_id, case=name):
+                    printer, box = printer_with_box(printer_id)
+                    if not inlet:
+                        printer.vendor.inlets.discard("slot0")
+                        printer.vendor.steppers["slot0"].r_endstop_state = 1
+                    self.heat(printer)
+                    for line in filter(None, before.split("\n")):
+                        printer.command(line)
+                    settle(printer)
+                    printer.start_print(gcode)
+                    self.assertEqual(printer.status("print_stats")["state"], "complete")
+                    self.assertIsNone(feed(printer).silent)
+                    checks.assert_no_errors(self, printer)
 
     def test_the_spools_tail_stops_the_feed_and_leaves_the_runout_to_the_toolhead_sensor(self):
         for printer_id in PRINTERS:

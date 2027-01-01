@@ -83,6 +83,10 @@
       "body": "{{step}}. Soluciónalo en la tarjeta del Box y luego reanuda.",
       "raw": "Paso {{step}}"
     },
+    "box_buffer": {
+      "title": "El Box no está alimentando filamento",
+      "body": "Su búfer no ha pedido filamento, así que es probable que la boquilla se haya quedado sin él. El búfer es la pieza con resorte situada después del hub del Box, donde se unen los tubos de las ranuras. Comprueba que no tenga filamento atascado ni un cable suelto y que vuelva a su sitio. Luego mantenlo donde lo lleva el filamento tenso. Si el Box empuja filamento, reanuda. Si no, ha fallado el interruptor del búfer o su cableado, así que cancela e imprime desde la bobina externa hasta que se arregle."
+    },
     "step_loss": {
       "title": "Un motor se saltó pasos",
       "body": "Puede que el cabezal no esté en su posición. Reanudar hace home en X e Y primero."

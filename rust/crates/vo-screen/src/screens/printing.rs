@@ -166,8 +166,6 @@ fn objects_button(ui: &mut Ui<Action>, inner: Rect, right: f32, w: f32, label: &
 
 /// The mockups' `PrintCard`.
 fn print_card(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job, view: &PrintView) {
-    let t = ui.theme;
-    let (ink, ink_3) = (t.ink, t.ink_3);
     widgets::card(ui, r);
     let inner = r.inset(16.0);
     let meta = s.job_meta();
@@ -179,64 +177,24 @@ fn print_card(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job, view: &PrintVi
         None => title(ui, inner, s, job, None),
     }
 
-    // The picture filling up, and the numbers beside it.
     // The title block: a line of 21 px text and a line of 15 px text.
     // The picture takes what the title, the tiles, and the buttons leave, up to 144 square.
     let thumb = (inner.h - TITLE_H - GAP - GAP - TILES - GAP - 52.0).clamp(100.0, THUMB);
     let pic = Rect::new(inner.x, inner.y + TITLE_H + GAP, thumb, thumb);
-    thumb_fill(ui, pic, s, &job.filename, job.height_fraction() as f32);
-    let nums = Rect::new(pic.right() + 16.0, pic.y, inner.right() - pic.right() - 16.0, thumb);
-    // The 52 px figure's row is 52.47 tall with the 20 px % on its baseline; then the bar and two 26 px lines, closer
-    // beside a smaller picture.
-    let (gap, row) = if thumb < THUMB { (5.0, 24.0) } else { (8.0, 26.0) };
-    let block = 52.47 + gap + 10.0 + gap + row + gap + row;
-    let mut y = nums.y + (nums.h - block) / 2.0;
-    let pct = format!("{:.0}", (job.progress() * 100.0).floor());
-    let pct_w = widgets::text_runs(
-        ui,
-        nums.x,
-        baseline(y, 52.0, 52.0),
-        &[(&pct, TextStyle::new(52.0, BOLD), ink, 0.0), ("%", TextStyle::new(21.0, BOLD), ink_3, 6.0)],
-    );
-    advance_pill(ui, s, Rect::new(nums.x + pct_w, y, nums.w - pct_w, 52.47));
-    y += 52.47 + gap;
-    widgets::bar(ui, Rect::new(nums.x, y, nums.w, 10.0), job.progress() as f32);
-    y += 10.0 + gap;
-    let line = TextStyle::new(LINE, SEMIBOLD);
-    let base = baseline(y, row, LINE);
-    match (job.current_layer, job.total_layers) {
-        (Some(c), Some(total)) if total > 0 => {
-            let now = say!(s.language(), "screen.layer_n", layer = c);
-            let of = format!("/ {total}");
-            widgets::text_runs(ui, nums.x, base, &[(&now, line, ink, 0.0), (&of, line, ink_3, 5.0)]);
-        }
-        _ => {
-            let elapsed = format::duration(job.print_duration, s.language());
-            widgets::text_runs(ui, nums.x, base, &[(&elapsed, line, ink, 0.0), (ui.tr("printed"), line, ink_3, 5.0)]);
-        }
-    }
-    y += row + gap;
-    let chinese = s.language() == Language::Chinese;
-    let japanese = s.language() == Language::Japanese;
-    let left = job.remaining(meta).map(|t| format::duration(t, s.language())).unwrap_or_else(|| "—".into());
-    let left = if chinese {
-        format!("剩余 {left}")
-    } else if japanese {
-        format!("残り {left}")
-    } else {
-        left
-    };
-    let left_label = if chinese || japanese { "" } else { ui.tr("left") };
-    widgets::text_runs(ui, nums.x, baseline(y, row, LINE), &[(&left, line, ink, 0.0), (left_label, line, ink_3, 5.0)]);
-
     // The live tiles, or while paused, why the print paused on its own, or Klipper's message (VO UI's job card shows
-    // it while not printing).
+    // it while not printing). A reason too long for the tiles' place takes the picture's and the numbers' too.
     let tiles = Rect::new(inner.x, pic.bottom() + GAP, inner.w, TILES);
     let message = s.printer.text("print_stats", "message").trim().to_string();
     let resuming = s.printer.get("vo_pause_timeout", "resuming").as_bool() == Some(true);
     let paused = job.state == JobState::Paused && !resuming;
-    if let Some(reason) = paused.then(|| pause_reason(s)).flatten() {
-        pause_card(ui, tiles, &reason);
+    let reason = paused.then(|| pause_reason(s)).flatten();
+    let long = reason.as_ref().is_some_and(|reason| !pause_card_fits(ui, tiles, reason));
+    if !long {
+        progress(ui, inner, pic, s, job);
+    }
+    if let Some(reason) = reason {
+        let r = if long { Rect::new(inner.x, pic.y, inner.w, tiles.bottom() - pic.y) } else { tiles };
+        pause_card(ui, r, &reason);
     } else if paused && !message.is_empty() {
         message_box(ui, tiles, &message, false);
     } else if !paused && filament_measure::running(s) {
@@ -283,6 +241,56 @@ fn print_card(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job, view: &PrintVi
     let fits = buttons.iter().map(|(_, label, _, _)| label.width(ui)).sum::<f32>() <= available;
     let buttons = if fits { buttons } else { buttons_at(16.0) };
     widgets::button_row(ui, row, GAP, &buttons);
+}
+
+/// The picture filling up in `pic`, and the numbers beside it.
+fn progress(ui: &mut Ui<Action>, inner: Rect, pic: Rect, s: &State, job: &Job) {
+    let (ink, ink_3) = (ui.theme.ink, ui.theme.ink_3);
+    let (meta, thumb) = (s.job_meta(), pic.h);
+    thumb_fill(ui, pic, s, &job.filename, job.height_fraction() as f32);
+    let nums = Rect::new(pic.right() + 16.0, pic.y, inner.right() - pic.right() - 16.0, thumb);
+    // The 52 px figure's row is 52.47 tall with the 20 px % on its baseline; then the bar and two 26 px lines, closer
+    // beside a smaller picture.
+    let (gap, row) = if thumb < THUMB { (5.0, 24.0) } else { (8.0, 26.0) };
+    let block = 52.47 + gap + 10.0 + gap + row + gap + row;
+    let mut y = nums.y + (nums.h - block) / 2.0;
+    let pct = format!("{:.0}", (job.progress() * 100.0).floor());
+    let pct_w = widgets::text_runs(
+        ui,
+        nums.x,
+        baseline(y, 52.0, 52.0),
+        &[(&pct, TextStyle::new(52.0, BOLD), ink, 0.0), ("%", TextStyle::new(21.0, BOLD), ink_3, 6.0)],
+    );
+    advance_pill(ui, s, Rect::new(nums.x + pct_w, y, nums.w - pct_w, 52.47));
+    y += 52.47 + gap;
+    widgets::bar(ui, Rect::new(nums.x, y, nums.w, 10.0), job.progress() as f32);
+    y += 10.0 + gap;
+    let line = TextStyle::new(LINE, SEMIBOLD);
+    let base = baseline(y, row, LINE);
+    match (job.current_layer, job.total_layers) {
+        (Some(c), Some(total)) if total > 0 => {
+            let now = say!(s.language(), "screen.layer_n", layer = c);
+            let of = format!("/ {total}");
+            widgets::text_runs(ui, nums.x, base, &[(&now, line, ink, 0.0), (&of, line, ink_3, 5.0)]);
+        }
+        _ => {
+            let elapsed = format::duration(job.print_duration, s.language());
+            widgets::text_runs(ui, nums.x, base, &[(&elapsed, line, ink, 0.0), (ui.tr("printed"), line, ink_3, 5.0)]);
+        }
+    }
+    y += row + gap;
+    let chinese = s.language() == Language::Chinese;
+    let japanese = s.language() == Language::Japanese;
+    let left = job.remaining(meta).map(|t| format::duration(t, s.language())).unwrap_or_else(|| "—".into());
+    let left = if chinese {
+        format!("剩余 {left}")
+    } else if japanese {
+        format!("残り {left}")
+    } else {
+        left
+    };
+    let left_label = if chinese || japanese { "" } else { ui.tr("left") };
+    widgets::text_runs(ui, nums.x, baseline(y, row, LINE), &[(&left, line, ink, 0.0), (left_label, line, ink_3, 5.0)]);
 }
 
 /// Whose pressure advance prints, at the right of `r` where it fits: the filament's, measured on this printer, or the
@@ -452,6 +460,11 @@ pub fn pause_reason(s: &State) -> Option<PauseReason> {
                 error,
             });
         }
+        "box_buffer" => (
+            s.language().text("The Box isn't feeding filament"),
+            s.language().text("Its buffer hasn't asked for filament, so the nozzle has likely run dry. The buffer is the spring-loaded part after the Box's hub, where the slots' tubes join. Check it for stuck filament or a loose wire, and that it springs back. Then hold it where tight filament pulls it. If the Box pushes filament, resume. If not, the buffer's switch or wiring has failed, so cancel and print from the external spool until it's fixed.")
+                .into(),
+        ),
         "step_loss" => (
             s.language().text("A motor slipped"),
             s.language().text("The toolhead may be off position. Resume homes X and Y first.")
@@ -473,26 +486,48 @@ pub fn pause_reason(s: &State) -> Option<PauseReason> {
     Some(PauseReason { title, body, error })
 }
 
+/// The pause card's title and text sizes, largest first: the VO screen's for a card with room, and for the tiles'
+/// place the next ones, down to VO UI's.
+const PAUSE_SIZES: [(f32, f32); 3] = [(18.0, 16.0), (15.0, 13.5), (14.0, 12.0)];
+
+/// How many lines of text `size` tall `inner` holds under the pause card's title.
+fn pause_lines(inner: Rect, title: f32, size: f32) -> usize {
+    (((inner.h - title * 1.25) / (size * 1.25)).floor() as usize).max(1)
+}
+
+/// The first of `sizes` at which the whole reason fits `r`.
+fn pause_size(ui: &Ui<Action>, r: Rect, reason: &PauseReason, sizes: &[(f32, f32)]) -> Option<(f32, f32)> {
+    let inner = r.inset_xy(12.0, 7.0);
+    sizes.iter().copied().find(|&(title, size)| {
+        let room = pause_lines(inner, title, size);
+        let room = room - (reason.error.is_some() && room > 1) as usize;
+        widgets::wrap(ui, &reason.body, &TextStyle::new(size, 400), inner.w, room + 1).len() <= room
+    })
+}
+
+/// The sizes the pause card takes in `r`: the largest only where it has more room than the tiles' place.
+fn pause_sizes(r: Rect) -> &'static [(f32, f32)] {
+    if r.h > TILES {
+        &PAUSE_SIZES
+    } else {
+        &PAUSE_SIZES[1..]
+    }
+}
+
+/// Whether the pause card shows the whole reason in `r`.
+fn pause_card_fits(ui: &Ui<Action>, r: Rect, reason: &PauseReason) -> bool {
+    pause_size(ui, r, reason, pause_sizes(r)).is_some()
+}
+
 /// The pause card in the warning color: the reason, what to do, and the printer's error, centred in `r`.
 fn pause_card(ui: &mut Ui<Action>, r: Rect, reason: &PauseReason) {
     let t = ui.theme;
     ui.push(Step::Box { r, radius: 8.0, fill: t.warn_tint, ring: None });
     let inner = r.inset_xy(12.0, 7.0);
-    // At VO UI's sizes where the reason needs more lines than the card has at the VO screen's.
-    let lay_out = |title: f32, size: f32| {
-        let (title_h, line_h) = (title * 1.25, size * 1.25);
-        let room = (((inner.h - title_h) / line_h).floor() as usize).max(1);
-        let error = reason.error.as_ref().filter(|_| room > 1);
-        let room = room - error.is_some() as usize;
-        let body = widgets::wrap(ui, &reason.body, &TextStyle::new(size, 400), inner.w, room + 1);
-        (title, size, error, body.len() <= room)
-    };
-    let (title, size, error, _) = match lay_out(15.0, 13.5) {
-        fits @ (.., true) => fits,
-        _ => lay_out(14.0, 12.0),
-    };
+    let (title, size) = pause_size(ui, r, reason, pause_sizes(r)).unwrap_or(PAUSE_SIZES[2]);
     let (title_h, line_h, style) = (title * 1.25, size * 1.25, TextStyle::new(size, 400));
-    let room = (((inner.h - title_h) / line_h).floor() as usize).max(1);
+    let room = pause_lines(inner, title, size);
+    let error = reason.error.as_ref().filter(|_| room > 1);
     let body = widgets::wrap(ui, &reason.body, &style, inner.w, room - error.is_some() as usize);
     let lines = body.len() + error.is_some() as usize;
     let mut y = inner.center_y() - (title_h + lines as f32 * line_h) / 2.0;

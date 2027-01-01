@@ -267,6 +267,8 @@
   "home.pause_layer.command",
   "home.pause_layer.layer",
   "home.pause_layer.title",
+  "home.pause_reason.box_buffer.body",
+  "home.pause_reason.box_buffer.title",
   "home.pause_reason.box_step.title",
   "home.pause_reason.external_runout.body",
   "home.pause_reason.external_runout.title",
