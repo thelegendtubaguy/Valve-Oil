@@ -64,9 +64,8 @@ class ClosedLoopWatch:
             status = driver.get_status(eventtime)
             version = status.get("stepper_version")
             state = status.get("stepper_state")
-            upgrade = status.get("upgrade_status") or {}
             answering = bool(version) and state not in NOT_ANSWERING
-            if answering or upgrade.get("is_upgrading"):
+            if answering:
                 if axis in self.warned:
                     logging.info("vo_closed_loop_watch: %s closed-loop driver"
                                  " answered after %.0f s: version %s, state %s",

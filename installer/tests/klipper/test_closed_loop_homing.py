@@ -6,14 +6,18 @@ import types
 import unittest
 
 from installer.tests.helpers import load_source
-from installer.tests.klipper.closed_loop_drivers import ADDRS, HARDWARE_1_3, VERSION_13, VERSION_15, Driver, Printer
+from installer.tests.klipper.closed_loop_drivers import ADDRS, HARDWARE_1_3, VERSION_13, VERSION_15, Driver, Printer, \
+    driver_module
 from installer.tests.klipper.test_homing_guard import AXES, Endstop, Stepper, homing_guard
 from installer.tests.klipper_fakes import KLIPPY
 
-closed_loop = load_source("vo_test_closed_loop", KLIPPY / "extras/closed_loop.py")
 OTHER = {"x": "y", "y": "x"}
 MOTORS_OFF = "SET_STEPPER_ENABLE STEPPER=stepper_x ENABLE=0\nSET_STEPPER_ENABLE STEPPER=stepper_y ENABLE=0"
 RIGHT = {"run_current": 1500, "home_current": 700, "microsteps": 32, "trigger": (400, 4), "tlr_error": 0}
+
+
+def setUpModule():
+    driver_module()     # Skips it all without the library
 
 
 class Toolhead:
@@ -303,15 +307,6 @@ class ClosedLoopHomingTest(unittest.TestCase):
                 self.assertIn(0x3b, printer.bus.functions(axis, since))
                 printer.gcode("G28 X Y")
                 self.assert_homed(printer, ["x", "x", "y", "y"])
-
-    def test_a_home_during_an_update_is_refused_and_sends_nothing(self) -> None:
-        for guard in (True, False):
-            for axis in ADDRS:
-                printer = started(guard=guard)
-                printer.bus.mark_upgrading(ADDRS[axis])
-                since = printer.reactor.now
-                self.refused(printer, "G28 X", "The %s motor's driver is getting new firmware" % axis.upper())
-                self.assertEqual(printer.bus.functions(since=since), [])
 
     def test_drivers_without_the_long_settings_reply(self) -> None:
         for guard in (True, False):

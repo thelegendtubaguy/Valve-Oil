@@ -16,8 +16,8 @@ tree beside c_helper.so (installer/runtime/klipper_tree.py) and Klipper's Python
 builds in a target directory of its own with `-C target-feature=-crt-static`, since a musl target makes no shared
 library while linking statically, and that flag reaches no other build. The crate uses no C library of its own, so the
 library needs none. The build fails unless it names no shared library it needs, exports only `vo_bulk_`,
-`vo_sweep_` and `vo_aht20_` functions, and leaves to the process that loads it only the symbols in LIBRARY_UNDEFINED, which glibc
-provides or which are weak and may stay unset.
+`vo_sweep_`, `vo_aht20_`, `vo_mbus_`, `vo_cld_` and `vo_cuc_` functions, and leaves to the process that loads it only
+the symbols in LIBRARY_UNDEFINED, which glibc provides or which are weak and may stay unset.
 
 Docker runs the arm64 image natively on an Apple silicon Mac or an arm64 Linux runner, and through emulation
 elsewhere. Crate downloads are kept in ~/.cache/valve-oil/cargo (`VO_CACHE_DIR` moves it), and the last KEEP builds in
@@ -49,7 +49,7 @@ LIBRARY = "vo_klippy.so"
 KEEP = 10
 LIBRARY_PACKAGE = "vo-klippy"
 # The library's functions Klipper calls through cffi, and the only symbols it may export.
-LIBRARY_EXPORT_PREFIXES = ("vo_bulk_", "vo_sweep_", "vo_aht20_")
+LIBRARY_EXPORT_PREFIXES = ("vo_bulk_", "vo_sweep_", "vo_aht20_", "vo_mbus_", "vo_cld_", "vo_cuc_")
 # What the library may leave to the process that loads it: the memory functions LLVM calls for copies, fills and
 # comparisons, and getauxval, which compiler-builtins' atomics read the CPU's features with, all of them glibc's in
 # Klipper's Python; and the weak hooks in gcc's crtbeginS.o, which stay unset where nothing provides them.

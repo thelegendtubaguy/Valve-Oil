@@ -601,6 +601,7 @@ class Printer:
             for stepper in (self.x, self.y):
                 axis = stepper.name[-1]
                 driver = self.cl_drivers[stepper.name] = drivers[axis]
+                self.cl.register_driver(self.bus_config, driver.addr, axis)
                 driver.steps = stepper.get_mcu_position
                 self.objects["closed_loop " + axis] = ClosedLoop(self.cl, driver)
                 self.enable_lines[stepper.name].driver = driver

@@ -1,15 +1,16 @@
 [package]
 name = "vo-klippy"
-description = "A library Klippy loads with cffi to decode accelerometer bulk data, plan resonance test moves, and read QIDI Box sensors outside Python"
+description = "A library Klippy loads with cffi to decode accelerometer bulk data, plan resonance test moves, read QIDI Box sensors, and run the X and Y motor drivers outside Python"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
 
-# The shared library Klippy loads, and an rlib for the unit tests.
+# Only the shared library Klippy loads. Cargo leaves link-time optimization out of a library that is an rlib too, and then
+# core's own objects are linked as they are, which need an unwinder Klipper's Python doesn't have.
 [lib]
-crate-type = ["cdylib", "rlib"]
+crate-type = ["cdylib"]
 doctest = false
 
 [lints]

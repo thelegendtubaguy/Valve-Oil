@@ -13,8 +13,7 @@ printer_warnings = load_extra("printer_warnings")
 
 class _Driver:
     def __init__(self):
-        self.status = {"stepper_version": None, "stepper_state": "not ready",
-                       "upgrade_status": {"is_upgrading": False, "percentage": 0.0, "status": "idle"}}
+        self.status = {"stepper_version": None, "stepper_state": "not ready"}
 
     def answer(self, version="03.01.10.15"):
         self.status.update(stepper_version=version, stepper_state="idle")
@@ -131,13 +130,6 @@ class ClosedLoopWatchTest(unittest.TestCase):
         [warning] = self.warnings()
         self.assertTrue(warning["message"].startswith("The X and Y closed-loop motor drivers have been silent or not ready"))
         self.assertIn("Check the X and Y motors' cables", warning["message"])
-
-    def test_a_driver_being_updated_is_left_alone(self) -> None:
-        self.ready()
-        self.objects["closed_loop x"].answer()
-        self.objects["closed_loop y"].status["upgrade_status"]["is_upgrading"] = True
-        self.run_for(120)
-        self.assertEqual(self.warnings(), [])
 
     def test_printers_without_closed_loop_drivers_do_nothing(self) -> None:
         del self.objects["closed_loop x"], self.objects["closed_loop y"]

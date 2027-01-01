@@ -1450,11 +1450,9 @@ system_optimizations:
         extras/box_protocol.so: {size: 1070032, sha256: 7283df8242f1e264953d70421d573708aa1b25548a7c437d5ad69002b17ec3b8}
         extras/box_rfid.so: {size: 883064, sha256: 6a196c69b79a70fe97eabfaeec84be9fbbd061a6bb7618fe773853f9a890fe78}
         extras/box_stepper.so: {size: 4395504, sha256: 58ee8c61bffc3d4e18edc9e56a326495b6a218348bbfb13f7a012a946039b0a5}
-        extras/cl_interface.so: {size: 275064, sha256: 6bb1aa52b15371f8122b9be3e1454b744e00c00990ab65b14bd05031ee23e378}
         extras/cs1237.cpython-39-aarch64-linux-gnu.so: {size: 1029424, sha256: 7beb56413a902356d0aee2d0580e820342083b3b7f7194d1f5d7217f4b7ff4b5}
         extras/hx711.cpython-39-aarch64-linux-gnu.so: {size: 737352, sha256: 8109cbbf207c0cca9707ae28d75444c8f9e4ef65bfa8e4d2bf7e7d4b12a37221}
         extras/multi_color_controller.so: {size: 5393928, sha256: b7e3bc21156fb9df9f5eea07f2c596a17c7ea5db852a36139ba9773160e43592}
-        extras/upgrade_motor.so: {size: 211544, sha256: e7a958f7e94be289a4c5d76fdff05d67fb0503370c3ce695c345243b03e726fe}
       # Max 4 01.01.07.02
       "01.01.07.02":
         extras/air.cpython-39-aarch64-linux-gnu.so: {size: 335288, sha256: 6d7af36d1061216b7aa5f1cd0eb9ae1c25158f8df9926ec7e69be7e411c67d69}
@@ -1468,11 +1466,9 @@ system_optimizations:
         extras/box_protocol.so: {size: 1070128, sha256: 9b5d18ac2b151317b2daed7abe79dc100d522c5fb16892ea41750172140efcf9}
         extras/box_rfid.so: {size: 883064, sha256: 6a196c69b79a70fe97eabfaeec84be9fbbd061a6bb7618fe773853f9a890fe78}
         extras/box_stepper.so: {size: 4394400, sha256: aedb3ea85c40d51d888acf148beb904c7b3175b20591c33606c0ccf774c38d75}
-        extras/cl_interface.so: {size: 275064, sha256: 6bb1aa52b15371f8122b9be3e1454b744e00c00990ab65b14bd05031ee23e378}
         extras/cs1237.cpython-39-aarch64-linux-gnu.so: {size: 1029424, sha256: 7beb56413a902356d0aee2d0580e820342083b3b7f7194d1f5d7217f4b7ff4b5}
         extras/hx711.cpython-39-aarch64-linux-gnu.so: {size: 737352, sha256: 8109cbbf207c0cca9707ae28d75444c8f9e4ef65bfa8e4d2bf7e7d4b12a37221}
         extras/multi_color_controller.so: {size: 5538208, sha256: f87e3141e1d4a6cc393b3fd6bc09f185490dd2cc641ac385eac74d91426d40a0}
-        extras/upgrade_motor.so: {size: 211544, sha256: e7a958f7e94be289a4c5d76fdff05d67fb0503370c3ce695c345243b03e726fe}
       # Plus 5 01.01.02.01
       "01.01.02.01":
         extras/air.cpython-39-aarch64-linux-gnu.so: {size: 335288, sha256: 6d7af36d1061216b7aa5f1cd0eb9ae1c25158f8df9926ec7e69be7e411c67d69}
@@ -1486,11 +1482,9 @@ system_optimizations:
         extras/box_protocol.so: {size: 1070032, sha256: 7283df8242f1e264953d70421d573708aa1b25548a7c437d5ad69002b17ec3b8}
         extras/box_rfid.so: {size: 883064, sha256: 6a196c69b79a70fe97eabfaeec84be9fbbd061a6bb7618fe773853f9a890fe78}
         extras/box_stepper.so: {size: 4382616, sha256: fc20d82a58b740c0d5e23a4043c23f3d2b9dcb386e72cda4e4619292331f6589}
-        extras/cl_interface.so: {size: 275064, sha256: 6bb1aa52b15371f8122b9be3e1454b744e00c00990ab65b14bd05031ee23e378}
         extras/cs1237.cpython-39-aarch64-linux-gnu.so: {size: 1029424, sha256: 7beb56413a902356d0aee2d0580e820342083b3b7f7194d1f5d7217f4b7ff4b5}
         extras/hx711.cpython-39-aarch64-linux-gnu.so: {size: 737352, sha256: 8109cbbf207c0cca9707ae28d75444c8f9e4ef65bfa8e4d2bf7e7d4b12a37221}
         extras/multi_color_controller.so: {size: 5393928, sha256: b7e3bc21156fb9df9f5eea07f2c596a17c7ea5db852a36139ba9773160e43592}
-        extras/upgrade_motor.so: {size: 211544, sha256: e7a958f7e94be289a4c5d76fdff05d67fb0503370c3ce695c345243b03e726fe}
       # Plus 5 01.01.02.02
       "01.01.02.02":
         extras/air.cpython-39-aarch64-linux-gnu.so: {size: 335288, sha256: 6d7af36d1061216b7aa5f1cd0eb9ae1c25158f8df9926ec7e69be7e411c67d69}
@@ -1504,11 +1498,9 @@ system_optimizations:
         extras/box_protocol.so: {size: 1070128, sha256: 9b5d18ac2b151317b2daed7abe79dc100d522c5fb16892ea41750172140efcf9}
         extras/box_rfid.so: {size: 883064, sha256: 6a196c69b79a70fe97eabfaeec84be9fbbd061a6bb7618fe773853f9a890fe78}
         extras/box_stepper.so: {size: 4380664, sha256: c622d664d8e2cdecf01d4347b7fbf5c96ba3ba25ff83adabb4c1b3c760f65401}
-        extras/cl_interface.so: {size: 275064, sha256: 6bb1aa52b15371f8122b9be3e1454b744e00c00990ab65b14bd05031ee23e378}
         extras/cs1237.cpython-39-aarch64-linux-gnu.so: {size: 1029424, sha256: 7beb56413a902356d0aee2d0580e820342083b3b7f7194d1f5d7217f4b7ff4b5}
         extras/hx711.cpython-39-aarch64-linux-gnu.so: {size: 737352, sha256: 8109cbbf207c0cca9707ae28d75444c8f9e4ef65bfa8e4d2bf7e7d4b12a37221}
         extras/multi_color_controller.so: {size: 5538208, sha256: f87e3141e1d4a6cc393b3fd6bc09f185490dd2cc641ac385eac74d91426d40a0}
-        extras/upgrade_motor.so: {size: 211544, sha256: e7a958f7e94be289a4c5d76fdff05d67fb0503370c3ce695c345243b03e726fe}
       # Smart 5 01.01.02.01
       "smart5-01.01.02.01":
         extras/air.cpython-39-aarch64-linux-gnu.so: {size: 335288, sha256: 6d7af36d1061216b7aa5f1cd0eb9ae1c25158f8df9926ec7e69be7e411c67d69}
@@ -1522,12 +1514,9 @@ system_optimizations:
         extras/box_protocol.so: {size: 1070032, sha256: e737641579b9a0a7b402dc08f8269dc4fc1665700c584aaea67fdcf8dd828add}
         extras/box_rfid.so: {size: 883064, sha256: ee9b9ac2304cb6502ea5fdf1ec039e3fe2bce23d40ca716858d5c40a3724ddbc}
         extras/box_stepper.so: {size: 4392424, sha256: 6adf93a01d6a8969e4bffa85d01d9130f503676aca65d77f130bb8e7e902df56}
-        extras/cl_interface.so: {size: 275064, sha256: 6bb1aa52b15371f8122b9be3e1454b744e00c00990ab65b14bd05031ee23e378}
         extras/cs1237.cpython-39-aarch64-linux-gnu.so: {size: 1029424, sha256: 7beb56413a902356d0aee2d0580e820342083b3b7f7194d1f5d7217f4b7ff4b5}
-        extras/cuc.so: {size: 285904, sha256: afcc4d7d6669f2430fc421776413d7b83ddcd586fce0cf89adc949df8f368372}
         extras/hx711.cpython-39-aarch64-linux-gnu.so: {size: 737352, sha256: 8109cbbf207c0cca9707ae28d75444c8f9e4ef65bfa8e4d2bf7e7d4b12a37221}
         extras/multi_color_controller.so: {size: 5341752, sha256: caee552ffb7734e7ef3fd3b861ef5bad6f22e2bdacdf34a586de21fdaf316370}
-        extras/upgrade_motor.so: {size: 211544, sha256: e7a958f7e94be289a4c5d76fdff05d67fb0503370c3ce695c345243b03e726fe}
       # Q2 01.01.03.04
       "q2-01.01.03.04":
         extras/air.cpython-39-aarch64-linux-gnu.so: {size: 335288, sha256: 6d7af36d1061216b7aa5f1cd0eb9ae1c25158f8df9926ec7e69be7e411c67d69}
@@ -1541,11 +1530,9 @@ system_optimizations:
         extras/box_protocol.so: {size: 1070128, sha256: 9b5d18ac2b151317b2daed7abe79dc100d522c5fb16892ea41750172140efcf9}
         extras/box_rfid.so: {size: 883064, sha256: 6a196c69b79a70fe97eabfaeec84be9fbbd061a6bb7618fe773853f9a890fe78}
         extras/box_stepper.so: {size: 3501552, sha256: a4605558372251f45408cffb9816ef1d597467cd7c2ec15c2e901d8ec16e2aed}
-        extras/cl_interface.so: {size: 275064, sha256: 6bb1aa52b15371f8122b9be3e1454b744e00c00990ab65b14bd05031ee23e378}
         extras/cs1237.cpython-39-aarch64-linux-gnu.so: {size: 1029424, sha256: 7beb56413a902356d0aee2d0580e820342083b3b7f7194d1f5d7217f4b7ff4b5}
         extras/hx711.cpython-39-aarch64-linux-gnu.so: {size: 737352, sha256: 8109cbbf207c0cca9707ae28d75444c8f9e4ef65bfa8e4d2bf7e7d4b12a37221}
         extras/multi_color_controller.so: {size: 5538208, sha256: f87e3141e1d4a6cc393b3fd6bc09f185490dd2cc641ac385eac74d91426d40a0}
-        extras/upgrade_motor.so: {size: 211544, sha256: e7a958f7e94be289a4c5d76fdff05d67fb0503370c3ce695c345243b03e726fe}
       # Q2C 01.01.03.04, the Q2's modules
       "q2c-01.01.03.04":
         extras/air.cpython-39-aarch64-linux-gnu.so: {size: 335288, sha256: 6d7af36d1061216b7aa5f1cd0eb9ae1c25158f8df9926ec7e69be7e411c67d69}
@@ -1559,11 +1546,9 @@ system_optimizations:
         extras/box_protocol.so: {size: 1070128, sha256: 9b5d18ac2b151317b2daed7abe79dc100d522c5fb16892ea41750172140efcf9}
         extras/box_rfid.so: {size: 883064, sha256: 6a196c69b79a70fe97eabfaeec84be9fbbd061a6bb7618fe773853f9a890fe78}
         extras/box_stepper.so: {size: 3501552, sha256: a4605558372251f45408cffb9816ef1d597467cd7c2ec15c2e901d8ec16e2aed}
-        extras/cl_interface.so: {size: 275064, sha256: 6bb1aa52b15371f8122b9be3e1454b744e00c00990ab65b14bd05031ee23e378}
         extras/cs1237.cpython-39-aarch64-linux-gnu.so: {size: 1029424, sha256: 7beb56413a902356d0aee2d0580e820342083b3b7f7194d1f5d7217f4b7ff4b5}
         extras/hx711.cpython-39-aarch64-linux-gnu.so: {size: 737352, sha256: 8109cbbf207c0cca9707ae28d75444c8f9e4ef65bfa8e4d2bf7e7d4b12a37221}
         extras/multi_color_controller.so: {size: 5538208, sha256: f87e3141e1d4a6cc393b3fd6bc09f185490dd2cc641ac385eac74d91426d40a0}
-        extras/upgrade_motor.so: {size: 211544, sha256: e7a958f7e94be289a4c5d76fdff05d67fb0503370c3ce695c345243b03e726fe}
   fluidd_filament_config:
     link: config/qidi_filament_config
     target: /home/qidi/QIDI_Client/resource/filament_config

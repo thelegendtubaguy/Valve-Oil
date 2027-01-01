@@ -363,6 +363,116 @@ defs_vo_klippy = """
     };
     int64_t vo_sweep_generate(const struct vo_sweep_gen *gen, double *out
         , uint64_t capacity);
+
+    struct vo_mbus_step {
+        uint32_t unanswered;
+        uint32_t len;
+        uint8_t data[48];
+        double wait;
+    };
+    struct vo_mbus_heard {
+        int32_t kind;
+        uint32_t address;
+        uint32_t ends;
+    };
+    size_t vo_mbus_bytes(void);
+    int32_t vo_mbus_init(void *state, size_t bytes);
+    int32_t vo_mbus_register(void *state, uint32_t address);
+    int32_t vo_mbus_add(void *state, const uint8_t *data, size_t len
+        , int32_t expects_reply);
+    int32_t vo_mbus_frame(uint32_t address, uint32_t function
+        , const uint8_t *data, size_t len, uint8_t *into);
+    int32_t vo_mbus_next(void *state, double now, struct vo_mbus_step *step);
+    int32_t vo_mbus_hear(void *state, double now, const uint8_t *data
+        , size_t len, struct vo_mbus_heard *heard);
+    void vo_mbus_stop(void *state);
+    const char *vo_mbus_message(int32_t code);
+
+    struct vo_cld_config {
+        uint32_t address;
+        uint32_t run_current;
+        uint32_t home_current;
+        uint32_t microstep;
+        uint32_t homing_trigger_sval;
+        uint32_t homing_trigger_eval;
+        uint32_t trigger_current;
+        uint32_t trigger_time;
+        uint32_t trigger_speed;
+        uint32_t batch;
+        double query_cycle;
+        uint8_t axis;
+    };
+    struct vo_cld_action {
+        int32_t kind;
+        uint32_t len;
+        double until;
+        uint8_t data[48];
+        char text[640];
+    };
+    struct vo_cld_status {
+        const char *state;
+        char version[16];
+        char hardware[8];
+        int32_t answers;
+        int32_t has_temperature;
+        int32_t temperature;
+        int32_t has_faults;
+        char faults[96];
+    };
+    size_t vo_cld_bytes(void);
+    size_t vo_cld_job_bytes(void);
+    int32_t vo_cld_init(void *state, size_t bytes
+        , const struct vo_cld_config *config);
+    int32_t vo_cld_begin(void *state, void *job, size_t bytes, int32_t kind
+        , uint32_t command, double first, double second);
+    int32_t vo_cld_step(void *job, double now, int32_t stopped
+        , const uint8_t *reply, size_t len, struct vo_cld_action *action);
+    int32_t vo_cld_hear(void *state, int32_t stopped, const uint8_t *data
+        , size_t len, struct vo_cld_action *action);
+    int32_t vo_cld_status(void *state, struct vo_cld_status *status);
+    int32_t vo_cld_homes(void *state);
+    void vo_cld_set_homes(void *state, int32_t homes);
+    void vo_cld_motor_off(void *state);
+    int32_t vo_cld_is_set_up(void *state);
+    double vo_cld_ready(void *state, double now);
+    const char *vo_cld_command_name(uint32_t command);
+    const char *vo_cld_command_help(uint32_t command);
+    const char *vo_cld_command_value(uint32_t command, uint32_t value
+        , uint32_t *highest);
+
+    struct vo_cuc_options {
+        int32_t motor;
+        int32_t microsteps;
+        double current;
+        double threshold;
+        double gains[6];
+    };
+    struct vo_cuc_numbers {
+        uint32_t motor;
+        uint32_t microsteps;
+        uint32_t current;
+        uint32_t after_restart;
+        uint32_t threshold;
+        uint32_t gains[6];
+    };
+    struct vo_cuc_touches {
+        uint32_t short_ones;
+    };
+    struct vo_cuc_touch {
+        int32_t reason;
+        int32_t watching;
+        uint32_t clock;
+        uint64_t began;
+        uint64_t now;
+        double frequency;
+    };
+    int32_t vo_cuc_numbers(const struct vo_cuc_options *options
+        , struct vo_cuc_numbers *into);
+    int32_t vo_cuc_current(double amperes, uint32_t *into);
+    uint32_t vo_cuc_look(uint64_t began, uint64_t again);
+    int32_t vo_cuc_ended(struct vo_cuc_touches *touches
+        , const struct vo_cuc_touch *touch, uint64_t *clock);
+    const char *vo_cuc_message(int32_t code);
 """
 
 defs_all = [

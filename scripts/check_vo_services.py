@@ -28,6 +28,11 @@ LIBRARY_ENV = "VO_KLIPPY_LIB"
 # The Klipper tests with a class that runs only where LIBRARY_ENV names a build of the library
 LIBRARY_TESTS = ("installer.tests.klipper.test_aht20_f_native",
                  "installer.tests.klipper.test_bulk_sensor_native",
+                 "installer.tests.klipper.test_closed_loop",
+                 "installer.tests.klipper.test_closed_loop_drivers",
+                 "installer.tests.klipper.test_closed_loop_homing",
+                 "installer.tests.klipper.test_phase_correction",
+                 "installer.tests.klipper.test_step_loss_monitor",
                  "installer.tests.klipper.test_resonance_sweep_native")
 
 

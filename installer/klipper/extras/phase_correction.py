@@ -286,7 +286,7 @@ def _hex(data):
 
 class ClosedLoopAngle:
     """A motor's electrical angle from the Max 4's QIDI closed-loop driver,
-    asked through QIDI's cl_interface. At standstill the driver drives its
+    asked through cl_interface. At standstill the driver drives its
     coils at (position error - 3.125 * raw encoder count) mod 1024, which is 8
     times its step count mod 128. The position error is 51200 counts a turn,
     the encoder 16384, and the encoder runs against the steps."""
@@ -342,9 +342,6 @@ class ClosedLoopAngle:
     def _send(self, body):
         frame = [0xfa, self.addr] + list(body)
         frame.append(sum(frame) & 0xff)
-        upgrading = getattr(self.cl, "is_any_upgrading", None)
-        if callable(upgrading) and upgrading():
-            raise DriverError("a closed-loop driver upgrade is running")
         self.cl.send_command(self.addr, bytes(frame))
 
     def _query(self, body, length=None, tries=1):
@@ -395,7 +392,7 @@ class ClosedLoopAngle:
         addrs = getattr(self.cl, "name2addr", None)
         addr = addrs.get(self.axis) if isinstance(addrs, dict) else None
         if not isinstance(addr, int):
-            raise DriverError("QIDI's cl_interface has no %s driver."
+            raise DriverError("cl_interface has no %s driver."
                               % (self.axis.upper(),))
         self.addr = addr
         name = self.name()
@@ -838,7 +835,7 @@ class PhaseCorrection(tuning_session.TuningSession):
         self._update_status()
 
     def _closed_loop_source(self, name, stepper):
-        """The closed-loop angle source of a stepper QIDI's cl_interface
+        """The closed-loop angle source of a stepper cl_interface
         drives, or None."""
         cl = self.printer.lookup_object("cl_interface", None)
         if cl is None or not callable(getattr(cl, "send_command", None)) \

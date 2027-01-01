@@ -1816,8 +1816,7 @@ class ClosedLoop:
             if command not in gcode.ready_gcode_handlers:
                 gcode.register_command(command, lambda gcmd: None)
         self.status = {"stepper_version": "03.01.10.13", "stepper_hd_version": "9.1", "version_ok": True,
-                       "stepper_state": "idle",
-                       "upgrade_status": {"is_upgrading": False, "percentage": 0., "status": ""}}
+                       "stepper_state": "idle"}
 
     def get_status(self, eventtime=None):
         return dict(self.status)
@@ -1837,10 +1836,9 @@ class StepperDriver:
 
 
 class BoardControl:
-    """The Smart 5's cuc.so for one motor: SET_CUC_CURRENT and its other settings commands, which move nothing
-    (qidi-platform.md, Smart 5 Klipper and stock configuration)."""
+    """The Smart 5's cuc.py for one motor: its commands, which move nothing. installer/tests/motors/ runs the module."""
 
-    COMMANDS = ("SET_CUC_CURRENT", "CUC_READ", "CUC_LOG", "CUC_SET_THRESH", "CUC_TEST_EN", "CUC_TEST_CLOSE")
+    COMMANDS = ("SET_CUC_CURRENT", "CUC_READ")
 
     def __init__(self, printer):
         gcode = printer.lookup_object("gcode")

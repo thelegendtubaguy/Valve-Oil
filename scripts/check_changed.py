@@ -114,6 +114,13 @@ CHECKS = (
                  "klipper/klippy/extras/verify_heater.py", "installer/klipper/extras/box_heater_refresh.py",
                  "installer/tests/klipper/box_sensor.py", "installer/tests/klipper/aht20_f_recording.json",
                  "installer/tests/klipper/test_*_native.py",
+                 # The Max 4's motor drivers
+                 "klipper/klippy/extras/cl_interface.py", "klipper/klippy/extras/closed_loop.py",
+                 "klipper/klippy/extras/homing.py", "installer/klipper/extras/homing_guard.py",
+                 "installer/klipper/extras/phase_correction.py", "installer/klipper/extras/closed_loop_watch.py",
+                 "installer/klipper/extras/step_loss_monitor.py", "installer/tests/klipper/test_step_loss_monitor.py",
+                 "installer/tests/klipper/closed_loop_*", "installer/tests/klipper/test_closed_loop*.py",
+                 "installer/tests/klipper/test_homing_guard.py", "installer/tests/klipper/test_phase_correction.py",
                  "LICENSES/vo-services-crates.txt",
                  # Built into the VO screen.
                  "scripts/fonts/Montserrat-VF.ttf", "scripts/fonts/NotoSansSC-VF.ttf", "scripts/fonts/MPLUS1-VF.ttf", "ui/public/favicon.svg",
@@ -125,6 +132,14 @@ CHECKS = (
     Check("shares", (PY, "scripts/check_shares.py"),
           paths=("rust/crates/vo-share/", "rust/vo-services/src/shares/", "scripts/check_shares.py"),
           ignore=("*.md",), lane="rust", real_time=True),
+    # The Max 4's and Smart 5's motor modules against what QIDI's did. It needs the printers' build of vo_klippy.so, so CI
+    # runs it where it builds that.
+    Check("motors", (PY, "scripts/check_motors.py"),
+          paths=("rust/crates/vo-klippy/", "klipper/klippy/vo_klippy.py", "klipper/klippy/mcu.py", "klipper/klippy/stepper.py",
+                 "klipper/klippy/chelper/", "klipper/klippy/extras/cl_interface.py", "klipper/klippy/extras/closed_loop.py",
+                 "klipper/klippy/extras/homing.py", "klipper/printers/", "installer/klipper/extras/homing_guard.py",
+                 "installer/tests/motors/", "installer/tests/klipper/closed_loop_drivers.py", "scripts/check_motors.py"),
+          ignore=("*.md",), lane="rust"),
     # Moonruster in place of QIDI's Moonraker, both under systemd, and Moonruster's license notices. It runs where CI builds
     # the program, as the network share's check does.
     Check("moonruster", (PY, "scripts/check_moonruster.py"),

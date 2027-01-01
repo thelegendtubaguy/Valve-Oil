@@ -10,30 +10,24 @@
 #
 # During every X and Y homing move this module asks the other motor's driver
 # for its position error (function 0x39, the commanded angle minus the encoder
-# angle, 51200 counts per motor turn) as often as QIDI's cl_interface queue
-# answers. The Max 4 is CoreXY, so both motors turn for either axis and both
-# stop when the toolhead does. The homing motor's own driver can't be asked:
-# answering during a touch makes it report the end of the axis early, in the
-# middle of the bed. A touch that ends normally leaves the motor at most about
-# a cycle of 1024 counts behind. When the motor falls TRIP_CYCLES behind where
-# it was at the start of the move, it is held, so the module ends the move the
-# way Klipper ends a homing move that runs out of time: it triggers the
-# endstop's trsync from the host, and the mainboard stops the X and Y motors at
-# once. Klipper then reports "No trigger on x after full movement", and QIDI's
-# homing (Valve Oil's homing.py) asks take_stop() whether this module stopped
-# the move, backs off, and homes again.
+# angle, 51200 counts per motor turn) as often as the drivers' bus
+# (cl_interface) answers. The Max 4 is CoreXY, so both motors turn for either
+# axis and both stop when the toolhead does. The homing motor's own driver
+# can't be asked: answering during a touch makes it report the end of the axis
+# early, in the middle of the bed. A touch that ends normally leaves the motor
+# at most about a cycle of 1024 counts behind. When the motor falls TRIP_CYCLES
+# behind where it was at the start of the move, it is held, so the module ends
+# the move the way Klipper ends a homing move that runs out of time: it
+# triggers the endstop's trsync from the host, and the mainboard stops the X
+# and Y motors at once. Klipper then reports "No trigger on x after full
+# movement", and QIDI's homing (Valve Oil's homing.py) asks take_stop() whether
+# this module stopped the move, backs off, and homes again.
 #
 # The guard can only watch while the driver answers. When SILENT_LIMIT
 # questions in a row go unanswered during a touch, about half a second, it
 # stops the move the same way, and homing fails without trying again: the
 # toolhead can be anywhere, and a bus that stopped answering won't start again
 # between two touches.
-#
-# While QIDI's UPGRADE_MOTOR updates a closed-loop driver's firmware, the
-# guard asks nothing: QIDI's G-code returns before the transfer ends, and a
-# question sent into the transfer can corrupt it. It checks cl_interface's
-# is_any_upgrading() when a move starts and before each question, and a touch
-# it can't watch homes as QIDI's does, without the guard.
 #
 # Before each touch, QIDI's homing queues the frames that put the drivers in
 # homing mode (0x55 homing state to both, 0x56 homing mode to the homing
@@ -43,9 +37,7 @@
 # which waits until both drivers have acknowledged them, then asks the homing
 # driver (0xF2, firmware 03.01.10.15) until it reports its detector armed and
 # started, at rest, and not yet fired. When that doesn't happen it arms once
-# more, then fails homing before the toolhead moves. It also refuses to home
-# while a closed-loop motor firmware upgrade runs, since QIDI's code then
-# drops the frames without a word.
+# more, then fails homing before the toolhead moves.
 #
 # Each move logs one line with what the driver reported, so a touch that went
 # wrong can be told from one that didn't. On by default; the saved variable
@@ -98,7 +90,7 @@ READ_HOMING = 0xF2
 # Driver firmware known to answer 0xF2; others are checked by their
 # acknowledgements only.
 READ_HOMING_FIRMWARE = ("03.01.10.15",)
-# How long to wait for the three acknowledgements. QIDI's queue sends one
+# How long to wait for the three acknowledgements. The bus sends one
 # frame at a time and gives up on a reply after 0.5 s; on the Max 4 all three
 # arrive within about 20 ms, or 210 ms on QIDI's mainboard firmware, which
 # holds each one back 50 ms.
@@ -205,9 +197,6 @@ class Touch:
         self.first_reply = None
         # Why the guard stopped the move: "behind" or "silent".
         self.stopped = None
-        # A motor firmware upgrade started during the move, so the guard
-        # stopped asking.
-        self.upgrading = False
 
 
 class HomingGuard:
@@ -219,7 +208,7 @@ class HomingGuard:
         self.rotation_distance = {}
         self.timer = None
         self.touch = None
-        # (touch, send time) of the request in flight. QIDI's queue answers
+        # (touch, send time) of the request in flight. The bus answers
         # one request at a time, so a reply to a request from an earlier move
         # can arrive during the next one, and is dropped.
         self.waiting = None
@@ -281,17 +270,6 @@ class HomingGuard:
             return True
         return _is_true(variables[ENABLE_VARIABLE])
 
-    def _upgrading(self):
-        """Whether QIDI is updating a closed-loop driver's firmware."""
-        upgrading = getattr(self.cl, "is_any_upgrading", None)
-        if not callable(upgrading):
-            return False
-        try:
-            return bool(upgrading())
-        except Exception:
-            logging.exception("vo_homing_guard: motor upgrade check failed")
-            return False
-
     def _axis_pos(self, name):
         try:
             return float(self.toolhead.get_position()[STEPPERS.index(name)])
@@ -328,11 +306,6 @@ class HomingGuard:
                 logging.warning("vo_homing_guard: this Klipper's endstop has no"
                                 " trsync the guard can trigger; guard off")
             return
-        if self._upgrading():
-            logging.warning("vo_homing_guard: %s homing move not watched, a"
-                            " closed-loop motor firmware upgrade is running",
-                            name.upper())
-            return
         self.touch = Touch(name, trsyncs, self.reactor.monotonic())
         self.touch.start_pos = self._axis_pos(name)
         self.reactor.update_timer(self.timer, self.reactor.NOW)
@@ -368,14 +341,7 @@ class HomingGuard:
     # -------------------------------------------------------------- polling
     def _poll(self, eventtime):
         touch = self.touch
-        if touch is None or touch.stopped or touch.upgrading:
-            return self.reactor.NEVER
-        if self._upgrading():
-            # Asking now would send a question into the firmware transfer.
-            touch.upgrading = True
-            logging.warning("vo_homing_guard: stopped watching the %s homing"
-                            " move, a closed-loop motor firmware upgrade"
-                            " started", touch.name.upper())
+        if touch is None or touch.stopped:
             return self.reactor.NEVER
         if self.waiting is not None:
             sent = self.waiting[1]
@@ -435,7 +401,7 @@ class HomingGuard:
             if self.touch is not None and not self.touch.stopped:
                 self.reactor.update_timer(self.timer, self.reactor.NOW)
             return
-        if touch.stopped or touch.upgrading:
+        if touch.stopped:
             return
         now = self.reactor.monotonic()
         touch.reads += 1
@@ -587,11 +553,6 @@ class HomingGuard:
             self.arming -= 1
 
     def _arm(self, name, run_arm):
-        if self._upgrading():
-            raise self.printer.command_error(
-                "A closed-loop motor firmware upgrade is running, so homing %s"
-                " stopped before moving. Home again once it has finished."
-                % (name.upper(),))
         reason = None
         for attempt in range(ARM_ATTEMPTS):
             before = None
@@ -656,9 +617,7 @@ class HomingGuard:
                     touch.name.upper(),
                     {"behind": "stopped by the guard",
                      "silent": "stopped by the guard, no answer"}.get(
-                         touch.stopped,
-                         "ended, unwatched after a motor upgrade started"
-                         if touch.upgrading else "ended"),
+                         touch.stopped, "ended"),
                     travel,
                     touch.reads, touch.driver.upper(), touch.unanswered, first,
                     baseline,

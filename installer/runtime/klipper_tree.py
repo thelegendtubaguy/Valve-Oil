@@ -44,7 +44,7 @@ TREE_ROOT = "/home/qidi/vo-klipper"
 CHELPER_PAYLOAD_SUBDIR = "system/klipper_tree"
 CHELPER_PAYLOAD = Path(__file__).resolve().parents[1] / CHELPER_PAYLOAD_SUBDIR / "c_helper.so"
 # klipper/klippy/chelper's sources and the library scripts/build_klipper_chelper.py builds from them.
-CHELPER_SOURCES_SHA256 = "a832b8ea68cc0bf8f8b19345ee6a99a462097274c1137a6be4a24e588cbe5d9b"
+CHELPER_SOURCES_SHA256 = "4b86fbd30cba41186d7b0a0e330705a1100bb1cdf4a4c36bd7eaf2391f7edd14"
 CHELPER_SHA256 = "00e42c1f4e3f81199c9ff1102b58a45bdc29323236575084397650bf7f94abcd"
 CHELPER_SIZE = 461768
 # Valve Oil's Rust library for Klipper, which scripts/build_vo_services.py builds from rust/crates/vo-klippy for the
@@ -67,9 +67,10 @@ QIDI_KLIPPY = "/home/qidi/klipper/klippy"
 QIDI_CHELPER = "chelper/c_helper.so"
 # QIDI's modules that no stock config, macro, or other module of QIDI's uses, by import path under klippy/. The tree
 # has none of them, whatever build the printer has. heater_feng is compiled only on Max 4s an earlier QIDI image left
-# it on.
+# it on. Only QIDI's own cl_interface used upgrade_motor, which writes the Max 4's motor driver firmware. A QIDI firmware
+# update does that with QIDI's Klipper (closed_loop_firmware.py).
 UNUSED_MODULES = frozenset({"extras/box_detect", "extras/heater_air", "extras/heater_air_core", "extras/heater_feng",
-                            "extras/motion_accuracy_calibration"})
+                            "extras/motion_accuracy_calibration", "extras/upgrade_motor"})
 # The config sections those modules served. An operator who added one needs QIDI's Klipper for it.
 UNUSED_SECTIONS = frozenset({"heater_air", "heater_feng", "motion_accuracy_calibration"})
 # What differs where QIDI's compiled modules aren't the ones the tree was checked with, in Klipper's log folder for the

@@ -91,8 +91,8 @@ On the Max 4, the toolhead top speed SHALL keep every CoreXY motor at or below 8
 The X/Y step-loss monitor SHALL be on unless its saved variable turns it off while recovery is off, and SHALL stay inert on printers that can't count slips. While on, it SHALL report an X or Y motor slip from the drivers' position error, measured against a baseline taken after each home, and SHALL send the drivers nothing but the position-error query. Correcting Klipper's position for a slip SHALL stay off until its own saved variable enables it.
 
 #### Scenario: Only position-error queries, one at a time
-- **WHEN** the monitor is on and X and Y are homed with their motors on, outside homing and driver firmware upgrades
-- **THEN** it sends each driver only the position-error query, through QIDI's closed-loop interface queue, with at most one of its requests outstanding
+- **WHEN** the monitor is on and X and Y are homed with their motors on, outside homing
+- **THEN** it sends each driver only the position-error query, through the closed-loop drivers' bus, with at most one of its requests outstanding
 - **AND** it takes each motor's baseline from a read at rest after every X/Y home, after `RESET_MOTOR_POSITION_ERROR`, and after every cutter strike
 
 #### Scenario: A read over the threshold is checked again at once
@@ -177,7 +177,7 @@ On printers with closed-loop X/Y drivers, `klippy.log` SHALL get no line for eac
 - **WHEN** a closed-loop X/Y driver answers a position-error query, the monitor's or another's
 - **THEN** `klippy.log` gets no `$0x39` line for it, and every reader of the reply still gets it
 - **AND** a driver's regular temperature replies get no line either
-- **AND** other replies are logged by their function code, such as `$0x37`, `$0x40`, `$0x55`, and `$0x56`, and so are each driver's version, setup, upgrades, faults, and silences
+- **AND** other replies are logged by their function code, such as `$0x37`, `$0x40`, `$0x55`, and `$0x56`, and so are each driver's version, setup, faults, and silences
 
 ### Requirement: Closed-loop drivers are set up before X and Y home
 On printers with closed-loop X/Y drivers, Valve Oil SHALL put each driver in working mode and give it the run current, homing current, microsteps and homing thresholds from `printer.cfg` as Klipper starts, and SHALL check what the driver then holds. Each X or Y home SHALL check both drivers again first, and SHALL NOT move X or Y while one doesn't answer. A driver that doesn't answer SHALL NOT keep Klipper from starting.
@@ -197,12 +197,12 @@ On printers with closed-loop X/Y drivers, Valve Oil SHALL put each driver in wor
 - **THEN** Klipper reports ready no more than 5 seconds later than it would have
 
 #### Scenario: A home finds a driver with other settings
-- **WHEN** X or Y homes and a driver holds other settings, because it wasn't answering as Klipper started, rebooted, had its firmware updated, or was left in homing mode
+- **WHEN** X or Y homes and a driver holds other settings, because it wasn't answering as Klipper started, rebooted, or was left in homing mode
 - **THEN** the driver is set up before X or Y moves, and the home goes on
 
 #### Scenario: A home finds a driver that doesn't answer
-- **WHEN** X or Y homes and a driver doesn't answer, or a driver's firmware is being updated
-- **THEN** the home fails before X or Y moves, with an error that names the driver and says to check its motor's cable, or to wait for the update
+- **WHEN** X or Y homes and a driver doesn't answer
+- **THEN** the home fails before X or Y moves, with an error that names the driver and says to check its motor's cable
 - **AND** this is so whether or not the homing guard is on
 
 #### Scenario: A home finds a driver that keeps its motor off
@@ -223,9 +223,32 @@ On printers with closed-loop X/Y drivers, Valve Oil SHALL put each driver in wor
 - **WHEN** a driver stops answering during a running or paused print and then answers again
 - **THEN** the print isn't stopped for it, and nothing is written to the driver until X or Y next homes
 
-#### Scenario: Driver firmware update
-- **WHEN** a driver's firmware is being updated
-- **THEN** neither driver is sent anything but the update, and the update's progress and result, and the driver's new version, are reported as QIDI's Klipper reports them
+#### Scenario: Klipper without Valve Oil's library
+- **WHEN** Klipper starts on a printer with closed-loop X/Y drivers and can't load `vo_klippy.so`
+- **THEN** Klipper still starts, sends the drivers nothing, and fails an X or Y home before it moves, with an error that says to reinstall Valve Oil
+
+### Requirement: One request at a time on the closed-loop drivers' bus
+On printers with closed-loop X/Y drivers, Valve Oil's Klipper SHALL have one request on the drivers' bus at a time and SHALL take a reply only when its start, length and checksum are right, its address is the asked driver's, and it names the asked function. A lost, late, short or damaged reply SHALL count as no answer and SHALL NOT stop Klipper.
+
+#### Scenario: A reply arrives damaged
+- **WHEN** a reply's checksum is wrong, or it is shorter than a whole reply, down to no bytes at all
+- **THEN** no module gets it, the request it came for counts as unanswered, and the next request goes out
+- **AND** Klipper keeps running, during a print or not
+
+#### Scenario: No reply comes
+- **WHEN** a driver says nothing for 0.5 s after a request
+- **THEN** the request counts as unanswered and the next one goes out
+
+#### Scenario: A late reply
+- **WHEN** a driver's reply comes after its time, while the other driver or another function is being asked
+- **THEN** it doesn't end that request, and whoever reads the reply it is still gets it
+
+### Requirement: Motor driver firmware isn't written
+Valve Oil's Klipper SHALL NOT send a closed-loop X/Y driver anything that starts its loader, whatever asks for it. QIDI's own Klipper, which stays on the printer, does that during a QIDI firmware update.
+
+#### Scenario: UPGRADE_MOTOR
+- **WHEN** `UPGRADE_MOTOR` or `UPGRADE_MOTOR_V13` is sent to Valve Oil's Klipper
+- **THEN** nothing is sent to the driver, and the console says so
 
 ### Requirement: Closed-loop drivers report their temperature and stored faults
 On printers with closed-loop X/Y drivers, Klipper's status SHALL give each driver's temperature in °C, with the motor on or off, and the faults stored in the driver. A driver that doesn't answer SHALL have neither, and SHALL NOT be shown with its last temperature or as having no faults. Reading them SHALL NOT delay a home or stop a print.
@@ -336,11 +359,6 @@ On printers with QIDI's closed-loop X/Y drivers, the X/Y homing guard SHALL stop
 - **WHEN** the saved variable `vo_homing_guard` is false, the move homes Z or probes, or the printer has no QIDI closed-loop X/Y drivers
 - **THEN** the guard sends the drivers nothing and homing behaves as without it
 
-#### Scenario: Motor firmware upgrade starts during a touch
-- **WHEN** QIDI's `cl_interface` reports a closed-loop motor firmware upgrade in progress (`is_any_upgrading()`) as an X or Y homing move starts, or before any position-error query during the move
-- **THEN** the guard sends the drivers nothing more during that move and doesn't stop it for unanswered queries
-- **AND** `klippy.log` gets one line for the move saying the guard isn't watching it because a motor upgrade is running
-
 ### Requirement: X/Y homing arm check
 On printers with QIDI's closed-loop X/Y drivers, while the X/Y homing guard is on, an X or Y homing touch SHALL start only once the drivers have confirmed QIDI's arm frames, asking the homing driver only while the toolhead is at rest.
 
@@ -355,10 +373,6 @@ On printers with QIDI's closed-loop X/Y drivers, while the X/Y homing guard is o
 - **WHEN** that confirmation doesn't come within the wait
 - **THEN** homing arms once more and the console says the driver didn't confirm homing mode and is being armed again
 - **AND** when the second arm isn't confirmed either, homing fails before the toolhead moves, with an error that names the axis and what was missing and asks to check the motor cables
-
-#### Scenario: Motor firmware upgrade running at the arm
-- **WHEN** QIDI's `cl_interface` reports a closed-loop motor firmware upgrade in progress as QIDI's homing arms the drivers for an X or Y touch
-- **THEN** homing fails before the toolhead moves, with an error saying a motor firmware upgrade is running
 
 ### Requirement: G28 with several X/Y axes homes each
 On Valve Oil's Klipper, a CoreXY `G28` that names several axes SHALL home each of them in turn, X, then Y, then Z, as upstream Klipper does. QIDI's Z homing retries SHALL apply to Z only.
@@ -467,6 +481,46 @@ On the Smart 5, Valve Oil's macros SHALL use the Smart 5's homing sequence, posi
 #### Scenario: Smart 5 slicer start keeps the prime line clear of the cutter
 - **WHEN** a print sliced with the project's Smart 5 OrcaSlicer or QIDI Studio pack starts
 - **THEN** its start path follows the Smart 5 start-print contract, with no chamber command, and the prime line stays at or left of X 160 whichever way it runs
+
+### Requirement: Smart 5 motor currents stay within limits
+On the Smart 5, whose mainboard drives the X, Y and Z motors itself and has no highest current, Valve Oil's Klipper SHALL give a motor only a current from 0.1 to 2.0625 A, and SHALL check every value of `[cuc x]`, `[cuc y]` and `[cuc z]` before the mainboard gets it.
+
+#### Scenario: A current outside the limits
+- **WHEN** `SET_CUC_CURRENT` has a `CURRENT` below 0.1 or above 2.0625, or one that isn't a number
+- **THEN** the command fails with an error that gives the limits, and the motor keeps its current
+
+#### Scenario: A value the mainboard can't use
+- **WHEN** Klipper starts with a motor number, microsteps, current, stall threshold, or gain in `[cuc x]` that the mainboard can't use
+- **THEN** Klipper doesn't start, and the error names the section and the value's limits
+- **AND** the mainboard isn't shut down for it
+
+#### Scenario: Klipper restarts during a home
+- **WHEN** Klipper restarts while X and Y have their homing current
+- **THEN** both motors get the current from `printer.cfg` as Klipper starts
+
+#### Scenario: Klipper without Valve Oil's library
+- **WHEN** Klipper starts on a Smart 5 and can't load `vo_klippy.so`
+- **THEN** Klipper still starts, gives the X, Y and Z motors no current, and fails an X or Y home with an error that says to reinstall Valve Oil
+
+### Requirement: Smart 5 X and Y home by motor stall
+On the Smart 5, an X or Y touch SHALL end where the mainboard saw the motor stall, and only when the mainboard's account of the touch agrees that it did. Anything else SHALL fail the home.
+
+#### Scenario: The motor stalls at the end of the axis
+- **WHEN** X or Y homes and its motor stalls
+- **THEN** the axis is taken to be where the toolhead was at the mainboard's time of the stall
+
+#### Scenario: The account of a touch is lost or can't be true
+- **WHEN** the mainboard doesn't answer how a touch ended, says it is still watching, or gives a time outside the touch
+- **THEN** the home fails with an error, X and Y don't count as homed, and the motors follow the next move
+
+#### Scenario: A motor looks stalled as soon as it turns
+- **WHEN** two touches of an axis in a row end within 0.02 s of their start
+- **THEN** the home fails after the second one, with an error that says the motor looks stalled as soon as it turns
+- **AND** the toolhead isn't moved away for another try
+
+#### Scenario: The mainboard's connection is lost during a touch
+- **WHEN** the mainboard hears nothing from Klipper during a touch
+- **THEN** it stops the motors by itself
 
 ### Requirement: Motors off between prints
 Valve Oil configuration SHALL turn the motors off with `M84` once nothing has moved or run for the minutes `vo_motors_off_minutes` sets, unless a print is running or paused, and the console SHALL say so. It SHALL NOT change heaters, fans, or QIDI's idle timeout, and SHALL NOT move the bed first.

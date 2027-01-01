@@ -19,7 +19,17 @@ SYMBOLS = ("vo_bulk_ring_bytes", "vo_bulk_ring_init", "vo_bulk_ring_sink",
            "vo_aht20_bytes", "vo_aht20_init", "vo_aht20_sink",
            "vo_aht20_step",
            "vo_sweep_bytes", "vo_sweep_init", "vo_sweep_append",
-           "vo_sweep_stop", "vo_sweep_generate")
+           "vo_sweep_stop", "vo_sweep_generate",
+           "vo_mbus_bytes", "vo_mbus_init", "vo_mbus_register",
+           "vo_mbus_add", "vo_mbus_frame", "vo_mbus_next", "vo_mbus_hear",
+           "vo_mbus_stop", "vo_mbus_message",
+           "vo_cld_bytes", "vo_cld_job_bytes", "vo_cld_init", "vo_cld_begin",
+           "vo_cld_step", "vo_cld_hear", "vo_cld_status", "vo_cld_homes",
+           "vo_cld_set_homes", "vo_cld_motor_off", "vo_cld_is_set_up",
+           "vo_cld_ready", "vo_cld_command_name", "vo_cld_command_help",
+           "vo_cld_command_value",
+           "vo_cuc_numbers", "vo_cuc_current", "vo_cuc_look",
+           "vo_cuc_ended", "vo_cuc_message")
 
 _tried = False
 _loaded = None
