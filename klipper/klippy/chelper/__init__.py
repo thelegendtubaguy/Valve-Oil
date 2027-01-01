@@ -708,6 +708,18 @@ defs_vo_klippy = """
         char text[320];
     };
     int32_t vo_zh_next(struct vo_zh_check *check, double height);
+
+    struct vo_exact_home {
+        double cycle[2];
+        double at[2];
+        double learned[2];
+        double seen[20][2];
+        uint32_t known;
+        uint32_t count;
+        int32_t action;
+        double off[2];
+    };
+    int32_t vo_exact_home(struct vo_exact_home *home);
 """
 
 defs_all = [

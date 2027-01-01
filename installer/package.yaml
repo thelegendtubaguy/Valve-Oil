@@ -484,6 +484,9 @@ install:
     - id: homing_guard
       source: "klipper/extras/homing_guard.py"
       destination: "klippy/extras/vo_homing_guard.py"
+    - id: exact_home
+      source: "klipper/extras/exact_home.py"
+      destination: "klippy/extras/vo_exact_home.py"
     - id: velocity_limit
       source: "klipper/extras/velocity_limit.py"
       destination: "klippy/extras/vo_velocity_limit.py"

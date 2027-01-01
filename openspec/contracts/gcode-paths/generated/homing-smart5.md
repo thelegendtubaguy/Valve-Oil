@@ -11,7 +11,7 @@ Contract: `openspec/contracts/gcode-paths/homing-smart5.path.json`
 
 Condition: `X, Y, and Z are homed, or Z alone before X and Y are; QIDI's single touches, then its checked second homings, Y first, straight forward from the chute`
 
-Source: `installer/klipper/printers/smart5/homing.cfg:120-131`
+Source: `installer/klipper/printers/smart5/homing.cfg:121-132`
 
 Direct visible macro calls in branch slice:
 
@@ -43,7 +43,7 @@ Forbidden patterns:
 
 Condition: `X and Y, or X alone with Y unhomed, are homed without Z; Y first, straight forward from the chute`
 
-Source: `installer/klipper/printers/smart5/homing.cfg:132-139`
+Source: `installer/klipper/printers/smart5/homing.cfg:133-140`
 
 Direct visible macro calls in branch slice:
 
@@ -70,7 +70,7 @@ Forbidden patterns:
 
 Condition: `X alone; with Y unhomed it is an X/Y home, Y first`
 
-Source: `installer/klipper/printers/smart5/homing.cfg:98-99`
+Source: `installer/klipper/printers/smart5/homing.cfg:99-100`
 
 Direct visible macro calls in branch slice:
 
@@ -85,7 +85,7 @@ Ordered invariants:
 
 Condition: `X alone with Y homed; straight forward out of the chute before X moves`
 
-Source: `installer/klipper/printers/smart5/homing.cfg:146-155`
+Source: `installer/klipper/printers/smart5/homing.cfg:147-156`
 
 Direct visible macro calls in branch slice:
 
@@ -111,7 +111,7 @@ Forbidden patterns:
 
 Condition: `the end of every homing request; nothing after it can raise and leave homing acceleration set`
 
-Source: `installer/klipper/printers/smart5/homing.cfg:163-164`
+Source: `installer/klipper/printers/smart5/homing.cfg:164-165`
 
 Direct visible macro calls in branch slice:
 

@@ -58,7 +58,7 @@ class Tree:
             if source.is_dir():  # The Max 4 has no files of its own
                 shutil.copytree(source, klippy, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.so"))
         shutil.copyfile(CHELPER, klippy / "chelper/c_helper.so")
-        for name in ("homing_guard",):
+        for name in ("homing_guard", "exact_home", "printer_state"):
             shutil.copyfile(REPO_ROOT / f"installer/klipper/extras/{name}.py", klippy / f"extras/vo_{name}.py")
         for name in (*QIDIS[printer], *IMPORTED[printer]) if qidi else ():
             folder = qidi_modules.folder() / qidi_modules.FIRMWARE[printer] / "extras"

@@ -50,7 +50,7 @@ Forbidden patterns:
 
 Condition: `every homing request; an axis a full home gave a made-up position counts as unhomed until a home finds it`
 
-Source: `installer/klipper/printers/q2/homing.cfg:76-100`
+Source: `installer/klipper/printers/q2/homing.cfg:77-101`
 
 Direct visible macro calls in branch slice:
 
@@ -65,7 +65,7 @@ Ordered invariants:
 
 Condition: `X alone with Y unhomed, or homed at a made-up position, takes the X and Y branch; X alone runs only with Y's position found`
 
-Source: `installer/klipper/printers/q2/homing.cfg:103-104`
+Source: `installer/klipper/printers/q2/homing.cfg:104-105`
 
 Direct visible macro calls in branch slice:
 
@@ -80,7 +80,7 @@ Ordered invariants:
 
 Condition: `every homing request; the mesh is measured from Z's zero, so an X/Y home keeps it while Z stays homed`
 
-Source: `installer/klipper/printers/q2/homing.cfg:107-114`
+Source: `installer/klipper/printers/q2/homing.cfg:108-115`
 
 Direct visible macro calls in branch slice:
 
@@ -97,7 +97,7 @@ Ordered invariants:
 
 Condition: `every X/Y home; logs how far the home moved the toolhead position and moves nothing`
 
-Source: `installer/klipper/printers/q2/homing.cfg:117-136`
+Source: `installer/klipper/printers/q2/homing.cfg:118-137`
 
 Direct visible macro calls in branch slice:
 
@@ -122,7 +122,7 @@ Forbidden patterns:
 
 Condition: `X, Y, and Z are homed, or Z alone before X and Y are; QIDI's Y, X, Y with a second X touch, Y first, straight forward from the chute's pocket`
 
-Source: `installer/klipper/printers/q2/homing.cfg:126-136`
+Source: `installer/klipper/printers/q2/homing.cfg:127-137`
 
 Direct visible macro calls in branch slice:
 
@@ -154,7 +154,7 @@ Forbidden patterns:
 
 Condition: `X and Y, or X alone with Y unhomed, are homed without Z; Y first, straight forward from the chute's pocket`
 
-Source: `installer/klipper/printers/q2/homing.cfg:137-144`
+Source: `installer/klipper/printers/q2/homing.cfg:138-145`
 
 Direct visible macro calls in branch slice:
 
@@ -181,7 +181,7 @@ Forbidden patterns:
 
 Condition: `Y alone without X or Z`
 
-Source: `installer/klipper/printers/q2/homing.cfg:145-149`
+Source: `installer/klipper/printers/q2/homing.cfg:146-150`
 
 Direct visible macro calls in branch slice:
 
@@ -203,7 +203,7 @@ Forbidden patterns:
 
 Condition: `X alone with Y homed; the toolhead comes forward out of the chute before X homes`
 
-Source: `installer/klipper/printers/q2/homing.cfg:150-158`
+Source: `installer/klipper/printers/q2/homing.cfg:151-159`
 
 Direct visible macro calls in branch slice:
 
@@ -227,7 +227,7 @@ Forbidden patterns:
 
 Condition: `Z alone with X and Y homed at positions a home found`
 
-Source: `installer/klipper/printers/q2/homing.cfg:159-162`
+Source: `installer/klipper/printers/q2/homing.cfg:160-163`
 
 Direct visible macro calls in branch slice:
 
@@ -249,7 +249,7 @@ Forbidden patterns:
 
 Condition: `the end of every homing request; nothing after it can raise and leave homing acceleration set`
 
-Source: `installer/klipper/printers/q2/homing.cfg:170-171`
+Source: `installer/klipper/printers/q2/homing.cfg:171-172`
 
 Direct visible macro calls in branch slice:
 
@@ -345,7 +345,7 @@ Forbidden patterns:
 
 Condition: `every Z home`
 
-Source: `installer/klipper/printers/q2/homing.cfg:64-71`
+Source: `installer/klipper/printers/q2/homing.cfg:65-72`
 
 Direct visible macro calls in branch slice:
 

@@ -12,7 +12,7 @@ from installer.tests.helpers import REPO_ROOT, temp_path
 from installer.tests.klipper_fakes import NEVER, CommandError, Reactor, load_extra, load_source
 
 
-homing_guard = load_extra("homing_guard", "vo_homing_guard")
+homing_guard = load_extra("homing_guard")
 HOMING = "klipper/klippy/extras/homing.py"
 
 ADDRS = {"x": 1, "y": 3}

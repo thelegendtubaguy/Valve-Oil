@@ -53,6 +53,8 @@ import os
 import threading
 import time
 
+from .vo_exact_home import ExactHome
+
 ENABLE_VARIABLE = "vo_homing_guard"
 STEPPERS = ("x", "y")
 XY_MOTORS = ("stepper_x", "stepper_y")
@@ -236,6 +238,7 @@ class HomingGuard:
                                             self._wake_arm_wait)
         self.home_shift = HomeShift(self.printer)
         self.homed_axes = HomedAxes(self.printer)
+        self.exact_home = ExactHome(self.printer, self.home_shift)
 
     def _ready(self):
         cl = self.printer.lookup_object("cl_interface", None)
@@ -937,6 +940,14 @@ class HomeShift:
                            % (name, name))
         self._log_motors("after the %s home" % (name,),
                          toolhead.get_kinematics())
+
+
+    def corrected(self, off):
+        """Klipper's X and Y were moved back by `off`, which the next home
+        isn't to take for a position set by hand."""
+        for axis, value in zip(STEPPERS, off):
+            if axis in self.frames:
+                self.frames[axis] -= value
 
 
 class HomedAxes:

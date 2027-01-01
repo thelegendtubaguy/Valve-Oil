@@ -426,7 +426,7 @@ class GuardTest(unittest.TestCase):
             printer.bus.register_device_property(driver.addr, "version", "03.01.10.15")
         printer.objects["toolhead"] = types.SimpleNamespace(
             get_kinematics=lambda: types.SimpleNamespace(get_steppers=lambda: []))
-        printer.guard = printer.load(load_extra("homing_guard", "vo_homing_guard"), "vo_homing_guard")
+        printer.guard = printer.load(load_extra("homing_guard"), "vo_homing_guard")
         return printer.start()
 
     def test_arming(self) -> None:

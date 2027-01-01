@@ -11,7 +11,7 @@ Contract: `openspec/contracts/gcode-paths/homing.path.json`
 
 Condition: `X, Y, and Z are homed, or Z alone before X and Y are; Y first, straight forward from the chute`
 
-Source: `installer/klipper/printers/max4/homing.cfg:142-149`
+Source: `installer/klipper/printers/max4/homing.cfg:143-150`
 
 Direct visible macro calls in branch slice:
 
@@ -41,7 +41,7 @@ Forbidden patterns:
 
 Condition: `X and Y, or X alone, are homed without Z; Y first, straight forward from the chute`
 
-Source: `installer/klipper/printers/max4/homing.cfg:150-156`
+Source: `installer/klipper/printers/max4/homing.cfg:151-157`
 
 Direct visible macro calls in branch slice:
 
@@ -68,7 +68,7 @@ Forbidden patterns:
 
 Condition: `X alone; _VO_PREP_XY_HOME makes Y's position up too, so it is an X/Y home, Y first`
 
-Source: `installer/klipper/printers/max4/homing.cfg:117-119`
+Source: `installer/klipper/printers/max4/homing.cfg:118-120`
 
 Direct visible macro calls in branch slice:
 
@@ -86,7 +86,7 @@ Forbidden patterns:
 
 Condition: `Z alone with X and Y already homed`
 
-Source: `installer/klipper/printers/max4/homing.cfg:163-166`
+Source: `installer/klipper/printers/max4/homing.cfg:164-167`
 
 Direct visible macro calls in branch slice:
 
@@ -108,7 +108,7 @@ Forbidden patterns:
 
 Condition: `the end of every homing request; nothing after it can raise and leave homing acceleration set`
 
-Source: `installer/klipper/printers/max4/homing.cfg:178-179`
+Source: `installer/klipper/printers/max4/homing.cfg:179-180`
 
 Direct visible macro calls in branch slice:
 
@@ -152,7 +152,7 @@ Forbidden patterns:
 
 Condition: `after X or Y has homed`
 
-Source: `installer/klipper/printers/max4/homing.cfg:68-77`
+Source: `installer/klipper/printers/max4/homing.cfg:68-78`
 
 Direct visible macro calls in branch slice:
 
@@ -165,6 +165,7 @@ Ordered invariants:
 - `SET_HOMING_MODE STEPPER=y VALUE=2`
 - `SET_HOMING_MODE STEPPER=x VALUE=2`
 - `_VO_RESTORE_INPUT_SHAPER`
+- `_VO_EXACT_HOME`
 
 Forbidden patterns:
 
@@ -194,7 +195,7 @@ Forbidden patterns:
 
 Condition: `homing_override's Z home`
 
-Source: `installer/klipper/printers/max4/homing.cfg:81-91`
+Source: `installer/klipper/printers/max4/homing.cfg:82-92`
 
 Direct visible macro calls in branch slice:
 
