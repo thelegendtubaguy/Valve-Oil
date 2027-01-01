@@ -46,12 +46,18 @@ class EngineGCode(GCode):
 
 
 class Heaters:
+    """Klipper's heaters with the nozzle's."""
+
     def __init__(self):
         self.targets, self.target = [], 240.
+        self.nozzle = types.SimpleNamespace(set_temp=self._set_temp)
+
+    def _set_temp(self, temp):
+        self.targets.append(temp)
+        self.target = temp
 
     def set_temperature(self, heater, temp, wait=False):
-        self.targets.append((heater, temp))
-        self.target = temp
+        heater.set_temp(temp)
 
 
 def start(state="standby", qidi_commands=(), before_ready=None):
@@ -70,7 +76,7 @@ def start(state="standby", qidi_commands=(), before_ready=None):
         gcode.register_command(name, handler)
     printer.objects["print_stats"] = types.SimpleNamespace(state=state)
     printer.objects["heaters"] = heaters = Heaters()
-    printer.objects["extruder"].get_heater = lambda: "extruder-heater"
+    printer.objects["extruder"].get_heater = lambda: heaters.nozzle
     printer.objects["extruder"].get_status = lambda eventtime: {"target": heaters.target}
     printer.heaters = heaters
     box = MODULE.BoxMotion(printer.config)
@@ -273,7 +279,7 @@ class StopTests(unittest.TestCase):
         self.assertFalse(task["is_paused"])
         # The last error stays until the next flow starts.
         self.assertEqual(task["error"]["code"], QDE_LOAD)
-        self.assertEqual(printer.heaters.targets, [("extruder-heater", 0.)])
+        self.assertEqual(printer.heaters.targets, [0.])
         self.assertEqual(printer.gcode.responses[-1], "Box flow stopped. Nozzle heater off.")
         # It sends no G-code, so it never waits for the G-code lock it runs under (#174).
         self.assertEqual(printer.gcode.scripts, [])
@@ -326,14 +332,14 @@ class StopTests(unittest.TestCase):
 
                     def heat(flow):
                         box.engine.stop()
-                        printer.heaters.set_temperature("extruder-heater", 240.)
+                        printer.heaters.set_temperature(printer.heaters.nozzle, 240.)
                         if raises:
                             raise CommandError("Heater extruder not heating at expected rate")
                         return True
                     steps(box.engine, BOX_HEAT=heat)
                     with self.assertRaises(CommandError) if raises else contextlib.nullcontext():
                         box.engine.run(1, 0)
-                    self.assertEqual(printer.heaters.targets[-1], ("extruder-heater", last))
+                    self.assertEqual(printer.heaters.targets[-1], last)
 
     def test_a_retry_whose_reheat_fails_leaves_the_flow_paused(self):
         printer, box = start()
@@ -364,7 +370,7 @@ class StopTests(unittest.TestCase):
         box.engine.run(1, 5)
         printer.endpoints["multi_color_controller/flow_stop"](None)
         self.assertIsNone(box.get_status()["task"]["flow_id"])
-        self.assertEqual(printer.heaters.targets, [("extruder-heater", 0.)])
+        self.assertEqual(printer.heaters.targets, [0.])
 
 
 class RestartTests(unittest.TestCase):

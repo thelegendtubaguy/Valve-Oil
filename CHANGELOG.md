@@ -29,6 +29,7 @@
 - A blank spool tag, or one Valve Oil doesn't know, no longer keeps the slot beside it from being read. With the Valve Oil Box firmware, a slot's read ended at any tag at the reader, even the one on the other slot's spool.
 - A QIDI Box that stops answering while it reads a spool's tag no longer shuts Klipper down. The slot keeps the filament it had.
 - A Box load that fails after its retries no longer leaves the slot's motor switched on, which kept it warm until a later move or the idle timeout.
+- A filament load or unload that fails with no print running no longer leaves the nozzle hot for hours. It turns off after 5 minutes unless you've set its temperature since, and **Retry** heats it again.
 - A saved QIDI Box setting that can't be read, such as a Box count that isn't a number, no longer shuts Klipper down every time it starts.
 - An update now refuses a config with QIDI's `[motion_accuracy_calibration]`, `[heater_feng]`, or `[heater_air]`, which no printer uses as shipped and Valve Oil's Klipper no longer has. Remove that section, then update again.
 - When an automatic update or **Update now** can't install Valve Oil's Klipper, Valve Oil UI now says why.

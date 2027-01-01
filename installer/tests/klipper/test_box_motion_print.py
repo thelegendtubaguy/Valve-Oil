@@ -267,7 +267,7 @@ class ToolChangeTests(PrintFlowsTest):
                 self.printer.heaters.targets.clear()
                 self.printer.send_event("virtual_sdcard:reset_file")
                 self.assertIsNone(self.box.engine.flow)
-                self.assertEqual(self.printer.heaters.targets, [("extruder-heater", 0.)])
+                self.assertEqual(self.printer.heaters.targets, [0.])
 
     def test_a_failed_change_ends_with_its_print(self):
         self.load_result = False

@@ -109,7 +109,9 @@ class Reactor:
         return Completion(self)
 
     def register_timer(self, callback, waketime=NEVER):
-        """The loaded slot's feed check (test_box_motion_feed), which these tests don't run."""
+        """The loaded slot's feed check (test_box_motion_feed) and the nozzle's after a failed flow
+        (test_box_nozzle_off), which these tests don't run."""
+        return types.SimpleNamespace(running=False, started=0)
 
     def update_timer(self, timer, waketime):
         timer.running = waketime < NEVER
@@ -517,7 +519,9 @@ class Printer:
             "gcode": self.gcode, "toolhead": Toolhead(self), "stepper_enable": StepperEnable(),
             "save_variables": SaveVariables(variables), "motion_queuing": self.machine,
             "box_extras": types.SimpleNamespace(b_endstop_timer=hub.relay, e_endstop_timer=toolhead.relay),
-            "box_autofeed": self.autofeed, "extruder": types.SimpleNamespace(get_trapq=lambda: "extruder-tq"),
+            "box_autofeed": self.autofeed, "extruder": types.SimpleNamespace(
+                get_trapq=lambda: "extruder-tq", get_status=lambda eventtime: {"target": 0.},
+                get_heater=lambda nozzle=types.SimpleNamespace(set_temp=lambda temp: None): nozzle),
             "filament_switch_sensor filament_switch_sensor": self.sensor,
             **{"box_stepper slot%d" % slot: box for slot, box in self.box.items()},
         }

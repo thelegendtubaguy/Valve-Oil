@@ -56,8 +56,8 @@ from .vo_box_motion_feed import BoxFeed
 from .vo_box_motion_insert import InsertMotion
 from .vo_box_motion_load import LoadFlows
 from .vo_box_motion_print import PrintFlows
-from .vo_printer_state import (print_state, paused, saved_variables,
-                               slot_label, slot_number)
+from .vo_printer_state import (print_active, print_state, paused,
+                               saved_variables, slot_label, slot_number)
 
 PROFILE_SECTION = "gcode_macro _vo_printer"
 ACCEL_UNIT = "mm/s²"
@@ -1197,6 +1197,9 @@ TOOL_CHANGE_FLOW = 13
 # before the external spool's.
 PURGE_FLOW, PURGE_LOAD_FLOW, PURGE_EXTERNAL_FLOW = 14, 15, 16
 PRINTING = ("printing", "paused")
+# How long a failed load or unload may leave the nozzle hot with no print, and
+# how soon to look again when a command runs at the end of that, s.
+HEAT_LEFT, HEAT_LEFT_AGAIN = 300., 10.
 
 
 def flow_for(action, slot, toolhead, hub, loaded):
@@ -1279,7 +1282,8 @@ class FlowEngine:
     vo_box_motion's task. A step is a method taking the Flow, returning True
     to go on. A step that returns False, or raises, pauses the flow on that
     step with the hotend target as it is; FLOW_RETRY runs the step again and
-    FLOW_STOP ends the flow. A flow runs inside the G-code command that
+    FLOW_STOP ends the flow. With no print, heat the flow left on goes off
+    after HEAT_LEFT. A flow runs inside the G-code command that
     started it, so its steps run G-code with run_script_from_command; a timer
     that needs one sends its command with gcode.run_script. Klipper shutting
     down or restarting drops the flow, so it never resumes after a restart,
@@ -1310,6 +1314,14 @@ class FlowEngine:
         self.task = dict(IDLE_TASK)
         # Between TOOL_CHANGE_START and TOOL_CHANGE_END of a print.
         self.tool_change = False
+        # How many times the nozzle's target was set, by anything, and what
+        # that was when a flow last set it. Any set since makes the heat
+        # someone else's.
+        self.nozzle_sets, self.flow_sets = 0, None
+        # vo-actor: HEAT_LEFT seconds after a failed load or unload; turns the
+        # nozzle off if the heat is still the flow's, with no print, flow, or
+        # command running.
+        self.heat_timer = self.reactor.register_timer(self._check_heat_left)
         self.printer.register_event_handler("klippy:shutdown", self._shutdown)
         self.printer.register_event_handler(
             "print_stats:printer_stats_changed", self._clear_pause_error)
@@ -1591,8 +1603,69 @@ class FlowEngine:
         self.printer.lookup_object("webhooks").register_endpoint(
             STOP_ENDPOINT, lambda web_request: self.stop())
 
+    # ------------------------------------------- a failed flow's heat
+    def count_nozzle_sets(self):
+        """At klippy:ready, count each time the nozzle's target is set."""
+        extruder = self.printer.lookup_object("extruder", None)
+        if extruder is None:
+            return
+        heater = extruder.get_heater()
+        original = heater.set_temp
+
+        def set_temp(degrees):
+            self.nozzle_sets += 1
+            return original(degrees)
+        heater.set_temp = set_temp
+
+    def flow_heated(self):
+        """A command heated the nozzle for the flow it runs next."""
+        self.flow_sets = self.nozzle_sets
+
+    def load_failed(self):
+        """A load or unload failed. Heat a flow left on goes off HEAT_LEFT
+        from now."""
+        if self._is_heat_left():
+            self.reactor.update_timer(
+                self.heat_timer, self.reactor.monotonic() + HEAT_LEFT)
+
+    def _is_heat_left(self):
+        """Whether the nozzle heats only because a flow left it on, with no
+        print and no flow that runs or waits for filament."""
+        flow = self.flow
+        return self.flow_sets == self.nozzle_sets \
+            and self.hotend_target() > 0. \
+            and (flow is None or flow.paused and not flow.waiting) \
+            and not print_active(self.printer) and not self.print_paused()
+
+    def _check_heat_left(self, eventtime):
+        if self.printer.is_shutdown() or not self._is_heat_left():
+            return self.reactor.NEVER
+        if self.gcode.get_mutex().test():
+            # A command runs, which may be using the heat or about to set it.
+            return eventtime + HEAT_LEFT_AGAIN
+        # Not set_temperature(), which reaches into the toolhead's queue.
+        self.printer.lookup_object("extruder").get_heater().set_temp(0.)
+        logging.info("vo_box_motion: nozzle off %.0f s after a failed flow",
+                     HEAT_LEFT)
+        self.gcode.respond_info(
+            "The nozzle turned off, %d minutes after a filament load or "
+            "unload failed. Retry heats it again when it needs to."
+            % (HEAT_LEFT // 60,))
+        return self.reactor.NEVER
+
     # ------------------------------------------------------------ running
     def _run(self, flow):
+        before = self.nozzle_sets
+        self.reactor.update_timer(self.heat_timer, self.reactor.NEVER)
+        try:
+            return self._run_scoped(flow)
+        finally:
+            if self.nozzle_sets != before:
+                self.flow_heated()
+            if self.flow is flow and flow.paused:
+                self.load_failed()
+
+    def _run_scoped(self, flow):
         if flow.scope is None:
             return self._steps(flow)
         try:
@@ -2039,6 +2112,7 @@ class BoxMotion:
         slots = self.motion.hardware.find()
         self.takeover.take_over()
         self.engine.take_stop_endpoint()
+        self.engine.count_nozzle_sets()
         self.resume = self.gcode.register_command("RESUME", None)
         if self.resume is not None:
             self.gcode.register_command(
