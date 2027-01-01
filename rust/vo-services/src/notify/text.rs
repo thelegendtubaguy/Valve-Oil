@@ -193,7 +193,7 @@ fn pause(language: Language, reason: &str) -> (&str, &str) {
         "box_step" => (language.text("The QIDI Box stopped"), say(language, BOX_STEP_BODY)),
         "box_buffer" => (
             language.text("The Box isn't feeding filament"),
-            language.text("Its buffer hasn't asked for filament, so the nozzle has likely run dry. The buffer is the spring-loaded part after the Box's hub, where the slots' tubes join. Check it for stuck filament or a loose wire, and that it springs back. Then hold it where tight filament pulls it. If the Box pushes filament, resume. If not, the buffer's switch or wiring has failed, so cancel and print from the external spool until it's fixed."),
+            language.text("Its buffer hasn't asked for filament, so the nozzle has likely run dry. The buffer is the spring-loaded part after the Box's hub, where the slots' tubes join. Tight filament pulls it to the end of its travel, and the Box should push more there. If it's at that end now, its switch or wiring has failed, so cancel and print from the external spool until it's fixed. If it's stuck anywhere else, free it, check that the tubes are pushed all the way in, and resume."),
         ),
         "step_loss" => (
             language.text("A motor slipped"),

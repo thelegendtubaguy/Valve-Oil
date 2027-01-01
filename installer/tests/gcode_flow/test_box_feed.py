@@ -34,6 +34,7 @@ def printer_with_box(printer_id, version=box_hardware.VALVE_OIL_FIRMWARE, **setu
     printer = FlowPrinter(printer_id, box=BoxSetup(**ONE_SLOT, box_firmware=version, **setup))
     printer.set_filament_detected(True)
     box = printer.vendor.hardware
+    box.buffer_by_hand = True
 
     def buffer(gcmd):
         box.set_buffer(asking=bool(gcmd.get_int("ASK")))

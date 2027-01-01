@@ -679,10 +679,12 @@ The slot is marked **Tangled** on the Box card and the VO screen. A Tangled slot
 
 During a print, the Box pushes filament only when its buffer asks. The buffer is the spring-loaded part after the Box's hub, where the slots' tubes join. If its switch is stuck on full, the Box never pushes and the nozzle runs dry, though loads still work. The print pauses once the extruder has pulled about 50 mm without the buffer asking.
 
-1. Look for filament stuck in the buffer or a loose wire, and check that it springs back.
-2. Hold the buffer where it sits when the filament is pulled tight, for a few seconds. The Box should push filament.
-3. If it does, press **Resume**. Check the part first, since its last lines may be missing.
-4. If it doesn't, the buffer's switch or its wiring has failed. Cancel the print, ask QIDI for the part, and print from the external spool until it's fixed.
+Look at where the buffer sits. Tight filament pulls it to the end of its travel, and the Box should push more there.
+
+- **It's at that end.** Its switch or wiring has failed. Cancel the print, ask QIDI for the part, and print from the external spool until it's fixed.
+- **It's stuck anywhere else.** Free it, check that the tubes are pushed all the way in, and press **Resume**. Check the part first, since its last lines may be missing.
+
+With the filament unloaded, the buffer should move freely and spring back.
 
 The print pauses again if you resume and the buffer still doesn't ask.
 

@@ -141,10 +141,11 @@ SILENT_MESSAGE = (
     "The Box isn't feeding %s. Its buffer hasn't asked for filament while the "
     "extruder pulled %d mm, so the nozzle has likely run dry. The buffer is "
     "the spring-loaded part after the Box's hub, where the slots' tubes join. "
-    "Check it for stuck filament or a loose wire, and that it springs back. "
-    "Then hold it where tight filament pulls it. If the Box pushes filament, "
-    "resume. If not, the buffer's switch or wiring has failed, so cancel and "
-    "print from the external spool until it's fixed.")
+    "Tight filament pulls it to the end of its travel, and the Box should push "
+    "more there. If it's at that end now, its switch or wiring has failed, so "
+    "cancel and print from the external spool until it's fixed. If it's stuck "
+    "anywhere else, free it, check that the tubes are pushed all the way in, "
+    "and resume.")
 WRAP_CODE = "QDE_004_013"
 WRAP_MESSAGE = "Detected wrapping filament,please check the filament."
 # QIDI's main statuses set as a pause, print end, or cancel starts.

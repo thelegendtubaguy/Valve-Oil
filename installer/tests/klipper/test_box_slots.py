@@ -420,6 +420,7 @@ class Box:
         self.motion.hardware.find()
         self.flow = {"flow_id": None, "is_paused": False}
         objects["vo_box_motion"] = types.SimpleNamespace(
+            feed=types.SimpleNamespace(jog=lambda slot, moved: None),
             motion=self.motion, get_status=lambda eventtime: {"task": self.flow})
         for name in modules:
             ffi = Ffi(self)
