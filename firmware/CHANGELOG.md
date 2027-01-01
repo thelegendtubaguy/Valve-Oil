@@ -1,5 +1,14 @@
 # THR firmware changelog
 
+## open-valve-oil.8
+
+- The accelerometer is read over the chip's own SPI1, which its pins are already wired to, instead of by switching the pins one at a time. The bytes are the same, and reading it takes much less of the THR's processor time. Klipper's commands and `printer.cfg` don't change.
+- At power-on and after every reset, the chip goes from QIDI's bootloader's 120 MHz to 72 MHz in steps, and waits for each clock to take over before it turns the old one off, as GigaDevice's application note AN250 asks. Before, it went to 8 MHz at once and turned the PLL off without waiting.
+- The stack is 1,024 bytes instead of 512, and interrupts no longer save the FPU's registers after the two bootloaders that use it. The move queue is 32 moves shorter.
+- The chip's own temperature is sampled for 53 µs instead of 9 µs. The chip needs 17.
+- After Klipper clears a shutdown without resetting the THR, Z homing starts reading the load cell again. Klipper has no path that does this today.
+- Three later upstream scheduler changes let other work run sooner while many timers are due (`ea546c789`, `3a700a5f6`, and `a6a6b21e4`).
+
 ## open-valve-oil.7
 
 - `record_cs1237 oid=%c enable=%c` sends every load cell reading, 1,280 a second, with the board clock it was found at. It is off until something asks for it, and homing, probing, and the other load cell commands work the same while it is on.

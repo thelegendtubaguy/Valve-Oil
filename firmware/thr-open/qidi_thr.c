@@ -406,6 +406,19 @@ cs1237_task(void)
 }
 DECL_TASK(cs1237_task);
 
+// A shutdown drops every timer. The host can clear a shutdown without resetting
+// the board, and the next homing has to start the polling again.
+void
+cs1237_shutdown(void)
+{
+    uint8_t oid;
+    struct cs1237_adc *cs;
+    foreach_oid(oid, cs, command_config_cs1237) {
+        cs->polling = cs->homing = cs->recording = cs->jobs = 0;
+    }
+}
+DECL_SHUTDOWN(cs1237_shutdown);
+
 
 /****************************************************************
  * Commands
