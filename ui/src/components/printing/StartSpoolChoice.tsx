@@ -3,7 +3,7 @@ import { useKlippyReady } from '../../state/printer'
 import { PlayIcon, PrintAlert } from './PrintAlert'
 
 /**
- * On a print start paused because the toolhead holds the external spool's filament with the Box hub empty and the file
+ * On a print start paused because the toolhead holds the external spool's filament and the file
  * uses several filaments: print every filament from the external spool (RESUME, as from any client). The other answer is
  * the print card's own Cancel under it.
  */

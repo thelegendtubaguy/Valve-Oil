@@ -107,6 +107,25 @@ class HomingTests(checks.FlowTestCase):
                     self.assertIn("x", printer.status("toolhead")["homed_axes"])
                     self.assertIn("y", printer.status("toolhead")["homed_axes"])
 
+    def test_positions_are_trusted_once_a_home_has_found_them(self):
+        """A home that stops before it finds an axis leaves it at a made-up position Klipper counts as homed. It isn't
+        trusted until a home finds it. The Max 4's X/Y and Y homes make positions up too, and its Y home loses X."""
+        def known(printer):
+            unknown = printer.lookup_object("gcode_macro _vo_printer").variables["homing_positions_unknown"]
+            return "".join(axis for axis in printer.status("toolhead")["homed_axes"] if axis not in unknown)
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = FlowPrinter(printer_id, box=BoxSetup())
+                lost_x = "yz" if printer_id == "max4" else "xyz"
+                for command, axes in (("_VO_PREP_XY_HOME SET_Z=1 MOVE_Z=5", ""), ("G28 Y", "y"), ("G28 X", "xy"),
+                                      ("G28 Z", "xyz"), ("_VO_PREP_XY_HOME SET_Z=1 MOVE_Z=5", ""), ("G28", "xyz"),
+                                      ("_VO_PREP_XY_HOME SET_Z=1 MOVE_Z=5", ""), ("G28 Z", "xyz"), ("M84", ""),
+                                      ("G28 X Y", "xy"), ("G28 Z", "xyz"), ("G28 X Y", "xyz"), ("G28 Y", lost_x),
+                                      ("G28 O X Y", "xyz")):
+                    printer.command(command)
+                    self.assertEqual(known(printer), axes, command)
+                checks.assert_no_errors(self, printer)
+
     def test_every_home_logs_both_motors(self):
         """A report of a print that carried on beside its part after a power loss couldn't be settled, since the log had
         neither both motors' angles at one standstill nor where the toolhead stood before the home. Every X/Y home logs

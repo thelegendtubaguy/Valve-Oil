@@ -249,7 +249,7 @@ class Vendor:
 
     def press_hub(self):
         """The hub button reads what the hub sensor sees, its callback run by Klipper from the reactor."""
-        detected = self.hub_slot is not None
+        detected = self.hub_slot is not None or self.hardware.external_in_hub
         if detected == self._hub_pressed:
             return
         self._hub_pressed = detected

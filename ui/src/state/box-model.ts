@@ -11,7 +11,7 @@ import voPrinterWarnings from '../qidi/vo-printer-warnings'
 import type { LibraryFilament } from './filament-library-model'
 import { tangledSlots } from './runout'
 import { at, num, record } from '../lib/json'
-import { qidiBoxExternalAtToolhead, qidiBoxHubSensor, qidiBoxHubSlot, qidiBoxErrorText, qidiBoxLastError, qidiBoxPauseError, qidiBoxLoadedSlot, qidiBoxSlotMoving, qidiBoxStrandedRecovery, qidiBoxTask, qidiBoxTaskText, qidiBoxToolChange, qidiBoxWarnings, QIDI_BOX_STEP_UNKNOWN, type QidiBoxStepText, type QidiBoxTask } from '../qidi/qidi-box-task'
+import { qidiBoxExternalAtHub, qidiBoxExternalAtToolhead, qidiBoxHubSensor, qidiBoxHubSlot, qidiBoxErrorText, qidiBoxLastError, qidiBoxPauseError, qidiBoxLoadedSlot, qidiBoxSlotMoving, qidiBoxStrandedRecovery, qidiBoxTask, qidiBoxTaskText, qidiBoxToolChange, qidiBoxWarnings, QIDI_BOX_STEP_UNKNOWN, type QidiBoxStepText, type QidiBoxTask } from '../qidi/qidi-box-task'
 
 /** Valve Oil's filament library as the pickers read it (filament-library.ts's filamentLists store). */
 export type Lists = { database: LibraryFilament[] | null; databaseError: boolean }
@@ -51,6 +51,8 @@ export type BoxState = {
   hubSensor: number | null
   /** Slot whose filament is at the hub, as drawn on the path. */
   hubSlot: number | null
+  /** The filament at the hub is the external spool's, so no Box slot loads until it's pulled out. */
+  externalAtHub: boolean
   /** Slot whose filament reaches the toolhead. */
   toolheadSlot: number | null
   toolheadFilament: boolean | null
@@ -220,6 +222,7 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     lastLoadSlot: qidiBoxSlotNumber(variables.last_load_slot),
     hubSensor,
     hubSlot,
+    externalAtHub: qidiBoxExternalAtHub(st),
     toolheadSlot: toolheadFilament ? loadedSlot : null,
     toolheadFilament,
     runOut: runOutRest(st),
@@ -296,16 +299,16 @@ export type SlotActions = { load: boolean; unload: boolean; eject: boolean; rfid
 export const externalSpoolLoads = (box: BoxState) => box.boxCount === 0 && box.hasController
 
 /**
- * With a Box connected, the external spool has Load into an empty toolhead while the Box hub is clear. QIDI then runs
+ * With a Box connected, the external spool has Load into an empty toolhead while the Box hub has no slot's filament. QIDI then runs
  * its external-spool load whatever slot it last loaded: it heats, waits for the filament to be pushed into the
  * toolhead, and purges it at the chute.
  */
 export const externalSpoolLoadsWithBox = (box: BoxState) =>
-  box.boxCount > 0 && box.hasController && box.toolheadFilament === false && box.hubSensor != null && box.hubSensor !== 0
+  box.boxCount > 0 && box.hasController && box.toolheadFilament === false && box.hubSensor != null && (box.hubSensor !== 0 || box.externalAtHub)
 
 /**
  * With a Box connected, the external spool has Unload, offered for filament at the toolhead while the Box hub is clear
- * (externalAtToolhead), which can't be the Box's. QIDI refuses that unload when it still records a Box slot as loaded;
+ * or has the external spool's own filament (externalAtToolhead), which can't be the Box's. QIDI refuses that unload when it still records a Box slot as loaded;
  * Valve Oil's vo_box_motion records the external spool first.
  */
 export const externalSpoolUnloadsWithBox = (box: BoxState) => box.boxCount > 0 && box.hasController
@@ -360,7 +363,7 @@ function fittingActions(box: BoxState, slot: QidiBoxSlot): SlotActions {
   if (rest) unload = eject = false
   const spare = box.spareSlots.includes(slot.index)
   return {
-    load: (base && box.enabled && (!atHubLoaded || rest) && !tangled && !leftOut) || (external && box.toolheadFilament === false) || externalLoadWithBox,
+    load: (base && box.enabled && (!atHubLoaded || rest) && !tangled && !leftOut && !box.externalAtHub) || (external && box.toolheadFilament === false) || externalLoadWithBox,
     unload,
     eject,
     rfid: base && !needsUnload && !leftOut,
@@ -373,7 +376,8 @@ function fittingActions(box: BoxState, slot: QidiBoxSlot): SlotActions {
     jog: box.canJog && isBox && box.jogFree,
     cut: box.canCut && !box.mappingLocked,
     purge: rest && !box.busy,
-    hint: box.strandedRecovery ? strandedHint(box, slot) : null,
+    hint: box.strandedRecovery ? strandedHint(box, slot)
+      : base && box.enabled && box.externalAtHub && !box.mappingLocked ? t('box.slot.external_at_hub') : null,
     tangled,
     leftOut,
   }
@@ -402,7 +406,7 @@ export function shownButtons(box: BoxState, slot: QidiBoxSlot): ShownButtons {
   const atToolhead = a.unload || (!a.load && box.loadedSlot === slot.index)
   // With Use QIDI Box off the Box loads nothing (vo_box_motion refuses it), so Load is hidden. Unload and
   // Eject stay, for a slot loaded before the switch was turned off.
-  return { load: !atToolhead && box.enabled && !a.tangled && !a.leftOut, unload: atToolhead, eject: true, cut: box.canCut && atToolhead, purge: false }
+  return { load: !atToolhead && box.enabled && !a.tangled && !a.leftOut && !box.externalAtHub, unload: atToolhead, eject: true, cut: box.canCut && atToolhead, purge: false }
 }
 
 /** Whether Klipper's status shows the flow `sent` asked for: its slot's, the failed step running again, or none left. */

@@ -929,6 +929,7 @@ class BoxHardware:
     - place_external(tip) puts the external spool's filament tip TIP mm past the toolhead sensor, or takes it away with
       None. The extruder moves it while the toolhead sensor sees it, from 0 mm on. Slots'
       filament and the external spool's share the toolhead sensor.
+    - external_through_hub(present) has the external spool's filament pushed into the Box hub, or pulled out of it.
     - steppers[slot].moves, sent through commands(name), and each Endstop's homes read back what was done.
     """
 
@@ -944,6 +945,7 @@ class BoxHardware:
         self.paths: dict[str, Path] = {}
         self.filaments: dict[str, Filament] = {}
         self.external = None
+        self.external_in_hub = False
         self.card_reader = None
         # Whether a spool that ran out left its tail in the toolhead, past the sensor.
         self.tail = False
@@ -1068,6 +1070,11 @@ class BoxHardware:
         if sensor is not None:
             sensor.runout_helper.filament_present = self.detects("toolhead")
         return self.filaments.get(slot)
+
+    def external_through_hub(self, present):
+        """The external spool's filament is in the Box hub, where an operator pushed it, or is pulled out of it."""
+        self.external_in_hub = present
+        self.vendor.press_hub()
 
     def place_external(self, tip):
         """Put the external spool's filament tip TIP mm past the toolhead sensor, or take it away with None; no sensor
@@ -1290,7 +1297,8 @@ class BoxHardware:
             return slot in self.vendor.inlets
         if self.steppers or self.external is not None:
             return any(f.sees(sensor) for f in self.filaments.values()) \
-                or sensor == "toolhead" and self.external is not None and self.external >= 0.
+                or sensor == "toolhead" and self.external is not None and self.external >= 0. \
+                or sensor == "hub" and self.external_in_hub
         if sensor == "hub":
             return self.vendor.hub_slot is not None
         return self.vendor.toolhead_detects()
