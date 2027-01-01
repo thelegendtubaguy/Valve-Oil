@@ -599,13 +599,20 @@ class PrintStartTests(checks.FlowTestCase):
                     "LOAD_FILAMENT_CONTROL", "UNLOAD_FILAMENT_CONTROL"}
     END = "OPTIMIZED_END_PRINT_FILAMENT_PREP T=0\nOPTIMIZED_END_NOZZLE_COOLDOWN_START EXHAUST_SPEED=0\n"
 
-    def external_at_toolhead(self, printer_id, slicer_name, toolchanges, *, hub=None, enable_box=1, end=False):
+    def external_at_toolhead(self, printer_id, slicer_name, toolchanges, *, hub=None, enable_box=1, end=False,
+                             through_hub=False):
         """Issue #553: Use QIDI Box on and T0 on 1A, with the external spool's filament at the toolhead and the Box's
         tube off the hub, so the hub sensor reads clear (`hub=None`). Print start loaded 1A into the open hub."""
         box = BoxSetup(boxes=1, enable_box=enable_box, tools={0: "slot0", 1: "slot1"}, loaded_slot="slot0",
                        current_tool=0, hub=hub)
         printer = FlowPrinter(printer_id, box=box)
         printer.set_filament_detected(True)
+        if through_hub:
+            # As the external spool's load leaves them (issue #1080).
+            printer.command("SAVE_VARIABLE VARIABLE=last_load_slot VALUE=\"'slot16'\"")
+            printer.command("SAVE_VARIABLE VARIABLE=vo_box_hub_slot VALUE=\"'slot16'\"")
+            printer.vendor.hardware.external_through_hub(True)
+            printer.reactor.advance(printer.reactor.monotonic() + 1.)
         job = slicer.print_from_start(slicer_name, printer_id, filaments=[slicer.Filament()] * 2, tool=0,
                                       toolchanges=toolchanges)
         printer.print_file(job.text + ("\n" + self.END if end else ""))
@@ -626,12 +633,24 @@ class PrintStartTests(checks.FlowTestCase):
                 checks.assert_no_errors(self, printer)
                 self.assertEqual(printer.status("print_stats")["state"], "complete")
                 self.assertNotIn("BOX_PRINT_START", [c.name for c in printer.trace])
-                self.assertTrue(any("the QIDI Box hub is empty, so T0 prints from the external spool" in line
+                self.assertTrue(any("the external spool's filament, so T0 prints from the external spool" in line
                                     for line in printer.responses.lines))
                 self.assert_primes_only_on_the_prime_line(printer, job)
                 self.assertEqual(printer.variables()["enable_box"], 1)
                 self.assertEqual(printer.variables()["vo_box_off_for_external_tool"], 0)
                 self.assertEqual(printer.status("gcode_macro _VO_START_SPOOL_CHOICE")["pending"], 0)
+
+    def test_an_external_spool_fed_through_the_hub_prints_a_one_filament_print_from_it(self):
+        """The hub sensor sees the external spool's filament when it goes through the Box hub, so print start sent
+        the Box to load 1A into it. Its load records it, and it prints as with the hub clear."""
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                printer, job = self.external_at_toolhead(printer_id, "orca", 0, end=True, through_hub=True)
+                checks.assert_no_errors(self, printer)
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertNotIn("BOX_PRINT_START", [c.name for c in printer.trace])
+                self.assert_primes_only_on_the_prime_line(printer, job)
+                self.assertEqual(printer.variables()["enable_box"], 1)
 
     def test_external_spool_filament_at_the_toolhead_asks_before_a_print_with_filament_changes(self):
         """A print that changes filament, or whose start G-code doesn't say (QIDI Studio's pack), pauses before any

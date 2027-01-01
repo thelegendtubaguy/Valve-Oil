@@ -549,6 +549,37 @@ describe('externalIdle', () => {
   })
 })
 
+describe('the external spool fed through the Box hub', () => {
+  // Issue #1080: the hub sensor sees the external spool's filament, so both screens said "not loaded" with no Unload.
+  const through = (detected: boolean, options: Parameters<typeof box>[0] = {}) =>
+    box({ commands: VALVE_OIL_COMMANDS, lists: DATABASE, ...options, variables: { slot_sync: 'slot-1', last_load_slot: 'slot16', vo_box_hub_slot: 'slot16', ...options.variables },
+      status: { ...inlets(0, 1), box_extras: { b_endstop_state: 0 }, 'filament_switch_sensor filament_switch_sensor': { filament_detected: detected }, ...options.status } })
+
+  const shown = (b: BoxState, index: number) => shownButtons(b, slotByIndex(b, index)!)
+
+  it('is loaded and unloads', () => {
+    const b = through(true)
+    expect(slotOverline(b, slotByIndex(b, QIDI_BOX_EXTERNAL_SLOT)!)).toBe('External spool · loaded')
+    expect(offered(b, QIDI_BOX_EXTERNAL_SLOT)).toContain('unload')
+    expect(shown(b, QIDI_BOX_EXTERNAL_SLOT)).toMatchObject({ load: false, unload: true })
+    const printing = through(true, { status: { print_stats: { state: 'printing' } } })
+    expect(slotOverline(printing, slotByIndex(printing, QIDI_BOX_EXTERNAL_SLOT)!)).toBe('External spool · loaded')
+  })
+
+  it.each([true, false])('holds back the Box slots and says why until it is out of the hub (at the toolhead: %s)', (detected) => {
+    const b = through(detected)
+    expect(shown(b, 0)).toMatchObject({ load: false, unload: false, eject: true })
+    expect(slotActions(b, slotByIndex(b, 0)!)).toMatchObject({ load: false, hint: expect.stringContaining('pull it out of the hub') })
+    const out = through(false, { status: { box_extras: { b_endstop_state: 1 } } })
+    expect(shown(out, 0).load).toBe(true)
+    expect(slotActions(out, slotByIndex(out, 0)!).hint).toBeNull()
+  })
+
+  it('loads again into an empty toolhead', () => {
+    expect(shown(through(false), QIDI_BOX_EXTERNAL_SLOT)).toMatchObject({ load: true, unload: false })
+  })
+})
+
 describe('the external spool with no Box', () => {
   // Every supported firmware has QIDI's controller, which runs the external spool's flows without a Box.
   const toolhead = (detected: boolean | undefined): Status =>

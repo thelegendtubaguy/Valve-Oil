@@ -281,6 +281,12 @@ fn hub_sensor(p: &Printer) -> Option<f64> {
         .or_else(|| p.get("multi_color_controller", "box").get("b_endstop_state").and_then(Value::as_f64))
 }
 
+/// `qidiBoxExternalAtHub`: the external spool's filament went in through the Box hub, as its load recorded, so the hub
+/// sensor sees it and no Box slot's.
+pub fn external_at_hub(p: &Printer) -> bool {
+    hub_sensor(p) == Some(0.0) && slot_number(p.variable("vo_box_hub_slot")) == Some(EXTERNAL_SLOT)
+}
+
 /// `qidiBoxHubSlot`: the Box slot whose filament is at the hub.
 fn hub_slot(p: &Printer, slots: &[Slot]) -> Option<usize> {
     let present: Vec<usize> = slots.iter().filter(|s| s.index != EXTERNAL_SLOT && s.present).map(|s| s.index).collect();
@@ -302,7 +308,7 @@ fn hub_slot(p: &Printer, slots: &[Slot]) -> Option<usize> {
 }
 
 /// `qidiBoxLoadedSlot`: QIDI's `slot_sync` names the synced slot, but reads `slot-1` while a Box slot prints or
-/// unloads; then filament at the toolhead with the hub sensor triggered is the hub's slot, else the external spool.
+/// unloads; then filament at the toolhead with a Box slot's at the hub is that slot's, else the external spool's.
 fn loaded_slot(p: &Printer, slots: &[Slot], detected: Option<bool>) -> Option<usize> {
     let sync = p.variable("slot_sync");
     if let Some(slot) = slot_number(sync) {
@@ -311,7 +317,7 @@ fn loaded_slot(p: &Printer, slots: &[Slot], detected: Option<bool>) -> Option<us
     if sync.as_str() != Some("slot-1") || detected != Some(true) {
         return None;
     }
-    if hub_sensor(p) == Some(0.0) {
+    if hub_sensor(p) == Some(0.0) && !external_at_hub(p) {
         hub_slot(p, slots)
     } else {
         Some(EXTERNAL_SLOT)

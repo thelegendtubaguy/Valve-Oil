@@ -1,5 +1,10 @@
 # Changelog
 
+## 26.12.30.3
+- Cancelling a print while the printer homes no longer drives the toolhead into the frame. Homing starts by giving X and Y made-up positions, and a cancel before both were found moved to the waste chute from there, which ground both motors against the frame on a Max 4. The Plus 5 and Smart 5 had the same fault. The toolhead and bed now stay where they are, as they already did on the Q2, and the next print, load, or cut homes first. A print that fails while it homes no longer moves the bed either.
+- On the Max 4, homing only Y now leaves X not homed. It moves Klipper's X position to a made-up one, which the next move trusted.
+- An external spool whose filament goes through the QIDI Box hub now shows as loaded, and **Unload** works. Valve Oil UI and the VO screen took the filament for a Box slot's and said **Not loaded**. With one slot filled, they unloaded that slot instead and ran its filament out of the Box. After you unload the external spool, pull its filament out of the hub. Until then, the Box slots say why they can't load. If the spool is loaded now, pull it out and load it once more after the update. See [Printing from the external spool with a Box attached](docs/qidi-box.md#printing-from-the-external-spool-with-a-box-attached) and [issue #1080](https://github.com/thelegendtubaguy/valve-oil/issues/1080).
+
 ## 26.12.30.2
 - A timelapse with **Park Head** on no longer drives the toolhead into the frame behind the bed or into the cutter. **Back Left**, the default position, and the other corners were at the very ends of the axes, on every printer, which shifted the print. They now stop short of both, and so do **Custom**, **X Only**, and **Y Only**. See [issue #1074](https://github.com/thelegendtubaguy/valve-oil/issues/1074).
 - A hyperlapse with **Park Head** on now skips a picture that comes while the toolhead is at the waste chute, such as in a filament change. Parking from there could hit the frame too.

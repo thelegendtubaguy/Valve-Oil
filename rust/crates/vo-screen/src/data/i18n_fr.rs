@@ -724,7 +724,7 @@ pub fn french(source: &str) -> &str {
         "The tag didn’t read back as written; it may have moved away mid-write." => "La relecture de l’étiquette ne correspond pas ; elle s’est peut-être éloignée pendant l’écriture.",
         "The tag moved away before it could be written; trying again as it comes past." => "L’étiquette s’est éloignée avant d’être écrite ; nouvel essai à son prochain passage.",
         "The timelapse settings couldn't be read." => "Les réglages du timelapse n’ont pas pu être lus.",
-        "The toolhead has filament and the Box hub is empty. Print every filament from the external spool, or cancel the print." => "La tête contient du filament et le hub de la Box est vide. Imprimez tous les filaments depuis la bobine externe, ou annulez l’impression.",
+        "The toolhead has the external spool's filament. Print every filament from the external spool, or cancel the print." => "La tête contient le filament de la bobine externe. Imprimez tous les filaments depuis la bobine externe, ou annulez l’impression.",
         "The toolhead may be off position. Resume homes X and Y first." => "La tête n’est peut-être plus à sa position. Reprendre refait d’abord l’origine de X et Y.",
         "The uninstall couldn't be started: Invalid response" => "La désinstallation n’a pas pu être lancée : réponse invalide",
         "The uninstall didn't finish" => "La désinstallation ne s’est pas terminée",

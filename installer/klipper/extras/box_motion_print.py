@@ -519,6 +519,10 @@ class PrintFlows:
         if engine.at_toolhead(target):
             self._arm(target)
             return True
+        if engine.external_at_hub():
+            return engine.fail("%s can't load: %s, then try again." % (
+                self._label(target), engine.EXTERNAL_AT_HUB),
+                CODE_UNRECOGNIZED)
         if engine.hub_filament() and loaded == engine.EXTERNAL_SLOT:
             return engine.fail(
                 "Filament is at the Box hub, but no Box slot is recorded as "

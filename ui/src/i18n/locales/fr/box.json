@@ -215,6 +215,7 @@
     "not_loaded": "non chargé",
     "runout_none": "Aucun emplacement de relais",
     "runout_with": "Relais par {{slots}}",
+    "external_at_hub": "Le filament de la bobine externe est dans le hub de la Box. Déchargez-le et retirez-le du hub pour charger depuis la Box.",
     "stranded": "Le filament est bloqué entre le hub et la tête. Décharger le ramène dans la Box ; Éjecter le sort de la Box.",
     "stranded_here": "Le filament de {{slot}} est bloqué entre le hub et la tête. Décharger le ramène dans la Box ; Éjecter le sort de la Box.",
     "stranded_elsewhere": "Le filament de {{slot}} est bloqué entre le hub et la tête. Déchargez ou éjectez d’abord {{slot}}.",

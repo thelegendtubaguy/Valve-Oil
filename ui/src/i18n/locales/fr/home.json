@@ -98,7 +98,7 @@
   },
   "spool_choice": {
     "title": "Le filament est chargé depuis la bobine externe",
-    "body": "La tête contient du filament et le hub de la Box est vide. Imprimez tous les filaments depuis la bobine externe, ou annulez l’impression.",
+    "body": "La tête contient le filament de la bobine externe. Imprimez tous les filaments depuis la bobine externe, ou annulez l’impression.",
     "external": "Imprimer depuis la bobine externe"
   },
   "ready": {

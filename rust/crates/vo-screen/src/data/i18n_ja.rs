@@ -732,7 +732,7 @@ pub fn japanese(source: &str) -> &str {
         "The tag didn’t read back as written; it may have moved away mid-write." => "タグを読み返した内容が書き込んだ内容と一致しませんでした。書き込み中にタグが離れた可能性があります。",
         "The tag moved away before it could be written; trying again as it comes past." => "書き込む前にタグが離れました。次に通過したときに再試行します。",
         "The timelapse settings couldn't be read." => "タイムラプスの設定を読み取れませんでした。",
-        "The toolhead has filament and the Box hub is empty. Print every filament from the external spool, or cancel the print." => "ツールヘッドにフィラメントがあり、Box のハブは空です。すべてのフィラメントを外部スプールから印刷するか、印刷をキャンセルしてください。",
+        "The toolhead has the external spool's filament. Print every filament from the external spool, or cancel the print." => "ツールヘッドに外部スプールのフィラメントがあります。すべてのフィラメントを外部スプールから印刷するか、印刷をキャンセルしてください。",
         "The toolhead may be off position. Resume homes X and Y first." => "ツールヘッドの位置がずれている可能性があります。再開時に先に X と Y をホーミングします。",
         "The uninstall couldn't be started: Invalid response" => "アンインストールを開始できませんでした：無効な応答",
         "The uninstall didn't finish" => "アンインストールが完了しませんでした",
