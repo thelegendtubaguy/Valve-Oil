@@ -52,10 +52,7 @@ class Printer(HostCommands):
         if self.fails and argv[:len(self.fails)] == self.fails:
             from subprocess import CompletedProcess
             return CompletedProcess(argv, 1, "", "No space left on device")
-        result = super().run(argv, sudo=sudo, input=input, binary=binary)
-        if argv == RESTART and self.server == "moonruster":
-            self.answer(0)
-        return result
+        return super().run(argv, sudo=sudo, input=input, binary=binary)
 
     def start(self) -> list[str]:
         self.now += 1
@@ -580,6 +577,19 @@ class MoonrusterTests(unittest.TestCase):
 
 
 class LifecycleTests(unittest.TestCase):
+    def test_a_qidi_firmware_update_leaves_it_running(self):
+        """QIDI's package stops Moonraker and replaces it, and Valve Oil's install for the new firmware follows."""
+        from installer.tests.safety import scenarios, start_states
+
+        scenario = scenarios.by_id("firmware_update-max4-installed")
+        fix = start_states.fixture("max4", scenario.firmware_version)
+        with fix.active():
+            root = temp_path("vo-moonruster-firmware-") / "root"
+            printer = start_states.make_printer(fix, "installed", root)
+            self.assertEqual(moonraker_unit.server(root), "moonruster")
+            scenario.run(scenarios.Run(printer, HostCommands(root)))
+            self.assertEqual(moonraker_unit.server(root), "moonruster")
+
     def test_installs_turn_it_on_and_uninstall_removes_it(self):
         """The installer's own install, which updates and QIDI firmware updates run too, and its uninstall."""
         from installer.tests.safety import scenarios, start_states

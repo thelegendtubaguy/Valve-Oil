@@ -309,7 +309,15 @@ class _Switch:
     def start_moonruster(self) -> bool:
         """Restart Moonraker with the drop-in in place. Whether Moonruster runs and reached Klipper."""
         self.restart()
-        return self.answers(MOONRUSTER_SECONDS, connected=True) and _note(self.paths).get("running") == "moonruster"
+        if not self.answers(MOONRUSTER_SECONDS, connected=True):
+            return False
+        note = _note(self.paths)
+        if note.get("running") != "moonruster":
+            return False
+        # The launcher looks every few seconds, and a restart before it does would count as a start that didn't answer.
+        with suppress(OSError):
+            _write_note(self.paths, {**note, "answered": True})
+        return True
 
     def fall_back(self) -> bool:
         """QIDI's Moonraker in place of a Moonruster that didn't run or connect. Whether it answers. Recorded, so this

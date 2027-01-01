@@ -27,7 +27,8 @@ from websockets.sync.client import connect
 
 DATA = Path("/home/qidi/printer_data")
 PRINTER, NEAR, FAR = "192.168.1.50", "192.168.1.20", "203.0.113.9"
-DIFFERS = ("modified", "time", "eventtime", "size", "uuid", "last_seen", "job_id")
+DIFFERS = ("modified", "time", "eventtime", "size", "uuid", "last_seen", "job_id", "uid",
+           "print_start_time", "vo_3mf_extractor")
 # How the two colors lie in the spools of these slots
 DIRECTIONS = {4: "longitudinal", 5: "coaxial"}
 READ = "a" * 16  # one tag read, as Klipper names it
@@ -83,6 +84,10 @@ class Klipper:
         if method == "list_endpoints":
             return {"endpoints": ["info", "gcode/script", "gcode/help", "objects/list", "objects/query",
                                   "objects/subscribe", "register_remote_method", "query_endstops/status"]}
+        if method == "gcode/help":
+            return {"G28": "Home", "LIGHT": None}
+        if method == "query_endstops/status":
+            return {"x": "open", "y": "TRIGGERED"}
         if method == "objects/list":
             return {"objects": sorted(self.objects)}
         if method in ("objects/query", "objects/subscribe"):
@@ -289,9 +294,41 @@ def answers(klipper: Klipper) -> dict[str, object]:
     scripts("print what isn't there", lambda: ask("POST", "/printer/print/start", {"filename": "none.gcode"})[0] >= 400)
     found["told of files"] = sorted((event[0]["action"], event[0]["item"]["path"])
                                     for event in client.events("notify_filelist_changed"))
+    folder = ask("GET", "/server/files/directory?path=gcodes&extended=true")[1]["result"]
+    found["a folder with its metadata"] = folder["root_info"], [entry for entry in folder["files"]
+                                                                if entry["filename"] in ("up.gcode", "up.3mf")]
     for name in ("up.gcode", "sub/in.gcode", "up.3mf", "slicer.gcode"):
         step(f"delete {name}", "DELETE", f"/server/files/gcodes/{name}")
     step("delete a folder", "DELETE", "/server/files/directory?path=gcodes/sub&force=true")
+
+    # Cameras of every kind Valve Oil UI adds, one with an address that isn't one, and what they're changed to
+    webcams = "/server/webcams/"
+    for name, service, stream in (("hls", "hlsstream", "http://10.0.0.5:8888/cam/index.m3u8"),
+                                  ("page", "iframe", "http://10.0.0.5/live.html"),
+                                  ("ip", "ipstream", "http://10.0.0.5/video.mp4"), ("bad", "mjpegstreamer", "http://[bad"),
+                                  ("go2rtc", "webrtc-go2rtc", "http://10.0.0.5:1984/stream.html?src=cam")):
+        step(f"add a camera, {name}", "POST", webcams + "item", {"name": name, "service": service, "stream_url": stream,
+                                                                 "snapshot_url": "", "flip_horizontal": name == "ip",
+                                                                 "rotation": 90 if name == "hls" else 0})
+    step("cameras", "GET", webcams + "list")
+    found["cameras over a websocket"] = client.call("server.webcams.list")
+    camera = next((entry for entry in ask("GET", webcams + "list")[1]["result"]["webcams"] if entry["name"] == "bad"), {})
+    step("change a camera", "POST", webcams + "item", {"uid": camera.get("uid"), "name": "good", "enabled": False,
+                                                       "stream_url": "/webcam/?action=stream"})
+    step("a camera that isn't there", "GET", webcams + "item?uid=none")
+    for entry in ask("GET", webcams + "list")[1]["result"]["webcams"]:
+        if entry.get("source") == "database":
+            step(f"remove the camera {entry['name']}", "DELETE", f"{webcams}item?uid={entry['uid']}")
+    found["told of cameras"] = len(client.events("notify_webcams_changed"))
+
+    # What OctoEverywhere and Obico ask besides, over HTTP and as Obico passes on its website's requests
+    for path in ("/printer/objects/list", "/printer/gcode/help", "/printer/query_endstops/status",
+                 "/machine/device_power/devices"):
+        step(f"an add-on asks {path}", "GET", path)
+    jog = "SAVE_GCODE_STATE NAME=OBICO_JOG\nG91\nG1 X1 F3000"
+    scripts("Obico moves the toolhead", lambda: client.call("printer.gcode.script", script=jog))
+    scripts("Obico passes a script on", lambda: ask("POST", "/printer/gcode/script", {"script": "M117 a"}))
+    found["an add-on's subscription"] = client.call("printer.objects.subscribe", objects={"toolhead": None, "display_status": None})
 
     # QIDI's clients, which an agent answers
     listing = "/api/qidiclient/files/list"
