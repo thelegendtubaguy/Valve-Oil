@@ -1420,13 +1420,10 @@ system_optimizations:
   klipper_print_stats_manager:
     file: /home/qidi/klipper/klippy/extras/print_stats_manager.py
     restart_service: klipper.service
-  # Valve Oil's Klipper (klipper/ in the repository), installed beside QIDI's ~/klipper, which it never changes. It
-  # needs QIDI's compiled modules, which the installer copies from the printer's ~/klipper/klippy only on firmware
-  # listed here, and only while the printer's set is exactly this one: these paths under klippy/ (QIDI's
-  # chelper/c_helper.so aside), with these sizes and sha256s, from QIDI's packages as the Qidi-*-Defaults
-  # repositories hold them. A module klipper/ has in Python, such as closed_loop.py, stays out of every list, because
-  # Python would load QIDI's compiled one ahead of it. Valve Oil's Klipper is the only Klipper an installed printer
-  # runs, so on any other firmware, or with any other set, nothing is installed.
+  # Valve Oil's Klipper (klipper/ in the repository), installed beside QIDI's ~/klipper, which it takes nothing from
+  # and never changes. It is the only Klipper an installed printer runs, so on firmware not listed here nothing is
+  # installed. The updaters of releases before 26.12.31.1 load this file too, and need one of QIDI's compiled modules
+  # under each firmware. Nothing reads which.
   klipper_tree:
     qidi_modules:
       "01.01.07.01": &qidi_module {extras/air.cpython-39-aarch64-linux-gnu.so: {size: 335288, sha256: 6d7af36d1061216b7aa5f1cd0eb9ae1c25158f8df9926ec7e69be7e411c67d69}}

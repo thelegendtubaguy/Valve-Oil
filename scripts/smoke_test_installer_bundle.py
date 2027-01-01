@@ -256,7 +256,7 @@ def check_parsed_twins(bundle_root: Path) -> None:
 
 def check_klipper_tree(bundle_root: Path, manifest) -> None:
     """Valve Oil's Klipper is in the bundle with a C helper library built from its sources and
-    vo_klippy.so, and makes a whole tree for every printer on every firmware with a list of QIDI's modules."""
+    vo_klippy.so, and makes a whole tree for every printer on every firmware it is for."""
     source = bundle_root / "klipper"
     if not (source / "klippy/klippy.py").is_file():
         raise SystemExit("bundle smoke test is missing Valve Oil's Klipper")
@@ -272,14 +272,13 @@ def check_klipper_tree(bundle_root: Path, manifest) -> None:
     program = bundle_root / moonruster.PROGRAM.relative_to(REPO_ROOT)
     if not program.is_file() or not program.read_bytes().startswith(b"\x7fELF") or not (bundle_root / "moonruster.sh").is_file():
         raise SystemExit("bundle smoke test is missing Moonruster")
-    for firmware, modules in manifest.system_optimizations.klipper_tree.qidi_modules:
+    for firmware in manifest.system_optimizations.klipper_tree.firmware:
         printer = manifest.printer_for_firmware(firmware)
         try:
             klipper_tree.plan(
                 source=source, printer=printer.id, firmware=firmware, package_version=manifest.package.version,
                 extra_modules=[(bundle_root / "installer" / module.source, module.destination)
                                for module in manifest.install.extra_modules],
-                qidi_modules=dict(modules),
             )
         except klipper_tree.KlipperTreeError as exc:
             raise SystemExit(f"bundle Valve Oil's Klipper for {firmware}: {exc.message}") from exc

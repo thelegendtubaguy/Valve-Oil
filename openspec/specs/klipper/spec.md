@@ -156,23 +156,23 @@ Normal install and update SHALL replace a reviewed build of QIDI's Klipper C hel
 Normal install and update SHALL install the package's Klipper tree (`klipper/`, upstream Klipper v0.14 with QIDI's changes) as its own directory beside QIDI's untouched `~/klipper`, independently of optional OS optimization policy, and SHALL start it in place of QIDI's Klipper at every Klipper start while Valve Oil is installed. QIDI's Klipper SHALL NOT be offered as a choice, and SHALL run again only once uninstall has removed Valve Oil's.
 
 #### Scenario: The tree is installed for supported firmware
-- **WHEN** install or update runs on firmware listed under `system_optimizations.klipper_tree.qidi_modules` and QIDI's live compiled modules match that list
-- **THEN** it stages the tree with the printer's overlay, every package extra module, QIDI's compiled modules (each copied from `~/klipper`, or linked from the tree it replaces when QIDI's file and that tree's copy both hold the pinned bytes), the prebuilt C helper library as the newest file in its directory, and the prebuilt Rust library `vo_klippy.so`, writes the tree's marker last, and moves it into place, keeping the replaced tree until the host transaction ends
+- **WHEN** install or update runs on firmware listed under `system_optimizations.klipper_tree` and QIDI's `~/klipper` has no compiled module Valve Oil doesn't know
+- **THEN** it stages the tree with the printer's overlay, every package extra module, the prebuilt C helper library as the newest file in its directory, and the prebuilt Rust library `vo_klippy.so`, writes the tree's marker last, and moves it into place, keeping the replaced tree until the host transaction ends
 - **AND** it compiles the tree's Python modules with Klipper's Python before moving it into place, so Klipper's first start on the tree doesn't, and a module that doesn't compile is left for Klipper to report
 - **AND** it installs the launcher and the `klipper.service` drop-in that starts Klipper through it
-- **AND** QIDI's `~/klipper` is left unchanged
+- **AND** nothing of QIDI's `~/klipper` goes into the tree, and `~/klipper` is left unchanged
 
 #### Scenario: An earlier release's Klipper choice is dropped
 - **WHEN** install or update finds `~/printer_data/.vo_klipper.json`, which earlier releases wrote for the operator's choice
 - **THEN** it removes the file, and when the file chose QIDI's Klipper, or couldn't be read, its output says that Valve Oil's Klipper runs from the next Klipper start
 
-#### Scenario: Compiled copies of the tree's own modules and unused modules are passed over
-- **WHEN** QIDI's `~/klipper/klippy` also holds an unlisted compiled module whose import name the tree has its own Python module for, such as `extras/closed_loop.so`, `extras/box_rfid.so`, or `extras/multi_color_controller.so` beside the tree's `extras/closed_loop.py`, `extras/box_rfid.py`, and `extras/multi_color_controller.py`, or one that nothing in the tree, a stock config, or a macro uses, such as `extras/box_detect.so`, `extras/box_device.so`, or `extras/box_stepper.so`, whose slots the tree's `extras/box_config.py` has
-- **THEN** install, update, and the launcher's record of each start treat QIDI's modules as matching, whatever that file holds, and it isn't copied into the tree or named as not listed in the report
-- **AND** any other unlisted compiled module still counts as a difference
+#### Scenario: QIDI's own compiled modules don't matter
+- **WHEN** QIDI's `~/klipper/klippy` holds a compiled module whose import name the tree has its own Python module for, such as `extras/closed_loop.so`, `extras/box_rfid.so`, or `extras/multi_color_controller.so` beside the tree's `extras/closed_loop.py`, `extras/box_rfid.py`, and `extras/multi_color_controller.py`, or one that nothing in the tree, a stock config, or a macro uses, such as `extras/box_detect.so`, `extras/box_device.so`, or `extras/box_stepper.so`, whose slots the tree's `extras/box_config.py` has
+- **THEN** install, update, and the launcher's record of each start know it, whatever that file holds, and a missing one doesn't matter either
+- **AND** any other compiled module there is one Valve Oil doesn't know
 
 #### Scenario: Install refuses where Valve Oil's Klipper can't be installed
-- **WHEN** install or update, an automatic one included, starts on firmware with no module list, with QIDI's live modules differing from the list, with `~/vo-klipper` existing without the package marker, or with `klipper.service` not starting Klipper as `~/klippy-env/bin/python $KLIPPER_ARGS`
+- **WHEN** install or update, an automatic one included, starts on firmware Valve Oil's Klipper isn't listed for, with a compiled module in QIDI's Klipper that Valve Oil doesn't know, with `~/vo-klipper` existing without the package marker, or with `klipper.service` not starting Klipper as `~/klippy-env/bin/python $KLIPPER_ARGS`
 - **THEN** it installs nothing, says why, and leaves the printer running what it ran
 - **AND** it stops before it reads a board or backs up the configuration, except on an older firmware this release updates from, where the QIDI firmware update is started first as before and the install refuses only when that update doesn't start
 
@@ -182,22 +182,22 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 - **AND** it names the section, its file, and what to do, and an automatic update or **Update now** reports that as the reason it failed
 
 #### Scenario: An automatic run's reconcile finds Valve Oil's Klipper can't be installed
-- **WHEN** the reconcile of an installation finds the firmware without a module list, QIDI's live modules differing from it, or `klipper.service` changed
+- **WHEN** the reconcile of an installation finds firmware Valve Oil's Klipper isn't listed for, a compiled module it doesn't know in QIDI's Klipper, or `klipper.service` changed
 - **THEN** it says so in its log and leaves the installed tree, drop-in, and launcher as they are
 
-#### Scenario: QIDI's modules that differ are reported for an issue
-- **WHEN** install or update finds QIDI's live compiled modules differ from the list for a firmware that has one
-- **THEN** before it refuses, it writes a report to Klipper's log folder naming the pinned modules missing or changed, the compiled modules not listed, and every compiled module found, each with its size and SHA-256
-- **AND** the output names that report and gives a link to the printer-support issue form with the printer, firmware, printer details, and the differences filled in, asking the operator to attach the report
-- **AND** a later install or update whose modules match, or on firmware without a list, removes the report
+#### Scenario: A compiled module Valve Oil doesn't know is reported for an issue
+- **WHEN** install or update finds one in QIDI's Klipper
+- **THEN** before it refuses, it writes a report to Klipper's log folder naming each, with its size and SHA-256
+- **AND** the output names that report and gives a link to the printer-support issue form with the printer, firmware, printer details, and those modules filled in, asking the operator to attach the report
+- **AND** a later install or update that finds none removes the report
 
 #### Scenario: Every Klipper start runs Valve Oil's Klipper
 - **WHEN** Klipper starts through the launcher, during an install, a QIDI firmware update, or after starts that didn't reach ready included
-- **THEN** it runs the package tree's `klippy.py` with QIDI's other arguments, and records the start, the starts in a row without a ready acknowledgement, and whether the tree, the firmware, or QIDI's compiled modules no longer match the tree's marker
+- **THEN** it runs the package tree's `klippy.py` with QIDI's other arguments, and records the start, the starts in a row without a ready acknowledgement, whether the tree or the firmware no longer match the tree's marker, and whether QIDI's Klipper has a compiled module Valve Oil doesn't know
 - **AND** an error while recording still starts the package tree, and a tree whose `klippy.py` is gone fails to start rather than starting QIDI's Klipper
 
 #### Scenario: Valve Oil's Klipper no longer matches what was installed
-- **WHEN** Valve Oil's Klipper starts and the launcher recorded that its files, the firmware, or QIDI's compiled modules changed since it was installed
+- **WHEN** Valve Oil's Klipper starts and the launcher recorded that its files or the firmware changed, or a compiled module was added to QIDI's Klipper, since it was installed
 - **THEN** a printer warning says which, and to install Valve Oil again, until a start finds them matching
 - **AND** `VO_KLIPPER` says the same, with the running version
 

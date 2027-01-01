@@ -431,7 +431,7 @@ def fake_klipper_tree(system_root: Path, manifest, firmware: str, *, unit: bool 
     from unittest import mock
 
     from installer.runtime import klipper_tree
-    from installer.runtime.models import ImagePin, SystemKlipperTreeSpec
+    from installer.runtime.models import SystemKlipperTreeSpec
 
     source = temp_path("vo-klipper-source-") / "klipper"
     for relative, text in {
@@ -452,12 +452,9 @@ def fake_klipper_tree(system_root: Path, manifest, firmware: str, *, unit: bool 
     vo_klippy = source.parent / "vo_klippy.so"
     vo_klippy.write_bytes(b"\x7fELF Valve Oil vo_klippy")
     qidi = system_root / klipper_tree.QIDI_KLIPPY.lstrip("/")
-    pins = {}
     for relative in ("extras/box_stepper.so", "extras/box_device.cpython-39-aarch64-linux-gnu.so"):
-        data = f"QIDI {relative} for {firmware}\n".encode()
         (qidi / relative).parent.mkdir(parents=True, exist_ok=True)
-        (qidi / relative).write_bytes(data)
-        pins[relative] = ImagePin(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+        (qidi / relative).write_bytes(f"QIDI {relative} for {firmware}\n".encode())
     (qidi / "chelper").mkdir(parents=True, exist_ok=True)
     (qidi / "chelper/c_helper.so").write_bytes(b"\x7fELF QIDI c_helper")
     (qidi / "klippy.py").write_text("# QIDI's klippy.py\n", encoding="utf-8")
@@ -472,7 +469,7 @@ def fake_klipper_tree(system_root: Path, manifest, firmware: str, *, unit: bool 
             encoding="utf-8",
         )
     spec = manifest.system_optimizations
-    tree = SystemKlipperTreeSpec(qidi_modules=((firmware, tuple(sorted(pins.items()))),))
+    tree = SystemKlipperTreeSpec(firmware=(firmware,))
     pinned = dataclasses.replace(manifest, system_optimizations=dataclasses.replace(spec, klipper_tree=tree))
     patch = mock.patch.multiple(
         klipper_tree, TREE_SOURCE=source, CHELPER_PAYLOAD=library,

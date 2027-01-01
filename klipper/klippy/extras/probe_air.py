@@ -25,18 +25,6 @@ DONE, SEND, SEND_AND_WAIT, PAUSE = range(4)
 # VO_LC_NOT_READY, what goes before the error of a failed start
 NOT_READY = -9
 
-# The readings as QIDI's Box modules (box_extras.so, box2base.so) take them
-# from their own load cell module, by its names
-class QidiReadings:
-    def __init__(self, endstop):
-        self._endstop = endstop
-        self.oid = endstop.oid
-        self.query_cs1237_end_cmd = self
-    def send(self, data=(), minclock=0, reqclock=0):
-        counts = self._endstop.read_counts()
-        return {"oid": self.oid,
-                "data": (counts & 0xffffff).to_bytes(4, "little")}
-
 # The memory the serial thread writes replies to. A Klippy that ended badly
 # may leave its serial thread running, so none of it is ever freed.
 STATES = []
@@ -68,7 +56,6 @@ class LoadCellEndstop:
         self.oid = self.mcu.create_oid()
         self.mcu.register_config_callback(self._build_config)
         self._dispatch = mcu.TriggerDispatch(self.mcu)
-        self._sensor_helper = QidiReadings(self)
         self.state = None
         self.printer.register_event_handler("klippy:ready", self._ready)
         gcode = self.printer.lookup_object("gcode")

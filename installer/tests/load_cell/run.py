@@ -128,8 +128,11 @@ class Run:
         self.steps.append(entry)
 
     def reading(self):
-        """One raw reading, as QIDI's Box modules take it."""
-        helper = self.probe.mcu_probe._sensor_helper
+        """One raw reading, in the bytes QIDI's module gives its Box modules."""
+        cell = self.probe.mcu_probe
+        if hasattr(cell, "read_counts"):
+            return (cell.read_counts() & 0xffffff).to_bytes(4, "little")
+        helper = cell._sensor_helper
         return helper.query_cs1237_end_cmd.send([helper.oid, 0, 0])["data"]
 
     def note(self, **values):

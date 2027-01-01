@@ -841,10 +841,10 @@ class LoadCell(hardware.LoadCellEndstop):
     the toolhead sensor, by default at the nozzle, or never with respond_after None. A response adds response_mv
     to the unloaded reading. The size or sign of a real response isn't recorded.
 
-    It is also what probe_air.py gives QIDI's own Box modules (its QidiReadings), whose get_probe_mv sends
-    query_cs1237_end_cmd [oid, 0, 0] and reads {"data": ...}, the reading's signed 24-bit count, little-endian, in the
-    first three of four bytes, at 2.5 / 128 / (2^23 - 1) V a count (harness, 2026-12-22, box_extras.so on the Max 4
-    build). queries counts the reads."""
+    On an uninstalled printer QIDI's own Box modules read it. Their get_probe_mv sends query_cs1237_end_cmd [oid, 0, 0]
+    and reads {"data": ...}, the reading's signed 24-bit count, little-endian, in the first three of four bytes, at
+    2.5 / 128 / (2^23 - 1) V a count (harness, 2026-12-22, box_extras.so on the Max 4 build). queries counts the
+    reads."""
 
     def __init__(self, box):
         self.box = box

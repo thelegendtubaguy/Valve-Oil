@@ -23,8 +23,8 @@ Automatic updates and **Update now** don't install anything while Klipper isn't 
 
 **`Valve Oil runs only its own Klipper, so nothing was installed.`** The sentence before it says why. An update leaves the installed release as it is.
 
-- `Valve Oil's Klipper isn't checked with QIDI's Klipper modules of firmware …` on a Max 4 with `01.01.06.03` to `01.01.06.05`: the [QIDI firmware update](install.md#qidi-firmware-updates) didn't start. Fix what kept it from starting, listed in [The firmware update didn't start](#the-firmware-update-didnt-start), and run the installer again.
-- `QIDI's Klipper modules on this printer aren't the ones Valve Oil's Klipper was checked with.`: open the prefilled support issue link the installer printed, and attach `vo_klipper_modules.json` from `~/printer_data/logs`. See [Which printers](klipper.md#which-printers).
+- `Valve Oil's Klipper doesn't run on firmware … yet.` on a Max 4 with `01.01.06.03` to `01.01.06.05`: the [QIDI firmware update](install.md#qidi-firmware-updates) didn't start. Fix what kept it from starting, listed in [The firmware update didn't start](#the-firmware-update-didnt-start), and run the installer again.
+- `QIDI's Klipper on this printer has a compiled module Valve Oil doesn't know.`: if you added a `.so` file to `~/klipper/klippy`, remove it and run the installer again. Otherwise open the prefilled support issue link the installer printed, and attach `vo_klipper_modules.json` from `~/printer_data/logs`. See [Which printers](klipper.md#which-printers).
 - `[…] in … uses a QIDI Klipper module Valve Oil's Klipper doesn't have`: the config has `[motion_accuracy_calibration]`, `[heater_feng]`, or `[heater_air]`, which no QIDI printer uses as shipped. Remove that section from the file the message names, or put a `#` before each of its lines, then install or update again.
 - `/home/qidi/vo-klipper exists and isn't Valve Oil's Klipper. Move it away first.`: move that folder somewhere else, then run the installer again.
 - `QIDI's klipper.service isn't the unit Valve Oil's Klipper launcher was made for.`: [report it](#reporting-a-problem) with the [printer details](#printer-details).
