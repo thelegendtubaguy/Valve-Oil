@@ -2,25 +2,36 @@
 
 recording.json holds what QIDI's modules did in every scenario on every printer that runs it, with the modules'
 SHA-256, and what Valve Oil's did in the scenarios of DIFFERENCES. test_qidi_modules.py runs QIDI's modules against it,
-and test_probe_air.py Valve Oil's.
+and test_probe_air.py Valve Oil's. Another toolhead image takes its readings at other moments, which moves a contact by
+up to two of them, so the recording is of one image. To record both again for a new one, which takes half an hour:
+
+    VO_KLIPPY_LIB=build/<a build>/vo_klippy.so python3 -m installer.tests.load_cell.compare qidi own
 """
 from __future__ import annotations
 
 import json
 import os
 import re
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from installer.tests.gcode_flow.qidi_modules import LOAD_CELL
-from installer.tests.load_cell import run, scenarios
+from installer.tests.load_cell import boards, run, scenarios
+from scripts import printer_python
 
 RECORDING = Path(__file__).with_name("recording.json")
 KEPT = Path(__file__).resolve().parents[3] / "build/load-cell"
+IMAGE = re.compile(r"open-valve-oil\.\d+")
 NUMBER = re.compile(r"-?\d+\.\d+")
+# Scenarios main() runs at once
+AT_ONCE = 6
 # How far two runs of the same thing may be apart: the nozzle by a reading's worth at 5 mm/s and a step, the deepest point
-# the load cell was read at by a few readings, and a command from the one before it by a few milliseconds. Klipper's
-# waits between moves are 50 ms, so when one starts, stops or ends can differ by that much.
-HEIGHT, DEEPEST, SENT, WAIT = .005, .015, .003, .06
+# the load cell was read at by a few readings, a number in the log by what that height makes of a zero taken on the bed,
+# and a command from the one before it by a few milliseconds. Klipper's waits between moves are 50 ms, so when one starts,
+# stops or ends can differ by that much.
+HEIGHT, DEEPEST, LOGGED, SENT, WAIT = .005, .02, .01, .003, .06
 # What Klippy sends first for a touch or a zero, after such a wait
 FIRST = re.compile(r"\S+ (query_cs1237_zero |query_cs1237 oid=\d+ rest_ticks=[1-9])")
 # Set to run every scenario. Without it only SHORT ones run, since the emulated board takes over an hour for them all.
@@ -47,39 +58,57 @@ def recording() -> dict:
 
 
 def keep(whose, name, printer, found) -> None:
-    """Put the facts of a scenario on `whose` modules, qidi or own, in KEPT for main() to record."""
+    """Put the facts of a scenario on `whose` modules, qidi or own, in KEPT, for main() to record."""
     KEPT.mkdir(parents=True, exist_ok=True)
     (KEPT / f"{whose}--{name}--{printer}.json").write_text(json.dumps(found, ensure_ascii=False), encoding="utf-8")
 
 
-def main() -> None:
-    """Put the facts in KEPT into the recording, one line for each value."""
+def main(*modules) -> None:
+    """Run every scenario on `modules`, qidi or own, under the printers' Python. Then put what's in KEPT into the
+    recording, one line for each value, and print where Valve Oil's differs from QIDI's without a reason in
+    DIFFERENCES."""
+    def run_and_keep(job):
+        whose, name, printer = job
+        keep(whose, name, printer, facts(run.run_all(whose, printer, [name])[name]))
+    if modules and printer_python.is_printers():
+        with ThreadPoolExecutor(AT_ONCE) as pool:
+            list(pool.map(run_and_keep, [(whose, name, printer) for whose in modules
+                                         for name, setup in scenarios.SCENARIOS.items() for printer in setup["printers"]]))
+        return
+    if modules:
+        subprocess.run(printer_python.command(["-m", __spec__.name, *modules]), check=True)
     found = {whose: recording().get(whose, {}) for whose in ("qidi", "own")}
     for path in sorted(KEPT.glob("*.json")):
         whose, name, printer = path.stem.split("--")
         found[whose].setdefault(name, {})[printer] = json.loads(path.read_text(encoding="utf-8"))
+    for name, printers in found["own"].items():
+        for printer, ours in printers.items() if name not in DIFFERENCES else ():
+            for each in from_qidis(found["qidi"][name][printer], ours):
+                print(f"{name} on {printer}: {each}")
     # Valve Oil's only where it does something else
     ordered = {whose: {name: {printer: scenario[name][printer] for printer in setup["printers"] if printer in scenario[name]}
                        for name, setup in scenarios.SCENARIOS.items()
                        if name in scenario and (whose == "qidi" or name in DIFFERENCES)}
                for whose, scenario in found.items()}
-    RECORDING.write_text(json.dumps({"modules": LOAD_CELL, **ordered}, ensure_ascii=False, indent=0) + "\n",
-                         encoding="utf-8")
+    RECORDING.write_text(json.dumps({"modules": LOAD_CELL, "toolhead": boards.THR_IMAGE.stem, **ordered},
+                                    ensure_ascii=False, indent=0) + "\n", encoding="utf-8")
 
 
 def facts(result) -> dict:
-    """run.run()'s result, less what says the same twice."""
+    """run.run()'s result, less what says the same twice and the toolhead image's version."""
+    def brief(line):
+        return IMAGE.sub("open-valve-oil", line.split("\nOnce the underlying")[0])
     steps = []
     for step in result["steps"]:
         step = dict(step)
         step["stops"] = [[stop["at"], stop["reason"], stop["height"]] for stop in step.get("stops", ())]
-        step["console"] = [line.split("\nOnce the underlying")[0] for line in step.get("console", ())]
+        step["console"] = [brief(line) for line in step.get("console", ())]
         if "error" in step:
-            step["error"] = step["error"].split("\nOnce the underlying")[0]
+            step["error"] = brief(step["error"])
         steps.append({name: value for name, value in step.items() if value != []})
     return {"steps": steps, "notes": result["notes"], "deepest": result["deepest"],
             "commands": result["commands"],
-            "log": [line.split("\nOnce the underlying")[0] for line in result["log"]]}
+            "log": [brief(line) for line in result["log"]]}
 
 
 def differences(theirs, ours, at="") -> list[str]:
@@ -127,7 +156,7 @@ def _lines(theirs, ours, at):
 def _same_line(theirs, ours, at):
     if NUMBER.sub("#", theirs) != NUMBER.sub("#", ours):
         return False
-    within = HEIGHT if at != "commands" else WAIT if FIRST.match(theirs) else SENT
+    within = {"commands": WAIT if FIRST.match(theirs) else SENT, "log": LOGGED}.get(at, HEIGHT)
     return all(abs(float(one) - float(other)) <= within
                for one, other in zip(NUMBER.findall(theirs), NUMBER.findall(ours)))
 
@@ -229,4 +258,4 @@ def from_qidis(theirs, ours) -> list[str]:
 
 
 if __name__ == "__main__":
-    main()
+    main(*sys.argv[1:])

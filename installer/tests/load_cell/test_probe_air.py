@@ -26,9 +26,12 @@ class ProbeAirTests(unittest.TestCase):
 
     def test_klipper_does_not_start_without_the_library(self):
         """There is never a probe without its checks."""
-        found = compare.facts(run.run_all("own", "max4", ["start"], {printer.LIBRARY_ENV: "/nothing.so"})["start"])
-        self.assertIn("vo_klippy.so", found["steps"][-1]["klipper"][1])
-        self.assertEqual(found["steps"][-1]["klipper"][0], "error")
+        found = compare.facts(run.run_all("own", "max4", ["home_and_probe"], {printer.LIBRARY_ENV: "/nothing.so"})
+                              ["home_and_probe"])
+        for step in found["steps"]:
+            state, message = step["klipper"]
+            self.assertEqual(state, "error")
+            self.assertIn("vo_klippy.so", message)
         self.assertEqual(found["commands"], [])
 
 
