@@ -19,13 +19,14 @@
 use std::fs;
 use std::net::Ipv4Addr;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::sync::{Arc, Mutex, TryLockError};
 use std::thread;
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 use vo_common::root::{self, AsRoot};
-use vo_common::{command, pyjson};
+use vo_common::{command, lock, pyjson};
+use vo_moonraker::http::moonraker;
 
 use super::body::{self, BUNDLE, INSTALLER_MISSING};
 use super::jobs::PYTHON;
@@ -141,15 +142,11 @@ impl Wifi {
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     /// The Wi-Fi body (GET api/wifi), with the printer's state read now unless `live` is given.
     pub fn body(&self, live: Option<&Live>) -> Value {
         let adapter = adapter();
         let (scan, join, switching) = {
-            let state = self.lock();
+            let state = lock(&self.state);
             (state.scan.clone(), state.join.clone(), state.switching)
         };
         let read;
@@ -190,7 +187,7 @@ impl Wifi {
         let adapter = adapter();
         let live = live_printer();
         {
-            let mut state = self.lock();
+            let mut state = lock(&self.state);
             let blocked = state.blockers(adapter, &live);
             if !blocked.is_empty() {
                 return Err(Refusal::conflict("Wi-Fi can't be scanned now", blocked));
@@ -226,7 +223,7 @@ impl Wifi {
                 result.insert("error".into(), json!(error));
             }
         }
-        let mut state = self.lock();
+        let mut state = lock(&self.state);
         state.scan.extend(result);
         state.scan.insert("finished_at".into(), json!(now()));
     }
@@ -249,7 +246,7 @@ impl Wifi {
         let adapter = adapter();
         let live = live_printer();
         {
-            let mut state = self.lock();
+            let mut state = lock(&self.state);
             let blocked = state.blockers(adapter, &live);
             if !blocked.is_empty() {
                 return Err(Refusal::conflict("Wi-Fi can't be joined now", blocked));
@@ -316,7 +313,7 @@ impl Wifi {
                  its switch is off",
             );
         }
-        let mut state = self.lock();
+        let mut state = lock(&self.state);
         state
             .join
             .insert("state".into(), json!(if joined { "joined" } else { "failed" }));
@@ -366,7 +363,7 @@ impl Wifi {
         let adapter = adapter();
         let live = live_printer();
         {
-            let mut state = self.lock();
+            let mut state = lock(&self.state);
             let mut blocked = state.blockers(adapter, &live);
             if !enabled && !ethernet_connected() {
                 blocked.push(body::blocker("no_ethernet", wifi_message("no_ethernet")));
@@ -383,7 +380,7 @@ impl Wifi {
         }
         let switched = if enabled { switch_on() } else { switch_off() };
         {
-            let mut state = self.lock();
+            let mut state = lock(&self.state);
             state.switching = false;
             if !enabled && switched.is_ok() {
                 state.scan = idle_scan();
@@ -440,7 +437,7 @@ impl Wifi {
         while !ethernet_connected() && waited.elapsed() < vo_common::clock::seconds(START_ETHERNET_SECONDS) {
             sleep(1.0);
         }
-        self.lock().switching = true;
+        lock(&self.state).switching = true;
         if ethernet_connected() {
             let mut tries = 0;
             loop {
@@ -463,7 +460,7 @@ impl Wifi {
         } else {
             log("Wi-Fi's switch is off but the printer isn't connected over Ethernet, so Wi-Fi stays on");
         }
-        self.lock().switching = false;
+        lock(&self.state).switching = false;
     }
 }
 
@@ -711,7 +708,7 @@ fn run_power(enabled: bool) -> Result<(), String> {
 /// QIDI Moonraker's answer to a config table request: `{"status": "success", "result": {section.key: value}}`, or
 /// `{"status": "error", "message"}`; None when there was no answer.
 fn qidi_config(action: &str, request: Value, timeout: Duration) -> Option<Object> {
-    let answer = live::moonraker()
+    let answer = moonraker()
         .post_json(&format!("/server/database/config/{action}"), Some(&request), timeout)
         .ok()?;
     match answer.get("result") {
@@ -888,23 +885,7 @@ pub(crate) fn current_password_accepted(password: &str) -> bool {
 
 /// This process's user's name, as `pwd.getpwuid(os.getuid()).pw_name`.
 fn user_name() -> String {
-    // SAFETY: getpwuid_r(3) fills the passwd entry from the buffer it is given, which outlives the read of its name.
-    unsafe {
-        let mut entry: libc::passwd = std::mem::zeroed();
-        let mut found: *mut libc::passwd = std::ptr::null_mut();
-        let mut buffer = vec![0 as libc::c_char; 4096];
-        let status = libc::getpwuid_r(
-            libc::getuid(),
-            &mut entry,
-            buffer.as_mut_ptr(),
-            buffer.len(),
-            &mut found,
-        );
-        if status == 0 && !found.is_null() && !entry.pw_name.is_null() {
-            return std::ffi::CStr::from_ptr(entry.pw_name).to_string_lossy().into_owned();
-        }
-    }
-    "qidi".into()
+    crate::ssh_console::shell::getpwuid().map_or("qidi".into(), |(name, ..)| name)
 }
 
 #[cfg(test)]

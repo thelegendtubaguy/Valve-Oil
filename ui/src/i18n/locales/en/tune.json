@@ -52,7 +52,7 @@
     "block_offline": "Wait for Klipper to reconnect.",
     "block_printing": "Available after the print ends or is cancelled.",
     "block_busy": "Wait for the current printer command to finish.",
-    "block_heating": "Turn off all heaters before calibrating input shaper.",
+    "block_heating": "Turn off the printer's heaters before calibrating input shaper.",
     "block_pending": "Save or discard the pending configuration changes first. Calibration saves all pending values.",
     "done": "Done",
     "not_confirmed_short": "Not confirmed",

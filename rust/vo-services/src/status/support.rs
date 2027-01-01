@@ -8,20 +8,24 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{json, Value};
-use vo_common::pyjson;
+use vo_common::{clock, pyjson};
 
 use super::body::{firmware_manifest, FIRMWARE_MANIFEST, ISSUE_URL_PREFIX};
 use super::jobs::{diagnostics_report, LOGS, STATE_DIR};
 use super::klipper::STATUS_FILE_KLIPPER;
 use super::live::{self, quote};
 use super::settings::install_source;
-use super::util::{host, log, plain_file, text, Object};
+use super::util::{host, log, plain_file, read_json, text, Object};
 use super::zip::ZipWriter;
 
 const RELEASE_METADATA: &str = "/home/qidi/valve-oil/RELEASE_METADATA.yaml";
 const BOX_CFG: &str = "/home/qidi/printer_data/config/box.cfg";
 const CACHE: &str = "/home/qidi/.cache/valve-oil";
 const FIRMWARE_UPDATE_RESULT: &str = "/home/qidi/printer_data/.vo_firmware_update_result.json";
+/// Which server moonraker.service last started, once an install turned Moonruster on (vo_moonraker_launch.py).
+const MOONRUSTER_NOTE: &str = "/home/qidi/printer_data/.vo_moonruster.json";
+/// There once the operator turned Moonruster off.
+const MOONRUSTER_OFF: &str = "/home/qidi/printer_data/.vo_moonruster_off";
 const SUPPORT_ISSUE_TEMPLATE: &str = "bug-report.yml";
 const SUPPORT_ISSUE_PRINTERS: [&str; 5] = ["QIDI Max 4", "QIDI Plus 5", "QIDI Smart 5", "QIDI Q2", "QIDI Q2C"];
 const MAX_ISSUE_URL: usize = 8000;
@@ -181,6 +185,10 @@ pub fn printer_details(status: &Value, manifest: Option<&Value>) -> String {
     lines.push(format!("Time zone: {}", super::time_zone::current()));
     lines.push(super::clock::details(&status["clock"]));
     lines.push(klipper_line(&status["klipper"]));
+    lines.push(moonraker_line(
+        read_json(MOONRUSTER_NOTE, 65536).as_ref(),
+        host(MOONRUSTER_OFF).exists(),
+    ));
     match fs::read_to_string(host("/proc/swaps")) {
         Ok(swaps) => lines.push(format!("zram: {}", if swaps.contains("zram") { "on" } else { "off" })),
         Err(_) => lines.push("zram: unknown".into()),
@@ -201,6 +209,17 @@ fn klipper_line(klipper: &Value) -> String {
         line.push_str(&format!("; {problem}"));
     }
     line
+}
+
+/// Which Moonraker runs, and whose choice that is, or when and why QIDI's took over from Moonruster.
+fn moonraker_line(note: Option<&Value>, off: bool) -> String {
+    let note = note.unwrap_or(&Value::Null);
+    match (note["fell_back"]["at"].as_str(), note["fell_back"]["reason"].as_str()) {
+        _ if off => "Moonraker: QIDI's, as the operator turned Moonruster off".into(),
+        (Some(at), Some(reason)) => format!("Moonraker: QIDI's, in place of Moonruster since {at}; {reason}"),
+        _ if note["running"] == "moonruster" => "Moonraker: Moonruster".into(),
+        _ => "Moonraker: QIDI's".into(),
+    }
 }
 
 /// The names of the faults a closed-loop driver stores, by the status's (klipper/klippy/extras/closed_loop.py), as
@@ -385,6 +404,7 @@ fn files() -> Vec<(String, PathBuf)> {
         ),
         ("valve-oil/RELEASE_METADATA.yaml".into(), host(RELEASE_METADATA)),
         ("valve-oil/klipper-launch.json".into(), host(STATUS_FILE_KLIPPER)),
+        ("valve-oil/moonruster.json".into(), host(MOONRUSTER_NOTE)),
         ("valve-oil/time-zone.json".into(), host(super::time_zone::RECORD_FILE)),
         ("valve-oil/clock.json".into(), host(super::clock::RECORD_FILE)),
         ("firmware_manifest.json".into(), host(FIRMWARE_MANIFEST)),
@@ -416,7 +436,11 @@ impl Browser {
 pub fn bundle(status: &Value, browser: &Browser) -> io::Result<File> {
     let dir = host(STATE_DIR);
     fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("tmp-bundle-{}-{}", std::process::id(), super::jobs::uuid4()));
+    let path = dir.join(format!(
+        "tmp-bundle-{}-{}",
+        std::process::id(),
+        vo_common::random::uuid4_hex()
+    ));
     let file = File::options().read(true).write(true).create_new(true).open(&path)?;
     fs::remove_file(&path)?;
     let mut archive = ZipWriter::new(file);
@@ -435,7 +459,7 @@ pub fn bundle(status: &Value, browser: &Browser) -> io::Result<File> {
             log(&format!("Support bundle left out {name}: {error}"));
         }
     }
-    if let Some(report) = dated_diagnostics(&diagnostics_report(), status, unix_now()) {
+    if let Some(report) = dated_diagnostics(&diagnostics_report(), status, clock::unix() as i64) {
         archive.add_bytes("valve-oil/diagnostics.txt", report.as_bytes())?;
     }
     match kernel_records() {
@@ -499,12 +523,6 @@ fn age_text(age: i64) -> String {
     format!("{count} {unit}")
 }
 
-fn unix_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs() as i64)
-}
-
 /// The kernel's records since the printer started, as /dev/kmsg gives them, and when the printer started in seconds
 /// since 1970. None when the kernel's log can't be opened.
 fn kernel_records() -> io::Result<Option<(String, f64)>> {
@@ -531,10 +549,8 @@ fn kernel_records() -> io::Result<Option<(String, f64)>> {
         }
     }
     let since_boot = kernel_now();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |elapsed| elapsed.as_secs_f64());
-    Ok(Some((String::from_utf8_lossy(&records).into_owned(), now - since_boot)))
+    let started = clock::unix() - since_boot;
+    Ok(Some((String::from_utf8_lossy(&records).into_owned(), started)))
 }
 
 /// The time in seconds by the clock the kernel stamps its messages with. The network time service steers
@@ -843,6 +859,24 @@ mod tests {
         assert_eq!(
             klipper_line(&json!({"version": null, "problem": null})),
             "Klipper: QIDI's"
+        );
+    }
+
+    #[test]
+    fn the_moonraker_line_says_when_and_why_qidis_took_over() {
+        assert_eq!(moonraker_line(None, false), "Moonraker: QIDI's");
+        assert_eq!(
+            moonraker_line(None, true),
+            "Moonraker: QIDI's, as the operator turned Moonruster off"
+        );
+        let mut note = json!({"running": null, "fell_back": null});
+        assert_eq!(moonraker_line(Some(&note), false), "Moonraker: QIDI's");
+        note["running"] = json!("moonruster");
+        assert_eq!(moonraker_line(Some(&note), false), "Moonraker: Moonruster");
+        note["fell_back"] = json!({"at": "2026-12-31T09:12:41Z", "reason": "Moonruster stopped by itself."});
+        assert_eq!(
+            moonraker_line(Some(&note), false),
+            "Moonraker: QIDI's, in place of Moonruster since 2026-12-31T09:12:41Z; Moonruster stopped by itself."
         );
     }
 

@@ -1,5 +1,6 @@
 # Valve Oil's accelerometer capture files and streaming recorder, shared by
-# vo_shaketune and vo_phase_correction. Installed as vo_accel_capture.py.
+# vo_shaketune, vo_phase_correction and Valve Oil's Klipper's own resonance
+# tests. Installed as vo_accel_capture.py.
 #
 # Klipper never holds a measurement's samples. Each batch the accelerometer
 # delivers goes to the capture file as it arrives, written by a thread of its
@@ -17,18 +18,22 @@ import datetime
 import itertools
 import json
 import logging
+import math
 import os
 import queue
-import shutil
+import subprocess
 import sys
 import threading
 
 # How long to wait after the last move for the accelerometer's batch that
-# covers it; batches come every 0.5 s.
+# covers it; batches come every 0.1 s.
 TAIL_SECONDS = 2.
-# Records waiting for the disk, 2 s of an LIS2DW's batches. A disk slower
-# than that holds Klipper's main loop until it catches up.
-QUEUED_RECORDS = 4
+# Records waiting for the disk, 2 s of an accelerometer's batches. A disk
+# slower than that holds Klipper's main loop until it catches up.
+QUEUED_RECORDS = 20
+FALSE_WORDS = ("0", "false", "no", "off", "disable", "disabled", "")
+# Parameters that set how much acceleration a resonance test needs.
+ACCEL_PARAMS = ("ACCEL_PER_HZ", "SWEEPING_ACCEL", "FREQ_END")
 
 
 def remove(path):
@@ -36,6 +41,73 @@ def remove(path):
         os.remove(path)
     except OSError:
         pass
+
+
+def require_homed(printer, gcmd):
+    """Refuses a command that moves the toolhead for a measurement unless X,
+    Y and Z are where Klipper has them. A home stopped partway can leave
+    made-up positions that Klipper still counts as homed, which
+    homing_positions_unknown names."""
+    status = printer.lookup_object('toolhead').get_status(
+        printer.get_reactor().monotonic())
+    macro = printer.lookup_object('gcode_macro _vo_printer', None)
+    if not all(axis in status.get('homed_axes', '') for axis in 'xyz') \
+            or getattr(macro, 'variables', {}).get(
+                'homing_positions_unknown'):
+        raise gcmd.error("Home X, Y and Z first.")
+
+
+def sweep_enabled(printer):
+    """Whether resonance tests sweep: the saved variable vo_resonance_sweep,
+    on unless it's saved off."""
+    value = printer.lookup_object('save_variables').allVariables.get(
+        "vo_resonance_sweep", True)
+    if isinstance(value, str):
+        return value.strip().lower() not in FALSE_WORDS
+    return bool(value)
+
+
+def fit_accel_per_hz(printer, gcmd, accel_per_hz, top_freq, sweeping_accel):
+    """ACCEL_PER_HZ lowered so a resonance test's fastest shake, with the
+    sweep's acceleration on top, fits max_accel, and a sweeping run the
+    printer profile's limit too. A command that sets how much acceleration
+    it needs is refused instead."""
+    cap = printer.lookup_object('toolhead').max_accel_cap
+    cap_name = "max_accel"
+    profile = printer.lookup_object('gcode_macro _vo_printer', None)
+    limit = float(getattr(profile, 'variables', {}).get(
+        "resonance_sweep_max_accel", 0.))
+    if sweeping_accel and 0. < limit < cap:
+        cap, cap_name = limit, "this printer's sweeping limit"
+    needed = accel_per_hz * top_freq + sweeping_accel
+    if needed <= cap:
+        return accel_per_hz
+    fitted = math.floor((cap - sweeping_accel) / top_freq)
+    if fitted < 1. or any(gcmd.get(name, None) is not None
+                          for name in ACCEL_PARAMS):
+        raise gcmd.error(
+            "The test needs %.0f mm/s^2, above %s %.0f. Lower ACCEL_PER_HZ,"
+            " SWEEPING_ACCEL, or FREQ_END." % (needed, cap_name, cap))
+    gcmd.respond_info(
+        "ACCEL_PER_HZ lowered from %g to %g, since the test would need %.0f"
+        " mm/s^2, above %s %.0f"
+        % (accel_per_hz, fitted, needed, cap_name, cap))
+    return float(fitted)
+
+
+def wait_for_analysis(reactor, process, timeout):
+    """Waits for a run's analysis to end, and ends it after TIMEOUT seconds.
+    Whether it ended by itself. A session has hundreds of runs, each waiting
+    for a short analysis, so it's looked at often at first."""
+    start = reactor.monotonic()
+    while process.poll() is None:
+        now = reactor.monotonic()
+        if now >= start + timeout:
+            process.kill()
+            process.wait()
+            return False
+        reactor.pause(now + (.02 if now < start + .5 else .2))
+    return True
 
 
 def _encode(header, payload=b""):
@@ -134,7 +206,8 @@ class _Writer:
 
 class Capture:
     """A capture file whose first record, with the parameters, is written
-    when it is opened."""
+    when it is opened. Parameters known only after the samples, such as the
+    bytes a move sent, go to finish(), which writes them in the last."""
     def __init__(self, path, tool, params, fmt, version):
         self.path = path
         self.writer = _Writer(path)
@@ -149,43 +222,14 @@ class Capture:
         """An axes map move's rest windows before and after it."""
         self.writer.write(_encode({"m": name,
                                    "rest": [list(w) for w in windows]}))
-    def finish(self):
-        self.writer.write(_encode({"end": True}))
+    def finish(self, params=None):
+        self.writer.write(_encode(
+            {"end": True} if params is None
+            else {"end": True, "params": params}))
         self.writer.close()
         self.finished = True
     def discard(self):
         self.writer.abandon()
-        remove(self.path)
-
-
-class SpooledCapture:
-    """A capture file whose parameters are known only after its samples,
-    such as the bytes a move sent. The samples are spooled to a hidden file
-    beside it, and finish() writes the file with its parameters first."""
-    def __init__(self, path, tool, fmt, version):
-        self.path = path
-        self.tool, self.fmt, self.version = tool, fmt, version
-        folder, name = os.path.split(path)
-        self.spool_path = os.path.join(folder, "." + name + ".spool")
-        self.writer = _Writer(self.spool_path)
-        self.finished = False
-    def samples(self, name, values):
-        self.writer.samples(name, values)
-    def finish(self, params):
-        try:
-            self.writer.close()
-            with open(self.path, "wb") as out:
-                out.write(_encode(_header(self.fmt, self.version, self.tool,
-                                          params)))
-                with open(self.spool_path, "rb") as spool:
-                    shutil.copyfileobj(spool, out)
-                out.write(_encode({"end": True}))
-        finally:
-            remove(self.spool_path)
-        self.finished = True
-    def discard(self):
-        self.writer.abandon()
-        remove(self.spool_path)
         remove(self.path)
 
 
@@ -205,17 +249,8 @@ class Stream:
         self.done = False
         self.finishing = False
         self.counts = {}
-        self.helper = self.timer = None
     def start(self):
-        bulk = getattr(self.chip, 'batch_bulk', None)
-        if bulk is not None and hasattr(bulk, 'add_client'):
-            bulk.add_client(self._client)
-        else:
-            # An accelerometer without Klipper's bulk helper gets its own
-            # client, drained to the file every 100 ms.
-            self.helper = self.chip.start_internal_client()
-            self.timer = self.reactor.register_timer(
-                self._drain, self.reactor.monotonic() + .1)
+        self.chip.batch_bulk.add_client(self._client)
     def begin(self, name):
         self.windows.append(
             [name, self.toolhead.get_last_move_time(), None])
@@ -227,17 +262,6 @@ class Stream:
             return False
         self._take(msg)
         return not self.done
-    def _drain(self, eventtime):
-        msgs, self.helper.msgs = self.helper.msgs, []
-        for msg in msgs:
-            if self.done:
-                break
-            self._take(msg)
-        if self.done:
-            # stop() unregisters the timer.
-            self.helper.is_finished = True
-            return self.reactor.NEVER
-        return eventtime + .1
     def _take(self, msg):
         if not isinstance(msg, dict):
             return
@@ -326,11 +350,6 @@ class Stream:
     def stop(self):
         """Stop recording: the client unregisters on the next batch."""
         self.done = True
-        if self.helper is not None:
-            self.helper.is_finished = True
-            if self.timer is not None:
-                self.reactor.unregister_timer(self.timer)
-                self.timer = None
 
 
 class Limits:
@@ -375,3 +394,35 @@ class Limits:
             except Exception:
                 logging.exception("%s: re-enabling input shaping failed",
                                   self.owner)
+
+
+def run_program(printer, argv, path, timeout, popen=subprocess.Popen):
+    """What Valve Oil's analysis program (vo-services) prints for ARGV, run
+    as a process of its own while Klipper waits with reactor pauses. Its
+    output goes to hidden files beside PATH while it runs. A failure is a
+    command error with the last line it wrote about it."""
+    error, reactor = printer.command_error, printer.get_reactor()
+    folder, name = os.path.split(path)
+    out_path = os.path.join(folder, "." + name + ".out")
+    err_path = os.path.join(folder, "." + name + ".err")
+    try:
+        try:
+            with open(out_path, "wb") as out, open(err_path, "wb") as err:
+                proc = popen(argv, stdin=subprocess.DEVNULL, stdout=out,
+                             stderr=err, close_fds=True)
+        except OSError as e:
+            raise error("Valve Oil's analysis program couldn't start (%s)."
+                        % (e,))
+        if not wait_for_analysis(reactor, proc, timeout):
+            raise error("The analysis didn't finish within %.0f s."
+                        % (timeout,))
+        if proc.returncode != 0:
+            with open(err_path, encoding="utf-8", errors="replace") as f:
+                lines = [line.strip() for line in f if line.strip()]
+            raise error("The analysis failed%s" % (
+                ". " + lines[-1] if lines else "."))
+        with open(out_path, encoding="utf-8") as f:
+            return f.read()
+    finally:
+        remove(out_path)
+        remove(err_path)

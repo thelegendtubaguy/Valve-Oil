@@ -185,6 +185,20 @@ The installer SHALL install the package's Moonraker fixes module into QIDI's Moo
 - **THEN** it removes the path file, then the module, and restarts Moonraker, leaving QIDI's virtualenv as it was
 - **AND** a file changed after install is preserved and reported
 
+#### Scenario: Moonraker answers during long file work
+- **WHEN** a print start copies its file, or a timelapse's frames are saved as a zip
+- **THEN** Moonraker keeps answering other requests and sending updates
+- **AND** a second start waits for the first, and is refused once that one prints, so the file being copied stays in place
+- **AND** a file that can't be copied fails the start with the same errors as without Valve Oil
+
+#### Scenario: Moonraker's statistics
+- **WHEN** Moonraker sends its once-a-second statistics
+- **THEN** they hold the same fields in the same units as without Valve Oil
+
+#### Scenario: Another version of a Moonraker component
+- **WHEN** a component the module changes isn't one it was reviewed with
+- **THEN** Moonraker runs that component as it is
+
 ### Requirement: Moonraker speedup packages
 The installer SHALL make the `msgspec` and `uvloop` packages that QIDI's Moonraker already uses when importable available to it, and the same packages to QIDI's Klipper for Valve Oil's status encoding, from pinned, checksum-verified wheels in the release bundle, without replacing anything in QIDI's Moonraker or Klipper virtualenv, and SHALL keep the change reversible.
 
@@ -239,10 +253,10 @@ Normal install and update SHALL make QIDI's boot-time camera setup for crowsnest
 - **AND** uninstall removes only an unchanged package drop-in
 
 ### Requirement: The camera captures fully only while it is watched
-Normal install and update SHALL have the camera capture about one frame a second while no stream viewer is connected and no print with Moonraker's timelapse enabled is running, and capture at its configured rate otherwise, independently of optional OS optimization policy. Uninstall SHALL put back only what Valve Oil changed that is still as Valve Oil left it.
+Normal install and update SHALL have the camera capture about one frame a second while no stream viewer is connected and no timelapse frame is about to be taken, and capture at its configured rate otherwise, independently of optional OS optimization policy. Uninstall SHALL put back only what Valve Oil changed that is still as Valve Oil left it.
 
 #### Scenario: Nobody watches
-- **WHEN** no stream client is connected to the camera and no print with the timelapse enabled is running
+- **WHEN** no stream client is connected to the camera and no timelapse frame is about to be taken
 - **THEN** the camera captures about one frame a second, and a snapshot returns the latest frame captured
 
 #### Scenario: A viewer streams
@@ -250,9 +264,13 @@ Normal install and update SHALL have the camera capture about one frame a second
 - **THEN** the camera captures at its configured rate while the stream stays open
 
 #### Scenario: Timelapse frames are current
-- **WHEN** a print is printing and Moonraker's timelapse is enabled
-- **THEN** the camera captures at its configured rate, so each timelapse frame shows the printer as it is when the frame is taken
-- **AND** after the print stops printing, or when the timelapse is off, the camera goes back to about one frame a second while nobody watches
+- **WHEN** Moonraker's timelapse takes a frame of the printer's camera
+- **THEN** the camera wakes for it, and the frame is one captured after it was asked for, so it shows the printer as it is then
+- **AND** the camera already captures at its configured rate when the toolhead gets to the chute or to Park Head's position for the frame, and goes back to about one frame a second once the frame is taken, or 10 seconds later when none is
+
+#### Scenario: No new timelapse frame in time
+- **WHEN** no frame captured after the request comes within a second, or Valve Oil's camera service doesn't answer
+- **THEN** the timelapse gets the last frame the camera captured, and the print doesn't wait for it
 
 #### Scenario: QIDI's camera entry streams
 - **WHEN** Moonraker's camera entry is still QIDI's `qidi` entry for the printer's camera, with QIDI's snapshot-polling viewer
@@ -343,7 +361,7 @@ Normal install and update SHALL run Klipper at a higher CPU priority than Moonra
 - **AND** uninstall removes unchanged drop-ins and restarts both services, which brings back QIDI's script
 
 #### Scenario: The update check runs beside Klipper's CPUs
-- **WHEN** the hourly update check runs
+- **WHEN** the update check runs
 - **THEN** it runs at nice 10 on CPUs 0 and 3 while it checks, publishes, or finds the printer busy
 - **AND** an install, a board read or flash, or a QIDI firmware update it starts runs at nice 0 on every CPU, as without the check's priority
 - **AND** a check started from Valve Oil UI keeps the priority it was started with
@@ -416,7 +434,7 @@ After an install or automatic update that applies zram swap, the CPU governor, a
 - **WHEN** an automatic-update check finds such a reboot pending from this boot
 - **THEN** it schedules the reboot only while Klipper is ready, no print is running or paused, Klipper is running no command, every heater target, including the Box heaters, is 0, and the toolhead has not moved for 10 minutes
 - **AND** the scheduled reboot checks all of these again before it runs
-- **AND** otherwise the reboot stays pending for a later hourly check
+- **AND** otherwise the reboot stays pending for a later check, within the hour while no print runs
 
 #### Scenario: The reboot lasts until the next boot
 - **WHEN** the printer has rebooted since those changes, or a later install changed none of them
@@ -460,6 +478,91 @@ Where QIDI's firmware installs its dhcpcd exit hook that writes `/etc/resolv.con
 #### Scenario: QIDI's hook is absent
 - **WHEN** it applies them on firmware without the hook
 - **THEN** it adds the fallback DNS servers as before, and uninstall can restore their preimages
+
+### Requirement: Operators can run Moonruster in place of QIDI's Moonraker
+Moonruster, which the package carries, SHALL run in place of QIDI's Moonraker on the same configuration, database, address, and service. `moonruster.sh off` SHALL put QIDI's back, and `moonruster.sh on` SHALL run Moonruster again. The two SHALL never run at once, and QIDI's Moonraker SHALL stay installed with Valve Oil's changes to it.
+
+#### Scenario: Turned on
+- **WHEN** an operator runs `moonruster.sh on` on an idle printer
+- **THEN** Moonruster serves the printer's history, settings, and files once it is connected to Klipper, and `moonruster.sh status` says so
+
+#### Scenario: Not the time for it
+- **WHEN** a print runs or is paused, or an install or board flash is unfinished
+- **THEN** `on` and `off` are refused and change nothing
+
+#### Scenario: The database from before
+- **WHEN** Moonruster is turned on for the first time
+- **THEN** Moonraker's database is copied before Moonruster runs, and the copy stays until uninstall
+
+#### Scenario: The configuration has something Moonruster can't use
+- **WHEN** an operator runs `moonruster.sh on`, and `moonraker.conf`, or a file it includes, has sections Moonruster has nothing for
+- **THEN** `on` lists them and asks before anything changes, and leaves the configuration as it is
+
+#### Scenario: Moonruster doesn't start
+- **WHEN** Moonruster doesn't answer, or doesn't reach Klipper, after `on`
+- **THEN** QIDI's Moonraker runs again, and the command says so and fails
+
+#### Scenario: The power fails during a change
+- **WHEN** the power fails at any point of an install, an update, `on`, `off`, or uninstall
+- **THEN** one of the two servers starts with the printer, and running the command again finishes the change
+
+### Requirement: QIDI's Moonraker takes over when Moonruster fails
+QIDI's Moonraker SHALL start in Moonruster's place, without anyone there, after two starts in a row in which Moonruster didn't answer for a minute, after three crashes within an hour, or when Moonruster's program or the record of its starts is missing or damaged. QIDI's SHALL then stay until the operator turns Moonruster on again or an update brings another build of it. The printer's warnings, `moonruster.sh status`, and the support bundle SHALL say that it took over and why.
+
+#### Scenario: It keeps stopping during a print
+- **WHEN** Moonruster crashes for the third time within an hour while a print runs
+- **THEN** QIDI's Moonraker starts, the print goes on, and VO UI and the VO screen warn once they reconnect
+
+#### Scenario: No build runs on this printer
+- **WHEN** QIDI's Moonraker took over from three builds in a row
+- **THEN** updates leave it until the operator turns Moonruster on
+
+#### Scenario: It hangs
+- **WHEN** Moonruster runs but stops answering
+- **THEN** it is ended and started again, which counts as a crash
+
+#### Scenario: Restarted by hand
+- **WHEN** the operator restarts Moonraker several times within a minute while Moonruster answers
+- **THEN** Moonruster keeps running
+
+#### Scenario: The power fails soon after a start
+- **WHEN** the power fails within a minute of each of several starts, and Moonruster had answered in each
+- **THEN** Moonruster keeps running
+
+### Requirement: Installs run Moonruster unless it's ruled out
+An install, an update, and a QIDI firmware update SHALL run the package's build of Moonruster without asking, unless the operator turned it off, it can't use all of `moonraker.conf`, or QIDI's Moonraker took over from this build. They SHALL never fail over Moonruster or leave the printer without a Moonraker, and SHALL say in one line why QIDI's stays. Uninstall SHALL leave QIDI's Moonraker running and nothing of Moonruster.
+
+#### Scenario: A new install
+- **WHEN** an install ends on an idle printer whose `moonraker.conf` has nothing Moonruster can't use
+- **THEN** Moonruster runs and is connected to Klipper, and the install says how to keep QIDI's
+
+#### Scenario: Turned off
+- **WHEN** the operator ran `moonruster.sh off`, and Valve Oil is installed or updated, or a QIDI firmware update runs
+- **THEN** QIDI's Moonraker stays, until `on` or an uninstall
+
+#### Scenario: The configuration has something only QIDI's Moonraker can use
+- **WHEN** an install or update finds a section in `moonraker.conf` that Moonruster has nothing for, also one added while Moonruster ran
+- **THEN** QIDI's Moonraker runs, and the install names the section and the command that runs Moonruster anyway
+
+#### Scenario: Moonruster doesn't run on this printer
+- **WHEN** Moonruster doesn't answer or doesn't reach Klipper within a minute of its start in an install, and QIDI's Moonraker does
+- **THEN** QIDI's Moonraker runs from QIDI's unit, the install ends as successful, and later installs of the same build leave it
+
+#### Scenario: It can't be tried now
+- **WHEN** Klipper isn't connected, a print has started, the disk is full, sudo needs a password nobody gives, or QIDI's unit isn't one Valve Oil knows
+- **THEN** the install ends as successful, and the next one tries again
+
+#### Scenario: The install changed QIDI's Moonraker
+- **WHEN** an install changes QIDI's Moonraker, also where Moonruster runs
+- **THEN** QIDI's Moonraker starts and answers with the changes before they are kept, and Moonruster starts after that
+
+#### Scenario: An update brings another build
+- **WHEN** an update installs a package with another build of Moonruster, also after QIDI's Moonraker took over
+- **THEN** Moonraker restarts with the new build
+
+#### Scenario: Uninstalled
+- **WHEN** Valve Oil is uninstalled
+- **THEN** QIDI's Moonraker runs from QIDI's unit, and nothing of Moonruster is left
 
 ### Requirement: Valve Oil's services run from one native program
 Normal install and update SHALL run Valve Oil's services `vo-qidi-block`, `vo-remote-screen`, `vo-qidi-agent`, `vo-addons`, `vo-status`, and `vo-ssh-console` from one package-built native program, each under its own unit name, user, groups, sandboxing, priority, CPU pinning, and restart policy. `vo-ssh-console` SHALL start only when a browser connects to it. Every interface those services offer SHALL stay as the other requirements describe it.

@@ -24,6 +24,8 @@
 
 import logging
 
+from .vo_printer_state import saved_variables
+
 PIN_VARIABLE = "vo_hotend_fan_pin"
 SPEED_VARIABLE = "vo_board_fan_speed"
 HOTEND_FAN = "heater_fan hotend_fan"
@@ -113,8 +115,7 @@ class Max4Fans:
 
     def _saved_speed(self):
         """The saved speed as a fraction, or None for the configured one."""
-        variables = getattr(self.printer.lookup_object("save_variables", None),
-                            "allVariables", None) or {}
+        variables = saved_variables(self.printer)
         if SPEED_VARIABLE not in variables:
             self.ignored = None
             return None

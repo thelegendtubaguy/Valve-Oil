@@ -136,8 +136,28 @@ fn hash_f32<H: Hasher>(v: f32, h: &mut H) {
     (v + 0.0).to_bits().hash(h);
 }
 
-fn hash_color<H: Hasher>(c: &Color, h: &mut H) {
-    c.hash(h);
+fn hash_points<H: Hasher>(points: &[(f32, f32)], h: &mut H) {
+    points.iter().flat_map(|(x, y)| [*x, *y]).for_each(|v| hash_f32(v, h));
+}
+
+/// An outline's color, width, and dashes (on, off).
+type Stroke = Option<(Color, f32, Option<(f32, f32)>)>;
+
+fn hash_stroke<H: Hasher>(stroke: &Stroke, h: &mut H) {
+    if let Some((color, width, dash)) = stroke {
+        color.hash(h);
+        hash_f32(*width, h);
+        hash_points(dash.as_slice(), h);
+    }
+}
+
+impl SpoolLook {
+    /// Hashes everything but its place and scale.
+    fn hash_look<H: Hasher>(&self, h: &mut H) {
+        hash_f32(self.r, h);
+        (self.look, self.present, self.loaded, self.degrees, self.surface, self.ink_3, self.line_strong, self.accent)
+            .hash(h);
+    }
 }
 
 impl Step {
@@ -146,9 +166,9 @@ impl Step {
         match self {
             Step::Box { r, radius, fill, ring } => {
                 [r.x, r.y, r.w, r.h, *radius].iter().for_each(|v| hash_f32(*v, h));
-                hash_color(fill, h);
+                fill.hash(h);
                 if let Some(ring) = ring {
-                    hash_color(&ring.color, h);
+                    ring.color.hash(h);
                     hash_f32(ring.width, h);
                     ring.outset.hash(h);
                 }
@@ -157,12 +177,12 @@ impl Step {
                 [*x, *baseline].iter().for_each(|v| hash_f32(*v, h));
                 text.hash(h);
                 style.key().hash(h);
-                hash_color(color, h);
+                color.hash(h);
             }
             Step::Icon { icon, x, y, size, color } => {
                 icon.hash(h);
                 [*x, *y, *size].iter().for_each(|v| hash_f32(*v, h));
-                hash_color(color, h);
+                color.hash(h);
             }
             Step::Image { image, x, y, clip, radii, opacity } => {
                 (image.id, image.width, image.height, x, y).hash(h);
@@ -171,56 +191,30 @@ impl Step {
                     .for_each(|v| hash_f32(*v, h));
             }
             Step::Polyline { points, color, width, dash } => {
-                for (x, y) in points.iter() {
-                    hash_f32(*x, h);
-                    hash_f32(*y, h);
-                }
-                hash_color(color, h);
+                hash_points(points, h);
+                color.hash(h);
                 hash_f32(*width, h);
-                if let Some((a, b)) = dash {
-                    hash_f32(*a, h);
-                    hash_f32(*b, h);
-                }
+                hash_points(dash.as_slice(), h);
             }
             Step::Fade { points, floor, color } => {
-                for (x, y) in points.iter() {
-                    hash_f32(*x, h);
-                    hash_f32(*y, h);
-                }
+                hash_points(points, h);
                 hash_f32(*floor, h);
-                hash_color(color, h);
+                color.hash(h);
             }
             Step::Circle { cx, cy, r, fill, stroke } => {
                 [*cx, *cy, *r].iter().for_each(|v| hash_f32(*v, h));
                 fill.hash(h);
-                if let Some((c, w, dash)) = stroke {
-                    hash_color(c, h);
-                    hash_f32(*w, h);
-                    if let Some((a, b)) = dash {
-                        hash_f32(*a, h);
-                        hash_f32(*b, h);
-                    }
-                }
+                hash_stroke(stroke, h);
             }
             Step::Spool(s) => {
-                [s.cx, s.cy, s.r].iter().for_each(|v| hash_f32(*v, h));
-                (s.look, s.present, s.loaded, s.degrees, s.surface, s.ink_3, s.line_strong, s.accent).hash(h);
+                [s.cx, s.cy].iter().for_each(|v| hash_f32(*v, h));
+                s.hash_look(h);
                 hash_f32(s.scale, h);
             }
             Step::Polygon { points, fill, stroke } => {
-                for (x, y) in points.iter() {
-                    hash_f32(*x, h);
-                    hash_f32(*y, h);
-                }
+                hash_points(points, h);
                 fill.hash(h);
-                if let Some((c, w, dash)) = stroke {
-                    hash_color(c, h);
-                    hash_f32(*w, h);
-                    if let Some((a, b)) = dash {
-                        hash_f32(*a, h);
-                        hash_f32(*b, h);
-                    }
-                }
+                hash_stroke(stroke, h);
             }
             Step::ShelfSpool(s) => {
                 (s.cx, s.cy).hash(h);
@@ -249,17 +243,7 @@ impl Step {
             Step::Icon { x, y, size, .. } => Rect::new(x.round(), y.round(), size.round(), size.round()).outer(),
             Step::Image { clip, .. } => clip.outer().grow(1),
             Step::Polyline { points, width, .. } => {
-                let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-                for (x, y) in points.iter() {
-                    x0 = x0.min(*x);
-                    y0 = y0.min(*y);
-                    x1 = x1.max(*x);
-                    y1 = y1.max(*y);
-                }
-                if points.is_empty() {
-                    return IRect::default();
-                }
-                Rect::new(x0, y0, x1 - x0, y1 - y0).inset(-width).outer().grow(1)
+                Rect::around(points).map_or(IRect::default(), |r| r.inset(-width).outer().grow(1))
             }
             Step::Fade { points, floor, .. } => {
                 let (Some(first), Some(last)) = (points.first(), points.last()) else { return IRect::default() };
@@ -274,18 +258,8 @@ impl Step {
                 Rect::new(s.cx - s.r, s.cy - s.r, 2.0 * s.r, 2.0 * s.r).inset(-2.5 * s.scale).outer().grow(1)
             }
             Step::Polygon { points, stroke, .. } => {
-                if points.is_empty() {
-                    return IRect::default();
-                }
-                let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-                for (x, y) in points.iter() {
-                    x0 = x0.min(*x);
-                    y0 = y0.min(*y);
-                    x1 = x1.max(*x);
-                    y1 = y1.max(*y);
-                }
                 let w = stroke.map_or(0.0, |(_, w, _)| w);
-                Rect::new(x0, y0, x1 - x0, y1 - y0).inset(-w).outer().grow(1)
+                Rect::around(points).map_or(IRect::default(), |r| r.inset(-w).outer().grow(1))
             }
             Step::ShelfSpool(s) => s.bounds(),
         }
@@ -493,8 +467,7 @@ impl Step {
                 let (kx, ky) = (s.cx.floor() as i32 - bounds.x, s.cy.floor() as i32 - bounds.y);
                 let mut h = crate::gfx::hash::FxHasher::default();
                 "spool".hash(&mut h);
-                hash_f32(s.r, &mut h);
-                (s.look, s.present, s.loaded, s.degrees, s.surface, s.ink_3, s.line_strong, s.accent).hash(&mut h);
+                s.hash_look(&mut h);
                 (fx.to_bits(), fy.to_bits(), kx, ky, bounds.w, bounds.h).hash(&mut h);
                 let at = SpoolLook { cx: fx + kx as f32, cy: fy + ky as f32, ..*s };
                 c.layer(h.finish(), bounds, |c| draw_spool(c, &at))

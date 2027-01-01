@@ -22,7 +22,6 @@ use crate::data::other_queues;
 use crate::data::print_queue::{self, missing_text, queue_needs, short_text, Problem, Queue, Queued, LAST};
 use crate::data::printer::Klippy;
 use crate::data::qbox::{self, slot_label, BoxState, EXTERNAL_SLOT};
-use crate::data::queue_text;
 use crate::data::schedule;
 use crate::data::spool_library::count;
 use crate::data::spool_needs::Needs;
@@ -194,10 +193,10 @@ pub fn bar(s: &State, job: &Job, page: &Page) -> Bar {
         Page::Ask if print_flow::file_loaded(job) => Bar { status: print_flow::ended_status(s, job), ..Bar::default() },
         Page::Ask => Bar { status: super::status_line(s), ..Bar::default() },
         Page::Backup(slot) => {
-            let title = queue_text::text(language, "backup.title", &[("slot", &slot_label(*slot))]);
+            let title = say!(language, "queue.backup.title", slot = slot_label(*slot));
             Bar { back: Some((title, PlateAct::Back.into())), ..Bar::default() }
         }
-        Page::Video => Bar { status: queue_text::text(language, "video.title", &[]), ..Bar::default() },
+        Page::Video => Bar { status: say!(language, "queue.video.title").into(), ..Bar::default() },
     }
 }
 
@@ -260,7 +259,7 @@ fn facts(s: &State, file: &str) -> String {
 fn done_at(s: &State, file: &str) -> Option<String> {
     let time = s.queue_meta(file)?.estimated_time.filter(|t| *t > 0.0)?;
     let at = format::clock(s.now + time, s.twelve_hour, s.language());
-    let text = queue_text::text(s.language(), "done_at", &[("time", &at)]);
+    let text = say!(s.language(), "queue.done_at", time = at);
     // It stands alone here, and after a comma or a dot in VO UI.
     let mut chars = text.chars();
     Some(chars.next().map_or(String::new(), |first| first.to_uppercase().chain(chars).collect()))
@@ -269,12 +268,12 @@ fn done_at(s: &State, file: &str) -> Option<String> {
 /// "5 in queue", every copy counted.
 fn in_queue(queue: &Queue, language: Language) -> String {
     let prints = queue.entries.iter().map(|e| e.copies as u64).sum();
-    queue_text::plural(language, "count", prints, &[])
+    language.plural("queue.count", prints, &[])
 }
 
 /// "Yes, start cable_clip instead", its name cut short where the whole doesn't fit two lines of `width`.
 fn start_named(ui: &Ui<Action>, s: &State, print: &Queued, style: &TextStyle, width: f32) -> String {
-    let say = |name: &str| queue_text::text(s.language(), "plate.start_named", &[("name", name)]);
+    let say = |name: &str| say!(s.language(), "queue.plate.start_named", name = name);
     let room = ((2.0 * width - ui.measure(&say(""), style)) * 0.8).min(width);
     say(&ui.fit(&print.name(s.language()), style, room))
 }
@@ -385,7 +384,7 @@ fn sources(entry: &Queued, held: &BoxState, language: Language) -> Vec<Source> {
 fn cant_start(s: &State, entry: &Queued) -> Option<(Vec<String>, bool)> {
     let language = s.language();
     if let Some(problem) = entry.problem {
-        return Some((vec![problem.text(language)], problem != Problem::FileMissing));
+        return Some((vec![problem.text(language).into()], problem != Problem::FileMissing));
     }
     let mut texts: Vec<String> = Vec::new();
     for tool in &entry.missing {
@@ -398,9 +397,13 @@ fn cant_start(s: &State, entry: &Queued) -> Option<(Vec<String>, bool)> {
 }
 
 /// "Choose slot", or "Choose slots" where there may be more than one.
-fn choose_text(entry: &Queued, language: Language) -> String {
+fn choose_text(entry: &Queued, language: Language) -> &'static str {
     let one = entry.problem.is_none() && entry.missing.len() == 1;
-    queue_text::text(language, if one { "missing.choose_slot" } else { "missing.choose_slots" }, &[])
+    if one {
+        say!(language, "queue.missing.choose_slot")
+    } else {
+        say!(language, "queue.missing.choose_slots")
+    }
 }
 
 /// What the next print is short of, and which slots take over from its own, once it can start.
@@ -428,18 +431,17 @@ fn need(s: &State, queue: &Queue, slot: usize) -> Option<f64> {
 fn ask(ui: &mut Ui<Action>, s: &State, view: &PlateView, job: &Job, queue: &Queue) {
     let (head, body) = content().split_top(48.0, GAP);
     let ink = ui.theme.ink;
-    let text = |key: &str| queue_text::text(s.language(), key, &[]);
-    let not_now = text("plate.not_now");
-    let label = Label::new(&not_now, 17.0);
+    let not_now = say!(s.language(), "queue.plate.not_now");
+    let label = Label::new(not_now, 17.0);
     let w = (label.width(ui) + 16.0).max(112.0);
     let button = Rect::new(head.right() - w, head.y, w, head.h);
     widgets::button(ui, button, ButtonKind::Plain, label, PlateAct::NotNow.into(), true);
-    let title = text("plate.title");
+    let title = say!(s.language(), "queue.plate.title");
     let room = button.x - GAP - head.x - 4.0;
-    let size = [24.0, 21.0, 18.0].into_iter().find(|size| ui.measure(&title, &TextStyle::new(*size, BOLD)) <= room);
+    let size = [24.0, 21.0, 18.0].into_iter().find(|size| ui.measure(title, &TextStyle::new(*size, BOLD)) <= room);
     let size = size.unwrap_or(18.0);
     let top = head.center_y() - lh(size) / 2.0;
-    widgets::text_fit(ui, head.x + 4.0, top, lh(size), &title, TextStyle::new(size, BOLD), ink, room);
+    widgets::text_fit(ui, head.x + 4.0, top, lh(size), title, TextStyle::new(size, BOLD), ink, room);
 
     let Some(first) = queue.entries.first() else { return };
     match ended_print(s, job, queue) {
@@ -455,14 +457,13 @@ fn ask(ui: &mut Ui<Action>, s: &State, view: &PlateView, job: &Job, queue: &Queu
 /// The question's card: the next print, its slots with what's wrong with them, and the answer.
 fn next_print(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue, first: &Queued, r: Rect) {
     let (ink_2, ink_3) = (ui.theme.ink_2, ui.theme.ink_3);
-    let text = |key: &str| queue_text::text(s.language(), key, &[]);
     widgets::card(ui, r);
     let inner = r.inset(16.0);
     let pic = Rect::new(inner.x, inner.y, 112.0, 112.0);
     picture(ui, s, pic, &first.key(), NEXT_PICTURE);
     let x = pic.right() + 16.0;
     let w = inner.right() - x;
-    widgets::section_label(ui, x, inner.y, &text("next_print"));
+    widgets::section_label(ui, x, inner.y, say!(s.language(), "queue.next_print"));
     let mut y = inner.y + lh(12.5) + 4.0;
     name(ui, s, (x, y), first, 21.0, w);
     y += lh(21.0);
@@ -483,7 +484,16 @@ fn next_print(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue, f
     if first.can_start() {
         let icon = sending(view, &first.id, Icon::Play);
         let start = PlateAct::Start(first.id.clone()).into();
-        answer(ui, button, ButtonKind::Primary, (icon, 20.0), &text("plate.start_next"), 17.0, start, enabled);
+        answer(
+            ui,
+            button,
+            ButtonKind::Primary,
+            (icon, 20.0),
+            say!(s.language(), "queue.plate.start_next"),
+            17.0,
+            start,
+            enabled,
+        );
         bottom = button.y - GAP;
     } else if let Some(other) = instead {
         let icon = sending(view, &other.id, Icon::SkipForward);
@@ -513,7 +523,7 @@ fn notes(s: &State, queue: &Queue, first: &Queued, sources: &mut Vec<Source>) ->
     }
     if let Some((texts, fixable)) = cant_start(s, first) {
         let choose = Action::Queue(QueueAct::Choose(first.id.clone()));
-        let button = fixable.then(|| (choose_text(first, language), choose));
+        let button = fixable.then(|| (choose_text(first, language).into(), choose));
         out.push(Note { source: None, texts, warn: true, button });
         if first.problem.is_some() {
             sources.clear();
@@ -527,8 +537,8 @@ fn notes(s: &State, queue: &Queue, first: &Queued, sources: &mut Vec<Source>) ->
     // Klipper takes a backup between prints, for a loaded Box slot.
     let choose = |slot: usize, change: bool| {
         backup_source(&s.printer, slot)?;
-        let key = if change { "backup.change" } else { "backup.choose" };
-        Some((queue_text::text(language, key, &[]), PlateAct::Backup(slot).into()))
+        let text = if change { say!(language, "queue.backup.change") } else { say!(language, "queue.backup.choose") };
+        Some((text.into(), PlateAct::Backup(slot).into()))
     };
     for short in &needs.short {
         let texts = vec![short_text(short, first.copies, language)];
@@ -537,7 +547,7 @@ fn notes(s: &State, queue: &Queue, first: &Queued, sources: &mut Vec<Source>) ->
     }
     for to in &needs.takeovers {
         let (label, other) = (slot_label(to.slot), slot_label(to.to));
-        let texts = vec![queue_text::text(language, "backup.takes_over", &[("to", &other), ("slot", &label)])];
+        let texts = vec![say!(language, "queue.backup.takes_over", to = other, slot = label)];
         out.push(Note { source: of(to.slot), texts, warn: false, button: choose(to.slot, true) });
     }
     out
@@ -702,10 +712,7 @@ fn note_row(ui: &mut Ui<Action>, s: &State, laid: &Laid, r: Rect) {
         widgets::text_runs(ui, x, base, &[(&label, bold, ink, 0.0), (&name, plain, ink_2, 4.0)]);
         y += line;
     }
-    for text in &laid.lines {
-        widgets::text(ui, x, y, line, text, TextStyle::new(laid.size, SEMIBOLD), color);
-        y += line;
-    }
+    widgets::lines(ui, (x, y), line, &laid.lines, TextStyle::new(laid.size, SEMIBOLD), color);
     if let Some((text, action)) = &laid.note.button {
         let b = Rect::new(r.right() - button, cy - ROW_BUTTON / 2.0, button, ROW_BUTTON);
         widgets::button(ui, b, ButtonKind::Plain, Label::new(text, 16.0), action.clone(), s.printer.ready());
@@ -754,7 +761,7 @@ fn ended_card(ui: &mut Ui<Action>, s: &State, view: &PlateView, job: &Job, ended
     let button = match (&ended.last, &cant) {
         (Some(_), None) => {
             let icon = sending(view, LAST, Icon::RotateCcw);
-            let words = queue_text::text(language, "plate.again_short", &[]);
+            let words = say!(language, "queue.plate.again_short");
             Some((icon, words, PlateAct::Start(LAST.into()).into(), true))
         }
         (Some(last), Some((_, true))) => Some((Icon::RotateCcw, choose_text(last, language), options, false)),
@@ -763,14 +770,14 @@ fn ended_card(ui: &mut Ui<Action>, s: &State, view: &PlateView, job: &Job, ended
         (None, _) => {
             let gone = s.last_job.as_ref().is_some_and(|j| j.filename == ended.file && !j.exists);
             let again = !gone && !ended.file.starts_with('/');
-            again.then(|| (Icon::RotateCcw, ui.tr("Print again").to_string(), options, false))
+            again.then(|| (Icon::RotateCcw, ui.tr("Print again"), options, false))
         }
     };
     let mut y = inner.bottom();
     if let Some((icon, words, action, answers)) = button {
         let b = Rect::new(inner.x, y - 56.0, inner.w, 56.0);
         let enabled = if answers { free(s, view) } else { s.printer.ready() };
-        answer(ui, b, ButtonKind::Plain, (icon, 18.0), &words, 16.0, action, enabled);
+        answer(ui, b, ButtonKind::Plain, (icon, 18.0), words, 16.0, action, enabled);
         y = b.y - 8.0;
     }
     let small = TextStyle::new(14.0, REGULAR);
@@ -828,7 +835,6 @@ fn ended_facts(s: &State, job: &Job, ended: &Ended) -> String {
 fn video(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue) {
     let Some(file) = &queue.waiting else { return };
     let (ink, ink_2) = (ui.theme.ink, ui.theme.ink_2);
-    let text = |key: &str| queue_text::text(s.language(), key, &[]);
     let card = content().center(520.0, 240.0);
     widgets::card(ui, card);
     let inner = card.inset(20.0);
@@ -837,10 +843,10 @@ fn video(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue) {
     let x = pic.right() + 16.0;
     let w = inner.right() - x;
     let waits = TextStyle::new(16.0, REGULAR);
-    let lines = widgets::wrap(ui, &text("video.waits"), &waits, w, 2);
+    let lines = widgets::wrap(ui, say!(s.language(), "queue.video.waits"), &waits, w, 2);
     let line = if lines.len() > 1 { 16.0 * 1.25 } else { lh(16.0) };
     let mut y = pic.center_y() - (lh(12.5) + lh(21.0) + lines.len() as f32 * line) / 2.0;
-    widgets::section_label(ui, x, y, &text("next_print"));
+    widgets::section_label(ui, x, y, say!(s.language(), "queue.next_print"));
     y += lh(12.5);
     widgets::text_fit(
         ui,
@@ -853,10 +859,7 @@ fn video(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue) {
         w,
     );
     y += lh(21.0);
-    for text in &lines {
-        widgets::text(ui, x, y, line, text, waits, ink_2);
-        y += line;
-    }
+    widgets::lines(ui, (x, y), line, &lines, waits, ink_2);
     // Between the video and Klipper's start there is nothing left to save.
     let saved = queue.saving.unwrap_or(100).min(100);
     let mid = pic.bottom() + 16.0 + 12.0;
@@ -886,7 +889,16 @@ fn video(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue) {
     let stop = PlateAct::StopWaiting.into();
     widgets::button(ui, left, ButtonKind::Plain, Label::new(cancel, 17.0), stop, ready && !stopping);
     let skip = PlateAct::SkipVideo.into();
-    answer(ui, right, ButtonKind::Plain, (Icon::Play, 19.0), &text("video.skip"), 16.0, skip, ready && !stopping);
+    answer(
+        ui,
+        right,
+        ButtonKind::Plain,
+        (Icon::Play, 19.0),
+        say!(s.language(), "queue.video.skip"),
+        16.0,
+        skip,
+        ready && !stopping,
+    );
 }
 
 // ---- choosing a backup -------------------------------------------------------------------------------------------------
@@ -906,22 +918,17 @@ fn backup_needs(ui: &Ui<Action>, s: &State, queue: &Queue, held: &BoxState, slot
         return Vec::new();
     };
     let grams = |g: f64| format!("{}", g.max(0.0).round());
-    let vars = [
-        ("slot", slot_label(slot)),
-        ("left", grams(left)),
-        ("filament", filament),
-        ("name", file),
-        ("need", grams(need)),
-    ];
-    let vars: Vec<(&str, &str)> = vars.iter().map(|(key, value)| (*key, value.as_str())).collect();
-    widgets::wrap(ui, &queue_text::text(language, "backup.needs", &vars), &NEEDS, content().w - 8.0, 3)
+    let (slot, left, need) = (slot_label(slot), grams(left), grams(need));
+    let text =
+        say!(language, "queue.backup.needs", slot = slot, left = left, filament = filament, name = file, need = need);
+    widgets::wrap(ui, &text, &NEEDS, content().w - 8.0, 3)
 }
 
 const NEEDS: TextStyle = TextStyle::new(17.0, REGULAR);
 
 fn put_in(ui: &Ui<Action>, s: &State, held: &BoxState, slot: usize) -> Vec<String> {
     let Some(kind) = held.slot(slot).and_then(|h| h.kind.clone()) else { return Vec::new() };
-    let text = queue_text::text(s.language(), "backup.put_in", &[("type", &kind)]);
+    let text = say!(s.language(), "queue.backup.put_in", type = kind);
     widgets::wrap(ui, &text, &TextStyle::new(16.0, REGULAR), content().w - 8.0, 3)
 }
 
@@ -957,16 +964,14 @@ fn backups(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue, slot
     let hits = ui.hit_count();
     let mut y = backups_area().y - view.scroll.clamp(0.0, most);
     let needs = backup_needs(ui, s, queue, &held, slot);
-    for (i, line) in needs.iter().enumerate() {
-        widgets::text(ui, backups_area().x + 4.0, y + i as f32 * lh(17.0), lh(17.0), line, NEEDS, ink_2);
-    }
+    widgets::lines(ui, (backups_area().x + 4.0, y), lh(17.0), &needs, NEEDS, ink_2);
     y += block(needs.len(), 17.0);
 
     if !source.candidates.is_empty() {
         let card = Rect::new(backups_area().x, y, backups_area().w, source.candidates.len() as f32 * BACKUP_ROW);
         widgets::card(ui, card);
-        let use_it = queue_text::text(language, "backup.use", &[]);
-        let button_w = Label::new(&use_it, 17.0).width(ui) + 16.0;
+        let use_it = say!(language, "queue.backup.use");
+        let button_w = Label::new(use_it, 17.0).width(ui) + 16.0;
         let first = source.candidates.iter().copied().find(|n| Some(*n) != takes_over);
         for (i, n) in source.candidates.iter().copied().enumerate() {
             let row = Rect::new(card.x, y, card.w, BACKUP_ROW);
@@ -988,7 +993,7 @@ fn backups(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue, slot
                 let button = Rect::new(right - button_w, cy - 24.0, button_w, 48.0);
                 let kind = if Some(n) == first { ButtonKind::Primary } else { ButtonKind::Plain };
                 let action = PlateAct::UseBackup(slot, n).into();
-                widgets::button(ui, button, kind, Label::new(&use_it, 17.0), action, s.printer.ready());
+                widgets::button(ui, button, kind, Label::new(use_it, 17.0), action, s.printer.ready());
                 right = button.x - GAP;
             }
             let (bold, plain) = (TextStyle::new(19.0, BOLD), TextStyle::new(19.0, 500));
@@ -996,10 +1001,8 @@ fn backups(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue, slot
             let filament = slot_held.and_then(|h| box_model::filament_name(h, language)).unwrap_or_default();
             let spool = s.slots().and_then(|slots| slots.spools.get(&n).copied()).and_then(|id| s.slot_spools.get(&id));
             let left = spool.filter(|spool| spool.remaining_weight.is_some()).map(|spool| count(spool, language));
-            let now = (Some(n) == takes_over).then(|| {
-                let vars = [("to", label.as_str()), ("slot", &slot_label(slot))];
-                queue_text::text(language, "backup.takes_over", &vars)
-            });
+            let now = (Some(n) == takes_over)
+                .then(|| say!(language, "queue.backup.takes_over", to = label, slot = slot_label(slot)));
             let under = [left, now].into_iter().flatten().collect::<Vec<_>>().join(" · ");
             let top = cy - if under.is_empty() { lh(19.0) / 2.0 } else { (lh(19.0) + lh(15.0)) / 2.0 };
             let room = right - x;
@@ -1011,10 +1014,14 @@ fn backups(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue, slot
         }
         y = card.bottom() + GAP;
     }
-    for line in put_in(ui, s, &held, slot) {
-        widgets::text(ui, backups_area().x + 4.0, y, lh(16.0), &line, TextStyle::new(16.0, REGULAR), ink_3);
-        y += lh(16.0);
-    }
+    widgets::lines(
+        ui,
+        (backups_area().x + 4.0, y),
+        lh(16.0),
+        &put_in(ui, s, &held, slot),
+        TextStyle::new(16.0, REGULAR),
+        ink_3,
+    );
     if most > 0.0 {
         scroll::clip(ui, backups_area(), hits, RAIL);
     }
@@ -1028,7 +1035,6 @@ pub fn home_card(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue
     let Some(first) = queue.entries.first() else { return };
     let t = ui.theme;
     let (ink_2, warn) = (t.ink_2, t.warn);
-    let text = |key: &str| queue_text::text(s.language(), key, &[]);
     widgets::card(ui, r);
     ui.hit(r, PlateAct::Ask.into());
     let inner = r.inset(16.0);
@@ -1051,8 +1057,7 @@ pub fn home_card(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue
         let facts = facts(s, &first.key());
         let plain = TextStyle::new(15.0, REGULAR);
         let short = next_needs(s, queue, first).short;
-        let short =
-            short.first().map(|need| queue_text::text(s.language(), "short.row", &[("slot", &slot_label(need.slot))]));
+        let short = short.first().map(|need| say!(s.language(), "queue.short.row", slot = slot_label(need.slot)));
         let facts_w = widgets::text_fit(ui, x, y, lh(15.0), &facts, plain, ink_2, w);
         if let Some(short) = short {
             let dot = if facts.is_empty() { "" } else { " · " };
@@ -1070,10 +1075,7 @@ pub fn home_card(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue
         let line = 15.0 * 1.25;
         let lines = wrong.iter().flat_map(|text| widgets::wrap(ui, text, &style, w, 3)).take(3).collect::<Vec<_>>();
         y += 4.0;
-        for text in &lines {
-            widgets::text(ui, x, y, line, text, style, warn);
-            y += line;
-        }
+        widgets::lines(ui, (x, y), line, &lines, style, warn);
     }
 
     let mut row = Rect::new(inner.x, inner.bottom() - 52.0, inner.w, 52.0);
@@ -1082,7 +1084,7 @@ pub fn home_card(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue
     match &cant {
         Some((_, true)) => {
             let words = choose_text(first, s.language());
-            let label = Label::new(&words, 17.0);
+            let label = Label::new(words, 17.0);
             let w = if start.is_some() { (label.width(ui) + 8.0).min(row.w * 0.45) } else { row.w };
             let (left, right) = row.split_left(w, 8.0);
             let choose = Action::Queue(QueueAct::Choose(first.id.clone()));
@@ -1092,7 +1094,7 @@ pub fn home_card(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue
         // Its file is gone, so there's nothing to choose, and the queue is where it's removed.
         Some((_, false)) if start.is_none() => {
             let show = Action::Queue(QueueAct::Show);
-            widgets::button(ui, row, ButtonKind::Plain, Label::new(&text("open"), 17.0), show, true);
+            widgets::button(ui, row, ButtonKind::Plain, Label::new(say!(s.language(), "queue.open"), 17.0), show, true);
         }
         _ => {}
     }
@@ -1103,25 +1105,26 @@ pub fn home_card(ui: &mut Ui<Action>, s: &State, view: &PlateView, queue: &Queue
 
 /// "Plate is clear, start print", with the file under it when that isn't the one the card shows.
 fn clear_start(ui: &mut Ui<Action>, s: &State, view: &PlateView, entry: &Queued, other: bool, r: Rect) {
-    let words = queue_text::text(s.language(), "plate.clear_start", &[]);
+    let words = say!(s.language(), "queue.plate.clear_start");
     let action: Action = PlateAct::Start(entry.id.clone()).into();
     let enabled = free(s, view);
     if !other {
         let icon = sending(view, &entry.id, Icon::Play);
-        return answer(ui, r, ButtonKind::Primary, (icon, 18.0), &words, 16.0, action, enabled);
+        return answer(ui, r, ButtonKind::Primary, (icon, 18.0), words, 16.0, action, enabled);
     }
-    widgets::button(ui, r, ButtonKind::Primary, Label::new("", 17.0), action, enabled);
+    widgets::blank_button(ui, r, ButtonKind::Primary, action, enabled);
     let ink = ui.theme.on_accent;
     let ink = if enabled { ink } else { ink.with_alpha(0.45) };
     let room = r.w - 24.0;
-    let size = [15.0, 14.0, 13.0].into_iter().find(|size| ui.measure(&words, &TextStyle::new(*size, CONTROL)) <= room);
-    let rows =
-        [(words, TextStyle::new(size.unwrap_or(13.0), CONTROL)), (entry.name(s.language()), TextStyle::new(14.0, 500))];
+    let size = [15.0, 14.0, 13.0].into_iter().find(|size| ui.measure(words, &TextStyle::new(*size, CONTROL)) <= room);
+    let rows = [
+        (words.to_string(), TextStyle::new(size.unwrap_or(13.0), CONTROL)),
+        (entry.name(s.language()), TextStyle::new(14.0, 500)),
+    ];
     let mut y = r.center_y() - rows.iter().map(|(_, style)| style.size * 1.25).sum::<f32>() / 2.0;
     for (text, style) in rows {
         let text = ui.fit(&text, &style, room);
-        let w = ui.measure(&text, &style);
-        widgets::text(ui, r.center_x() - w / 2.0, y, style.size * 1.25, &text, style, ink);
+        widgets::text_center(ui, (r.center_x(), y), style.size * 1.25, &text, style, ink);
         y += style.size * 1.25;
     }
 }
@@ -1132,11 +1135,11 @@ fn queue_link(ui: &mut Ui<Action>, s: &State, queue: &Queue, r: Rect) {
     let style = TextStyle::new(15.0, SEMIBOLD);
     let count = in_queue(queue, s.language());
     let w = ui.measure(&count, &style) + 2.0 + 17.0;
-    let next = queue_text::text(s.language(), "next_print", &[]);
+    let next = say!(s.language(), "queue.next_print");
     // The chevron's own margin reaches past the edge.
     let mut x = r.right() + 4.0 - w;
     if ui.measure(&next.to_uppercase(), &widgets::SECTION_LABEL) + 12.0 + w <= r.w {
-        widgets::section_label(ui, r.x, r.y, &next);
+        widgets::section_label(ui, r.x, r.y, next);
     } else {
         x = r.x;
     }
@@ -1178,10 +1181,7 @@ pub fn scheduled_and_next(
     let file = format::display_name(&scheduled.file);
     widgets::text_fit(ui, inner.x, y, 19.0 * 1.3, &file, title, ink, room);
     y += 19.0 * 1.3;
-    for text in &lines {
-        widgets::text(ui, inner.x, y, tight, text, small, ink_2);
-        y += tight;
-    }
+    widgets::lines(ui, (inner.x, y), tight, &lines, small, ink_2);
     let button = Rect::new(inner.right() - button_w, inner.center_y() - 26.0, button_w, 52.0);
     let cancel = Action::Schedule(ScheduleAct::Cancel);
     answer(ui, button, ButtonKind::Plain, (Icon::X, 17.0), ui.tr("Cancel schedule"), 15.0, cancel, s.printer.ready());
@@ -1206,7 +1206,7 @@ pub fn scheduled_and_next(
         ((_, None), Some((_, true))) => {
             let choose = Action::Queue(QueueAct::Choose(first.id.clone()));
             let words = choose_text(first, s.language());
-            widgets::button(ui, button, ButtonKind::Plain, Label::new(&words, 16.0), choose, s.printer.ready());
+            widgets::button(ui, button, ButtonKind::Plain, Label::new(words, 16.0), choose, s.printer.ready());
         }
         ((_, Some(other)), Some(_)) => clear_start(ui, s, view, other, true, button),
         (_, None) => clear_start(ui, s, view, first, false, button),
@@ -1228,7 +1228,7 @@ pub fn strip(ui: &mut Ui<Action>, s: &State, queue: &Queue, r: Rect) {
     ui.push(Step::Icon { icon, x: end, y: r.center_y() - 9.5, size: 19.0, color });
     let x = pic.right() + 10.0;
     let w = end - 8.0 - x;
-    let next = queue_text::text(s.language(), "next", &[]);
+    let next = say!(s.language(), "queue.next");
     let count = in_queue(queue, s.language());
     let whole = format!("{next} · {count}");
     let over = if ui.measure(&whole, &TextStyle::new(13.5, REGULAR)) <= w { whole } else { count };

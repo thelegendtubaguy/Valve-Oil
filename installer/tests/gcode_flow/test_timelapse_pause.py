@@ -139,6 +139,75 @@ class TimelapsePauseTests(checks.FlowTestCase):
                 self.assertEqual(printer.status("print_stats")["state"], "complete", line)
         self.on_every_printer(test)
 
+    def test_the_camera_wakes_on_the_way_to_a_picture(self):
+        """The camera captures a frame a second with nobody watching, and takes a moment to wake. The slicer's smooth
+        timelapse leaves the chute soon after its picture, with Valve Oil's and with QIDI's slicer G-code."""
+        def test(printer):
+            for wake, setup in (("vo_timelapse_wake", PARK), (None, PARK.replace("ENABLE=True", "ENABLE=False", 1))):
+                printer.lookup_object("webhooks").connect_moonraker("vo_timelapse_wake")
+                printer.command(setup.replace("PARK_ENABLE=True", "PARK_ENABLE=False"))
+                for chute in ("OPTIMIZED_MOVE_TO_TRASH", "MOVE_TO_TRASH"):
+                    calls = []
+                    webhooks = printer.lookup_object("webhooks")
+                    call = type(webhooks).call_remote_method
+
+                    def called(method, **kwargs):
+                        calls.append((method, printer.toolhead.get_position()[1]))
+                        call(webhooks, method, **kwargs)
+                    webhooks.call_remote_method = called
+                    printer.start_print(job(f"{chute}\nM400\nTIMELAPSE_TAKE_FRAME"), nozzle=220.)
+                    self.settle(printer, 60.)
+                    del webhooks.call_remote_method
+                    calls = [(method, y) for method, y in calls if "timelapse" in method]
+                    self.assertEqual([method for method, _ in calls], [wake, "timelapse_newframe"] if wake else [])
+                    if wake:
+                        self.assertLess(calls[0][1], calls[1][1], "the camera wakes before the toolhead sets off")
+                    checks.assert_no_errors(self, printer)
+            printer.lookup_object("webhooks").remote_calls.clear()
+            self.in_timelapse_pause(printer, "TIMELAPSE_TAKE_FRAME")
+            self.assertEqual([method for method, _ in printer.lookup_object("webhooks").remote_calls
+                              if "timelapse" in method], ["vo_timelapse_wake", "timelapse_newframe"])
+        self.on_every_printer(test)
+
+    def test_a_picture_moonraker_never_answers_for_doesnt_hold_the_print(self):
+        """Moonraker can restart, or lose its timelapse, between the request and its answer. The nozzle stayed hot at
+        the parked position until someone resumed. A Park Time of the operator's own still passes first."""
+        message = "Moonraker didn't answer for a timelapse picture"
+
+        def test(printer):
+            for park_time in (.1, 8.):
+                printer.responses.lines.clear()
+                printer.command(f"{PARK} PARK_TIME={park_time}")
+                printer.start_print(job("TIMELAPSE_TAKE_FRAME"), nozzle=220.)
+                first = len(printer.toolhead.moves)
+                self.settle(printer, 14. + park_time)
+                self.assertTrue(self.paused(printer))
+                self.assertNotIn(message, "\n".join(printer.responses.lines))
+                self.settle(printer, 60.)
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertIn(message, "\n".join(printer.responses.lines))
+                self.assertEqual(printer.status("extruder")["target"], 220.)
+                self.assertGreaterEqual(min(move.end[2] for move in printer.toolhead.moves[first:]), HEIGHT)
+                checks.assert_no_errors(self, printer)
+        self.on_every_printer(test)
+
+    def test_without_moonraker_a_print_doesnt_park_for_pictures(self):
+        def test(printer):
+            printer.command(PARK)
+            printer.lookup_object("webhooks").disconnect_moonraker()
+            printer.start_print(job("TIMELAPSE_TAKE_FRAME"), nozzle=220.)
+            self.assertFalse(self.paused(printer))
+            self.settle(printer, 60.)
+            self.assertEqual(printer.status("print_stats")["state"], "complete")
+            checks.assert_no_errors(self, printer)
+        self.on_every_printer(test)
+
+    def test_the_video_takes_as_long_as_it_takes(self):
+        printer = self.printer("max4", {})
+        self.in_timelapse_pause(printer, "TIMELAPSE_RENDER")
+        self.settle(printer, 600.)
+        self.assertTrue(self.paused(printer))
+
     def test_a_hyperlapse_leaves_a_paused_print_paused(self):
         """Its timer goes on through the pause, and RESUME then resumes as after any PAUSE."""
         def test(printer):

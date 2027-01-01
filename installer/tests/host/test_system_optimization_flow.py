@@ -776,7 +776,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertEqual(zram_unit.read_text(encoding="utf-8"), zram_swap.UNIT_CONTENT)
 
     def test_os_optimizations_apply_whatever_an_earlier_install_chose(self):
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         root = fake_system_root()
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
         boot_id = printer_root / "boot-id"
@@ -841,7 +841,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         # On the Smart 5 every mainboard interrupt (ttyS1) was left to irqbalance and sat on CPU 0 with the touchscreen
         # and the camera, and irqbalance put eMMC and Wi-Fi interrupts on Klipper's CPUs on every printer. The Max 4 and
         # Plus 5 have their mainboard on USB: a UART pinned there would leave the wait running all boot.
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         root = fake_system_root()
         config = root / cpu_tuning.PRINTER_CONFIG.lstrip("/")
         shutil.copytree(REPO_ROOT / "installer/stock/qidi-smart5-defaults/firmwares/01.01.02.01/config", config.parent)
@@ -936,7 +936,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertFalse((root / dropin.lstrip("/")).exists())
 
     def test_unreviewed_host_files_are_preserved_without_blocking_other_patches(self):
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         root = fake_system_root(
             include_moonraker_cache=True, include_fluidd_bundle=True, include_moonraker_asvc=True,
             include_klipper_chelper=True,
@@ -1031,7 +1031,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             with self.assertRaises(InstallerError):
                 remote_screen.patch_nginx_site(site.decode())
 
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         system_root = fake_system_root(include_nginx_site=True)
         nginx_site = system_root / remote_screen.NGINX_SITE.lstrip("/")
         nginx_site.write_bytes(q2)
@@ -1069,7 +1069,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
 
     def test_a_site_nginx_cant_use_is_taken_back_out(self):
         """nginx would be stopped, and the printer without its web page, before a restart found the line it can't read."""
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         root = fake_system_root(include_nginx_site=True)
         site = root / remote_screen.NGINX_SITE.lstrip("/")
         stock = site.read_bytes()
@@ -1116,7 +1116,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         install serves the package Fluidd and never uses that file."""
         for site_changed in (False, True):
             with self.subTest(site_changed=site_changed):
-                printer_root = copy_base_runtime(homing_patched=True)
+                printer_root = copy_base_runtime()
                 root = fake_system_root(include_fluidd_bundle=True, include_nginx_site=True)
                 (root / "home/qidi/fluidd/sw.js").write_text("// another Fluidd's\n", encoding="utf-8")
                 if site_changed:
@@ -1138,7 +1138,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
     def test_moonraker_cache_admission_and_restart_failure_preserve_source(self):
         for fault in ("unknown", "unknown_metascan", "symlink", "restart", "concurrent"):
             with self.subTest(fault=fault):
-                printer_root = copy_base_runtime(homing_patched=True)
+                printer_root = copy_base_runtime()
                 root = fake_system_root(include_moonraker_cache=True)
                 env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
                 env[SYSTEM_ROOT_ENV] = str(root)
@@ -1195,7 +1195,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 self.assertEqual(target.is_symlink(), fault == "symlink")
 
     def test_forged_host_preimages_fail_closed_before_uninstall(self):
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         system_root = fake_system_root()
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
         env[SYSTEM_ROOT_ENV] = str(system_root)
@@ -1237,7 +1237,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         self.assertEqual(snapshot_tree(system_root), before)
 
     def test_host_ledger_migration_and_rockchip_journal_recovery(self):
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         system_root = fake_system_root()
         host_run = fake_host_run(system_root)
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
@@ -1318,7 +1318,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
     def test_a_journal_a_power_cut_left_after_the_state_saved_its_transaction_is_only_cleared(self):
         # The journal names the transaction's changes until the installed state saves the ledger that records them; a
         # cut between that save and clearing the journal must not roll back a transaction the state records.
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         system_root = fake_system_root(include_moonraker_cache=True, include_filament_config=True)
         host_run = fake_host_run(system_root)
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
@@ -1354,7 +1354,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         self.assertEqual(snapshot_tree(system_root), host)
 
     def test_uninstall_preserves_user_modified_host_state(self):
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         system_root = fake_system_root(include_moonraker_cache=True, include_filament_config=True)
         host_run = fake_host_run(system_root)
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
@@ -1411,7 +1411,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         add-valve-oil-filament-library, fluidd "The installer's link to QIDI's filament files is removed"). An update
         from a release that linked config/qidi_filament_config to them removes that link, only while it still points at
         QIDI's folder, and puts back the operator's own links that release removed for overlapping it."""
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         system_root = fake_system_root(include_moonraker_cache=True, include_filament_config=True)
         host_run = fake_host_run(system_root)
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
@@ -1486,7 +1486,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         self.assertEqual(os.readlink(unrelated), "/home/qidi/QIDI_Client/resource/model_config")
 
     def test_install_sets_the_time_zone_once_and_uninstall_puts_it_back(self):
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         system_root = fake_system_root()
         host_run = fake_host_run(system_root)
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
@@ -1528,7 +1528,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
 
     @recognize_touchscreen_changes()
     def test_legacy_host_preimages_migrate_and_restore(self):
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         system_root = fake_system_root()
         host_run = fake_host_run(system_root)
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
@@ -1863,6 +1863,27 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         self.assertFalse((root / cpu_governor.FILE.lstrip("/")).exists())
         self.assertFalse((root / adb_usb_only.FILE.lstrip("/")).exists())
 
+    def test_a_service_that_failed_is_turned_off_and_uninstall_turns_it_on(self):
+        # lightdm fails at each boot of QIDI's image, and systemd calls it failed until the next one, stopped or not.
+        paths, manifest, env, root = self._host_context()
+        state = root / "systemd/lightdm.json"
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["active"], "failed")
+        apply = dict(paths=paths, spec=manifest.system_optimizations, reporter=PlainReporter(io.StringIO()),
+                     input_stream=io.StringIO(), environ=env, source="test", run=fake_host_run(root),
+                     urlopen=moonraker_urlopen())
+        with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=("service_lightdm",)):
+            ledger = apply_system_optimizations(
+                ledger={"policy": {"system_optimizations": "enabled", "ai_detection": "keep_enabled"},
+                        "restore_preimages": {}, "actions": []}, **apply)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["enabled"], "disabled")
+        preimage = ledger["restore_preimages"]["service_lightdm"]
+        system_optimizations._restore_service(preimage, root=root, sudo_password=None, run=fake_host_run(root))
+        for active in ("failed", "inactive"):
+            state.write_text(json.dumps({**json.loads(state.read_text(encoding="utf-8")), "active": active}), encoding="utf-8")
+            self.assertTrue(system_optimizations._operation_matches_preimage(
+                "service_lightdm", preimage=preimage, spec=manifest.system_optimizations, paths=paths, root=root,
+                run=fake_host_run(root)))
+
     def test_compensation_journal_blocks_until_all_services_recover(self):
         paths, manifest, env, root = self._host_context()
         calls = {"fail_apply": True, "fail_restore": True}
@@ -2191,7 +2212,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
     def test_a_firmware_update_carries_what_uninstall_needs_across_qidis_package(self):
         # QIDI's package deletes the installed state with the config folder and replaces QIDI's own files. The
         # update's install still knows what the earlier install changed on the host, and uninstall undoes all of it.
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         system_root = fake_system_root(include_moonraker_cache=True)
         host_run = fake_host_run(system_root)
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
@@ -2249,7 +2270,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
     def _printer_for_usb_updates(self):
         """A fake printer and host, with its installs, uninstalls, and QIDI updates from a USB drive, each an hour after
         the last, so each config backup has its own name."""
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         system_root = fake_system_root(include_moonraker_cache=True)
         host_run = fake_host_run(system_root)
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
@@ -2920,7 +2941,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         return paths, manifest, env, root
 
     def _host_context(self):
-        printer_root = copy_base_runtime(homing_patched=True); root = fake_system_root()
+        printer_root = copy_base_runtime(); root = fake_system_root()
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid"); env[SYSTEM_ROOT_ENV] = str(root)
         boot = printer_root / "boot-id"
         boot.write_text("test-boot\n", encoding="utf-8")
@@ -2957,7 +2978,7 @@ class BootFilesFlowTests(unittest.TestCase):
     the printer then stops at the boot logo on its next start (boot_path.py)."""
 
     def _install_env(self, root):
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
         env[SYSTEM_ROOT_ENV] = str(root)
         boot_id = printer_root / "boot-id"

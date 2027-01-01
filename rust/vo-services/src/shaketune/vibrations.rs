@@ -17,7 +17,7 @@
 use std::f64::consts::PI;
 
 use serde_json::{json, Map, Value};
-use vo_common::pyjson::float_repr;
+use vo_common::pyjson;
 
 use super::capture::{Capture, Samples, Window};
 use super::common::{detect_peaks, resonance_in_range};
@@ -458,13 +458,6 @@ fn step_response(
 /// Python's repr of a JSON value, as upstream prints a motors' difference dict.
 fn py_repr(value: &Value) -> String {
     match value {
-        Value::Null => "None".into(),
-        Value::Bool(b) => if *b { "True" } else { "False" }.into(),
-        Value::Number(n) => match (n.as_i64(), n.as_f64()) {
-            (Some(i), _) if !n.is_f64() => i.to_string(),
-            (_, Some(f)) => float_repr(f),
-            _ => n.to_string(),
-        },
         Value::String(s) => format!("'{s}'"),
         Value::Array(a) => format!("[{}]", a.iter().map(py_repr).collect::<Vec<_>>().join(", ")),
         Value::Object(o) => {
@@ -476,6 +469,7 @@ fn py_repr(value: &Value) -> String {
                     .join(", ")
             )
         }
+        other => pyjson::text(other),
     }
 }
 
@@ -682,7 +676,7 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
         out.warn("No speed range is quiet enough to recommend.");
     } else {
         out.say(&format!(
-            "Lowest vibrations speeds ({} ranges sorted from best to worse):",
+            "Lowest vibrations speeds ({} ranges in order of speed):",
             good_speeds.len()
         ));
     }

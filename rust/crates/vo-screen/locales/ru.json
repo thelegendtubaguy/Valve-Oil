@@ -1,0 +1,750 @@
+{
+  "app": {
+    "file": {
+      "new": "Новое",
+      "printed": "Напечатано",
+      "printed_times": "Напечатано {{n}}×"
+    },
+    "klippy": {
+      "not_running": "Klipper не работает"
+    },
+    "print": {
+      "map_all": "Для каждого филамента выберите ячейку Box или внешнюю катушку.",
+      "mesh_missing": "Загрузить {{name}} (не сохранено)",
+      "no_toolhead_filament": "Печатающая головка не обнаруживает филамент. Загрузите внешнюю катушку перед печатью.",
+      "started": "Печать: {{name}}"
+    },
+    "probe_offset": {
+      "changed_closer": "Valve Oil вернул смещение Z датчика к значению QIDI: {{to}} мм. Было {{from}} мм, поэтому теперь модель печатается на {{shift}} мм ближе к столу, чем раньше.",
+      "changed_farther": "Valve Oil вернул смещение Z датчика к значению QIDI: {{to}} мм. Было {{from}} мм, поэтому теперь модель печатается на {{shift}} мм дальше от стола, чем раньше.",
+      "from_now_on": "Теперь задавайте смещение Z только через смещение Z печати: принтер сохраняет его между заданиями.",
+      "prints_wait": "Печать не запустится, пока вы не подтвердите это."
+    },
+    "status": {
+      "klipper_startup": "Запуск Klipper"
+    }
+  },
+  "box": {
+    "heater": {
+      "dialog_title": "Нагрев Box {{n}}",
+      "ending": "Завершение",
+      "filament": "filament",
+      "heat_for": "Нагреть до {{temp}} °C на {{hours}} ч",
+      "holds": "Работает, пока вы не выключите.",
+      "zero_limit": "В настройках QIDI для {{types}} задан предел нагрева Box 0 °C, поэтому нагрев недоступен, пока этот филамент находится в {{where}}."
+    },
+    "operation": {
+      "retry_hint": "«Повторить» снова выполняет шаг, «Стоп» завершает операцию Box.",
+      "retry_hint_no_box": "«Повторить» снова выполняет шаг, «Стоп» завершает операцию.",
+      "waiting_filament": "Ожидание филамента у печатающей головки",
+      "waiting_filament_hint": "Вставляйте филамент внешней катушки в печатающую головку, пока экструдер не захватит его. После срабатывания датчика загрузка продолжится автоматически."
+    },
+    "picker": {
+      "same_as": "Как в слоте"
+    },
+    "slot": {
+      "at_toolhead": "Загружено в печатающую головку",
+      "cut": "Отрезать",
+      "loaded": "загружено",
+      "no_toolhead_sensor": "Для загрузки и выгрузки нужен датчик филамента в печатающей головке, но Klipper не сообщает о нём.",
+      "not_at_toolhead": "Не загружено",
+      "not_loaded": "не загружено",
+      "stranded": "Филамент остановился между разветвителем и печатающей головкой. «Выгрузить» втянет его в Box, а «Извлечь» удалит из Box.",
+      "stranded_elsewhere": "Филамент из {{slot}} остановился между разветвителем и печатающей головкой. Сначала выгрузите или извлеките {{slot}}.",
+      "stranded_here": "Филамент из {{slot}} остановился между разветвителем и печатающей головкой. «Выгрузить» втянет его в Box, а «Извлечь» удалит из Box."
+    },
+    "step": {
+      "eject_slot": "Извлечение: {{slot}}",
+      "load_slot": "Загрузка: {{slot}}",
+      "purge": "Продувка",
+      "unknown_failed": "Сбой операции Box",
+      "unload_slot": "Выгрузка: {{slot}}"
+    },
+    "tag": {
+      "by_hand": "Медленно вращайте катушку назад вручную…",
+      "flip_hint": "Если с другой стороны катушки есть метка, переверните катушку перед повторной записью.",
+      "left": "осталось {{s}} с",
+      "lost": "Метка сместилась до записи; следующая попытка начнётся, когда она снова пройдёт мимо считывателя.",
+      "not_verified": "Проверка записанной метки не удалась: возможно, она сместилась во время записи.",
+      "refusal_brand": "Метка содержит данные {{brand}}, которые Box уже читает. Valve Oil записывает только пустые метки, метки катушек QIDI, метки OpenSpool и ранее записанные им метки.",
+      "refusal_unknown": "Метка содержит данные, которые Valve Oil не перезаписывает.",
+      "refusal_unsupported": "Box не может записать метку этого типа. Используйте MIFARE Classic 1K либо NTAG213, 215 или 216.",
+      "turned": "{{turned}} из {{total}} мм",
+      "turning": "Катушка вращается для поиска метки…",
+      "written_toast": "В метку катушки {{slot}} записано: {{filament}}."
+    },
+    "units": {
+      "heating_temp": "Нагрев до {{temp}} °C",
+      "heating_temp_left": "Нагрев до {{temp}} °C · {{time}}",
+      "not_set": "Не задано",
+      "status": {
+        "hub": "У разветвителя",
+        "loaded": "Загружено"
+      }
+    }
+  },
+  "common": {
+    "chamber": "Камера",
+    "ok": "OK"
+  },
+  "control": {
+    "extruder": {
+      "extrude_speed": "Скорость подачи",
+      "retract": "Втянуть"
+    },
+    "heaters": {
+      "at_least": "Введите 0 или не менее {{min}} °C.",
+      "at_most": "Введите 0 или не более {{max}} °C."
+    },
+    "macros": {
+      "remove_title": "Удалить {{name}}?"
+    },
+    "outputs": {
+      "fan_names": {
+        "chamber_circulation_fan": "Вытяжной вентилятор камеры"
+      },
+      "lights": "Свет"
+    },
+    "screen": {
+      "tab_move": "Движение"
+    },
+    "target_stepper": {
+      "target": "Цель: {{name}}"
+    },
+    "temps": {
+      "cool_down": "Охладить",
+      "cool_down_body": "Принтер занят. Выключение нагревателей может испортить печать.",
+      "presets": "Профили"
+    },
+    "toolhead": {
+      "home_all": "Все оси",
+      "motors_off": "Отключить двигатели"
+    }
+  },
+  "files": {
+    "browser": {
+      "empty": "Эта папка пуста."
+    }
+  },
+  "flows": {
+    "distance": "{{mm}} мм",
+    "replay": {
+      "file": "Источник: {{name}}"
+    }
+  },
+  "history": {
+    "timelapse": {
+      "enabled": "Включено",
+      "managed": "Управляется настройками Moonraker",
+      "render": "Рендер"
+    }
+  },
+  "home": {
+    "job": {
+      "error": "Остановлено из-за ошибки",
+      "print_again": "Повторить печать",
+      "resuming_button": "Возобновление…",
+      "stage": {
+        "heat_chamber": "Нагрев камеры",
+        "home_z": "Базирование Z",
+        "prime": "Нагрев и линия прочистки"
+      },
+      "starting": "Запуск"
+    },
+    "outputs": {
+      "effect_breathe": "Пульсация",
+      "effect_flash": "Вспышки",
+      "effect_solid": "Постоянный",
+      "effect_spread": "Расхождение",
+      "effect_status": "Состояние принтера",
+      "status_note": "Штатная индикация QIDI: плавно пульсирует в простое и заполняется по мере печати. Другой эффект заменит её, пока вы снова не выберете состояние принтера."
+    },
+    "pause_layer": {
+      "at": "Пауза на указанном слое",
+      "layer_error": "Введите слой после {{current}}, не выше {{total}}."
+    },
+    "pause_reason": {
+      "box_step": {
+        "body": "{{step}}. Устраните проблему на карточке Box и продолжите печать."
+      },
+      "external_runout": {
+        "body": "Филамент закончился у печатающей головки. Загрузите внешнюю катушку и продолжите печать.",
+        "title": "Филамент на внешней катушке закончился"
+      },
+      "paused_by_print": {
+        "body": "Печать приостановлена файлом или макросом, например для смены филамента. Продолжите, когда будете готовы.",
+        "title": "Печать приостановлена автоматически"
+      },
+      "reload_failed": {
+        "body": "Филамент в ячейке Box закончился, а автозагрузка не смогла загрузить другую ячейку. Загрузите катушку и продолжите печать.",
+        "title": "Box не смог перезагрузить филамент"
+      },
+      "step_loss": {
+        "body": "Положение печатающей головки могло сбиться. Перед продолжением будут заново базированы оси X и Y.",
+        "title": "Двигатель пропустил шаги"
+      }
+    },
+    "runout": {
+      "external_sub": "Вставьте филамент после нагрева сопла",
+      "none_family": "Ни в одном загруженном слоте нет {{family}}. Загрузите катушку, чтобы продолжить.",
+      "none_loaded": "Ни в одном слоте Box нет филамента. Загрузите катушку, чтобы продолжить."
+    },
+    "schedule": {
+      "cancel": "Отменить запуск",
+      "not_started": "Печать {{file}} не запустилась в {{time}}.",
+      "starts": "Начало: {{time}}"
+    },
+    "spool_choice": {
+      "body": "В печатающей головке есть филамент, а разветвитель Box пуст. Печатайте все материалы с внешней катушки либо отмените печать.",
+      "external": "Печать с внешней катушки",
+      "title": "Филамент загружен с внешней катушки"
+    },
+    "toolhead": {
+      "unhomed_confirm": "Движение без базирования",
+      "unhomed_confirm_body": "Оси без базирования движутся без контроля границ: печатающая головка может удариться о раму, а стол — о сопло. После каждого движения двигатели отключаются, поэтому перед печатью потребуется заново базировать все оси.",
+      "unhomed_confirm_title": "Двигаться без базирования?"
+    },
+    "tune": {
+      "exhaust_fan": "Вытяжной вентилятор",
+      "flow_hold": "Ограничить до {{flow}}",
+      "flow_off": "Без ограничения до конца печати",
+      "flow_slowed": "Замедлено до {{flow}} мм³/с"
+    }
+  },
+  "motion": {
+    "mode": {
+      "holding": "Держит"
+    }
+  },
+  "preview": {
+    "roles": {
+      "custom": "Другое"
+    }
+  },
+  "screen": {
+    "0_catalog_to_100000_g": "От 0 (каталог) до 100000 г",
+    "12_hour": "12-часовой",
+    "24_hour": "24-часовой",
+    "a_bed_mesh_is_unavailable_on": "Сетка стола недоступна на этом принтере.",
+    "a_print_is_running_start_this": "Идёт печать. Запустите это задание после её завершения.",
+    "about": "О программе",
+    "accent_color": "Акцентный цвет",
+    "actual_toolhead_shift_unknown": "Точное смещение головки неизвестно.",
+    "add_backup": "Добавить резерв",
+    "add_color": "Добавить цвет",
+    "adjust_in_print_tune_during_a": "Настройте в «Печать → Настройка» во время печати",
+    "all_fans_off": "Выключить все вентиляторы",
+    "am": "ДП",
+    "at": "при",
+    "at_time": " в {{time}}",
+    "auto_cancelled": "Автоотмена",
+    "aux": "Доп.",
+    "aux_fan": "Доп. обдув",
+    "axis_at_its_end": "Ось {{axis}} достигла границы хода.",
+    "before_moving_the_toolhead": "Перед перемещением головки",
+    "between_hours": "С {{start}}:00 до {{end}}:00",
+    "blade_replaced_in_total": "Замена лезвия: {{ago}} · Всего {{total}}",
+    "blank_tag_box": "Пустая метка · Box {{n}} · {{label}}",
+    "bottom": "Низ",
+    "box_filament": "Box {{n}} · филамент {{label}}",
+    "box_is_left_out_because_of": "Box {{n}} исключён из-за его прошивки.",
+    "box_is_working": "БОКС РАБОТАЕТ",
+    "box_spool": "Box {{n}} · катушка {{label}}",
+    "box_working": "Выполняется…",
+    "boxes_heating": "Box с нагревом: {{count}}",
+    "calibration_command_failed": "Команда калибровки не выполнена.",
+    "cancel_print": "Отмена",
+    "cancelled_at": "Отменено{{at}}",
+    "cancelling": "Отмена печати…",
+    "cancelling_print_automatically": "Принтер отменяет печать",
+    "capture": "Съёмка",
+    "check_bed_screws": "Проверить винты стола?",
+    "check_that_its_spool_turns_freely": "Проверьте, что катушка свободно вращается, затем нажмите «Повторить» в разделе Box.",
+    "check_that_the_part_is_still": "Проверьте, что деталь всё ещё на столе и ничто не мешает печатающей головке.",
+    "check_the_material_first": "Проверьте материал",
+    "checked_ago": "{{head}} · проверено {{ago}}",
+    "checking_for_updates": "{{head}} · проверка обновлений…",
+    "checking_the_drive": "Проверка накопителя…",
+    "choose": "Выбрать",
+    "choose_filament": "Выбрать филамент",
+    "choose_its_spool": "Выберите катушку",
+    "choose_spool": "Выбрать катушку",
+    "completed": "Завершено",
+    "confirming": "Подтверждение…",
+    "connection_was_lost_check_the_saved": "Связь прервалась. Проверьте сохранённую сетку в Valve Oil UI, прежде чем подтвердить результат.",
+    "continue_it_with_update_now_or": " Продолжите через «Обновить сейчас» или запустите установщик Valve Oil.",
+    "continue_the_qidi_firmware_update_that": "Продолжить остановившееся обновление прошивки QIDI? До завершения обновления принтер будет недоступен. Это может занять некоторое время. Не выключайте принтер до завершения обновления.",
+    "cooling": "Охлаждение",
+    "copying_release": "Копирование Valve Oil {{release}} с накопителя…",
+    "copying_valve_oil": "Копирование Valve Oil с накопителя…",
+    "custom_color": "Свой #{{color}}",
+    "date": {
+      "day": "{{weekday}}, {{date}} {{month}}",
+      "month_names": "января февраля марта апреля мая июня июля августа сентября октября ноября декабря",
+      "month_year": "{{month}} {{year}}",
+      "months": "янв. февр. мар. апр. мая июн. июл. авг. сент. окт. нояб. дек.",
+      "time": "{{date}} {{month}}, {{time}}",
+      "weekday_letters": "Ч П С В П В С",
+      "weekdays": "вс пн вт ср чт пт сб",
+      "year": "{{date}} {{month}} {{year}}, {{time}}"
+    },
+    "dev_build": "Версия для разработки",
+    "dont_ask_for_this_spool": "Не спрашивать об этой катушке",
+    "dont_turn_the_printer_off_klipper": "Не выключайте принтер. Во время удаления Klipper и Moonraker перезапустятся, а после завершения приложение QIDI вернёт себе сенсорный экран.",
+    "down": "Вниз",
+    "drag_to_reorder": "Перетащите для изменения порядка",
+    "drying_temperature": "Температура сушки",
+    "drying_time": "Время сушки",
+    "ended": "Завершено",
+    "ends_at": " · до {{time}}",
+    "equivalent_belt_travel_mm": "Ход ремня: {{mm}} мм",
+    "exhaust": "Вытяжка",
+    "experimental_updates": "Экспериментальные обновления",
+    "external": "Внешняя",
+    "external_loaded": "Внешняя · загружена",
+    "external_not_loaded": "Внешняя · не загружена",
+    "external_spool": "внешняя катушка",
+    "external_spool_filament": "Филамент внешней катушки",
+    "external_spool_spoolman": "Внешняя катушка · Spoolman",
+    "failed_step": "{{step}}: сбой",
+    "family_type": "Тип {{family}}",
+    "feed_mm": "Подать на {{mm}} мм",
+    "feed_through_the_box_hub": "Подача через хаб Box",
+    "filament_is_fed_from_this_slot": "Филамент подаётся из этой ячейки, поэтому Box не может вращать катушку. Медленно вращайте её назад вручную не более минуты.",
+    "filament_source": "Источник филамента",
+    "files_pa_ignored": "PA из файла не используется",
+    "fine_adjustment": "точная настройка",
+    "finish_it_with_update_now_or": " Завершите через «Обновить сейчас» или запустите установщик Valve Oil.",
+    "finish_or_cancel_the_print_before": "Завершите или отмените печать перед калибровкой.",
+    "finish_the_update_that_stopped_the": "Завершить остановившееся обновление? До его завершения принтер будет недоступен. Это может занять некоторое время. Не выключайте принтер до завершения обновления.",
+    "finished_at": "Завершено{{at}}",
+    "folder_changed": "Папка · изменена {{ago}}",
+    "folders": "Папки",
+    "for_this_print_only_the_printers": "Только для этой печати. Настройки принтера не изменятся.",
+    "fps": "кадр/с",
+    "from_time_zone": "По часовому поясу",
+    "from_time_zone_12_hour": "По часовому поясу (12 часов)",
+    "from_time_zone_24_hour": "По часовому поясу (24 часа)",
+    "grams_unit": "г",
+    "heat_to": "Нагреть до {{temp}} °C",
+    "heated_for": "Нагрев · {{time}}",
+    "heating_left": "Нагрев · {{time}}",
+    "heating_to": "Нагрев до {{target}}°",
+    "hold": "удерживайте",
+    "home_x_and_y_before_moving": "Требуется базирование X и Y",
+    "host_name": "Имя хоста",
+    "hours": "Часы",
+    "hz": "Гц",
+    "i_checked_the_saved_mesh": "Сетка проверена",
+    "input_shaper_calibration_is_unavailable_on": "Калибровка входного шейпера недоступна на этом принтере.",
+    "install_everything_thats_waiting_now_including": "Установить все ожидающие обновления, включая прошивку QIDI и прошивки плат? До завершения обновления принтер будет недоступен. Это может занять некоторое время. Не выключайте принтер до завершения обновления.",
+    "install_from_usb_drive": "Установить с USB-накопителя",
+    "its_firmware_doesnt_work_with_this": "Его прошивка ({{product}}) не работает с Klipper этого принтера.",
+    "its_log_under_installer_logs_in": "Причина ошибки и итоговое состояние принтера указаны в журнале установщика в Valve Oil UI, на вкладке «Система → Журналы».",
+    "jog": "Сдвиг",
+    "join_network": "Подключение к {{name}}",
+    "joining": "Подключение к {{ssid}}… Это занимает до минуты. Пока подключение не завершено, принтер остаётся в прежней сети.",
+    "joining_unreachable": "Подключение к {{ssid}}… Во время смены сети экран не видит службы принтера. Если подключение не удастся, принтер вернётся в прежнюю сеть в течение двух минут.",
+    "just_finished": "Только что готово",
+    "keep_going": "Продолжить",
+    "keep_it": "Оставить",
+    "kind_from_file": "{{kind}}, источник: {{file}}",
+    "klipper_reports_no_fans_valve_oil": "Klipper не сообщает о вентиляторах, которыми может управлять Valve Oil.",
+    "klipper_reports_no_lights_valve_oil": "Klipper не сообщает об источниках света, которыми может управлять Valve Oil.",
+    "km": "км",
+    "layer_n": "Слой {{layer}}",
+    "leave_out": "Исключить",
+    "leave_out_of_the_print": "Исключить {{name}} из печати?",
+    "left": "осталось",
+    "left_out": "Исключено",
+    "left_out_no_update": "Box {{n}} исключён. Valve Oil пока не может его обновить. Откройте обращение по ссылке в Valve Oil UI.",
+    "left_out_open_issue": "Valve Oil пока не может его обновить. В Valve Oil UI предупреждение о прошивке Box {{n}} ведёт на заполненное обращение в поддержку, которое нужно открыть.",
+    "left_out_run_update": "Выполните по SSH ./box-firmware.sh install --box {{n}}. Команда обновит Box, если Valve Oil поддерживает его прошивку, или даст заполненное обращение в поддержку, которое нужно открыть.",
+    "left_out_until_updated": "Box {{n}} исключён, пока на нём нет прошивки Box от Valve Oil. Выполните по SSH {{run}}",
+    "list_more": "{{list}} и {{last}}",
+    "list_two": "{{a}} и {{b}}",
+    "load_and_resume": "Загрузить и продолжить",
+    "m": "м",
+    "make_sure_the_toolhead_path_is": "Убедитесь, что путь головки свободен.",
+    "max_deviation": "Макс. отклонение",
+    "measure_each_filament_at_the_temperature": "Измеряйте каждый филамент при температуре, при которой вы им печатаете.",
+    "measured_at_c": "Измерено при {{temp}} °C",
+    "meters": "{{mm}} м",
+    "minutes_short": "{{m}} мин",
+    "missed_step_cycles": "Пропущено циклов:",
+    "mm": "мм",
+    "mm_s": "мм³/с",
+    "moonraker_is_offline": "Moonraker не в сети.",
+    "more_changes_are_on_github": "Остальные изменения — на GitHub.",
+    "motor_lost_steps": "Двигатель {{motor}} пропустил шаги",
+    "newer": "Новее",
+    "newest": "Сначала новые",
+    "no_answer": "Нет ответа",
+    "no_filament_in_the_library_matches": "Ни один филамент из библиотеки ей не соответствует, поэтому Box не задаёт ячейку по этой метке.",
+    "no_files_yet_send_one_from": "Файлов ещё нет. Отправьте файл из слайсера.",
+    "no_folders_yet": "Папок ещё нет.",
+    "no_presets_yet_add_them_in": "Профилей ещё нет. Добавьте их в настройках VO UI.",
+    "no_prints_yet": "Печатей ещё нет",
+    "no_qidi_box_is_connected": "QIDI Box не подключён.",
+    "no_tag_came_past_the_reader": "Метка не прошла мимо считывателя.",
+    "none_loaded_or_external": "Ни в одном слоте Box нет филамента. Вставьте катушку в Box или продолжите с внешней катушки.",
+    "none_of_family_or_external": "Ни в одном загруженном слоте нет {{family}}. Вставьте катушку в Box или продолжите с внешней катушки.",
+    "nothing_loaded": "Филамент не загружен",
+    "notification_service": "Служба уведомлений",
+    "of": "из",
+    "of_filament": "филамента",
+    "of_grams": "из {{g}} г",
+    "of_meters": "из {{total}} м",
+    "of_weight": "из {{weight}}",
+    "off_only": "Только выключение",
+    "older_than_the_installed": "Старее установленной версии {{installed}}",
+    "older_than_the_installed_release": "Старее установленной версии",
+    "open_installer": "Открыть установщик",
+    "open_print_tune": "Открыть настройку печати",
+    "open_the_usb_installer": "Открыть установщик с USB-накопителя?",
+    "other_settings_differ_too": "Другие настройки тоже отличаются.",
+    "pa_curve_and_max_flow": "Кривая PA и макс. поток",
+    "parking": "Парковка",
+    "part": "Модель",
+    "parts_left": "Осталось {{left}} из {{count}}",
+    "parts_on_plate": "На столе: {{count}}",
+    "paused_external_spool_at_the_toolhead": "Пауза · внешняя катушка у печатающей головки",
+    "paused_not_fed": "Пауза · Box не смог подать {{slot}}",
+    "paused_percent": "Пауза · {{pct}}%",
+    "paused_ran_out": "Пауза · закончился филамент: {{slot}}",
+    "paused_t_has_no_box_slot": "Пауза · Для T{{tool}} нет слота Box",
+    "photo": "Фото",
+    "place_in_queue": "Место в очереди",
+    "place_of_count": "{{place}} из {{count}}",
+    "pm": "ПП",
+    "preparing_to_resume": "Подготовка к продолжению печати",
+    "pressure_curve": "Кривая давления",
+    "print_cancelled": "Печать отменена",
+    "print_cancelled_automatically": "Печать отменена автоматически",
+    "print_started": "Начало печати",
+    "print_time": "Время печати",
+    "printed": "напечатано",
+    "printed_ago": "Напечатано {{ago}}",
+    "printer_cancelled_the_print": "Принтер отменил печать",
+    "printing_done_at": "Печать · {{pct}}% · до {{time}}",
+    "printing_now": "Печатается",
+    "prints": "Печати",
+    "prints_2": "заданий",
+    "pull_back_mm": "Вернуть на {{mm}} мм",
+    "quiet_hours": "Часы",
+    "range": "{{low}}–{{high}}{{unit}}",
+    "range_c": "{{min}}–{{max}} °C",
+    "read_tag": "Считать метку",
+    "reading_the_timelapse_settings": "Чтение настроек таймлапса…",
+    "ready": "Готово",
+    "resuming_heating": "Продолжение · нагрев сопла до {{target}}°",
+    "resuming_print": "Возобновление печати",
+    "resuming_purging": "Продолжение · продувка и очистка сопла",
+    "rgb_effect": "Эффект RGB",
+    "save_or_discard_pending_configuration_changes": "Сначала сохраните или отмените несохранённые изменения конфигурации.",
+    "saver_printed": "печати",
+    "screen": "Экран",
+    "service_back_up_your_configuration": "Резервная копия настроек",
+    "service_box_firmware": "Прошивка QIDI Box {{name}}",
+    "service_check_the_printer": "Проверка принтера",
+    "service_checking_that_the_printer_can_be": "Проверка готовности принтера к обновлению",
+    "service_checking_that_the_printer_is_idle": "Проверка готовности принтера",
+    "service_continuing_the_firmware_update": "Продолжение обновления прошивки",
+    "service_copying": "Копирование последней версии Valve Oil с принтера {{name}}",
+    "service_downloading_the_latest_valve_oil_release": "Загрузка последней версии Valve Oil",
+    "service_finish": "Завершение",
+    "service_firmware": "Прошивка QIDI {{name}}",
+    "service_installing": "Установка Valve Oil {{name}}",
+    "service_installing_firmware": "Установка прошивки QIDI {{name}}",
+    "service_installing_for_firmware": "Установка Valve Oil для прошивки QIDI {{name}}",
+    "service_installing_the_latest_valve_oil_release": "Установка последней версии Valve Oil",
+    "service_macros_and_klipper_fixes": "Макросы и правки Klipper",
+    "service_remove_valve_oils_configuration": "Удаление настроек Valve Oil",
+    "service_restart_klipper_and_verify": "Перезапуск и проверка Klipper",
+    "service_restore_system_changes": "Откат системных изменений",
+    "service_starting_the_printer_again": "Повторный запуск принтера",
+    "service_stopping_klipper_moonraker_and_the_touchscreen": "Остановка Klipper, Moonraker и экрана",
+    "service_system_changes": "Системные изменения",
+    "service_this_drive_mixes_valve_oil_releases": "На накопителе смешаны версии. Очистите QD_Update и снова распакуйте загрузку.",
+    "service_toolhead_and_mainboard_firmware": "Прошивка головки и платы",
+    "service_unpacking": "Распаковка прошивки QIDI {{name}}",
+    "service_updating_qidis_update_folder": "Обновление папки обновлений QIDI",
+    "service_updating_the_board_firmware": "Обновление прошивки плат",
+    "service_updating_the_closed_loop_motor_drivers": "Обновление драйверов двигателей",
+    "set_every_printer_heater_target_to": "Сначала задайте 0°C для всех нагревателей принтера.",
+    "sharing": "Общий доступ",
+    "slicer_said": "По оценке слайсера: {{time}}",
+    "slide_a_sheet_of_paper_under": "Подложите лист бумаги под сопло и вращайте винт, пока бумага не начнёт слегка цепляться. Нажмите «Отрегулировано», если повернули винт заметно, или «Принять», чтобы продолжить.",
+    "sort_files": "Сортировка файлов",
+    "source": "Источник",
+    "space": "пробел",
+    "spool_id": "Катушка #{{id}}",
+    "spool_selected": "Выбрана катушка",
+    "spool_settings": "Настройки катушек",
+    "spool_settings_unavailable": "Настройки катушек недоступны",
+    "spools_all_slots": "Катушки · Все слоты",
+    "start_a_print_and_watch_the": "Запустите печать и следите за первым слоем. Если он слишком высоко или низко, поправьте смещение Z в «Печать → Настройка» во время печати. Принтер сохранит новое смещение по окончании печати.",
+    "starting": "Запуск…",
+    "starting_stage": "Запуск · {{stage}}",
+    "starting_the_usb_installer": "Запуск установщика с USB-накопителя",
+    "steady": "Стабильно",
+    "step_mm": "Шаг, мм",
+    "stop_the_printer_now": "Остановить принтер сейчас?",
+    "stopped_at_layer": "Остановлена на слое {{layer}}",
+    "stopped_at_step": ". Остановлено на этапе: {{step}}.",
+    "stopping": "Остановка…",
+    "tag_not_written": "Метка не записана.",
+    "tag_sets_slot": "При загрузке этой катушки в ячейку Box для ячейки будет задано: {{name}}.",
+    "tag_written_and_checked": "Метка записана и проверена.",
+    "tap_to_wake": "Коснитесь экрана",
+    "temperature_preset": "Предустановка температуры",
+    "the_box_reads_a_tag_only": "Box считывает метку только со стороны катушки, обращённой к считывателю. Если метка с другой стороны, переверните катушку и повторите.",
+    "the_box_stopped_feeding": "Box перестал подавать {{slot}}. {{fix}}",
+    "the_box_turns_the_spool_backward": "Box вращает катушку назад, пока метка не пройдёт мимо считывателя — не более одного оборота.",
+    "the_closed_loop_motor_drivers": "драйверов двигателей с обратной связью",
+    "the_connection_was_lost_before_the": "Связь прервалась до окончания проверки.",
+    "the_external_spool": "внешняя катушка",
+    "the_file_has_for_t": "В файле для T{{tool}} указан {{family}}",
+    "the_mainboard": "основной платы",
+    "the_printer_can_be_used_once": "Принтером можно будет пользоваться, когда Klipper будет готов.",
+    "the_printer_hasnt_confirmed_the_request": "Принтер не подтвердил запрос",
+    "the_printer_homes_levels_the_bed": "Принтер выполнит базирование, выровняет наклон Z и измерит у каждого винта. Сначала уберите всё со стола.",
+    "the_printer_homes_then_probes_beside": "Принтер выполнит базирование и измерит у каждого винта. Сначала уберите всё со стола.",
+    "the_printer_lost_the_toolhead_position": "Принтер потерял положение головки.",
+    "the_printer_refused_the_request": "Принтер отклонил запрос",
+    "the_printer_wont_move_or_heat": "До перезапуска Klipper принтер не будет двигаться или нагреваться.",
+    "the_qidi_box_is_off_turn": "QIDI Box выключен. Включите его на вкладке Box.",
+    "the_uninstall_couldnt_be_started_invalid": "Не удалось начать удаление: неверный ответ",
+    "the_usb_installer_couldnt_start": "Не удалось запустить установщик с USB-накопителя: {{error}}",
+    "the_usb_installer_didnt_start": "Установщик с USB-накопителя не запустился",
+    "the_usb_installer_stopped_before_it": "Установщик с USB-накопителя остановился до запуска.",
+    "the_values_are_the_same_on": "Значения на обоих одинаковы.",
+    "then_home_x_and_y_together": "Затем выполните базирование X и Y.",
+    "this_drive_mixes_valve_oil_releases_empty": "На накопителе смешаны версии. Очистите QD_Update и снова распакуйте загрузку.",
+    "this_print_cant_resume": "Продолжить печать нельзя.",
+    "this_valve_oil_release_updates_the": "Эта версия Valve Oil обновляет прошивку QIDI до {{target}}.",
+    "this_week": "на этой неделе",
+    "time_zone_not_set": "Не задано: {{error}}",
+    "tolerance": "Допуск",
+    "top": "Верх",
+    "total_weight": "из {{weight}}",
+    "totals_since": "{{head}} · с {{month}}",
+    "toward_the_spool": "К катушке",
+    "toward_the_toolhead": "К головке",
+    "try_again": "Повторить попытку с {{slot}}",
+    "tune": "Настройка",
+    "turn_off_when_screen_sleeps": "Выключать при засыпании экрана",
+    "type_brands": "Бренды {{name}}",
+    "uninstall_confirm": "Вы действительно хотите удалить Valve Oil с этого принтера? Будут восстановлены все изменённые Valve Oil файлы QIDI: Fluidd, файлы Klipper и Moonraker, а также сенсорное приложение QIDI, которое снова предложит обновления прошивки QIDI. Valve Oil UI и этот экран будут удалены, автоматические обновления отключены. На плату печатающей головки (THR), основную плату и USB Box с прошивкой Valve Oil вернётся прошивка QIDI. Версия прошивки QIDI не изменится. Во время удаления Klipper и Moonraker несколько раз перезапустятся, поэтому принтер будет недоступен до десяти минут. Не выключайте принтер до завершения.",
+    "up": "Вверх",
+    "updating_step": "Valve Oil обновляется. {{step}}",
+    "usb_blocked": {
+      "check_running": "Valve Oil проверяет обновления",
+      "firmware_update_pending": "Обновление прошивки QIDI не завершено. Сначала завершите его через «Обновить сейчас»",
+      "heaters_on": "Включён нагреватель",
+      "installer_missing": "На принтере отсутствует установщик Valve Oil",
+      "klipper_busy": "Klipper выполняет команду, например калибровку",
+      "printer_state_unknown": "Klipper не сообщил, свободен ли принтер",
+      "printing": "Идёт печать",
+      "run_in_progress": "Выполняется другое обновление",
+      "usb_installer_running": "Установщик с USB-накопителя уже запущен"
+    },
+    "usb_drive": "USB-накопитель",
+    "usb_not_started": "Не удалось запустить установщик с USB-накопителя. {{reasons}}",
+    "use_files": "Из файла",
+    "valve_oil_from_the_drive_nothing": "На накопителе находится Valve Oil {{release}}. Ничего не изменится, пока вы не нажмёте «Установить».",
+    "valve_oil_is_updating": "Valve Oil обновляется.",
+    "wait_for_klipper_to_be_ready": "Дождитесь готовности Klipper.",
+    "wait_for_the_configuration_status_before": "Дождитесь данных о конфигурации перед калибровкой.",
+    "wait_for_the_current_printer_operation": "Дождитесь завершения текущей операции принтера.",
+    "wait_for_the_printer_to_stop": "Дождитесь остановки принтера.",
+    "waiting_for_the_printer_to_answer": "Ожидание ответа принтера. Во время обновления его службы перезапускаются — это нормально.",
+    "waiting_for_the_printer_to_answer_it": "Ожидание ответа принтера. Во время обновления его службы перезапускаются.",
+    "warming": "Нагрев",
+    "weight_left": "Осталось {{weight}}",
+    "wi_fi_is_off": "Wi-Fi выключен.",
+    "write": "Записать",
+    "write_tag_box": "Запись метки · Box {{n}} · {{label}}",
+    "yes_uninstall": "Да, удалить",
+    "z_step": "Шаг Z",
+    "z_step_of": "шаг {{step}}",
+    "z_tilt_deviation": "Отклонение наклона Z",
+    "zero_to_g": "От 0 до {{max}} g"
+  },
+  "settings": {
+    "network": {
+      "blocked": {
+        "join_running": "Выполняется подключение к сети.",
+        "no_wifi_adapter": "В принтере нет адаптера Wi-Fi.",
+        "scan_running": "Идёт поиск сетей."
+      },
+      "join": {
+        "joined_at": "Подключено к {{ssid}}. Адрес принтера в этой сети: {{address}}.",
+        "outcome": {
+          "no_address": "Сеть {{ssid}} не выдала принтеру адрес. Принтер остался в прежней сети.",
+          "not_found": "Принтер не нашёл сеть {{ssid}} и остался в прежней сети.",
+          "timed_out": "Принтер не успел подключиться к {{ssid}} и остался в прежней сети.",
+          "wrong_password": "Сеть {{ssid}} не приняла пароль. Принтер остался в прежней сети."
+        },
+        "problem": {
+          "characters": "Пароль Wi-Fi может содержать только латинские буквы, цифры, пробелы и символы.",
+          "length": "Пароль Wi-Fi должен содержать от 8 до 63 символов."
+        }
+      },
+      "needs_newer": "Установленная на принтере версия Valve Oil не показывает список сетей. Обновите Valve Oil, чтобы увидеть их здесь.",
+      "none_found": "Принтер не нашёл сети Wi-Fi.",
+      "not_scanned": "Запустите поиск доступных принтеру сетей.",
+      "scan": "Сканировать",
+      "scan_failed": "Поиск сетей не завершён: {{error}}",
+      "wifi": "Wi‑Fi"
+    },
+    "printer": {
+      "vo_load_alert_light": "Включать RGB-подсветку во время ожидания загрузки",
+      "vo_load_alert_tune": "Сигнал загрузки внешней катушки",
+      "vo_motors_off_minutes": "Отключать двигатели при простое",
+      "vo_quiet_z_motors": "Тихие двигатели Z во время печати"
+    },
+    "timelapse": {
+      "autorender": "Автоматический рендер",
+      "crf": "Постоянный коэффициент качества",
+      "duplicate_frames": "Дублировать последние кадры",
+      "extrude_distance": "Длина подачи при парковке",
+      "extrude_speed": "Скорость подачи при парковке",
+      "hyperlapse_cycle": "Интервал гиперлапса",
+      "mode_hyperlapse": "Гиперлапс",
+      "mode_layermacro": "Макрос слоя",
+      "output_fps": "Частота кадров видео",
+      "park": {
+        "center": "По центру",
+        "x_only": "Двигать только X",
+        "y_only": "Двигать только Y"
+      },
+      "park_position": "Положение парковки",
+      "park_speed": "Скорость парковки",
+      "park_x": "Положение парковки по X",
+      "park_y": "Положение парковки по Y",
+      "thumbnail": "Создать миниатюру"
+    },
+    "touchscreen": {
+      "sleep": "Сон при простое"
+    }
+  },
+  "spoolman": {
+    "library": {
+      "left_few": "остаток {{count}} г",
+      "left_many": "остаток {{count}} г",
+      "left_one": "остаток {{count}} г",
+      "left_other": "остаток {{count}} г",
+      "used_few": "расход {{count}} г",
+      "used_many": "расход {{count}} г",
+      "used_one": "расход {{count}} г",
+      "used_other": "расход {{count}} г"
+    },
+    "select": {
+      "confirm": "Подтвердить"
+    },
+    "weight": {
+      "range": "От {{min}} до {{max}} г",
+      "set": "Установить"
+    }
+  },
+  "system": {
+    "services": {
+      "klipper": {
+        "fw": "Перезапустить прошивку"
+      }
+    }
+  },
+  "tune": {
+    "chopper": {
+      "current": "Текущая"
+    },
+    "full": {
+      "chopper_confirm": "Принтер выполнит базирование и будет быстро и шумно двигать головку над столом, по одному мотору. Сначала уберите всё со стола. Если она сохранит новые настройки, затем снова откалибруйте фазовую коррекцию.",
+      "homing": "Базирование…",
+      "shaper_confirm_title": "Откалибровать колебания?"
+    },
+    "help": {
+      "max_flow": {
+        "title": "Макс. поток"
+      }
+    },
+    "hotend": {
+      "mismatch": "Этот файл — для сопла {{size}} мм, а выбран хотэнд {{name}}."
+    },
+    "mesh": {
+      "clear": "Удалить"
+    },
+    "phase": {
+      "unit_mms": "мм/с"
+    },
+    "shaketune": {
+      "range_mmps": "{{from}}–{{to}} мм/с"
+    }
+  },
+  "updates": {
+    "blocked": {
+      "code": {
+        "check_running": "Valve Oil проверяет обновления. Станет доступно после завершения проверки.",
+        "heaters_on": "Включён нагреватель. Станет доступно после выключения всех нагревателей.",
+        "installer_busy": "Valve Oil проверяет или устанавливает обновления. Станет доступно после завершения.",
+        "installer_missing": "На принтере отсутствует установщик Valve Oil. Установите Valve Oil заново, чтобы обновлять его отсюда.",
+        "klipper_busy": "Klipper выполняет команду, например калибровку. Станет доступно после её завершения.",
+        "printer_state_unknown": "Klipper не сообщил, свободен ли принтер. Станет доступно после получения состояния.",
+        "printing": "Идёт или приостановлена печать. Станет доступно после её завершения.",
+        "run_in_progress": "Станет доступно после завершения текущего обновления."
+      }
+    },
+    "card": {
+      "auto": "Автообновления",
+      "auto_error": "Не удалось изменить автообновления: {{error}}",
+      "check_now_failed": "Проверка обновлений не завершена.",
+      "check_now_failed_message": "Проверка обновлений не завершена: {{message}}",
+      "dev_build": "Версия для разработки",
+      "dev_build_commit": "Версия для разработки {{commit}}",
+      "up_to_date": "Обновления не требуются"
+    },
+    "confirm": {
+      "install_latest": "Установить последнюю версию Valve Oil сейчас? Во время установки Klipper перезапустится, поэтому принтер будет недоступен несколько минут.",
+      "install_version": "Установить Valve Oil {{version}} сейчас? Во время установки Klipper перезапустится, поэтому принтер будет недоступен несколько минут.",
+      "reinstall": "Установить Valve Oil {{version}} заново? Его файлы на принтере отсутствуют или изменены. Во время установки Klipper перезапустится, поэтому принтер будет недоступен несколько минут."
+    },
+    "dont_power_off": "Не выключайте принтер до завершения.",
+    "install": {
+      "origin": {
+        "automatic": "Запущено автоматическим обновлением"
+      }
+    },
+    "loading": "Загрузка состояния Valve Oil…",
+    "progress": {
+      "firmware_failed": "Обновление прошивки QIDI не завершено",
+      "result": {
+        "interrupted": {
+          "automatic": "Автоматическое обновление остановилось до завершения",
+          "install": "Установщик Valve Oil остановился до завершения",
+          "other": "Обновление остановилось до завершения"
+        }
+      },
+      "resumed": "Продолжение с места остановки предыдущей попытки.",
+      "running": {
+        "automatic": "Выполняется автоматическое обновление…"
+      }
+    },
+    "unavailable": "Состояние обновлений Valve Oil недоступно на этом принтере.",
+    "uninstall": {
+      "blocked": {
+        "firmware_update_pending": "Обновление прошивки QIDI не завершено. Сначала завершите его через «Обновить сейчас».",
+        "installer_missing": "На принтере отсутствует установщик Valve Oil. Удалите Valve Oil через SSH."
+      },
+      "blocked_now": "Не удалось начать удаление. {{reasons}}",
+      "error": "Не удалось начать удаление: {{error}}",
+      "failed_title": "Удаление не завершено",
+      "undo_optimizations_sub": "Восстанавливает настройки QIDI для файла подкачки, процессора, накопителя, источников пакетов и отключённых Valve Oil служб. Если потребуется перезапуск, принтер перезапустится после удаления."
+    },
+    "waiting": {
+      "firmware_current": "Прошивка QIDI {{version}} (на принтере установлена {{current}})",
+      "reinstall": "Valve Oil нужно установить заново: его файлы на принтере отсутствуют или изменены",
+      "release_current": "Valve Oil {{version}} (на принтере установлена {{current}})"
+    }
+  }
+}

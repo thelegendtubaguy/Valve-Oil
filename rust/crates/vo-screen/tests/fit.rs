@@ -8,14 +8,7 @@ use vo_screen::screens::{self, Look};
 use vo_screen::ui::frame::Renderer;
 use vo_screen::ui::step::Step;
 
-const LANGUAGES: [Language; 6] = [
-    Language::English,
-    Language::Russian,
-    Language::Hungarian,
-    Language::Chinese,
-    Language::Japanese,
-    Language::French,
-];
+const LANGUAGES: [Language; 6] = Language::ALL;
 
 fn fixtures() -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");

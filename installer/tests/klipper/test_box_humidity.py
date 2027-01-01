@@ -8,9 +8,10 @@ import types
 import unittest
 from pathlib import Path
 
-from installer.tests.klipper_fakes import CommandError, Reactor, load_extra
+from installer.tests.klipper_fakes import CommandError, PrintStats, Reactor, load_extra
 
 humidity_module = load_extra("box_humidity")
+runouts = load_extra("box_runout_continue")
 printer_warnings = load_extra("printer_warnings")
 
 
@@ -108,7 +109,7 @@ class Box:
             boxes[1]["filament_info"] = [info(i, "PLA", "QIDI PLA Basic") for i in range(4)]
         self.sensors = [Status({"humidity": humidity[0], "temperature": 31.24}),
                         Status({"humidity": humidity[1], "temperature": 29.0})]
-        self.print_stats = Status({"state": print_state})
+        self.print_stats = PrintStats(print_state)
         objects = {
             "gcode": self.gcode,
             "save_variables": types.SimpleNamespace(allVariables=self.variables),
@@ -126,6 +127,7 @@ class Box:
         for callback in self.printer.handlers["klippy:ready"]:
             callback()
         (self.timer,) = self.printer.reactor.timers
+        objects["vo_box_runout_continue"] = runouts.load_config(Config(self.printer))
 
     def run(self, script):
         self.gcode.run_script(script)
@@ -270,10 +272,10 @@ class BoxHumidityTests(QuietTestCase):
     def test_warning_lasts_until_the_box_dries_or_the_next_print_starts(self):
         box = Box()
         box.print_start(0)
-        box.print_stats.status["state"] = "complete"
+        box.print_stats.state = "complete"
         box.tick(5.)
         self.assertTrue(box.warnings())
-        box.print_stats.status["state"] = "printing"
+        box.print_stats.state = "printing"
         box.print_start(1)
         self.assertEqual(box.warnings(), [])
 

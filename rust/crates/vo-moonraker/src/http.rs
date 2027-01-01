@@ -3,6 +3,7 @@
 
 use std::fmt;
 use std::net::SocketAddr;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -110,6 +111,42 @@ impl Client {
         };
         answer(response)
     }
+
+    /// One request to another server, such as a Valve Oil service, with a header it wants and `body` as JSON: the
+    /// status and the body as they come, whatever the status.
+    pub fn exchange(
+        &self,
+        method: &str,
+        path: &str,
+        (header, value): (&str, &str),
+        body: Option<&Value>,
+        timeout: Duration,
+    ) -> Result<(u16, Vec<u8>), ureq::Error> {
+        let body = match body {
+            Some(body) => ureq::SendBody::from_json(body)?,
+            None => ureq::SendBody::none(),
+        };
+        let request = ureq::http::Request::builder()
+            .method(method)
+            .uri(format!("{}{}", self.base, path))
+            .header(header, value)
+            .body(body)?;
+        let request = self
+            .agent
+            .configure_request(request)
+            .timeout_global(Some(timeout))
+            .build();
+        let mut response = self.agent.run(request)?;
+        Ok((response.status().as_u16(), response.body_mut().read_to_vec()?))
+    }
+}
+
+/// Moonraker through one client for the whole service, whose connections are kept open between requests.
+pub fn moonraker() -> Client {
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| Client::new(&vo_common::net::local(crate::URL)))
+        .clone()
 }
 
 fn answer(response: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Value, Error> {

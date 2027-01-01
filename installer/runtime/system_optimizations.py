@@ -101,7 +101,8 @@ SYSTEM_JOURNAL = ".vo_system_journal.json"
 SYSTEMD_ENABLED_STATES = frozenset({"enabled", "enabled-runtime", "linked", "linked-runtime", "alias", "masked", "masked-runtime", "static", "indirect", "disabled", "generated", "transient", "bad"})
 SYSTEMD_ACTIVE_STATES = frozenset({"active", "reloading", "inactive", "failed", "activating", "deactivating", "maintenance", "unknown"})
 SERVICE_DISABLED_ENABLED_STATES = frozenset({"disabled", "masked", "masked-runtime"})
-SERVICE_DISABLED_ACTIVE_STATES = frozenset({"inactive"})
+# A unit that failed before it was stopped stays "failed" until the next boot.
+SERVICE_DISABLED_ACTIVE_STATES = frozenset({"inactive", "failed"})
 MOONRAKER_METADATA_OPERATION = "moonraker_metadata_3mf_plate_index"
 MOONRAKER_METADATA_PATCH_MARKER = "def _3mf_selected_plate_index(xml_data: str) -> int:"
 ROCKCHIP_ROOT_SYNC_OPERATION = "rockchip_root_sync"
@@ -1545,7 +1546,7 @@ def _publish_klipper_modules_report(paths: RuntimePaths, spec: SystemOptimizatio
         "printer": printer.id,
         "firmware": printer.soc_version(firmware),
         "qidi_klippy_symlinked": _path_has_symlink_component(qidi_klippy, root=root),
-        **klipper_tree.module_differences(qidi_klippy, pins, tree.own_modules() if tree else frozenset()),
+        **klipper_tree.module_differences(qidi_klippy, pins, tree.passed_over() if tree else frozenset()),
     }
 
     def linkable(entry):
@@ -1586,6 +1587,7 @@ TREE_REFUSAL_FIRMWARE = "firmware"  # firmware with no module list, which a QIDI
 TREE_REFUSAL_MODULES = "modules"
 TREE_REFUSAL_FOREIGN = "foreign"
 TREE_REFUSAL_UNIT = "unit"
+TREE_REFUSAL_SECTION = "section"  # printer.cfg uses a QIDI module Valve Oil's Klipper doesn't have
 
 
 def klipper_tree_refusal(paths: RuntimePaths, manifest: Manifest, environ: dict[str, str], reporter, *,
@@ -1597,6 +1599,11 @@ def klipper_tree_refusal(paths: RuntimePaths, manifest: Manifest, environ: dict[
     spec = manifest.system_optimizations
     if spec is None or not _system_root_allowed(paths=paths, environ=environ):
         return None
+    # First, so a QIDI firmware update doesn't start either: it puts the operator's sections back before the install.
+    used = klipper_tree.used_unused_section(paths.printer_data_root / "config/printer.cfg")
+    if used is not None:
+        section, file = used
+        return TREE_REFUSAL_SECTION, messages.KLIPPER_SECTION_UNSUPPORTED.format(section=section, file=file.name)
     root = _system_root(environ)
     try:
         state, tree, why = _klipper_tree_plan(paths, spec, root, manifest)
@@ -1641,9 +1648,9 @@ def _klipper_tree_plan(paths: RuntimePaths, spec: SystemOptimizationsSpec, root:
         qidi_modules=pins,
     )
     # The tree to install comes back with "unsupported" here only so the modules report can tell QIDI's compiled
-    # copies of the tree's own modules from the ones it doesn't have.
+    # modules it passes over from the ones it doesn't have.
     if (_path_has_symlink_component(qidi_klippy, root=root)
-            or not klipper_tree.qidi_modules_match(qidi_klippy, pins, tree.own_modules())):
+            or not klipper_tree.qidi_modules_match(qidi_klippy, pins, tree.passed_over())):
         return "unsupported", tree, KLIPPER_MODULES_CHANGED
     return klipper_tree.state(destination, tree), tree, ""
 
@@ -4314,7 +4321,10 @@ def _operation_matches_preimage(
         return isinstance(item, dict) and _file_matches_preimage(item, root=root)
     if operation_id.startswith("service_"):
         current = _service_state(str(preimage.get("service", "")), root=root, run=run)
-        return all(current.get(key) == preimage.get(key) for key in ("exists", "enabled", "active"))
+        # One that failed may be back as stopped, and fails again when it next starts.
+        return all(current.get(key) == preimage.get(key) for key in ("exists", "enabled")) and (
+            current.get("active") == preimage.get("active")
+            or {current.get("active"), preimage.get("active")} <= SERVICE_DISABLED_ACTIVE_STATES)
     if operation_id in touchscreen_files.OPERATIONS:
         files, folders = _touchscreen_files_left(operation_id, preimage, root=root)
         return not files and not any(_empty_directory(_map_path(root, folder)) for folder in folders)
@@ -4724,9 +4734,20 @@ class _ServiceRestarts:
             if self._reporter is not None:
                 action = "Reloading" if service in RELOAD_SERVICES else "Restarting"
                 self._reporter.line(f"  {action} {SERVICE_NAMES.get(service, service)}...")
+            if service == MOONRAKER_SERVICE:
+                self._restart_moonraker(required=pending[service])
+                continue
             _restart_service(service, paths=self._paths, sudo_password=self._sudo_password, run=self._run,
                              required=pending[service])
-            if service == MOONRAKER_SERVICE and not self._moonraker_answers() and pending[service]:
+
+    def _restart_moonraker(self, *, required: bool) -> None:
+        """QIDI's Moonraker, with the changes just made to it, also where Moonruster runs in its place."""
+        from . import moonruster
+
+        with moonruster.qidis_start(self._paths, self._root):
+            _restart_service(MOONRAKER_SERVICE, paths=self._paths, sudo_password=self._sudo_password, run=self._run,
+                             required=required)
+            if not self._moonraker_answers() and required:
                 raise SystemOptimizationError("Moonraker did not answer after its restart.")
 
     def _restart_touchscreen(self, requested: dict[str, bool]) -> None:

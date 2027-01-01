@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 use vo_screen::data::format::{display_name, duration};
-use vo_screen::data::i18n::{text, Language};
+use vo_screen::data::i18n::Language;
 
 use super::watch::{Event, What};
 
@@ -124,9 +124,9 @@ impl Voice {
             }
             What::Cancelled => (say(language, CANCELLED), ended("")),
             What::Interrupted => (say(language, FAILED), ended(say(language, INTERRUPTED))),
-            What::Slipped => (say(language, FAILED), ended(text(language, "A motor slipped"))),
+            What::Slipped => (say(language, FAILED), ended(language.text("A motor slipped"))),
             What::Error { message } => (say(language, FAILED), ended(&reason(message))),
-            What::Stopped { message } => (text(language, "Klipper stopped"), lines(&[&reason(message)])),
+            What::Stopped { message } => (language.text("Klipper stopped"), lines(&[&reason(message)])),
             What::QueueRunout { filament } => {
                 let ran_out = say(language, RAN_OUT).replace("{}", filament);
                 let ran_out = if filament.is_empty() { "" } else { &ran_out };
@@ -141,7 +141,7 @@ impl Voice {
                 let (title, rest) = pause(language, reason);
                 (title, lines(&[error, rest]))
             }
-            What::Attention { error: Some(error), .. } => (text(language, "The QIDI Box stopped"), lines(&[error])),
+            What::Attention { error: Some(error), .. } => (language.text("The QIDI Box stopped"), lines(&[error])),
             What::Attention { reason, .. } => {
                 let (title, rest) = pause(language, reason);
                 (title, lines(&[rest]))
@@ -157,7 +157,7 @@ impl Voice {
             What::Attention { error: Some(error), .. } => error.clone(),
             What::Attention { reason, .. } => pause(language, reason).0.to_string(),
             What::Interrupted => say(language, INTERRUPTED).to_string(),
-            What::Slipped => text(language, "A motor slipped").to_string(),
+            What::Slipped => language.text("A motor slipped").to_string(),
             What::Error { message } | What::Stopped { message } => reason(message),
             _ => String::new(),
         };
@@ -181,40 +181,29 @@ fn pause(language: Language, reason: &str) -> (&str, &str) {
         "tangled" => (say(language, TANGLED), say(language, TANGLED_BODY)),
         "box_runout" => (say(language, BOX_RUNOUT), say(language, BOX_RUNOUT_BODY)),
         "external_runout" => (
-            text(language, "The external spool ran out"),
-            text(
-                language,
-                "Its filament ran out at the toolhead. Load the external spool, then resume.",
-            ),
+            language.text("The external spool ran out"),
+            language.text("Its filament ran out at the toolhead. Load the external spool, then resume."),
         ),
         "reload_failed" => (
-            text(language, "The Box couldn't reload"),
-            text(
-                language,
+            language.text("The Box couldn't reload"),
+            language.text(
                 "A Box slot ran out and the automatic reload didn't load another slot. Load a spool, then resume.",
             ),
         ),
-        "box_step" => (text(language, "The QIDI Box stopped"), say(language, BOX_STEP_BODY)),
+        "box_step" => (language.text("The QIDI Box stopped"), say(language, BOX_STEP_BODY)),
         "step_loss" => (
-            text(language, "A motor slipped"),
-            text(
-                language,
-                "The toolhead may be off position. Resume homes X and Y first.",
-            ),
+            language.text("A motor slipped"),
+            language.text("The toolhead may be off position. Resume homes X and Y first."),
         ),
         "z_offset" => (
-            text(language, "The Z offset couldn't be measured"),
-            text(
-                language,
+            language.text("The Z offset couldn't be measured"),
+            language.text(
                 "Resume prints with your saved Z offset, so check it first. To measure again, cancel and start over.",
             ),
         ),
         _ => (
-            text(language, "The print paused itself"),
-            text(
-                language,
-                "The print file or a macro paused it, as for a filament change. Resume when you're ready.",
-            ),
+            language.text("The print paused itself"),
+            language.text("The print file or a macro paused it, as for a filament change. Resume when you're ready."),
         ),
     }
 }
@@ -506,7 +495,7 @@ mod tests {
         }
         for language in &LANGUAGES[1..] {
             for phrase in ["Klipper stopped", "A motor slipped"] {
-                assert_ne!(text(*language, phrase), phrase, "{language:?}");
+                assert_ne!(language.text(phrase), phrase, "{language:?}");
             }
         }
     }

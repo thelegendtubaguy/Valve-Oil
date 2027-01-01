@@ -144,12 +144,48 @@ class Signing(SshConsole):
     def test_requests_that_are_not_the_websocket_or_from_another_origin_are_refused(self) -> None:
         self.start()
         for options, status in (({"path": "/other"}, "404 Not Found"), ({"method": "POST"}, "404 Not Found"),
-                                ({"version": "8"}, "400 Bad Request"),
-                                ({"origin": "http://evil.example"}, "403 Forbidden")):
-            client = Client.connect(**options)
-            self.addCleanup(client.close)
-            self.assertTrue(client.head.startswith(f"HTTP/1.1 {status}"), (options, client.head))
+                                ({"path": "/ws/extra"}, "404 Not Found"), ({"upgrade": "h2c"}, "400 Bad Request"),
+                                ({"connection": "keep-alive"}, "400 Bad Request"),
+                                ({"version": "8"}, "400 Bad Request"), ({"key": None}, "400 Bad Request"),
+                                ({"key": "caf\u00e9"}, "400 Bad Request"),
+                                ({"origin": "http://evil.example"}, "403 Forbidden"),
+                                ({"origin": "http://printer.local:8080"}, "403 Forbidden"),
+                                ({"origin": "null"}, "403 Forbidden")):
+            with self.subTest(options=options):
+                client = Client.connect(**options)
+                self.addCleanup(client.close)
+                self.assertEqual(client.head,
+                                 f"HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                self.assertTrue(client.closed())
         self.page(origin=None)
+
+    def test_a_request_head_that_never_ends_is_dropped(self) -> None:
+        self.start()
+        with socket.create_connection(("127.0.0.1", PORT), timeout=10) as client:
+            received = b""
+            try:
+                client.sendall(b"GET /ws HTTP/1.1\r\nX-Long: " + b"a" * 20000)
+                while chunk := client.recv(65536):
+                    received += chunk
+            except OSError:
+                pass
+            self.assertEqual(received, b"")
+
+    def test_at_most_eight_pages_connect_at_once(self) -> None:
+        self.start()
+        pages = [self.page() for _ in range(8)]
+        ninth = Client.connect()
+        self.addCleanup(ninth.close)
+        self.assertEqual(ninth.head,
+                         "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        self.assertTrue(ninth.closed())
+        pages[0].close()
+        deadline = time.monotonic() + 5
+        while (again := Client.connect()).head.startswith("HTTP/1.1 503 ") and time.monotonic() < deadline:
+            again.close()
+            time.sleep(0.05)
+        self.addCleanup(again.close)
+        self.assertTrue(again.head.startswith("HTTP/1.1 101 "), again.head)
 
     def test_the_right_password_starts_a_shell_as_the_user_in_its_home(self) -> None:
         self.start()
@@ -251,6 +287,17 @@ class Sessions(SshConsole):
         self.assertEqual(client.next_json(), {"type": "ended", "reason": "end"})
         client.send_json({"type": "attach", "session": key, "cols": 80, "rows": 24})
         self.assertEqual(client.next_json(), {"type": "unknown_session"})
+
+    def test_a_shell_ends_while_its_program_leaves_a_large_paste_unread(self) -> None:
+        # Linux takes no more input for a terminal once too much waits, and writing it held up the page's messages.
+        self.start()
+        client, _ = self.signed_in()
+        client.type("sleep 600\r")
+        client.wait_output(b"sleep 600\r\n")
+        for _ in range(4):
+            client.type("a line of the paste\r" * 3000)
+        client.send_json({"type": "end"})
+        self.assertEqual(client.next_json(), {"type": "ended", "reason": "end"})
 
     def test_a_shell_that_exits_reports_its_status(self) -> None:
         self.start()

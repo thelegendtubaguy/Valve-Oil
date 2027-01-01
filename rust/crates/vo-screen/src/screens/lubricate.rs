@@ -7,7 +7,6 @@ use super::control::Sub;
 use super::frame::{content, screen};
 use super::{Action, Tab};
 use crate::data::lubricate::{self, Change, Job, Move, Record, Status, JOBS};
-use crate::data::queue_text;
 use crate::data::state::State;
 use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
@@ -176,7 +175,7 @@ pub fn draw_tab(ui: &mut Ui<Action>, s: &State) {
             row.right() - 22.0 - GAP
         };
         let w = right - row.x;
-        widgets::text_fit(ui, row.x, row.y, lh(19.0), &job.text(language, "title"), TextStyle::new(19.0, BOLD), ink, w);
+        widgets::text_fit(ui, row.x, row.y, lh(19.0), job.text(language, "title"), TextStyle::new(19.0, BOLD), ink, w);
         let last = lubricate::last_done(job, &status.record(job), s.now, language);
         widgets::text_fit(ui, row.x, row.y + lh(19.0), lh(15.0), &last, TextStyle::new(15.0, 400), ink_3, w);
     }
@@ -201,11 +200,11 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &Page, sent: bool) {
     let (last, reminder) = rows.split_top(46.0, 8.0);
     // When it was last done, and Already oiled, or Undo once it's recorded. Neither while the printer moves.
     let (label, change) = if record.undo {
-        (lubricate::text(language, "undo", &[]), Change::Undo)
+        (say!(language, "lubricate.undo"), Change::Undo)
     } else {
         (job.text(language, "already"), Change::Done)
     };
-    let label = Label::new(&label, 15.0);
+    let label = Label::new(label, 15.0);
     let w = if status.moving.is_some() { 0.0 } else { label.width(ui) + 8.0 };
     if w > 0.0 {
         let r = Rect::new(last.right() - w, last.y, w, last.h);
@@ -220,14 +219,14 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &Page, sent: bool) {
     let style = TextStyle::new(15.0, CONTROL);
     let text_w = ui.measure(&every, &style);
     let r = Rect::new(reminder.right() - text_w - 54.0, reminder.y, text_w + 54.0, reminder.h);
-    widgets::button(ui, r, ButtonKind::Plain, Label::new("", 15.0), act_of(Act::Choose(true)), ready);
+    widgets::blank_button(ui, r, ButtonKind::Plain, act_of(Act::Choose(true)), ready);
     let color = if ready { ink } else { ink.with_alpha(0.45) };
     widgets::text(ui, r.x + 16.0, r.center_y() - lh(15.0) / 2.0, lh(15.0), &every, style, color);
     let chevron = r.right() - 14.0 - 16.0;
     ui.push(Step::Icon { icon: Icon::ChevronDown, x: chevron, y: r.center_y() - 8.0, size: 16.0, color });
     let room = Rect::new(reminder.x, reminder.y, r.x - GAP - reminder.x, reminder.h);
-    let remind = lubricate::text(language, "reminder", &[]);
-    lines(ui, room, &remind, TextStyle::new(15.0, 400), ink_2, 1);
+    let remind = say!(language, "lubricate.reminder");
+    lines(ui, room, remind, TextStyle::new(15.0, 400), ink_2, 1);
 
     // The move, from the bottom up: its button, the hands, and above them what to do and what is hot.
     let (rest, button) = column.split_bottom(84.0, GAP);
@@ -242,33 +241,27 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &Page, sent: bool) {
             Move::Up => Icon::ArrowUp,
         };
         let text = step.label(language);
-        let size = widgets::fitting(ui, &text, TextStyle::new(20.0, CONTROL), button.w - 24.0 - 27.0).size;
+        let size = widgets::fitting(ui, text, TextStyle::new(20.0, CONTROL), button.w - 24.0 - 27.0).size;
         let kind = if record.undo { ButtonKind::Plain } else { ButtonKind::Primary };
-        widgets::button(ui, button, kind, Label::new(&text, size).icon(icon, 20.0), act_of(Act::Go), ready && !sent);
+        widgets::button(ui, button, kind, Label::new(text, size).icon(icon, 20.0), act_of(Act::Go), ready && !sent);
     }
     let small = TextStyle::new(15.0, 400);
-    let hands = widgets::wrap(ui, &lubricate::text(language, "hands", &[]), &small, rest.w, 2);
+    let hands = widgets::wrap(ui, say!(language, "lubricate.hands"), &small, rest.w, 2);
     let (mut rest, hands_r) = rest.split_bottom(hands.len() as f32 * 20.0, GAP);
-    for (i, text) in hands.iter().enumerate() {
-        widgets::text(ui, hands_r.x, hands_r.y + i as f32 * 20.0, 20.0, text, small, ink_2);
-    }
+    widgets::lines(ui, (hands_r.x, hands_r.y), 20.0, &hands, small, ink_2);
     if let Some(hot) = lubricate::hot_text(&s.printer, language) {
         let found = widgets::wrap(ui, &hot, &small, rest.w - 12.0 - 18.0 - 8.0 - 12.0, 4);
         let (above, r) = rest.split_bottom(found.len() as f32 * 20.0 + 16.0, GAP);
         widgets::rounded(ui, r, 10.0, warn_tint);
         ui.push(Step::Icon { icon: Icon::TriangleAlert, x: r.x + 12.0, y: r.y + 9.0, size: 18.0, color: warn });
-        for (i, text) in found.iter().enumerate() {
-            widgets::text(ui, r.x + 38.0, r.y + 8.0 + i as f32 * 20.0, 20.0, text, small, ink);
-        }
+        widgets::lines(ui, (r.x + 38.0, r.y + 8.0), 20.0, &found, small, ink);
         rest = above;
     }
     // Getting ready says what the printer will do, and after that what to do by hand.
     let how = if step == Move::Ready && !record.undo { "before" } else { "how" };
     let style = TextStyle::new(17.0, 400);
-    let (found, style, height) = widgets::wrap_in(ui, &job.text(language, how), style, rest.w, rest.h, 1.4);
-    for (i, text) in found.iter().enumerate() {
-        widgets::text(ui, rest.x, rest.y + i as f32 * height, height, text, style, ink);
-    }
+    let (found, style, height) = widgets::wrap_in(ui, job.text(language, how), style, rest.w, rest.h, 1.4);
+    widgets::lines(ui, (rest.x, rest.y), height, &found, style, ink);
 
     if page.choosing {
         let mut days = job.reminders().to_vec();
@@ -286,7 +279,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &Page, sent: bool) {
                 chosen: *days == record.days,
             })
             .collect();
-        picker::picker(ui, screen(), &remind, &choices, act_of(Act::Choose(false)));
+        picker::picker(ui, screen(), remind, &choices, act_of(Act::Choose(false)));
     }
 }
 
@@ -307,21 +300,21 @@ fn lines(ui: &mut Ui<Action>, r: Rect, text: &str, style: TextStyle, color: Colo
 }
 
 fn stop_label(ui: &Ui<Action>, status: &Status, size: f32) -> Label<'static> {
-    let text = if status.stopping { ui.tr("Stopping…") } else { ui.locale().select("Stop", "Остановить") };
+    let text = if status.stopping { ui.tr("Stopping…") } else { say!(ui.locale(), "common.stop") };
     Label::new(text, size).icon(Icon::Square, size)
 }
 
 /// The question before the printer gets ready, as VO UI asks it.
 pub fn ask(ui: &mut Ui<Action>, s: &State) {
     let language = s.language();
-    let question = queue_text::text(language, "plate.title", &[]);
-    let no = queue_text::text(language, "plate.not_now", &[]);
-    let yes = lubricate::text(language, "plate_yes", &[]);
+    let question = say!(language, "queue.plate.title");
+    let no = say!(language, "queue.plate.not_now");
+    let yes = say!(language, "lubricate.plate_yes");
     // Each label 12 px inside its half of the card.
     let size = |ui: &Ui<Action>, text: &str| widgets::fitting(ui, text, TextStyle::new(17.0, CONTROL), 170.0).size;
-    let (no, yes) = (Label::new(&no, size(ui, &no)), Label::new(&yes, size(ui, &yes)));
+    let (no, yes) = (Label::new(no, size(ui, no)), Label::new(yes, size(ui, yes)));
     let confirm = act_of(Act::Confirm);
-    widgets::confirm(ui, screen(), &question, no, (yes, ButtonKind::Primary), Action::Dismiss, confirm);
+    widgets::confirm(ui, screen(), question, None, no, (yes, ButtonKind::Primary), Action::Dismiss, confirm);
 }
 
 /// The job Home reminds of. It gives way while Home asks about an interrupted print or a queued one.
@@ -341,7 +334,7 @@ pub fn home_line(ui: &mut Ui<Action>, r: Rect, s: &State, (job, record): (Job, R
     let label = Label::new("", 17.0).icon(Icon::X, 18.0);
     widgets::button(ui, skip, ButtonKind::Plain, label, act_of(Act::Record(job, Change::Skip)), ready);
     let title = job.text(language, "title");
-    let label = Label::new(&title, 16.0);
+    let label = Label::new(title, 16.0);
     let w = label.width(ui) + 8.0;
     let open = Rect::new(skip.x - 8.0 - w, skip.y, w, skip.h);
     widgets::button(ui, open, ButtonKind::Plain, label, act_of(Act::Open(job, Tab::Home)), true);

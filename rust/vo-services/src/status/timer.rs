@@ -6,9 +6,10 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use vo_common::lock;
 use vo_common::{clock, command};
 
-use super::util::{is_file, unix_time};
+use super::util::is_file;
 use super::{live, units};
 
 pub const TIMER: &str = "/etc/systemd/system/vo-auto-update.timer";
@@ -36,7 +37,7 @@ pub fn next_check_at() -> Option<String> {
     if !is_file(TIMER) {
         return None;
     }
-    let mut cache = NEXT_CHECK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut cache = lock(&NEXT_CHECK);
     let now = Instant::now();
     if cache.until.is_some_and(|until| now < until) {
         return cache.value.clone();
@@ -44,7 +45,7 @@ pub fn next_check_at() -> Option<String> {
     let [realtime, monotonic] = timer_properties();
     let value = match realtime {
         Some(realtime) => Some(iso(realtime as f64 / 1e6)),
-        None => monotonic.map(|monotonic| iso(unix_time() + monotonic as f64 / 1e6 - monotonic_now())),
+        None => monotonic.map(|monotonic| iso(clock::unix() + monotonic as f64 / 1e6 - vo_common::clock::monotonic())),
     };
     *cache = Cached {
         until: Some(now + clock::seconds(NEXT_CHECK_CACHE_SECONDS)),
@@ -88,14 +89,6 @@ fn uint64(line: &str) -> Option<u64> {
     (kind == "t" && number > 0 && number < i128::from(u64::MAX)).then_some(number as u64)
 }
 
-/// The system's monotonic clock in seconds, as Python's `time.clock_gettime(time.CLOCK_MONOTONIC)`.
-pub(super) fn monotonic_now() -> f64 {
-    let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    // SAFETY: clock_gettime(2) fills the timespec it is given.
-    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut now) };
-    now.tv_sec as f64 + now.tv_nsec as f64 / 1e9
-}
-
 fn iso(seconds: f64) -> String {
     vo_common::jobs::utc(seconds.floor() as i64)
 }
@@ -107,7 +100,7 @@ mod tests {
     #[test]
     fn times_are_utc_seconds() {
         assert_eq!(iso(1_800_000_000.9), "2027-01-15T08:00:00Z");
-        assert!(monotonic_now() > 0.0);
+        assert!(vo_common::clock::monotonic() > 0.0);
     }
 
     #[test]

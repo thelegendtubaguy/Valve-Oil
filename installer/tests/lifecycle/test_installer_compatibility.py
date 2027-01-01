@@ -368,17 +368,6 @@ class InstallerCompatibilityTests(unittest.TestCase):
         with self.assertRaises(CompatibilityValidationError):
             validate_manifest_compatibility(self.manifest, missing_target)
 
-        needed = self.manifest.install.source_patches[0].variants[0].desired_sha256
-        missing_source = replace(
-            self.envelope,
-            source_patches=tuple(
-                item for item in self.envelope.source_patches
-                if item.desired_sha256 != needed
-            ),
-        )
-        with self.assertRaises(CompatibilityValidationError):
-            validate_manifest_compatibility(self.manifest, missing_source)
-
     def test_installed_identity_and_patch_ledger_are_admitted_independently(self) -> None:
         allowed = self.envelope.allowed_patch_targets[0]
         state = _state(
@@ -501,14 +490,13 @@ class InstallerCompatibilityTests(unittest.TestCase):
         self.assertFalse(state_path.exists())
 
     def test_source_ledger_requires_cumulative_provenance(self) -> None:
-        patch = self.manifest.install.source_patches[0]
-        variant = patch.variants[0]
+        known = self.envelope.source_patches[0]
         entry = SourcePatchState(
-            patch.id,
-            patch.destination,
-            variant.firmware,
-            variant.expected_sha256,
-            variant.desired_sha256,
+            known.id,
+            known.destination,
+            known.firmware,
+            known.original_sha256,
+            known.desired_sha256,
             0o644,
             b"source preimage",
             "applied",
@@ -521,9 +509,8 @@ class InstallerCompatibilityTests(unittest.TestCase):
         )
         validate_source_state(
             state,
-            self.manifest.install.source_patches,
             upgrade_sources=self.envelope,
-            expected_firmware=variant.firmware,
+            expected_firmware=known.firmware,
         )
         for changed_entry in (
             replace(entry, destination="klippy/extras/unknown.py"),
@@ -534,9 +521,8 @@ class InstallerCompatibilityTests(unittest.TestCase):
                 with self.assertRaises(SourcePatchError):
                     validate_source_state(
                         replace(state, source_patches=(changed_entry,)),
-                        self.manifest.install.source_patches,
                         upgrade_sources=self.envelope,
-                        expected_firmware=variant.firmware,
+                        expected_firmware=known.firmware,
                     )
     def test_ordinary_version_bump_leaves_cumulative_envelope_unchanged(self) -> None:
         module = _load_version_bump_module()

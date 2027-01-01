@@ -9,12 +9,13 @@ use super::i18n::Language;
 use super::job::{print_key, split_key, FileMeta, Job};
 use super::printer::Printer;
 use super::qbox::{self, slot_label, EXTERNAL_SLOT};
-use super::queue_text;
 use super::spool_needs::{grams_by_slot, spool_needs, Need, Needs, Short, Spools};
 use super::state::State;
 use crate::gfx::color::Look;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
+use std::fmt::Display;
+use std::rc::Rc;
 
 pub const OBJECT: &str = "vo_print_queue";
 /// The start's `id` for the print that started last.
@@ -41,14 +42,13 @@ impl Problem {
         })
     }
 
-    pub fn text(self, language: Language) -> String {
-        let key = match self {
-            Problem::FileMissing => "problem.file_missing",
-            Problem::FileChanged => "problem.file_changed",
-            Problem::BoxOn => "problem.box_on",
-            Problem::BoxOff => "problem.box_off",
-        };
-        queue_text::text(language, key, &[])
+    pub fn text(self, language: Language) -> &'static str {
+        match self {
+            Problem::FileMissing => say!(language, "queue.problem.file_missing"),
+            Problem::FileChanged => say!(language, "queue.problem.file_changed"),
+            Problem::BoxOn => say!(language, "queue.problem.box_on"),
+            Problem::BoxOff => say!(language, "queue.problem.box_off"),
+        }
     }
 }
 
@@ -160,7 +160,7 @@ pub fn plate_label(plate: &str, language: Language) -> String {
     if plate.is_empty() {
         return String::new();
     }
-    queue_text::text(language, "plate_number", &[("n", plate)])
+    say!(language, "queue.plate_number", n = plate)
 }
 
 /// A print's name with its plate, by its [`print_key`].
@@ -186,9 +186,30 @@ pub struct Away {
     pub place: usize,
 }
 
+/// The queued prints, shared by every copy of the [`Queue`] they were read into.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Entries(Rc<Vec<Queued>>);
+
+impl std::ops::Deref for Entries {
+    type Target = Vec<Queued>;
+
+    fn deref(&self) -> &Vec<Queued> {
+        &self.0
+    }
+}
+
+impl IntoIterator for Entries {
+    type Item = Queued;
+    type IntoIter = std::vec::IntoIter<Queued>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        Rc::unwrap_or_clone(self.0).into_iter()
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Queue {
-    pub entries: Vec<Queued>,
+    pub entries: Entries,
     pub away: Vec<Away>,
     /// Changes with every print that starts, so an answer that the plate is clear holds until the next one.
     pub plate: String,
@@ -205,12 +226,16 @@ pub struct Queue {
     pub takes_over: BTreeMap<usize, Vec<usize>>,
 }
 
-/// The queue, or None on a printer without it.
+/// The queue, or None on a printer without it. It's read from the status once for each change Klipper reports.
 pub fn queue(p: &Printer) -> Option<Queue> {
     let status = p.status.get(OBJECT)?;
+    p.queue.get_or_init(|| read(status)).clone()
+}
+
+fn read(status: &Value) -> Option<Queue> {
     let entries = status["entries"].as_array()?;
     Some(Queue {
-        entries: entries.iter().filter_map(Queued::parse).collect(),
+        entries: Entries(Rc::new(entries.iter().filter_map(Queued::parse).collect())),
         away: status["away"].as_array().into_iter().flatten().filter_map(Away::parse).collect(),
         plate: status["plate"].as_str().unwrap_or("").to_string(),
         next: status["next"].as_str().map(String::from),
@@ -365,8 +390,8 @@ pub fn short_text(short: &Short, copies: u32, language: Language) -> String {
     let labels: Vec<String> = short.spools.iter().map(|slot| slot_label(*slot)).collect();
     let spools = if labels.len() > 1 {
         let backups = super::box_model::list_and(&labels[1..], language);
-        let vars = [("slot", labels[0].as_str()), ("backups", backups.as_str())];
-        queue_text::plural(language, "short.spools", labels.len() as u64 - 1, &vars)
+        let values: [(&str, &dyn Display); 2] = [("slot", &labels[0]), ("backups", &backups)];
+        language.plural("queue.short.spools", labels.len() as u64 - 1, &values)
     } else {
         labels[0].clone()
     };
@@ -374,46 +399,38 @@ pub fn short_text(short: &Short, copies: u32, language: Language) -> String {
     let (left, after, need) = (grams(short.left), grams(short.left - short.ahead), grams(short.need));
     let has_ahead = short.ahead.round() > 0.0;
     let count = labels.len() as u64;
-    let (n, enough) = (copies.to_string(), short.enough.to_string());
     if copies > 1 {
-        let key = if has_ahead { "short.copies_after" } else { "short.copies" };
+        let key = if has_ahead { "queue.short.copies_after" } else { "queue.short.copies" };
         let left = if has_ahead { after } else { left };
-        let vars = [
-            ("copies", n.as_str()),
-            ("spools", spools.as_str()),
-            ("left", left.as_str()),
-            ("need", need.as_str()),
-            ("enough", enough.as_str()),
-        ];
-        return queue_text::plural(language, key, count, &vars);
+        let values: [(&str, &dyn Display); 5] =
+            [("copies", &copies), ("spools", &spools), ("left", &left), ("need", &need), ("enough", &short.enough)];
+        return language.plural(key, count, &values);
     }
     if has_ahead {
         let need = grams(short.ahead + short.need);
-        let vars = [("spools", spools.as_str()), ("left", left.as_str()), ("need", need.as_str())];
-        return queue_text::plural(language, "short.ahead", count, &vars);
+        return language.plural("queue.short.ahead", count, &[("spools", &spools), ("left", &left), ("need", &need)]);
     }
-    let vars = [("spools", spools.as_str()), ("left", left.as_str()), ("need", need.as_str())];
-    queue_text::text(language, "short.print", &vars)
+    say!(language, "queue.short.print", spools = spools, left = left, need = need)
 }
 
 /// `missingText`: why a tool's filament isn't there.
 pub fn missing_text(s: &State, entry: &Queued, tool: u32, language: Language) -> String {
     let filament = entry.filaments.get(&tool).cloned().unwrap_or_default();
     let Some(Some(slot)) = entry.slots.get(&tool) else {
-        return queue_text::text(language, "missing.no_slot", &[("tool", &format!("T{tool}"))]);
+        return say!(language, "queue.missing.no_slot", tool = format!("T{tool}"));
     };
     let label = slot_label(*slot);
     let needs = filament.label();
     let held = qbox::derive(&s.printer);
     let Some(held) = held.slot(*slot).filter(|h| h.present) else {
-        return queue_text::text(language, "missing.empty", &[("slot", &label), ("filament", &needs)]);
+        return say!(language, "queue.missing.empty", slot = label, filament = needs);
     };
     let parts: Vec<&str> = [held.vendor.as_deref(), held.name.as_deref()].into_iter().flatten().collect();
     let has = if parts.is_empty() { held.kind.clone().unwrap_or_default() } else { parts.join(" ") };
     if has.is_empty() || needs.is_empty() {
-        return queue_text::text(language, "missing.unknown", &[("slot", &label)]);
+        return say!(language, "queue.missing.unknown", slot = label);
     }
-    queue_text::text(language, "missing.other", &[("slot", &label), ("has", &has), ("filament", &needs)])
+    say!(language, "queue.missing.other", slot = label, has = has, filament = needs)
 }
 
 /// "5 prints · 7 h 52 m", with the time where every file says it.
@@ -421,7 +438,7 @@ pub fn totals_text<'a>(queue: &Queue, metas: impl Fn(&str) -> Option<&'a FileMet
     let prints: u64 = queue.entries.iter().map(|e| e.copies as u64).sum();
     let time: Option<f64> =
         queue.entries.iter().map(|e| Some(metas(&e.key())?.estimated_time? * e.copies as f64)).sum();
-    let prints = queue_text::plural(language, "prints", prints, &[]);
+    let prints = language.plural("queue.prints", prints, &[]);
     match time {
         Some(time) if time > 0.0 => format!("{prints} · {}", format::duration(time, language)),
         _ => prints,
@@ -522,6 +539,24 @@ pub fn stop_waiting() -> Call {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_queue_is_read_once_for_each_change() {
+        let mut p = Printer::default();
+        assert_eq!(queue(&p), None);
+        let entry = |id: &str| json!({"id": id, "file": "a.gcode"});
+        p.merge(&json!({OBJECT: {"entries": [entry("1")]}}));
+        let first = queue(&p).unwrap();
+        p.merge(&json!({"extruder": {"temperature": 25.0}}));
+        assert!(Rc::ptr_eq(&first.entries.0, &queue(&p).unwrap().entries.0), "not read again");
+        p.merge(&json!({OBJECT: {"entries": [entry("1"), entry("2")], "error": "gone"}}));
+        let next = queue(&p).unwrap();
+        assert_eq!((next.entries.len(), next.error.as_str()), (2, "gone"));
+        p.merge(&json!({OBJECT: {"next": "2"}}));
+        assert_eq!(queue(&p).unwrap().next.as_deref(), Some("2"));
+        p.set_objects(&json!({"objects": ["webhooks"]}));
+        assert_eq!(queue(&p), None, "Klipper started without it");
+    }
 
     /// The bodies `queueCommands` sends in VO UI's `state/print-queue.ts`.
     #[test]

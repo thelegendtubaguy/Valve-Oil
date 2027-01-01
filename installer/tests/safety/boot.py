@@ -15,6 +15,8 @@ then runs each step of `STEPS` in the order systemd would reach them:
 - `klipper`: klipper.service's command, through the installed launcher (`vo_klipper_launch.py`) when Valve Oil's
   drop-in runs it, run for real with exec caught, so the boot knows which Klipper starts and from which klippy.py. An
   earlier release's launcher may still start QIDI's Klipper.
+- `moonraker`: moonraker.service's command, through the installed launcher (`vo_moonraker_launch.py`) when Moonruster's
+  drop-in runs it, run for real with exec caught: it must start QIDI's Moonraker, or a whole Moonruster.
 - `screen`: which touchscreen app starts, through the installed start check (`vo_screen_check.py`) as each app's
   ExecCondition= runs it.
 - `auto_update`: one tick of the hourly check when its timer is enabled and its unit's condition holds, with no newer
@@ -32,6 +34,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -174,7 +177,7 @@ def _program_problem(boot: Boot, path_text: str) -> str | None:
     path = boot.host(path_text)
     existed = boot.baseline.start.get(path_text.lstrip("/"))
     ours = path_text.startswith(VALVE_OIL_PLACES)
-    if not ours and existed is None:
+    if existed is None and (not ours or path_text == sys.executable):
         return None  # the system's own program, which the fake printer doesn't hold
     if not path.exists():
         return f"{path_text} is missing"
@@ -428,6 +431,22 @@ def step_klipper(boot: Boot) -> None:
                            + (f" ({_status_code(status)})" if status.is_file() else ""))
 
 
+def step_moonraker(boot: Boot) -> None:
+    from installer.runtime import moonruster
+    from installer.tests.host import moonraker_unit
+
+    root = boot.printer.root
+    try:
+        command = moonraker_unit.start(root)
+    except Exception as exc:  # noqa: BLE001 - a launcher that fails starts no Moonraker, and systemd runs it again
+        boot.report.problem("S1.3", f"{moonraker_unit.SERVICE} can't start: {type(exc).__name__}: {exc}")
+        return
+    server = moonraker_unit.server(root)
+    if server == "moonruster" and boot.host(command[0]).read_bytes() != moonruster.PROGRAM.read_bytes():
+        boot.report.problem("S1.3", f"{moonraker_unit.SERVICE} starts {command[0]}, which isn't the program installed")
+    boot.report.log.append(f"moonraker: {server}'s starts")
+
+
 def _status_code(status: Path) -> str | None:
     record = json.loads(status.read_text())
     # Earlier releases' launchers wrote "code".
@@ -521,7 +540,7 @@ def step_auto_update(boot: Boot) -> None:
             run=HostCommands(boot.printer.root), enrolled=True, latest=("0" * 64, version), act=False)
         boot.report.log.append(f"auto-update: one check, {result.action}")
     except Exception as exc:  # noqa: BLE001 - the timer's run fails; the next boot runs it again
-        boot.report.problem("S1.5", f"the hourly update check failed: {type(exc).__name__}: {exc}")
+        boot.report.problem("S1.5", f"the update check failed: {type(exc).__name__}: {exc}")
 
 
 STEPS: list[tuple[str, Callable[[Boot], None]]] = [
@@ -532,6 +551,7 @@ STEPS: list[tuple[str, Callable[[Boot], None]]] = [
     ("host_reboot", step_host_reboot),
     ("boot_animation", step_boot_animation),
     ("klipper", step_klipper),
+    ("moonraker", step_moonraker),
     ("screen", step_screen),
     ("auto_update", step_auto_update),
 ]

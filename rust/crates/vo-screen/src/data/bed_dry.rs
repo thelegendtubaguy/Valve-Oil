@@ -69,8 +69,7 @@ pub fn values(f: &Filament) -> (Option<f64>, Option<f64>) {
 
 /// Hours as text, without a fraction when whole: 12, 8.5.
 pub fn hours_text(h: f64) -> String {
-    let text = format!("{h:.2}");
-    text.trim_end_matches('0').trim_end_matches('.').to_string()
+    super::format::trim(h, 2)
 }
 
 /// What − and + set a value to: the step below or above, on the step's multiples, within `range`.

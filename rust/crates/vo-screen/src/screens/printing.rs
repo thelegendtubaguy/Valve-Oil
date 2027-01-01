@@ -10,12 +10,12 @@ use super::print_flow::{objects, PrintAction, PrintView};
 use super::{filament_measure, plate, Action};
 use crate::data::box_model;
 use crate::data::format;
+use crate::data::i18n::Language;
 use crate::data::job::{FileMeta, Job, JobState};
 use crate::data::measured;
 use crate::data::print_queue;
 use crate::data::printer::{trend, Heater, Trend};
 use crate::data::qbox::{self, EXTERNAL_SLOT};
-use crate::data::queue_text;
 use crate::data::state::State;
 use crate::data::thumbs;
 use crate::gfx::color::Color;
@@ -63,7 +63,7 @@ fn short_spool(s: &State) -> Option<[String; 2]> {
     let needs = print_queue::queue_needs(s, &queue, |file| s.queue_meta(file), None).running?;
     let short = needs.short.first()?;
     let slot = qbox::slot_label(short.slot);
-    let brief = queue_text::text(s.language(), "short.row", &[("slot", &slot)]);
+    let brief = say!(s.language(), "queue.short.row", slot = slot);
     Some([print_queue::short_text(short, 1, s.language()), brief])
 }
 
@@ -101,29 +101,15 @@ fn title_beside(ui: &mut Ui<Action>, inner: Rect, s: &State, job: &Job, right: O
     let kind = slot.and_then(|sl| sl.kind.clone()).or_else(|| meta.and_then(|m| m.filament_type.clone()));
     let from = slot.map(|sl| {
         if sl.index == EXTERNAL_SLOT {
-            crate::data::i18n::text(s.language(), "the external spool").to_string()
+            s.language().text("the external spool").to_string()
         } else {
             format!("Box {} · {}", sl.index / 4 + 1, sl.label)
         }
     });
     let sub = match (kind, from) {
-        (Some(k), Some(f)) => match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("{k} · {f}"),
-            crate::data::i18n::Language::English => format!("{k} from {f}"),
-            crate::data::i18n::Language::French => format!("{k} depuis {f}"),
-            crate::data::i18n::Language::Russian => format!("{k}, источник: {f}"),
-            crate::data::i18n::Language::Chinese => format!("{k} · 来自{f}"),
-            crate::data::i18n::Language::Japanese => format!("{k} · {f} から"),
-        },
+        (Some(k), Some(f)) => say!(s.language(), "screen.kind_from_file", kind = k, file = f),
         (Some(k), None) => k,
-        (None, Some(f)) => match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("Forrás · {f}"),
-            crate::data::i18n::Language::English => format!("From {f}"),
-            crate::data::i18n::Language::French => format!("Depuis {f}"),
-            crate::data::i18n::Language::Russian => format!("Источник: {f}"),
-            crate::data::i18n::Language::Chinese => format!("来自 {f}"),
-            crate::data::i18n::Language::Japanese => format!("{f} から"),
-        },
+        (None, Some(f)) => say!(s.language(), "flows.replay.file", name = f),
         (None, None) => String::new(),
     };
     let (sub, weight, color) = match short_spool(s) {
@@ -149,14 +135,10 @@ fn objects_width(ui: &Ui<Action>, s: &State, inner: Rect) -> Option<(f32, &'stat
     if count == 0 {
         return None;
     }
-    let n = match (s.language(), left_out) {
-        (_, 0) => count.to_string(),
-        (crate::data::i18n::Language::Hungarian, n) => format!("{} / {count}", count - n),
-        (crate::data::i18n::Language::English, n) => format!("{} of {count}", count - n),
-        (crate::data::i18n::Language::French, n) => format!("{} sur {count}", count - n),
-        (crate::data::i18n::Language::Russian, n) => format!("{} из {count}", count - n),
-        (crate::data::i18n::Language::Chinese, n) => format!("{} / {count}", count - n),
-        (crate::data::i18n::Language::Japanese, n) => format!("{} / {count}", count - n),
+    let n = if left_out == 0 {
+        count.to_string()
+    } else {
+        say!(s.language(), "home.exclude.count", left = count - left_out, total = count)
     };
     let width = |label| 12.0 + 18.0 + 8.0 + widgets::runs_width(ui, &objects_runs(ui, label, &n)) + 12.0;
     let label = ui.tr("Objects");
@@ -175,7 +157,7 @@ fn objects_runs<'a>(ui: &Ui<Action>, label: &'a str, n: &'a str) -> [(&'a str, T
 fn objects_button(ui: &mut Ui<Action>, inner: Rect, right: f32, w: f32, label: &str, n: &str) {
     let r = Rect::new(right - w, inner.y + 1.0, w, 44.0);
     let action = Action::Print(PrintAction::Objects);
-    widgets::button(ui, r, ButtonKind::Plain, Label::new("", 16.0), action, true);
+    widgets::blank_button(ui, r, ButtonKind::Plain, action, true);
     let ink = ui.theme.ink;
     ui.push(Step::Icon { icon: Icon::Shapes, x: r.x + 12.0, y: r.center_y() - 9.0, size: 18.0, color: ink });
     let runs = objects_runs(ui, label, n);
@@ -224,14 +206,7 @@ fn print_card(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job, view: &PrintVi
     let base = baseline(y, row, LINE);
     match (job.current_layer, job.total_layers) {
         (Some(c), Some(total)) if total > 0 => {
-            let now = match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("{c}. réteg"),
-                crate::data::i18n::Language::English => format!("Layer {c}"),
-                crate::data::i18n::Language::French => format!("Couche {c}"),
-                crate::data::i18n::Language::Russian => format!("Слой {c}"),
-                crate::data::i18n::Language::Chinese => format!("第 {c} 层"),
-                crate::data::i18n::Language::Japanese => format!("レイヤー {c}"),
-            };
+            let now = say!(s.language(), "screen.layer_n", layer = c);
             let of = format!("/ {total}");
             widgets::text_runs(ui, nums.x, base, &[(&now, line, ink, 0.0), (&of, line, ink_3, 5.0)]);
         }
@@ -241,8 +216,8 @@ fn print_card(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job, view: &PrintVi
         }
     }
     y += row + gap;
-    let chinese = s.language() == crate::data::i18n::Language::Chinese;
-    let japanese = s.language() == crate::data::i18n::Language::Japanese;
+    let chinese = s.language() == Language::Chinese;
+    let japanese = s.language() == Language::Japanese;
     let left = job.remaining(meta).map(|t| format::duration(t, s.language())).unwrap_or_else(|| "—".into());
     let left = if chinese {
         format!("剩余 {left}")
@@ -297,7 +272,7 @@ fn print_card(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job, view: &PrintVi
         ));
         buttons.push((
             ButtonKind::Danger,
-            Label::new(crate::data::i18n::cancel_print(s.language()), size).icon(Icon::X, 20.0),
+            Label::new(say!(s.language(), "screen.cancel_print"), size).icon(Icon::X, 20.0),
             Action::Cancel,
             ready,
         ));
@@ -418,7 +393,7 @@ pub fn tune_cancel(ui: &mut Ui<Action>, r: Rect, s: &State) {
             ),
             (
                 ButtonKind::Danger,
-                Label::new(crate::data::i18n::cancel_print(s.language()), 16.0).icon(Icon::X, 20.0),
+                Label::new(say!(s.language(), "screen.cancel_print"), 16.0).icon(Icon::X, 20.0),
                 Action::Cancel,
                 ready,
             ),
@@ -434,9 +409,7 @@ pub fn message_box(ui: &mut Ui<Action>, r: Rect, message: &str, error: bool) {
     let inner = r.inset_xy(12.0, 8.0);
     let style = TextStyle::new(15.0, 400);
     let max = ((inner.h / lh(15.0)).floor() as usize).max(1);
-    for (i, line) in widgets::wrap(ui, message, &style, inner.w, max).iter().enumerate() {
-        widgets::text(ui, inner.x, inner.y + i as f32 * lh(15.0), lh(15.0), line, style, ink);
-    }
+    widgets::para(ui, (inner.x, inner.y, inner.w), message, style, ink, max);
 }
 
 /// Why the print paused on its own and what to do, as VO UI's pause card says it.
@@ -453,68 +426,45 @@ pub struct PauseReason {
 /// step to retry says why itself, which goes first.
 pub fn pause_reason(s: &State) -> Option<PauseReason> {
     if let Some(error) = box_model::pause_error(&s.printer) {
-        let title = crate::data::i18n::text(s.language(), "The QIDI Box stopped");
+        let title = s.language().text("The QIDI Box stopped");
         return Some(PauseReason { title, body: error, error: None });
     }
     let pause = s.printer.get("vo_load_alert", "pause");
     let step = pause.get("step").and_then(Value::as_str).unwrap_or("");
     let (title, body) = match pause.get("reason").and_then(Value::as_str)? {
         "external_runout" => (
-            crate::data::i18n::text(s.language(), "The external spool ran out"),
-            crate::data::i18n::text(
-                s.language(),
-                "Its filament ran out at the toolhead. Load the external spool, then resume.",
-            )
+            s.language().text("The external spool ran out"),
+            s.language().text("Its filament ran out at the toolhead. Load the external spool, then resume.")
             .to_string(),
         ),
         "reload_failed" => (
-            crate::data::i18n::text(s.language(), "The Box couldn't reload"),
-            crate::data::i18n::text(
-                s.language(),
-                "A Box slot ran out and the automatic reload didn't load another slot. Load a spool, then resume.",
-            )
+            s.language().text("The Box couldn't reload"),
+            s.language().text("A Box slot ran out and the automatic reload didn't load another slot. Load a spool, then resume.")
             .into(),
         ),
         "box_step" => {
             let step = box_model::failed_step_text(&s.printer, step, s.language());
             let error = box_model::error_text(&s.printer, &s.console);
-            let body = match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("{step}. Javítsd a Box kártyán, majd folytasd."),
-                crate::data::i18n::Language::English => format!("{step}. Fix it on the Box card, then resume."),
-                crate::data::i18n::Language::French => {
-                    format!("{step}. Corrigez-le depuis la carte de la Box, puis reprenez.")
-                }
-                crate::data::i18n::Language::Russian => {
-                    format!("{step}. Устраните проблему на карточке Box и продолжите печать.")
-                }
-                crate::data::i18n::Language::Chinese => format!("{step}。请在 Box 卡上处理，然后继续。"),
-                crate::data::i18n::Language::Japanese => format!("{step}。Box カードで対処してから再開してください。"),
-            };
+            let body = say!(s.language(), "home.pause_reason.box_step.body", step = step);
             return Some(PauseReason {
-                title: crate::data::i18n::text(s.language(), "The QIDI Box stopped"),
+                title: s.language().text("The QIDI Box stopped"),
                 body,
                 error,
             });
         }
         "step_loss" => (
-            crate::data::i18n::text(s.language(), "A motor slipped"),
-            crate::data::i18n::text(s.language(), "The toolhead may be off position. Resume homes X and Y first.")
+            s.language().text("A motor slipped"),
+            s.language().text("The toolhead may be off position. Resume homes X and Y first.")
                 .into(),
         ),
         "z_offset" => (
-            crate::data::i18n::text(s.language(), "The Z offset couldn't be measured"),
-            crate::data::i18n::text(
-                s.language(),
-                "Resume prints with your saved Z offset, so check it first. To measure again, cancel and start over.",
-            )
+            s.language().text("The Z offset couldn't be measured"),
+            s.language().text("Resume prints with your saved Z offset, so check it first. To measure again, cancel and start over.")
             .into(),
         ),
         "paused_by_print" => (
-            crate::data::i18n::text(s.language(), "The print paused itself"),
-            crate::data::i18n::text(
-                s.language(),
-                "The print file or a macro paused it, as for a filament change. Resume when you're ready.",
-            )
+            s.language().text("The print paused itself"),
+            s.language().text("The print file or a macro paused it, as for a filament change. Resume when you're ready.")
             .into(),
         ),
         _ => return None,
@@ -548,10 +498,7 @@ fn pause_card(ui: &mut Ui<Action>, r: Rect, reason: &PauseReason) {
     let mut y = inner.center_y() - (title_h + lines as f32 * line_h) / 2.0;
     widgets::text_fit(ui, inner.x, y, title_h, reason.title, TextStyle::new(title, BOLD), t.warn, inner.w);
     y += title_h;
-    for line in &body {
-        widgets::text(ui, inner.x, y, line_h, line, style, t.ink);
-        y += line_h;
-    }
+    y = widgets::lines(ui, (inner.x, y), line_h, &body, style, t.ink);
     if let Some(e) = error {
         widgets::text_fit(ui, inner.x, y, line_h, e, style, t.ink_2, inner.w);
     }
@@ -570,39 +517,19 @@ fn live_tiles(s: &State, job: &Job, meta: Option<&FileMeta>) -> [(String, String
     let area = std::f64::consts::PI * (diameter / 2.0).powi(2);
     let flow = p.num("motion_report", "live_extruder_velocity").unwrap_or(0.0).max(0.0) * area;
     let used = format!("{:.1}", job.filament_used / 1000.0);
-    let of = meta.and_then(|m| m.filament_total).map_or(String::new(), |total| match s.language() {
-        crate::data::i18n::Language::Hungarian => format!("/ {:.0} m", total / 1000.0),
-        crate::data::i18n::Language::English => format!("of {:.0} m", total / 1000.0),
-        crate::data::i18n::Language::French => format!("sur {:.0} m", total / 1000.0),
-        crate::data::i18n::Language::Russian => format!("из {:.0} м", total / 1000.0),
-        crate::data::i18n::Language::Chinese => format!("共 {:.0} m", total / 1000.0),
-        crate::data::i18n::Language::Japanese => format!("/ {:.0} m", total / 1000.0),
+    let of = meta.and_then(|m| m.filament_total).map_or(String::new(), |total| {
+        say!(s.language(), "screen.of_meters", total = format_args!("{:.0}", total / 1000.0))
     });
     let part = if p.has("fan") { "fan" } else { "fan_generic cooling_fan" };
     let fan = p.num(part, "speed").map_or("—".to_string(), |v| format!("{:.0}", v * 100.0));
     let aux = p
         .num("fan_generic auxiliary_cooling_fan", "speed")
-        .map_or(String::new(), |v| format!("{} {:.0}%", crate::data::i18n::text(s.language(), "Aux fan"), v * 100.0));
+        .map_or(String::new(), |v| format!("{} {:.0}%", s.language().text("Aux fan"), v * 100.0));
     [
-        (
-            crate::data::i18n::text(s.language(), "Speed").into(),
-            format!("{speed:.0}"),
-            String::new(),
-            crate::data::i18n::text(s.language(), "mm/s").into(),
-        ),
-        (
-            crate::data::i18n::text(s.language(), "Flow").into(),
-            format!("{flow:.1}"),
-            String::new(),
-            crate::data::i18n::text(s.language(), "mm³/s").into(),
-        ),
-        (
-            crate::data::i18n::text(s.language(), "Filament").into(),
-            used,
-            crate::data::i18n::text(s.language(), "m").into(),
-            of,
-        ),
-        (crate::data::i18n::text(s.language(), "Part fan").into(), fan, "%".into(), aux),
+        (s.language().text("Speed").into(), format!("{speed:.0}"), String::new(), s.language().text("mm/s").into()),
+        (s.language().text("Flow").into(), format!("{flow:.1}"), String::new(), s.language().text("mm³/s").into()),
+        (s.language().text("Filament").into(), used, s.language().text("m").into(), of),
+        (s.language().text("Part fan").into(), fan, "%".into(), aux),
     ]
 }
 

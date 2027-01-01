@@ -7,13 +7,12 @@
 //! and only for files on the screen, and a screen's worth more are kept for scrolling back. Leaving Files keeps the print history, the files' times, the metadata of the
 //! files on the screen, and a small folder's listing; answers that come after are dropped.
 
-use super::{App, Event, Req};
+use super::{changed_prints, within, App, Event, Req};
 use crate::data::commands::{self, Call};
 use crate::data::files::{self, match_slots, parse_listing, PastPrint, Sort, HISTORY_JOBS, HISTORY_PAGE};
 use crate::data::job::{split_key, FileMeta};
 use crate::data::print_queue;
 use crate::data::qbox;
-use crate::data::queue_text;
 use crate::data::schedule::{self, When};
 use crate::data::shares::on_share;
 use crate::gfx::image::Image;
@@ -57,8 +56,8 @@ pub enum FilesReq {
 /// The steps of Start print, in the order VO UI sends them, or Schedule's one line.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StartStep {
-    Slots(String),
-    Choice(String),
+    /// Each tool's source and the print's choices, one line each. Klipper stops at the first line that fails.
+    Script(String),
     Print,
     /// One plate alone, in one request to the queue.
     Plate(u64, print_queue::Choices),
@@ -332,7 +331,7 @@ impl App {
         }
     }
 
-    /// Start print: each tool's source, the print's choices, then the print, each after the last succeeded. With
+    /// Start print: each tool's source and the print's choices in one script, then the print once that succeeded. With
     /// Later, Schedule: one line that the printer keeps, and sends all of them itself at the time. With Queue, and while
     /// a print runs, Add to queue: one change to the queue, which holds them until the print starts.
     fn start_print(&mut self) {
@@ -354,6 +353,7 @@ impl App {
             self.request(call.method, call.params, Req::Files(FilesReq::Queue(file)));
             return;
         }
+        self.files.choice_sent = false;
         if let Some(plate) = setup.plate.filter(|_| setup.later.is_none()) {
             self.files.start = vec![StartStep::Plate(plate, print_setup::queue_choices(&info, setup))];
             self.files.scheduled_at = None;
@@ -362,13 +362,12 @@ impl App {
             self.files.scheduled_at = Some(at);
         } else {
             let (slots, choice) = print_setup::start_scripts(&self.state, setup);
-            self.files.start = [slots.map(StartStep::Slots), choice.map(StartStep::Choice), Some(StartStep::Print)]
-                .into_iter()
-                .flatten()
-                .collect();
+            self.files.choice_sent = choice.is_some();
+            let lines: Vec<String> = slots.into_iter().chain(choice).collect();
+            let script = (!lines.is_empty()).then(|| StartStep::Script(lines.join("\n")));
+            self.files.start = script.into_iter().chain([StartStep::Print]).collect();
             self.files.scheduled_at = None;
         }
-        self.files.choice_sent = false;
         self.files.start_file = setup.filename.clone();
         if let Some(setup) = self.view.setup.as_mut() {
             setup.starting = true;
@@ -385,14 +384,7 @@ impl App {
             let language = self.state.language();
             let text = match self.files.scheduled_at.take() {
                 Some(at) => schedule::will_start_text(&self.files.start_file, at, self.state.twelve_hour, language),
-                None => match language {
-                    crate::data::i18n::Language::Hungarian => format!("Nyomtatás · {name}"),
-                    crate::data::i18n::Language::Chinese => format!("正在打印 {name}"),
-                    crate::data::i18n::Language::Japanese => format!("{name} を印刷中"),
-                    crate::data::i18n::Language::English => format!("Printing {name}"),
-                    crate::data::i18n::Language::French => format!("Impression de {name}"),
-                    crate::data::i18n::Language::Russian => format!("Печать: {name}"),
-                },
+                None => say!(language, "app.print.started", name = name),
             };
             self.toast(crate::ui::toast::Toast::ok(text, std::time::Instant::now()));
             self.view.setup = None;
@@ -403,14 +395,9 @@ impl App {
         let step = self.files.start.remove(0);
         let filename = self.files.start_file.clone();
         let call = match &step {
-            StartStep::Slots(script) => Call::gcode(script.clone()),
-            StartStep::Choice(script) => {
-                self.files.choice_sent = true;
-                Call::gcode(script.clone())
-            }
+            StartStep::Script(script) | StartStep::Schedule(script) => Call::gcode(script.clone()),
             StartStep::Print => commands::print_start(&filename),
             StartStep::Plate(plate, choices) => print_queue::start_plate(&filename, *plate, choices.clone()),
-            StartStep::Schedule(script) => Call::gcode(script.clone()),
         };
         self.request(call.method, call.params, Req::Files(FilesReq::Start(step)));
     }
@@ -512,7 +499,7 @@ impl App {
             FilesReq::Start(_) => self.next_start_step(),
             FilesReq::Queue(file) => {
                 let name = crate::data::format::display_name(&file);
-                let text = queue_text::text(self.state.language(), "added", &[("name", &name)]);
+                let text = say!(self.state.language(), "queue.added", name = name);
                 self.toast(crate::ui::toast::Toast::ok(text, std::time::Instant::now()));
                 // Back to where the operator came from, unless they left the options meanwhile.
                 if self.view.setup.as_ref().is_some_and(|s| s.filename == file && s.starting) {
@@ -548,20 +535,22 @@ impl App {
                 if step == StartStep::Print && self.files.choice_sent {
                     self.send(Call::gcode(commands::PRINT_CHOICE_CLEAR.into()));
                 }
-                if let Some(setup) = self.view.setup.as_mut() {
-                    setup.starting = false;
-                    setup.error = Some(message.to_string());
-                }
+                self.start_refused(&self.files.start_file.clone(), message);
             }
-            FilesReq::Queue(file) => match self.view.setup.as_mut().filter(|s| s.filename == file) {
-                Some(setup) => {
-                    setup.starting = false;
-                    setup.error = Some(message.to_string());
-                    // The reason stands at the column's top.
-                    setup.scroll = 0.0;
-                }
-                None => self.toast(crate::ui::toast::Toast::error(message, std::time::Instant::now())),
-            },
+            FilesReq::Queue(file) => self.start_refused(&file, message),
+        }
+    }
+
+    /// Why a print didn't start or join the queue: on its options, or in a toast once the operator has left them.
+    fn start_refused(&mut self, file: &str, message: &str) {
+        match self.view.setup.as_mut().filter(|s| s.filename == file) {
+            Some(setup) => {
+                setup.starting = false;
+                setup.error = Some(message.to_string());
+                // The reason stands at the column's top.
+                setup.scroll = 0.0;
+            }
+            None => self.toast(crate::ui::toast::Toast::error(message, std::time::Instant::now())),
         }
     }
 
@@ -620,17 +609,12 @@ impl App {
     pub(super) fn files_changed(&mut self, params: &Value) {
         let parent = |p: &str| p.rsplit_once('/').map_or("", |(dir, _)| dir).to_string();
         let shown = self.view.files.path.clone();
-        for key in ["item", "source_item"] {
-            let item = &params[0][key];
-            let Some(path) = item["path"].as_str().filter(|_| item["root"].as_str() == Some("gcodes")) else {
-                continue;
-            };
+        for path in changed_prints(params) {
             self.state.files.meta.remove(path);
-            let inside = format!("{path}/");
-            self.state.files.times.retain(|p, _| p != path && !p.starts_with(&inside));
+            self.state.files.times.retain(|file, _| !within(file, path));
             self.state.files.thumbs.retain(|(key, _), _| split_key(key).0 != path);
             // Only a change in the folder shown, or to the folder itself, reads it again.
-            if parent(path) == shown || path == shown || shown.starts_with(&format!("{path}/")) {
+            if parent(path) == shown || within(&shown, path) {
                 self.files.relist = true;
                 self.dirty = true;
             }
@@ -735,17 +719,15 @@ impl App {
             want.push((setup.key(), print_setup::THUMB));
             let meta = setup.meta(&self.state).cloned();
             if let (false, Some(meta)) = (setup.matched, meta) {
-                if !self.loading.contains("filament-list") {
-                    let b = qbox::derive(&self.state.printer);
-                    let mapping = if b.box_count > 0 {
-                        match_slots(&files::file_tools(&meta).0, &b.slots)
-                    } else {
-                        Default::default()
-                    };
-                    if let Some(s) = self.view.setup.as_mut() {
-                        s.mapping = mapping;
-                        s.matched = true;
-                    }
+                let b = qbox::derive(&self.state.printer);
+                let mapping = if b.box_count > 0 {
+                    match_slots(&files::file_tools(&meta).0, &b.slots)
+                } else {
+                    Default::default()
+                };
+                if let Some(s) = self.view.setup.as_mut() {
+                    s.mapping = mapping;
+                    s.matched = true;
                 }
             }
         } else if let Some(file) = queued {
@@ -948,12 +930,12 @@ impl App {
         }
         let (path, size, file) = self.files.thumbs.remove(0);
         self.files.decoding = true;
-        let (tx, run) = (self.tx.clone(), self.files.decodes);
-        let started = std::thread::Builder::new().name("thumbnail".into()).stack_size(256 * 1024).spawn(move || {
+        let run = self.files.decodes;
+        let started = self.spawn("thumbnail", 256, move |tx| {
             let image = files::decode_thumb(&file, size);
             let _ = tx.send(Event::Files(Decoded { path, size, image, run }));
         });
-        if started.is_err() {
+        if !started {
             self.files.decoding = false;
         }
     }
@@ -1003,7 +985,7 @@ mod tests {
         assert_eq!(info.meta.unwrap().estimated_time, Some(10800.0));
         assert_eq!(info.tools.unwrap().0.iter().map(|t| t.tool).collect::<Vec<_>>(), [0, 1]);
         app.act(Action::Files(FilesAction::Start));
-        assert!(matches!(waiting(&app), Some((_, StartStep::Slots(_)))), "Klipper queues the others as it starts");
+        assert!(matches!(waiting(&app), Some((_, StartStep::Script(_)))), "Klipper queues the others as it starts");
 
         let mut app = plates_app(Some(2));
         let setup = app.view.setup.clone().unwrap();
@@ -1054,7 +1036,7 @@ mod tests {
         let (id, step) = waiting(&app).expect("the slots are saved first");
         assert_eq!(
             step,
-            StartStep::Slots(
+            StartStep::Script(
                 "SAVE_VARIABLE VARIABLE=value_t0 VALUE=\"'slot1'\"\nSAVE_VARIABLE VARIABLE=value_t1 VALUE=\"'slot2'\""
                     .into()
             )
@@ -1077,7 +1059,7 @@ mod tests {
         let (id, step) = waiting(&app).expect("the sources are saved first");
         assert_eq!(
             step,
-            StartStep::Slots(
+            StartStep::Script(
                 "SAVE_VARIABLE VARIABLE=value_t0 VALUE=\"'slot16'\"\nSAVE_VARIABLE VARIABLE=value_t1 VALUE=\"'slot16'\""
                     .into()
             )
@@ -1105,12 +1087,15 @@ mod tests {
         let mut app = app();
         app.act(Action::Files(FilesAction::Mesh("default".into())));
         app.act(Action::Files(FilesAction::Start));
-        let (id, _) = waiting(&app).unwrap();
-        answer(&mut app, id, Ok(json!("ok")));
         let (id, step) = waiting(&app).unwrap();
         assert_eq!(
             step,
-            StartStep::Choice("VO_PRINT_CHOICE FILE=\"headphone_stand.gcode\" MESH_PROFILE=\"default\"".into())
+            StartStep::Script(
+                "SAVE_VARIABLE VARIABLE=value_t0 VALUE=\"'slot1'\"\nSAVE_VARIABLE VARIABLE=value_t1 VALUE=\"'slot2'\"\n\
+                 VO_PRINT_CHOICE FILE=\"headphone_stand.gcode\" MESH_PROFILE=\"default\""
+                    .into()
+            ),
+            "one script, as VO UI sends it"
         );
         answer(&mut app, id, Ok(json!("ok")));
         let (id, step) = waiting(&app).unwrap();
@@ -1123,6 +1108,24 @@ mod tests {
         assert!(!setup.starting);
         assert_eq!(setup.error.as_deref(), Some("Klipper busy"));
         assert_eq!(app.view.tab, Tab::Files);
+    }
+
+    #[test]
+    fn a_start_refused_after_going_back_says_why_in_a_toast() {
+        for other in [None, Some("planter_ribbed.gcode")] {
+            let mut app = app();
+            app.act(Action::Files(FilesAction::Start));
+            let (id, _) = waiting(&app).unwrap();
+            app.act(Action::Files(FilesAction::Back));
+            if let Some(file) = other {
+                app.act(Action::Files(FilesAction::File(file.into())));
+                app.view.setup.as_mut().unwrap().starting = true;
+            }
+            answer(&mut app, id, Err((400, "SD busy".into())));
+            assert_eq!(app.view.toast.as_ref().map(|t| t.text.as_str()), Some("SD busy"));
+            let setup = app.view.setup.as_ref().map(|s| (s.starting, s.error.clone()));
+            assert_eq!(setup, other.map(|_| (true, None)), "another file's options are left alone");
+        }
     }
 
     #[test]
@@ -1169,7 +1172,7 @@ mod tests {
         app.act(Action::Files(FilesAction::Later(false)));
         assert_eq!(app.view.setup.as_ref().unwrap().later, None);
         app.act(Action::Files(FilesAction::Start));
-        assert!(matches!(waiting(&app), Some((_, StartStep::Slots(_)))));
+        assert!(matches!(waiting(&app), Some((_, StartStep::Script(_)))));
     }
 
     #[test]
@@ -1514,7 +1517,7 @@ mod tests {
         assert!(setup.queue && setup.later.is_none());
         app.act(Action::Files(FilesAction::Later(false)));
         app.act(Action::Files(FilesAction::Start));
-        assert!(matches!(waiting(&app), Some((_, StartStep::Slots(_)))) && adding(&app).is_empty());
+        assert!(matches!(waiting(&app), Some((_, StartStep::Script(_)))) && adding(&app).is_empty());
     }
 
     #[test]

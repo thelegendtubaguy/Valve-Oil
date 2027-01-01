@@ -72,7 +72,7 @@ pub fn segments<A: Clone + PartialEq>(
                 t.ink_2.with_alpha(0.45)
             }
         };
-        widgets::centered_label(ui, r, &s.label, CONTROL, 6.0, ink);
+        widgets::centered_label(ui, r, &s.label.gap(6.0), CONTROL, ink);
         if s.enabled && !s.on {
             ui.hit(r, s.action);
         }

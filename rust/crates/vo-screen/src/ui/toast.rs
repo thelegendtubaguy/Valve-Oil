@@ -69,17 +69,9 @@ pub fn toast<A: Clone + PartialEq>(ui: &mut Ui<A>, area: Rect, toast: &Toast, di
     let first = r.y + PAD_Y + (lh(SIZE) - ICON) / 2.0;
     ui.push(Step::Icon { icon, x: r.x + PAD_X, y: first, size: ICON, color });
     let x = r.x + PAD_X + ICON + GAP;
-    for (i, line) in lines.iter().enumerate() {
-        widgets::text(ui, x, r.y + PAD_Y + i as f32 * lh(SIZE), lh(SIZE), line, style, t.ink);
-    }
+    widgets::lines(ui, (x, r.y + PAD_Y), lh(SIZE), &lines, style, t.ink);
     let close_x = r.right() - PAD_X - CLOSE;
-    ui.push(Step::Icon {
-        icon: Icon::X,
-        x: close_x,
-        y: r.y + PAD_Y + (lh(SIZE) - CLOSE) / 2.0,
-        size: CLOSE,
-        color: t.ink_3,
-    });
+    widgets::icon(ui, Icon::X, (close_x, r.y + PAD_Y + lh(SIZE) / 2.0), CLOSE, t.ink_3);
     ui.hit(r, dismiss);
 }
 

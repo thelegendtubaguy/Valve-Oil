@@ -3,7 +3,8 @@
 //! status service. A scan, a join, and the Wi-Fi switch are refused during a print, with the printer's reason shown.
 //! The switch turns Wi-Fi off only while the printer is on Ethernet, and on whenever it's off.
 
-use super::{para, Act, Local};
+use super::{Act, Local};
+use crate::data::i18n::Language;
 use crate::data::state::State;
 use crate::data::system::Network;
 use crate::data::wifi::{self, Wifi};
@@ -34,19 +35,10 @@ fn notices(n: &Network, w: &Wifi, s: &State, theme: &crate::gfx::color::Theme) -
     let joining = w.join.state == "joining";
     let ssid = w.join.ssid.clone().unwrap_or_default();
     if joining {
-        let text = match (s.language(), n.lost) {
-            (crate::data::i18n::Language::Hungarian, true) => format!("Kapcsolódás · {ssid}… Hálózatváltáskor a gép szolgáltatásai nem érhetők el. Ha a(z) {ssid} nem működik, két percen belül visszaáll a régi hálózat."),
-            (crate::data::i18n::Language::English, true) => format!("Joining {ssid}… The screen can't reach the printer's services while it changes networks. If {ssid} doesn't work, the printer goes back to its network within two minutes."),
-            (crate::data::i18n::Language::French, true) => format!("Connexion à {ssid}… L’écran ne peut pas joindre les services de l’imprimante pendant qu’elle change de réseau. Si {ssid} ne marche pas, l’imprimante revient sur son réseau dans les deux minutes."),
-            (crate::data::i18n::Language::Russian, true) => format!("Подключение к {ssid}… Во время смены сети экран не видит службы принтера. Если подключение не удастся, принтер вернётся в прежнюю сеть в течение двух минут."),
-            (crate::data::i18n::Language::Chinese, true) => format!("正在加入 {ssid}…切换网络期间，屏幕无法访问打印机的服务。如果 {ssid} 不可用，打印机将在两分钟内恢复原来的网络。"),
-            (crate::data::i18n::Language::Japanese, true) => format!("{ssid} に接続中…ネットワークの切り替え中は、画面からプリンターのサービスに接続できません。{ssid} が使えない場合、プリンターは 2 分以内に元のネットワークに戻ります。"),
-            (crate::data::i18n::Language::Hungarian, false) => format!("Kapcsolódás · {ssid}… Ez akár egy percig is tarthat. A(z) {ssid} eléréséig a gép a régi hálózaton marad."),
-            (crate::data::i18n::Language::English, false) => format!("Joining {ssid}… This takes up to a minute. The printer stays on its network until {ssid} connects."),
-            (crate::data::i18n::Language::French, false) => format!("Connexion à {ssid}… Cela prend jusqu’à une minute. L’imprimante reste sur son réseau jusqu’à ce que {ssid} soit connecté."),
-            (crate::data::i18n::Language::Russian, false) => format!("Подключение к {ssid}… Это занимает до минуты. Пока подключение не завершено, принтер остаётся в прежней сети."),
-            (crate::data::i18n::Language::Chinese, false) => format!("正在加入 {ssid}…这最多需要一分钟。打印机留在原网络，直到 {ssid} 连接成功。"),
-            (crate::data::i18n::Language::Japanese, false) => format!("{ssid} に接続中…最大 1 分かかります。{ssid} に接続できるまで、プリンターは元のネットワークのままです。"),
+        let text = if n.lost {
+            say!(s.language(), "screen.joining_unreachable", ssid = ssid)
+        } else {
+            say!(s.language(), "screen.joining", ssid = ssid)
         };
         out.push((text, theme.accent_ink, false));
     } else if matches!(w.join.state.as_str(), "joined" | "failed") && w.join.finished_at != n.dismissed {
@@ -61,14 +53,7 @@ fn notices(n: &Network, w: &Wifi, s: &State, theme: &crate::gfx::color::Theme) -
     }
     if w.scan_state == "failed" {
         let error = w.scan_error.clone().unwrap_or_default();
-        let text = match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("Keresés megszakadt. {error}"),
-            crate::data::i18n::Language::English => format!("The scan didn't finish: {error}"),
-            crate::data::i18n::Language::French => format!("La recherche ne s’est pas terminée : {error}"),
-            crate::data::i18n::Language::Russian => format!("Поиск сетей не завершён: {error}"),
-            crate::data::i18n::Language::Chinese => format!("扫描未完成：{error}"),
-            crate::data::i18n::Language::Japanese => format!("スキャンが完了しませんでした：{error}"),
-        };
+        let text = say!(s.language(), "settings.network.scan_failed", error = error);
         out.push((text, theme.warn, false));
     }
     out
@@ -90,7 +75,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
         let lines = widgets::wrap(ui, text, &TextStyle::new(16.0, 400), c.w - 32.0, 3).len();
         let r = Rect::new(c.x, c.y, c.w, 32.0 + lines as f32 * lh(16.0));
         widgets::card(ui, r);
-        para(ui, r.x + 16.0, r.y + 16.0, r.w - 32.0, text, TextStyle::new(16.0, 400), t.ink_2, 3);
+        widgets::para(ui, (r.x + 16.0, r.y + 16.0, r.w - 32.0), text, TextStyle::new(16.0, 400), t.ink_2, 3);
         return;
     };
     let busy = w.scan_state == "scanning" || n.starting;
@@ -165,9 +150,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
         y += 8.0;
         for (lines, color, close) in &wrapped {
             let h = lines.len() as f32 * lh(14.0);
-            for (i, l) in lines.iter().enumerate() {
-                widgets::text(ui, list.x + 16.0, y + 4.0 + i as f32 * lh(14.0), lh(14.0), l, note_style, *color);
-            }
+            widgets::lines(ui, (list.x + 16.0, y + 4.0), lh(14.0), lines, note_style, *color);
             if *close {
                 let b = Rect::new(list.right() - 16.0 - 36.0, y + 4.0 + h / 2.0 - 16.0, 36.0, 32.0);
                 let label = Label::new(ui.tr(""), 14.0).icon(Icon::X, 16.0);
@@ -207,14 +190,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
         let r = Rect::new(list.x + 16.0, y, list.w - 32.0, ROW);
         let first = page * per_page + 1;
         let last = (first + per_page - 1).min(total);
-        let text = match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("{first}–{last} / {total}"),
-            crate::data::i18n::Language::English => format!("{first}–{last} of {total}"),
-            crate::data::i18n::Language::French => format!("{first}–{last} sur {total}"),
-            crate::data::i18n::Language::Russian => format!("{first}–{last} из {total}"),
-            crate::data::i18n::Language::Chinese => format!("第 {first}–{last} 个，共 {total} 个"),
-            crate::data::i18n::Language::Japanese => format!("{first}–{last} / {total}"),
-        };
+        let text = say!(s.language(), "history.jobs.range", from = first, to = last, total = total);
         widgets::text(ui, r.x, r.center_y() - lh(15.0) / 2.0, lh(15.0), &text, TextStyle::new(15.0, 400), t.ink_3);
         let next = Rect::new(r.right() - 96.0, r.center_y() - 22.0, 96.0, 44.0);
         let prev = Rect::new(next.x - 8.0 - 96.0, next.y, 96.0, 44.0);
@@ -239,10 +215,10 @@ fn line(ui: &mut Ui<Action>, x: f32, y: f32, w: f32) {
 
 /// The header's title and line: the network the printer is on and its address, as VO UI's `wifiLinkText`. With Wi-Fi
 /// off, Ethernet when it's connected, or "Off"; with Wi-Fi turned on and not yet on a network, "Connecting…".
-fn link_text(w: &Wifi, connecting: bool, language: crate::data::i18n::Language) -> (String, String) {
+fn link_text(w: &Wifi, connecting: bool, language: Language) -> (String, String) {
     let ethernet_or = |sub: &str| match (&w.ethernet.up, &w.ethernet.address) {
         (true, Some(a)) => ("Ethernet".to_string(), format!("Ethernet · {a}")),
-        _ => ("Wi-Fi".to_string(), crate::data::i18n::text(language, sub).to_string()),
+        _ => ("Wi-Fi".to_string(), language.text(sub).to_string()),
     };
     if !w.adapter {
         return ethernet_or("This printer has no Wi-Fi adapter.");
@@ -251,7 +227,7 @@ fn link_text(w: &Wifi, connecting: bool, language: crate::data::i18n::Language) 
         return ethernet_or("Off");
     }
     if connecting && w.current.is_none() {
-        return ("Wi-Fi".into(), crate::data::i18n::text(language, "Connecting…").into());
+        return ("Wi-Fi".into(), language.text("Connecting…").into());
     }
     match (&w.current, &w.wifi.address) {
         (Some(cur), Some(a)) => (cur.ssid.clone(), format!("Wi-Fi · {a}")),
@@ -259,18 +235,8 @@ fn link_text(w: &Wifi, connecting: bool, language: crate::data::i18n::Language) 
         (None, _) if w.ethernet.up => {
             ("Ethernet".into(), w.ethernet.address.as_ref().map_or("Ethernet".into(), |a| format!("Ethernet · {a}")))
         }
-        (None, Some(a)) => (
-            "Wi-Fi".into(),
-            match language {
-                crate::data::i18n::Language::Hungarian => format!("Csatlakozva · {a}"),
-                crate::data::i18n::Language::English => format!("Connected, at {a}"),
-                crate::data::i18n::Language::French => format!("Connecté, à {a}"),
-                crate::data::i18n::Language::Russian => format!("Подключено, адрес {a}"),
-                crate::data::i18n::Language::Chinese => format!("已连接，地址 {a}"),
-                crate::data::i18n::Language::Japanese => format!("接続済み、アドレス {a}"),
-            },
-        ),
-        (None, None) => ("Wi-Fi".into(), crate::data::i18n::text(language, "Not connected").into()),
+        (None, Some(a)) => ("Wi-Fi".into(), say!(language, "settings.network.connected_at", address = a)),
+        (None, None) => ("Wi-Fi".into(), language.text("Not connected").into()),
     }
 }
 

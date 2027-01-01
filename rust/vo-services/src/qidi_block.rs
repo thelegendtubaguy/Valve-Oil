@@ -19,16 +19,16 @@
 //! screen. `vo-services qidi-block clear` removes the block and the routes without running the service.
 
 use std::collections::{BTreeSet, HashMap};
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::net::IpAddr;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rusqlite::types::Value as SqlValue;
 use vo_common::command::{self, Output};
-use vo_common::{notify, paths, pyjson, signals};
+use vo_common::{files, notify, paths, pyjson, signals};
 
 const DATABASE: &str = "/home/qidi/printer_data/database/moonraker-sql.db";
 const HOSTS: &str = "/etc/hosts";
@@ -487,14 +487,7 @@ fn write_hosts(names: &[String], path: &Path) -> io::Result<bool> {
     if desired == current {
         return Ok(false);
     }
-    let temporary = path.parent().unwrap_or(Path::new("/")).join(".hosts.vo-qidi-block");
-    let mut file = File::create(&temporary)?;
-    file.write_all(&desired)?;
-    file.flush()?;
-    file.set_permissions(fs::Permissions::from_mode(0o644))?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&temporary, path)?;
+    files::replace(path, &desired, 0o644)?;
     Ok(true)
 }
 
@@ -722,42 +715,41 @@ pub fn run(files: &Files, host: &mut dyn Host) -> u8 {
                 database = Database::default();
             }
             let settings = database.settings(&files.database);
-            // An unreadable database keeps the servers it named.
-            if settings.is_some() || current.is_none() {
-                let readable = settings.is_some();
-                let frp = match &read {
-                    Some((_, frp)) if !due && seen.is_some_and(|seen| seen[1] == new_stamp[1]) => frp.clone(),
-                    _ => frp_server(&files.frpc),
-                };
-                let new_read = (settings, frp);
-                if due || read.as_ref() != Some(&new_read) {
-                    let desired = wanted(new_read.0.as_ref(), &new_read.1);
-                    let unchanged = current.as_ref() == Some(&desired);
-                    if !unchanged || due {
-                        if current.is_none() {
-                            log("QIDI and third-party services blocked");
-                        }
-                        let applied = if unchanged && routes_alone && refused(&desired.1, files) {
-                            write_hosts(&desired.0, &files.hosts).map(|_| true)
-                        } else {
-                            apply(&desired.0, &desired.1, files, host)
-                        };
-                        match applied {
-                            Ok(alone) => routes_alone = alone,
-                            Err(error) => {
-                                log(&format!("couldn't write {}: {error}", files.hosts.display()));
-                                status = 1;
-                                break;
-                            }
-                        }
-                        current = Some(desired);
-                        refreshed = Some(now);
+            let readable = settings.is_some();
+            // An unreadable database keeps the servers it named, and what it blocks is still put back.
+            let settings = settings.or_else(|| read.as_ref().and_then(|(kept, _)| kept.clone()));
+            let frp = match &read {
+                Some((_, frp)) if !due && seen.is_some_and(|seen| seen[1] == new_stamp[1]) => frp.clone(),
+                _ => frp_server(&files.frpc),
+            };
+            let new_read = (settings, frp);
+            if due || read.as_ref() != Some(&new_read) {
+                let desired = wanted(new_read.0.as_ref(), &new_read.1);
+                let unchanged = current.as_ref() == Some(&desired);
+                if !unchanged || due {
+                    if current.is_none() {
+                        log("QIDI and third-party services blocked");
                     }
+                    let applied = if unchanged && routes_alone && refused(&desired.1, files) {
+                        write_hosts(&desired.0, &files.hosts).map(|_| true)
+                    } else {
+                        apply(&desired.0, &desired.1, files, host)
+                    };
+                    match applied {
+                        Ok(alone) => routes_alone = alone,
+                        Err(error) => {
+                            log(&format!("couldn't write {}: {error}", files.hosts.display()));
+                            status = 1;
+                            break;
+                        }
+                    }
+                    current = Some(desired);
+                    refreshed = Some(now);
                 }
-                read = Some(new_read);
-                if readable {
-                    seen = Some(new_stamp);
-                }
+            }
+            read = Some(new_read);
+            if readable {
+                seen = Some(new_stamp);
             }
         }
         // Read before asking, so a start while systemd is asked shows at the next check.
@@ -1096,6 +1088,29 @@ mod tests {
         run(&scratch.files, &mut fake);
         assert!(resolves_nowhere(&fake.first_wait.hosts, "api.qidimaker.com"));
         assert!(fake.first_wait.blocked.contains("8.149.135.149"));
+    }
+
+    #[test]
+    fn a_database_that_stops_reading_keeps_its_servers_blocked() {
+        let scratch = Scratch::new();
+        scratch.set("p2p", "peer", "relay9.example.com");
+        let mut fake = Fake::new(&scratch.files, 61);
+        let (hosts, database) = (scratch.files.hosts.clone(), scratch.files.database.clone());
+        let restored = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let record = std::rc::Rc::clone(&restored);
+        fake.on_wait = Some(Box::new(move |waited| {
+            if waited == 1 {
+                fs::remove_file(&database).unwrap();
+                fs::write(&hosts, STOCK_HOSTS).unwrap();
+            }
+            if waited == 61 {
+                *record.borrow_mut() = Some(fs::read_to_string(&hosts).unwrap());
+            }
+        }));
+        run(&scratch.files, &mut fake);
+        let hosts = restored.borrow().clone().unwrap();
+        assert!(resolves_nowhere(&hosts, "wiki.qidi3d.com"));
+        assert!(resolves_nowhere(&hosts, "relay9.example.com"));
     }
 
     #[test]

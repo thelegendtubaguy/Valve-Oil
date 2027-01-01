@@ -1,5 +1,5 @@
 // A filament's pressure curve for the charts: how far Klipper pushes the filament ahead at each flow, and the pressure
-// advance value that comes to. The curve is a power of the flow (installer/klipper/extras/pressure_curve_fit.py), so
+// advance value that comes to. The curve is a power of the flow (rust/vo-services/src/pressure_curve.rs), so
 // between its points it's a straight line on two log scales.
 
 /** 1.75 mm filament's cross-section in mm², which turns a flow in mm³/s into filament in mm/s. */

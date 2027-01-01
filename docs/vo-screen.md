@@ -57,7 +57,7 @@ Control's **Move** tab moves only homed axes, unless you turn on **No homing**, 
 
 Open **Settings → Calibration** after installing Valve Oil or flashing the toolhead. It lists the steps in order and runs the next one when you choose its button, after asking. Each step homes the printer first if it isn't homed, so clear the bed before each one.
 
-1. **Input shaper** runs [Shake&Tune's input shaper calibration](tools.md#shaketune) on X and then Y, and uses and saves each axis's low vibrations shaper. Turn the heaters off first. While it shakes, the screen shows the axis and the frequency the test has reached.
+1. **Input shaper** runs [Shake&Tune's input shaper calibration](tools.md#shaketune) on X and then Y, and uses and saves each axis's low vibrations shaper. Turn the nozzle, bed, and chamber heaters off first. A Box can keep drying. While it shakes, the screen shows the axis and the frequency the test has reached.
 2. **Chopper tuning**, on the Plus 5, Q2, and Q2C, tunes each X and Y motor's [driver settings](tools.md#chopper-tuning). It's optional, so it has its own **Run chopper tuning** button and the steps after it don't wait for it. If it saves new settings, phase correction shows **Calibrate again** and runs next. The screen shows the motor and how far it has got.
 3. **Phase correction**, with [Valve Oil's Klipper](klipper.md), measures each X and Y motor and saves a [correction](tools.md#phase-correction).
 4. **Full bed mesh** levels the bed with Z tilt on the Max 4, Plus 5 and Q2, then probes the whole bed and saves the mesh as the `default` profile. It doesn't heat, and it leaves the print Z offset as it was. The screen marks each point as it's probed, with the front of the bed at the bottom.
@@ -127,7 +127,7 @@ Set the heater targets from the print screen. Tap a heater to open the temperatu
 
 ## Resuming after a power cut
 
-After a power cut, or a Klipper stop while a print is paused, Home offers to resume the print as Valve Oil UI does. See [Resuming after a power cut](valve-oil-ui.md#resuming-after-a-power-cut).
+After a power cut, or a Klipper stop from a lost board, a nozzle that didn't heat, or a full move queue, Home offers to resume the print as Valve Oil UI does. See [Resuming after a power cut](valve-oil-ui.md#resuming-after-a-power-cut).
 
 ## If the VO screen keeps stopping
 

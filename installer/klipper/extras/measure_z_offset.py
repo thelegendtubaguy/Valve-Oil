@@ -49,6 +49,8 @@ import os
 import re
 import statistics
 
+from .vo_printer_state import print_active
+
 SETTING = "vo_measure_z_offset"
 PAUSE_SETTING = "vo_measure_z_offset_pause"
 UNMEASURED_MACRO = "_VO_START_UNMEASURED"
@@ -682,11 +684,7 @@ class MeasureZOffset:
                               % (offset, saved))
 
     def _refusal(self):
-        print_stats = self.printer.lookup_object("print_stats", None)
-        sdcard = self.printer.lookup_object("virtual_sdcard", None)
-        if getattr(print_stats, "state", None) in ("printing", "paused",
-                                                   "extracting") \
-                or (sdcard is not None and sdcard.is_active()):
+        if print_active(self.printer):
             return ("The Z offset can't be measured while a print is running "
                     "or paused.")
         dry = self.printer.lookup_object("vo_bed_dry", None)

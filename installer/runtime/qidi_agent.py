@@ -3,7 +3,7 @@ drive mounter, their units and udev rules.
 
 The app doesn't run while Valve Oil is installed. vo-qidi-agent.service does its duties instead, running `vo-services
 qidi-agent` (vo_services.py): the Moonraker agent QIDI's components call, the print state power-loss resume reads,
-resuming after the Klipper errors the app resumed from, box_count, the error list, the file and filament lists, .3mf
+restarting Klipper after the errors the app resumed from, box_count, the error list, the file and filament lists, .3mf
 files' plate thumbnails under gcodes/.thumbs, and LAN discovery, and also the camera's full capture for timelapse
 frames (camera.py). The app's QIDI cloud work, P2P remote access, and AI pause are done by nothing. Releases before the
 agent moved into vo-services ran it from /usr/local/lib/vo_qidi_agent.py with its helpers beside it (AGENT_PYTHON),

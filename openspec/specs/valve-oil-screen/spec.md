@@ -73,6 +73,10 @@ The VO screen SHALL read and control the printer only through what VO UI uses, S
 - **WHEN** an operator applies a temperature preset made in VO UI from the VO screen
 - **THEN** the printer gets the same commands as when the preset is applied from VO UI
 
+#### Scenario: More presets than fit
+- **WHEN** there are more temperature presets than Preheat or Control → Temperatures shows at once
+- **THEN** arrows go to the others, so each preset can be applied from both
+
 ### Requirement: System actions go through Valve Oil's status service
 The VO screen SHALL offer Valve Oil updates, update checks, uninstall, Wi-Fi, and the USB installer only through status-service actions, with VO UI's refusals and progress. The VO screen SHALL run no system commands itself and SHALL NOT run as root. Settings SHALL stop asking the status service for Valve Oil's status once the VO screen has gone its sleep time without a touch, whether it slept or a print kept it lit, and SHALL ask again at the next touch.
 
@@ -421,6 +425,10 @@ Between prints, the VO screen SHALL offer a preheat that starts from any of VO U
 #### Scenario: Heaters already on
 - **WHEN** any heater has a target between prints
 - **THEN** Home offers Cool down in place of Preheat
+
+#### Scenario: Connection lost with Preheat open
+- **WHEN** Klipper or Moonraker goes away while Preheat is open
+- **THEN** Heat and Cool down are off until Klipper is ready again, and touching them leaves the page open
 
 ### Requirement: Files, folders, and the USB drive on the touchscreen
 The VO screen's Files SHALL list the gcodes root's files, its folders, the USB drive's contents, and the network share's contents each on its own tab, SHALL offer the USB tab only while a drive is in and the Share tab only while a share is set up and can be used, and SHALL return from a folder to the folder above it.

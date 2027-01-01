@@ -20,11 +20,8 @@
 # - The analysis is Valve Oil's program (vo-services shaketune analyze), run
 #   as its own low-priority process. Klipper waits for it with reactor pauses
 #   and loads no numpy or matplotlib (upstream issue 291).
-# - Resonance moves go through the running Klipper's own test code, which
-#   never sets the toolhead's acceleration to zero (upstream issue 271).
-#   On Valve Oil's Klipper that is the resonance tester's executor. On QIDI's
-#   it is vo_resonance_sweep's run_sweep, used only when vo_resonance_sweep
-#   recognized QIDI's code.
+# - Resonance moves go through Klipper's own test code, which never sets the
+#   toolhead's acceleration to zero (upstream issue 271).
 # - Acceleration, minimum cruise ratio, square corner velocity and input
 #   shaping are restored however a test ends.
 # - Requirements are checked before the toolhead moves: homed axes, the
@@ -52,7 +49,6 @@
 # which Valve Oil UI reads. See docs/tools.md.
 
 import bisect
-import importlib.util
 import json
 import logging
 import math
@@ -60,36 +56,18 @@ import os
 import socket
 import struct
 import subprocess
-import sys
 import time
 
+from . import vo_accel_capture as accel_capture
+from .vo_printer_state import printing
+
 try:
-    # Valve Oil's Klipper's Rust library, which makes the test sequences
+    # Valve Oil's Klipper's Rust library, which packs the live view's samples
     import vo_klippy
 except ImportError:
     vo_klippy = None
 
 
-def _shared(name):
-    """Valve Oil's shared module installed beside this one as vo_<name>.py:
-    extras.vo_<name> in Klipper, else the source file next to this one (the
-    tests load this file on its own)."""
-    if __package__:
-        return importlib.import_module("%s.vo_%s" % (__package__, name))
-    key = "vo_" + name
-    if key not in sys.modules:
-        folder = os.path.dirname(os.path.abspath(__file__))
-        path = os.path.join(folder, key + ".py")
-        if not os.path.exists(path):
-            path = os.path.join(folder, name + ".py")
-        spec = importlib.util.spec_from_file_location(key, path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        sys.modules[key] = module
-    return sys.modules[key]
-
-
-accel_capture = _shared("accel_capture")
 Stream = accel_capture.Stream
 _remove = accel_capture.remove
 
@@ -97,14 +75,6 @@ ANALYZER = "/usr/local/lib/valve-oil/vo-services"
 RESULTS_FOLDER = "vo_shaketune"
 CAPTURE_FORMAT = "vo-shaketune-capture"
 CAPTURE_VERSION = 1
-POLL_SECONDS = .2
-# vo_resonance_sweep's switch and defaults, which Shake&Tune's sweeping test
-# follows too.
-SWEEP_VARIABLE = "vo_resonance_sweep"
-SWEEPING_ACCEL = 400.
-SWEEPING_PERIOD = 1.2
-FALSE_WORDS = ("0", "false", "no", "off", "disable", "disabled", "")
-ACCEL_PARAMS = ("ACCEL_PER_HZ", "SWEEPING_ACCEL", "FREQ_END")
 # Upstream's AXIS_CONFIG: the direction and the measurement name of each test.
 AXES = {
     "x": ((1., 0., 0.), "X"),
@@ -126,13 +96,10 @@ TRINAMIC_DRIVERS = ("tmc2130", "tmc2208", "tmc2209", "tmc2240", "tmc2660",
 RELEVANT_TMC_REGISTERS = ("CHOPCONF", "PWMCONF", "COOLCONF", "TPWMTHRS",
                           "TCOOLTHRS")
 SHAPERS = ("zv", "mzv", "zvd", "ei", "2hump_ei", "3hump_ei")
-PRINTING_STATES = ("printing", "paused")
-# The live view: vo-status's datagram socket in Klipper's comms folder, the
-# longest lease it may take, and how often a chip without the bulk helper is
-# drained.
+# The live view: vo-status's datagram socket in Klipper's comms folder, and
+# the longest lease it may take.
 LIVE_SOCKET = "vo_accel.sock"
 LIVE_LEASE = 5.
-LIVE_POLL = .1
 LIVE_MAGIC = b"VOA1"
 LIVE_SNDBUF = 1 << 18
 LIVE_HEADER = struct.Struct("<4sIdIIH")
@@ -176,50 +143,6 @@ DESCRIPTIONS = {
 
 
 # ------------------------------------------------------------ test sequences
-def pulse_test(freq_start, freq_end, accel_per_hz, hz_per_sec):
-    """Klipper's vibration test: half-periods of alternating acceleration
-    from freq_start to freq_end."""
-    freq = freq_start
-    result = []
-    sign = 1.
-    t = 0.
-    while freq <= freq_end + 0.000001:
-        t_seg = .25 / freq
-        accel = accel_per_hz * freq
-        t += t_seg
-        result.append((t, sign * accel, freq))
-        t += t_seg
-        result.append((t, -sign * accel, freq))
-        freq += 2. * t_seg * hz_per_sec
-        sign = -sign
-    return result
-
-
-def sweeping_test(test_seq, sweeping_accel, sweeping_period):
-    """Klipper's slow back-and-forth sweep on top of a vibration test."""
-    if not sweeping_period:
-        return test_seq
-    accel_fraction = math.sqrt(2.) * .125
-    t_rem = sweeping_period * accel_fraction
-    result = []
-    last_t = 0.
-    sig = 1.
-    accel_fraction += .25
-    for next_t, accel, freq in test_seq:
-        t_seg = next_t - last_t
-        while t_rem <= t_seg:
-            last_t += t_rem
-            result.append((last_t, accel + sweeping_accel * sig, freq))
-            t_seg -= t_rem
-            t_rem = sweeping_period * accel_fraction
-            accel_fraction = .5
-            sig = -sig
-        t_rem -= t_seg
-        result.append((next_t, accel + sweeping_accel * sig, freq))
-        last_t = next_t
-    return result
-
-
 def static_test(freq, accel_per_hz, duration):
     """Upstream's fixed-frequency test: pulses at freq for duration s."""
     t_seg = .25 / freq
@@ -243,21 +166,14 @@ def static_test(freq, accel_per_hz, duration):
 class TestAxis:
     """A test direction, as Klipper's resonance_tester.TestAxis: unit length
     whatever the direction, so a diagonal belt test moves as far as an axis
-    test. QIDI's run_sweep takes X and Y points only."""
-    def __init__(self, vib_dir, dims=3):
+    test."""
+    def __init__(self, vib_dir):
         s = math.sqrt(sum(d * d for d in vib_dir))
         self._dir = tuple(d / s for d in vib_dir)
-        self.dims = dims
     def get_dir(self):
         return self._dir
-    def get_name(self):
-        return "axis=%.3f,%.3f,%.3f" % self._dir
-    def matches(self, chip_axis):
-        return ((self._dir[0] and 'x' in chip_axis)
-                or (self._dir[1] and 'y' in chip_axis)
-                or (self._dir[2] and 'z' in chip_axis))
     def get_point(self, length):
-        return tuple(d * length for d in self._dir[:self.dims])
+        return tuple(d * length for d in self._dir)
 
 
 def _queue_time(toolhead):
@@ -350,7 +266,6 @@ class LiveStream:
         self.stopped = False
         self.sequence = 0
         self.dropped = 0
-        self.helper = self.timer = None
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         self.sock.setblocking(False)
         try:
@@ -360,36 +275,20 @@ class LiveStream:
         except OSError:
             pass
     def start(self):
-        bulk = getattr(self.chip, 'batch_bulk', None)
-        if bulk is not None and hasattr(bulk, 'add_client'):
-            bulk.add_client(self._client)
-        else:
-            self.helper = self.chip.start_internal_client()
-            self.timer = self.reactor.register_timer(
-                self._drain, self.reactor.monotonic() + LIVE_POLL)
+        self.chip.batch_bulk.add_client(self._client)
     def renew(self, seconds, now):
         self.lease_until = now + seconds
     def active(self, now):
         return not self.stopped and now <= self.lease_until
     def _wanted(self):
         now = self.reactor.monotonic()
-        return self.active(now) and not self.module._printing(now)
+        return self.active(now) and not printing(self.module.printer)
     def _client(self, msg):
         if not self._wanted():
             self.stop()
             return False
         self._send(msg)
         return True
-    def _drain(self, eventtime):
-        msgs, self.helper.msgs = self.helper.msgs, []
-        for msg in msgs:
-            if not self._wanted():
-                break
-            self._send(msg)
-        if not self._wanted():
-            self.stop()
-            return self.reactor.NEVER
-        return eventtime + LIVE_POLL
     def _send(self, msg):
         if not isinstance(msg, dict):
             return
@@ -418,12 +317,6 @@ class LiveStream:
             self.sock.close()
         except OSError:
             pass
-        if self.helper is not None:
-            self.helper.is_finished = True
-            self.helper.msgs = []
-            if self.timer is not None:
-                self.reactor.unregister_timer(self.timer)
-                self.timer = None
 
 
 class Hold:
@@ -438,24 +331,6 @@ class Hold:
         self.renewed = now
         self.stopping = False
         self.stop_at = None
-
-
-def _sweep_enabled(printer):
-    variables = printer.lookup_object('save_variables', None)
-    if variables is None:
-        return True
-    try:
-        values = variables.get_status(0.).get('variables')
-    except Exception:
-        values = None
-    if not isinstance(values, dict):
-        values = getattr(variables, 'allVariables', {}) or {}
-    if SWEEP_VARIABLE not in values:
-        return True
-    value = values[SWEEP_VARIABLE]
-    if isinstance(value, str):
-        return value.strip().lower() not in FALSE_WORDS
-    return bool(value)
 
 
 def _motors(printer, names):
@@ -761,8 +636,8 @@ class ShakeTune:
         if axis not in ('x', 'y'):
             raise gcmd.error("AXIS must be X or Y.")
         tester = self._tester(gcmd)
-        defaults, points = self._test_defaults(tester)
-        top = float(defaults['max_freq'])
+        vibrations = tester.generator.vibration_generator
+        top = float(vibrations.max_freq)
         freq = gcmd.get_float('FREQUENCY', None, minval=HOLD_MIN_FREQ,
                               maxval=top)
         if freq is None:
@@ -778,16 +653,14 @@ class ShakeTune:
         now = self.reactor.monotonic()
         if self.status["active"] or self.hold is not None:
             raise gcmd.error("Another Shake&Tune tool is running.")
-        if self._printing(now):
+        if printing(self.printer):
             raise gcmd.error("A frequency can't be held during a print.")
-        explicit = accel_per_hz is not None
-        if accel_per_hz is None:
-            accel_per_hz = defaults['accel_per_hz']
         # Fitted to the highest frequency the hold may be moved to.
-        accel_per_hz = self._fit_accel_per_hz(gcmd, accel_per_hz, top, 0.,
-                                              explicit)
-        point = self._test_point(gcmd, points, z_height, x_pos, y_pos)
-        self._require_homed(gcmd)
+        accel_per_hz = accel_capture.fit_accel_per_hz(
+            self.printer, gcmd, accel_per_hz or vibrations.accel_per_hz, top,
+            0.)
+        point = self._test_point(gcmd, tester, z_height, x_pos, y_pos)
+        accel_capture.require_homed(self.printer, gcmd)
         hold = Hold(axis, freq, top, bool(lease), duration, now)
         limits = self._limits(True)
         try:
@@ -930,14 +803,6 @@ class ShakeTune:
         toolhead = self.printer.lookup_object('toolhead')
         return toolhead.get_status(self.reactor.monotonic())
 
-    def _require_homed(self, gcmd):
-        homed = self._toolhead_status().get('homed_axes', '')
-        # A stopped home leaves made-up positions that Klipper still counts as homed.
-        macro = self.printer.lookup_object("gcode_macro _vo_printer", None)
-        unknown = getattr(macro, "variables", {}).get("homing_positions_unknown")
-        if not all(axis in homed for axis in 'xyz') or unknown:
-            raise gcmd.error("Home X, Y and Z first.")
-
     def _tester(self, gcmd):
         tester = self.printer.lookup_object('resonance_tester', None)
         if tester is None:
@@ -982,89 +847,14 @@ class ShakeTune:
             return None
         return gcmd.get_float(name, **kw)
 
-    def _test_defaults(self, tester):
-        generator = getattr(tester, 'generator', None)
-        if generator is not None and hasattr(generator,
-                                             'vibration_generator'):
-            vib = generator.vibration_generator
-            return ({"min_freq": vib.min_freq, "max_freq": vib.max_freq,
-                     "accel_per_hz": vib.accel_per_hz,
-                     "sweeping_accel": generator.sweeping_accel,
-                     "sweeping_period": generator.sweeping_period},
-                    list(tester.probe_points))
-        test = tester.test
-        stock = getattr(test, 'stock', test)
-        return ({"min_freq": stock.min_freq, "max_freq": stock.max_freq,
-                 "accel_per_hz": getattr(test, 'accel_per_hz',
-                                         stock.accel_per_hz),
-                 "sweeping_accel": SWEEPING_ACCEL,
-                 "sweeping_period": SWEEPING_PERIOD},
-                list(test.get_start_test_points()))
-
     def _runner(self, gcmd, tester):
-        """run(test_seq, vib_dir) through the running Klipper's own
-        resonance test moves."""
-        executor = getattr(tester, 'executor', None)
-        if executor is not None and hasattr(tester, 'generator'):
-            return lambda seq, vib_dir: executor.run_test(
-                seq, TestAxis(vib_dir, 3), gcmd)
-        test = getattr(tester, 'test', None)
-        module = sys.modules.get(type(test).__module__)
-        run_sweep = getattr(module, 'run_sweep', None)
-        if type(test).__name__ == 'SweepingTest' and run_sweep is not None:
-            def run(seq, vib_dir):
-                if vib_dir[2]:
-                    raise gcmd.error("QIDI's Klipper can't run a resonance"
-                                     " test along Z.")
-                run_sweep(self.printer, seq, TestAxis(vib_dir, 2), gcmd)
-            return run
-        if self.printer.lookup_object('vo_resonance_sweep', None) is None:
-            raise gcmd.error(
-                "This printer keeps QIDI's resonance test, so Shake&Tune's"
-                " resonance tests aren't available on it.")
-        raise gcmd.error(
-            "Shake&Tune can't move the toolhead on this Klipper because"
-            " vo_resonance_sweep didn't recognize QIDI's resonance test code."
-            " See klippy.log.")
+        """run(test_seq, vib_dir) through Klipper's own resonance test
+        moves."""
+        return lambda seq, vib_dir: tester.executor.run_test(
+            seq, TestAxis(vib_dir), gcmd)
 
-    def _profile_limit(self):
-        macro = self.printer.lookup_object("gcode_macro _vo_printer", None)
-        try:
-            limit = float(macro.variables["resonance_sweep_max_accel"])
-        except Exception:
-            return None
-        return limit if limit > 0. else None
-
-    def _fit_accel_per_hz(self, gcmd, accel_per_hz, top_freq, sweeping_accel,
-                          explicit):
-        """Keep the test's largest acceleration within the toolhead's
-        max_accel clamp, and a sweeping run within the printer profile's
-        sweeping limit, as vo_resonance_sweep does for SHAPER_CALIBRATE."""
-        toolhead = self.printer.lookup_object('toolhead')
-        cap = getattr(toolhead, 'max_accel_cap', None)
-        cap_name = "max_accel"
-        if sweeping_accel:
-            profile = self._profile_limit()
-            if profile is not None and (cap is None or profile < cap):
-                cap, cap_name = profile, "this printer's sweeping limit"
-        if cap is None:
-            return accel_per_hz
-        needed = accel_per_hz * top_freq + sweeping_accel
-        if needed <= cap:
-            return accel_per_hz
-        fitted = math.floor((cap - sweeping_accel) / top_freq)
-        if fitted < 1. or explicit:
-            raise gcmd.error(
-                "The test needs %.0f mm/s^2, above %s %.0f. Lower"
-                " ACCEL_PER_HZ, SWEEPING_ACCEL, or FREQ_END."
-                % (needed, cap_name, cap))
-        gcmd.respond_info(
-            "ACCEL_PER_HZ lowered from %g to %g, since the test would need"
-            " %.0f mm/s^2, above %s %.0f"
-            % (accel_per_hz, fitted, needed, cap_name, cap))
-        return float(fitted)
-
-    def _test_point(self, gcmd, points, z_height, x_pos=None, y_pos=None):
+    def _test_point(self, gcmd, tester, z_height, x_pos=None, y_pos=None):
+        points = tester.probe_points
         if len(points) > 1:
             raise gcmd.error("Shake&Tune supports one test point in"
                              " [resonance_tester].")
@@ -1089,29 +879,25 @@ class ShakeTune:
 
     def _resonance_params(self, gcmd, tester):
         """The frequency range and accelerations of a resonance test."""
-        defaults, points = self._test_defaults(tester)
-        min_freq = gcmd.get_float('FREQ_START', defaults['min_freq'],
+        generator = tester.generator
+        vibrations = generator.vibration_generator
+        min_freq = gcmd.get_float('FREQ_START', vibrations.min_freq,
                                   minval=1.)
-        max_freq = gcmd.get_float('FREQ_END', defaults['max_freq'],
-                                  minval=1.)
+        max_freq = gcmd.get_float('FREQ_END', vibrations.max_freq, minval=1.)
         if max_freq <= min_freq:
             raise gcmd.error("FREQ_END must be above FREQ_START.")
         hz_per_sec = gcmd.get_float('HZ_PER_SEC', 1., minval=1.)
         accel_per_hz = self._float_or_none(gcmd, 'ACCEL_PER_HZ', above=0.)
-        explicit = any(gcmd.get(name, None) is not None
-                       for name in ACCEL_PARAMS)
-        if accel_per_hz is None:
-            accel_per_hz = defaults['accel_per_hz']
-        period = defaults['sweeping_period']
-        if not _sweep_enabled(self.printer):
-            period = 0.
-        sweeping_period = gcmd.get_float('SWEEPING_PERIOD', period, minval=0.)
-        sweeping_accel = gcmd.get_float('SWEEPING_ACCEL',
-                                        defaults['sweeping_accel'], above=0.)
+        sweeping_period = gcmd.get_float(
+            'SWEEPING_PERIOD', generator.sweeping_period
+            if accel_capture.sweep_enabled(self.printer) else 0., minval=0.)
+        sweeping_accel = gcmd.get_float(
+            'SWEEPING_ACCEL', generator.sweeping_accel, above=0.)
         if not sweeping_period:
             sweeping_accel = 0.
-        accel_per_hz = self._fit_accel_per_hz(
-            gcmd, accel_per_hz, max_freq, sweeping_accel, explicit)
+        accel_per_hz = accel_capture.fit_accel_per_hz(
+            self.printer, gcmd, accel_per_hz or vibrations.accel_per_hz,
+            max_freq, sweeping_accel)
         test_params = {
             "mode": "SWEEPING" if sweeping_period else "PULSE-ONLY",
             "min_freq": min_freq, "max_freq": max_freq,
@@ -1119,18 +905,12 @@ class ShakeTune:
             "sweeping_accel": sweeping_accel if sweeping_period else None,
             "sweeping_period": sweeping_period if sweeping_period else None,
         }
-        # The same entries, made by Valve Oil's Klipper's Rust library as
-        # one array of doubles when it has it
-        seq = None
-        if vo_klippy is not None:
-            seq = vo_klippy.generate_test(min_freq, max_freq, accel_per_hz,
-                                          hz_per_sec, sweeping_accel,
-                                          sweeping_period)
-        if seq is None:
-            seq = sweeping_test(
-                pulse_test(min_freq, max_freq, accel_per_hz, hz_per_sec),
-                sweeping_accel, sweeping_period)
-        return test_params, seq, points
+        vibrations.freq_start, vibrations.freq_end = min_freq, max_freq
+        vibrations.test_accel_per_hz = accel_per_hz
+        vibrations.test_hz_per_sec = hz_per_sec
+        generator.test_sweeping_accel = sweeping_accel
+        generator.test_sweeping_period = sweeping_period
+        return test_params, generator.gen_test()
 
     def _limits(self, disable_shaping):
         return accel_capture.Limits(self.printer, disable_shaping,
@@ -1196,61 +976,23 @@ class ShakeTune:
         """The result's head: its summary, warnings, and the few data fields
         Klipper keeps. The analyzer prints it, so Klipper never parses the
         charts' data, about 200 KB for an axis."""
-        folder = os.path.dirname(result_path)
-        err_path = os.path.join(
-            folder, "." + os.path.basename(result_path) + ".err")
-        out_path = os.path.join(
-            folder, "." + os.path.basename(result_path) + ".out")
         argv = [self.analyzer, "shaketune", "analyze", capture_path,
                 result_path]
         try:
-            with open(err_path, "wb") as err, open(out_path, "wb") as out:
-                proc = self.popen(argv, stdin=subprocess.DEVNULL,
-                                  stdout=out, stderr=err, close_fds=True)
-        except OSError as e:
-            _remove(err_path)
-            _remove(out_path)
-            raise gcmd.error("Valve Oil's analysis program couldn't start"
-                             " (%s)." % (e,))
-        try:
-            timeout = self.settings['timeout']
-            deadline = self.reactor.monotonic() + timeout
-            try:
-                while proc.poll() is None:
-                    now = self.reactor.monotonic()
-                    if now >= deadline:
-                        proc.kill()
-                        proc.wait()
-                        _remove(result_path)
-                        raise gcmd.error("The analysis didn't finish within"
-                                         " %.0f s." % (timeout,))
-                    self.reactor.pause(now + POLL_SECONDS)
-                message = ""
-                try:
-                    with open(err_path, "rb") as err:
-                        lines = [line.strip() for line in err.read().decode(
-                            "utf-8", "replace").splitlines() if line.strip()]
-                    message = lines[-1] if lines else ""
-                except OSError:
-                    pass
-            finally:
-                _remove(err_path)
-            if proc.returncode != 0 or not os.path.isfile(result_path):
-                _remove(result_path)
-                raise gcmd.error("The analysis failed%s" % (
-                    ". " + message if message else "."))
-            try:
-                with open(out_path, "r", encoding="utf-8") as f:
-                    head = json.loads(f.read())
-                if not isinstance(head, dict):
-                    raise ValueError("no summary")
-            except (OSError, ValueError) as e:
-                _remove(result_path)
-                raise gcmd.error("The analysis wrote an unreadable result"
-                                 " (%s)." % (e,))
-            return head
-        finally:
-            _remove(out_path)
+            printed = accel_capture.run_program(
+                self.printer, argv, result_path, self.settings['timeout'],
+                self.popen)
+            head = json.loads(printed)
+            if not isinstance(head, dict):
+                raise ValueError("no summary")
+        except ValueError as e:
+            _remove(result_path)
+            raise gcmd.error("The analysis wrote an unreadable result (%s)."
+                             % (e,))
+        except Exception:
+            _remove(result_path)
+            raise
+        return head
 
     def _prune(self, folder):
         keep = max(1, self.settings['number_of_results_to_keep'])
@@ -1289,16 +1031,6 @@ class ShakeTune:
             raise
 
     # ----------------------------------------------------------- live view
-    def _printing(self, eventtime):
-        stats = self.printer.lookup_object('print_stats', None)
-        if stats is None:
-            return False
-        try:
-            state = stats.get_status(eventtime).get('state')
-        except Exception:
-            return False
-        return state in PRINTING_STATES
-
     def _live_chip(self):
         tester = self.printer.lookup_object('resonance_tester', None)
         if tester is None:
@@ -1360,7 +1092,7 @@ class ShakeTune:
             web_request.send({"streaming": False})
             return
         now = self.reactor.monotonic()
-        if self._printing(now):
+        if printing(self.printer):
             self._stop_live()
             raise web_request.error("The live view waits for the print to"
                                     " end.")
@@ -1400,11 +1132,11 @@ class ShakeTune:
         z_height = gcmd.get_float('Z_HEIGHT', None, minval=1.)
         max_scale = gcmd.get_int('MAX_SCALE', None, minval=1)
         chip_param = self._accel_chip_param(gcmd)
-        test_params, seq, points = self._resonance_params(gcmd, tester)
+        test_params, seq = self._resonance_params(gcmd, tester)
         chips = {axis: self._chip(gcmd, axis, chip_param) for axis in axes}
         run = self._runner(gcmd, tester)
-        point = self._test_point(gcmd, points, z_height)
-        self._require_homed(gcmd)
+        point = self._test_point(gcmd, tester, z_height)
+        accel_capture.require_homed(self.printer, gcmd)
         apply = gcmd.get_int('APPLY', 1, minval=0, maxval=1)
         stems = dict(zip(axes, self._stems("input_shaper", axes)))
         captures = []
@@ -1455,12 +1187,12 @@ class ShakeTune:
         else:
             raise gcmd.error("Comparing belts needs CoreXY or CoreXZ"
                              " kinematics, not %s." % (kinematics,))
-        test_params, seq, points = self._resonance_params(gcmd, tester)
+        test_params, seq = self._resonance_params(gcmd, tester)
         chip_name, chip = self._chip(gcmd, chip_axis,
                                      self._accel_chip_param(gcmd))
         run = self._runner(gcmd, tester)
-        point = self._test_point(gcmd, points, z_height)
-        self._require_homed(gcmd)
+        point = self._test_point(gcmd, tester, z_height)
+        accel_capture.require_homed(self.printer, gcmd)
         stem_info = self._stem("belts")
         limits = self._limits(True)
         capture = None
@@ -1505,12 +1237,9 @@ class ShakeTune:
         x_pos = gcmd.get_float('X_POS', None)
         y_pos = gcmd.get_float('Y_POS', None)
         z_height = gcmd.get_float('Z_HEIGHT', None, minval=1.)
-        defaults, points = self._test_defaults(tester)
-        explicit = accel_per_hz is not None
-        if accel_per_hz is None:
-            accel_per_hz = defaults['accel_per_hz']
-        accel_per_hz = self._fit_accel_per_hz(gcmd, accel_per_hz, freq, 0.,
-                                              explicit)
+        accel_per_hz = accel_capture.fit_accel_per_hz(
+            self.printer, gcmd, accel_per_hz
+            or tester.generator.vibration_generator.accel_per_hz, freq, 0.)
         vib_dir, label = AXES[axis]
         chip_name = chip = None
         if create_graph:
@@ -1518,8 +1247,8 @@ class ShakeTune:
                 gcmd, 'xy' if axis in ('a', 'b') else axis,
                 self._accel_chip_param(gcmd))
         run = self._runner(gcmd, tester)
-        point = self._test_point(gcmd, points, z_height, x_pos, y_pos)
-        self._require_homed(gcmd)
+        point = self._test_point(gcmd, tester, z_height, x_pos, y_pos)
+        accel_capture.require_homed(self.printer, gcmd)
         seq = static_test(freq, accel_per_hz, duration)
         stem_info = self._stem("static_freq") if create_graph else None
         limits = self._limits(True)
@@ -1599,7 +1328,7 @@ class ShakeTune:
         for angle in main_angles:
             chip_axis = {0: 'x', 90: 'y'}.get(angle, 'xy')
             chips[angle] = self._chip(gcmd, chip_axis, chip_param)
-        self._require_homed(gcmd)
+        accel_capture.require_homed(self.printer, gcmd)
         count = int((max_speed - min_speed) / increment + 1)
         speeds = [min_speed + i * increment for i in range(count)]
         # The last speed is the highest asked for, as WobbleScope measures.
@@ -1729,7 +1458,7 @@ class ShakeTune:
         configfile = self.printer.lookup_object('configfile')
         raw = getattr(configfile, 'status_raw_config', None) or {}
         current = raw.get(chip_name, {}).get('axes_map')
-        self._require_homed(gcmd)
+        accel_capture.require_homed(self.printer, gcmd)
         mid_x, mid_y = self._center()
         half = SEGMENT_LENGTH / 2.
         stem_info = self._stem("axes_map")

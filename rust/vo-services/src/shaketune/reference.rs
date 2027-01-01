@@ -247,7 +247,15 @@ fn check(name: &str, text: &str) -> f64 {
         .as_array()
         .unwrap()
         .iter()
-        .map(|v| v.as_str().unwrap().into())
+        .map(|v| {
+            let line: String = v.as_str().unwrap().into();
+            // Upstream gives the speed ranges in order of speed too, and says otherwise.
+            if line.starts_with("Lowest vibrations speeds") {
+                line.replace("sorted from best to worse", "in order of speed")
+            } else {
+                line
+            }
+        })
         .collect();
     if found.summary != summary {
         errors.push(format!(

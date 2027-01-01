@@ -13,7 +13,7 @@ import unittest
 import zipfile
 from unittest import mock
 
-from installer.tests.klipper_fakes import EXTRAS_ROOT, CommandError, load_extra
+from installer.tests.klipper_fakes import CommandError, EXTRAS_ROOT, PrintStats, load_extra
 
 NEVER = 9999999999999999.
 
@@ -354,11 +354,16 @@ class Runout:
 
     def __init__(self, printer, mode):
         self.printer, self.runout_mode = printer, mode
+        self.reads = 0
+
+    def resolved(self, eventtime):
+        self.reads += 1
+        return None, None
 
     def mode(self):
         return self.runout_mode
 
-    def filament(self, slot, eventtime):
+    def filament(self, slot, eventtime, resolved):
         variables = self.printer.variables
         return (str(variables.get("type_slot%d" % slot, "")), str(variables.get("filament_slot%d" % slot, "")), "",
                 str(variables.get("color_slot%d" % slot, "")))
@@ -419,7 +424,7 @@ class Printer:
             "toolhead": self.toolhead,
             "stepper_enable": self.stepper_enable,
             "save_variables": SaveVariables(self.variables),
-            "print_stats": types.SimpleNamespace(get_status=lambda e: {"state": self.print_state}),
+            "print_stats": PrintStats(lambda: self.print_state),
             "multi_color_controller": types.SimpleNamespace(),
             "box_extras": self.box_extras,
             "extruder": types.SimpleNamespace(get_trapq=lambda: "extruder-tq"),

@@ -261,6 +261,7 @@ pub fn blocked(s: &State, step: Step) -> Option<&'static str> {
     {
         return Some("Wait for the current printer operation to finish.");
     }
+    // A Box can keep heating, as in VO UI.
     if step == Step::InputShaper
         && s.printer.heaters(false).iter().any(|h| s.printer.num(&h.object, "target").unwrap_or(0.0) > 0.0)
     {
@@ -542,9 +543,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &CalibrationView, motion: &Mot
         if s.printer.has("z_tilt") {
             parts.push(ui.tr("Levels the bed with Z tilt."));
         }
-        parts.push(
-            ui.tr("Takes a full bed mesh and saves it as a bed profile named \"default\". Takes about 7 minutes."),
-        );
+        parts.push(say!(ui.locale(), "tune.full.bed_detail"));
         parts.push(ui.tr(if phase {
             "Run input shaper and phase correction first."
         } else {
@@ -555,9 +554,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &CalibrationView, motion: &Mot
         detail
     };
     let style = TextStyle::new(14.0, CONTROL);
-    for (index, line) in widgets::wrap(ui, &detail, &style, area.w, 4).iter().enumerate() {
-        widgets::text(ui, area.x, y + index as f32 * 18.0, 18.0, line, style, ui.theme.ink_2);
-    }
+    widgets::lines(ui, (area.x, y), 18.0, &widgets::wrap(ui, &detail, &style, area.w, 4), style, ui.theme.ink_2);
 
     let (act, button, enabled) = if view.phase == Phase::Interrupted(Step::Bed) {
         (Act::ConfirmBed, "I checked the saved mesh", s.connected && s.printer.ready())
@@ -807,5 +804,20 @@ mod tests {
         let s = idle(json!({"vo_chopper_tuning":{"phase":"moving", "stage":"search"}}));
         assert!(blocked(&s, Step::Bed).is_some());
         assert!(!can_run(&s, &CalibrationView::default(), Step::InputShaper));
+    }
+
+    #[test]
+    fn input_shaper_waits_for_the_printers_heaters_and_not_a_box() {
+        let heaters = ["extruder", "heater_bed", "heater_generic chamber", "heater_generic heater_box1"];
+        for heater in heaters {
+            let mut s = idle(json!({}));
+            let mut objects = s.printer.objects.clone();
+            objects.extend(heaters.map(String::from));
+            s.printer.set_objects(&json!({"objects": objects}));
+            assert_eq!(blocked(&s, Step::InputShaper), None);
+            s.printer.merge(&json!({heater: {"target": 55.0}}));
+            assert_eq!(blocked(&s, Step::InputShaper).is_some(), !heater.contains("box"), "{heater}");
+            assert_eq!(blocked(&s, Step::Bed), None, "{heater}");
+        }
     }
 }

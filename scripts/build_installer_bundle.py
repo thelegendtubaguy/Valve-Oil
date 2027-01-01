@@ -21,10 +21,10 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from installer.runtime import static_build, yaml_twin
-from installer.runtime import klipper_tree, moonraker_speedups, vo_services
+from installer.runtime import klipper_tree, moonraker_speedups, moonruster, vo_services
 from installer.runtime.compatibility import load_supported_upgrade_sources, validate_manifest_compatibility
 from installer.runtime.manifest import load_manifest
-from scripts import build_vo_services
+from scripts import build_moonruster, build_vo_services
 from scripts.vo_cache import cache_dir
 from installer.runtime.mirror import managed_tree_source_files
 from scripts import usb_drive_image
@@ -46,6 +46,7 @@ ALLOWED_FILES = [
     "installer/release/box-firmware.sh",
     "installer/release/mainboard-firmware.sh",
     "installer/release/thr-firmware.sh",
+    "installer/release/moonruster.sh",
     "installer/release/addons.sh",
     "scripts/flash_thr_firmware.py",
     "scripts/thr_bootloaders.py",
@@ -74,6 +75,7 @@ ALLOWED_DIRECTORIES = [
     "installer/runtime",
     "installer/klipper/macros",
     "installer/klipper/printers",
+    # QIDI's own homing.py for each firmware, for a printer an earlier release patched.
     "installer/klipper/qidi",
     "installer/klipper/extras",
     "installer/stock",
@@ -117,9 +119,9 @@ def main(argv: list[str] | None = None) -> int:
         REPO_ROOT / "installer/supported_upgrade_sources.yaml"
     )
     validate_manifest_compatibility(manifest, compatibility)
-    validate_source_payloads(manifest)
     validate_printer_macro_trees(manifest)
     programs = build_vo_services.builds()
+    moonruster_program = build_moonruster.build()
     fluidd_archive = fetch_fluidd_build(manifest)
     # Dev bundles share a package version, so the build ID tells open tabs a newer dev build was installed.
     ui_version = manifest.package.version if args.channel == "release" else f"{manifest.package.version}+{args.build_id or 'local'}"
@@ -147,17 +149,19 @@ def main(argv: list[str] | None = None) -> int:
     shutil.copy2(REPO_ROOT / "installer/release/box-firmware.sh", bundle_root / "box-firmware.sh")
     shutil.copy2(REPO_ROOT / "installer/release/mainboard-firmware.sh", bundle_root / "mainboard-firmware.sh")
     shutil.copy2(REPO_ROOT / "installer/release/thr-firmware.sh", bundle_root / "thr-firmware.sh")
+    shutil.copy2(REPO_ROOT / "installer/release/moonruster.sh", bundle_root / "moonruster.sh")
     shutil.copy2(REPO_ROOT / "installer/release/addons.sh", bundle_root / "addons.sh")
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo")
     for directory in ALLOWED_DIRECTORIES:
         source = REPO_ROOT / directory
         destination = bundle_root / directory
         shutil.copytree(source, destination, ignore=ignore)
-    for name, payload, mode in ((build_vo_services.PROGRAM, vo_services.PAYLOAD, 0o755),
-                                (build_vo_services.LIBRARY, klipper_tree.VO_KLIPPY_PAYLOAD, 0o644)):
+    for built, payload, mode in ((programs / build_vo_services.PROGRAM, vo_services.PAYLOAD, 0o755),
+                                 (programs / build_vo_services.LIBRARY, klipper_tree.VO_KLIPPY_PAYLOAD, 0o644),
+                                 (moonruster_program, moonruster.PROGRAM, 0o755)):
         destination = bundle_root / payload.relative_to(REPO_ROOT)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(programs / name, destination)
+        shutil.copy2(built, destination)
         destination.chmod(mode)
     compile_runtime(bundle_root, args.pyc_python)
     shutil.copy2(fluidd_archive, bundle_root / "installer" / manifest.system_optimizations.fluidd_build.archive)
@@ -252,25 +256,6 @@ def compile_runtime(bundle_root: Path, python: str | None) -> None:
                     *(str(bundle_root / directory) for directory in COMPILED_DIRECTORIES)], check=True)
     if not any((bundle_root / COMPILED_DIRECTORIES[0]).rglob("*.cpython-39.pyc")):
         raise SystemExit(f"{interpreter} compiled nothing in the bundle.")
-
-
-def validate_source_payloads(manifest) -> None:
-    for patch in manifest.install.source_patches:
-        for variant in patch.variants:
-            payload = REPO_ROOT / "installer" / variant.source
-            if payload.is_symlink() or not payload.is_file():
-                raise ValueError(
-                    f"Source patch payload is not a regular file: {payload}"
-                )
-            value = payload.read_bytes()
-            compile(value, str(payload), "exec")
-            digest = hashlib.sha256(value).hexdigest()
-            if digest != variant.desired_sha256:
-                raise ValueError(
-                    "Source patch payload hash does not match "
-                    f"{patch.id} for {variant.firmware} stock "
-                    f"{variant.expected_sha256}"
-                )
 
 
 # A printer's compatibility file supplies stock macros its own firmware lacks, so its sections are that printer's only.

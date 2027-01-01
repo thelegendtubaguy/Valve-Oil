@@ -141,7 +141,9 @@
 import logging
 import os
 import re
-import sys
+
+from .vo_printer_state import (status_of, print_state, printing, paused,
+                               saved_variables, slot_number, slot_label)
 
 BOX_RUNOUTS = ("box_filament_exhausted", "auto_reloading_failed")
 EXTERNAL_RUNOUT = "ext_filament_exhausted"
@@ -171,16 +173,7 @@ UNMEASURED = "gcode_macro _VO_START_UNMEASURED"
 # Print starts that RESUME continues: a failed Box load, and a Z offset that
 # couldn't be measured.
 START_PAUSES = (LOAD_RETRY, UNMEASURED)
-# The external spool's load steps that wait for filament.
-WAIT_STEPS = ("EXT_BITE", "EXT_LOAD")
 NYLONS = ("PA", "PA6", "PA11", "PA12", "ULTRAPA", "PAHT")
-
-
-def slot_label(number):
-    """Name a slot the way the QIDI Box card does: 5 is 2B."""
-    if number == EXTERNAL_SLOT:
-        return "the external spool"
-    return "%d%s" % (number // 4 + 1, "ABCD"[number % 4])
 
 
 def family(kind):
@@ -223,13 +216,6 @@ def _truthy(value):
     return _text(value).lower() in ("1", "true", "yes", "on")
 
 
-def _slot_number(value):
-    value = _text(value)
-    if value.startswith("slot") and value[4:].isdigit():
-        return int(value[4:])
-    return None
-
-
 def _text(value):
     if value is None:
         return ""
@@ -241,8 +227,7 @@ class BoxRunoutContinue:
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object("gcode")
-        self.pause_resume = self.print_stats = self.status_manager = None
-        self.save_vars = None
+        self.status_manager = None
         config_file = self.printer.get_start_args().get("config_file") \
             if hasattr(self.printer, "get_start_args") else None
         self.list_path = (os.path.join(os.path.dirname(config_file),
@@ -323,10 +308,7 @@ class BoxRunoutContinue:
 
     def _ready(self):
         lookup = self.printer.lookup_object
-        self.pause_resume = lookup("pause_resume", None)
-        self.print_stats = lookup("print_stats", None)
         self.status_manager = lookup("print_stats_manager", None)
-        self.save_vars = lookup("save_variables", None)
         self.gcode.register_output_handler(self._output)
         self.resume_print = self.gcode.register_command("RESUME_PRINT", None)
         if self.resume_print is not None:
@@ -348,7 +330,7 @@ class BoxRunoutContinue:
         """Save the runout setting the first time, from the settings it
         replaced, and keep QIDI's auto reload on, so a tool change purges a
         slot that ran out."""
-        variables = self.variables()
+        variables = saved_variables(self.printer)
         script = []
         if _text(variables.get(MODE)) not in MODES:
             script.append("SAVE_VARIABLE VARIABLE=%s VALUE='\"%s\"'"
@@ -366,9 +348,9 @@ class BoxRunoutContinue:
         """Map every tool on Box slot `ran`, which ran out, to the slot the
         backup order or the runout setting picks: (the slot, "") or (None,
         why nothing was picked)."""
-        variables = self.variables()
+        variables = saved_variables(self.printer)
         tools = [t for t in range(16)
-                 if _slot_number(variables.get("value_t%d" % (t,))) == ran]
+                 if slot_number(variables.get("value_t%d" % (t,))) == ran]
         tool = self.tool()
         if tool not in tools:
             tool = tools[0] if tools else None
@@ -473,11 +455,8 @@ class BoxRunoutContinue:
             self.qidi_errors.append(msg[2:].strip())
 
     # -------------------------------------------------------------- state
-    def variables(self):
-        return getattr(self.save_vars, "allVariables", None) or {}
-
     def mode(self):
-        variables = self.variables()
+        variables = saved_variables(self.printer)
         saved = _text(variables.get(MODE))
         if saved in MODES:
             return saved
@@ -495,7 +474,7 @@ class BoxRunoutContinue:
         """(the slot to continue from after `ran` ran out, or None; the
         order's rest when the order picked it, else None; why nothing was
         picked). An order, even one used up, comes before the setting."""
-        resolved = self._resolved(eventtime)
+        resolved = self.resolved(eventtime)
         kind, _, _, color = self.filament(ran, eventtime, resolved)
         orders = self.orders()
         order = self.order_for(tool, ran, orders) if tool is not None \
@@ -513,7 +492,10 @@ class BoxRunoutContinue:
         if not kind:
             return None, None, ("%s has no filament set, so no slot holds the"
                                 " same filament type." % slot_label(ran))
-        for number in self._match_first(ran, eventtime, resolved):
+        queue = self.printer.lookup_object("vo_print_queue", None)
+        for number in self._match_first(
+                ran, lambda n: self.filament(n, eventtime, resolved),
+                queue.slots_in_use(eventtime) if queue is not None else ()):
             if number == ran or not same_type(available.get(number), kind):
                 continue
             if mode == "type_color" and not same_colors(
@@ -525,49 +507,58 @@ class BoxRunoutContinue:
                                 % (kind,))
         return None, None, "No other loaded slot holds %s." % (kind,)
 
-    def _match_first(self, ran, eventtime, resolved):
+    def _match_first(self, ran, filament, queued):
         """Box slots in order, with any holding the same filament, vendor,
         and color as `ran` first, and among equals those no queued print
         (vo_print_queue) uses."""
-        ran_out = self.filament(ran, eventtime, resolved)
+        ran_out = filament(ran)
 
         def other(number):
-            filament = self.filament(number, eventtime, resolved)
-            return filament[1:3] != ran_out[1:3] \
-                or not same_colors(ran_out[3], filament[3])
+            theirs = filament(number)
+            return theirs[1:3] != ran_out[1:3] \
+                or not same_colors(ran_out[3], theirs[3])
         known = bool(ran_out[1] and ran_out[3])
-        queue = self.printer.lookup_object("vo_print_queue", None)
-        queued = queue.slots_in_use(eventtime) if queue is not None else ()
         return sorted(range(self.box_count() * 4), key=lambda n: (
             known and other(n), n in queued))
 
-    def takes_over(self, slot, eventtime):
-        """The Box slots a print that starts on `slot` goes on to by itself,
-        one runout after another, as pick() would choose them."""
-        resolved = self._resolved(eventtime)
+    def takes_over(self, slots, eventtime, queued):
+        """For each slot, the Box slots a print that starts on it goes on to
+        by itself, one runout after another, as pick() would choose them when
+        queued prints use the slots `queued`. What they compare is read once
+        for every slot, as four Boxes make over a hundred comparisons."""
+        resolved = self.resolved(eventtime)
         available = self.available_types(eventtime)
         orders, mode = self.orders(), self.mode()
-        chain, ran, order = [], slot, None
-        while True:
-            kind, _, _, color = self.filament(ran, eventtime, resolved)
-            order = orders.get(str(ran)) if order is None else order
-            if order is None and mode == "pause" or not kind:
-                return chain
-            left = [n for n in (self._match_first(ran, eventtime, resolved)
-                                if order is None else order)
-                    if n != slot and n not in chain
-                    and same_type(available.get(n), kind)
-                    and (order is not None or mode == "type" or same_colors(
-                        color, self.filament(n, eventtime, resolved)[3]))]
-            if not left:
-                return chain
-            ran = left[0]
-            chain.append(ran)
-            if order is not None:
-                order = order[order.index(ran) + 1:]
+        filaments = {}
+
+        def filament(n):
+            if n not in filaments:
+                filaments[n] = self.filament(n, eventtime, resolved)
+            return filaments[n]
+
+        def chain_of(slot):
+            chain, ran, order = [], slot, None
+            while True:
+                kind, _, _, color = filament(ran)
+                order = orders.get(str(ran)) if order is None else order
+                if order is None and mode == "pause" or not kind:
+                    return chain
+                left = [n for n in (self._match_first(ran, filament, queued)
+                                    if order is None else order)
+                        if n != slot and n not in chain
+                        and same_type(available.get(n), kind)
+                        and (order is not None or mode == "type"
+                             or same_colors(color, filament(n)[3]))]
+                if not left:
+                    return chain
+                ran = left[0]
+                chain.append(ran)
+                if order is not None:
+                    order = order[order.index(ran) + 1:]
+        return {slot: chain_of(slot) for slot in slots}
 
     def orders(self):
-        saved = self.variables().get(BACKUPS, {})
+        saved = saved_variables(self.printer).get(BACKUPS, {})
         if not isinstance(saved, dict):
             return {}
         return {key: order for key, order in saved.items()
@@ -579,7 +570,7 @@ class BoxRunoutContinue:
 
     def tangled(self):
         """The Box slots saved as Tangled."""
-        saved = self.variables().get(TANGLED, [])
+        saved = saved_variables(self.printer).get(TANGLED, [])
         if not isinstance(saved, list):
             return set()
         return {n for n in saved if type(n) is int and 0 <= n < EXTERNAL_SLOT}
@@ -603,19 +594,19 @@ class BoxRunoutContinue:
         return None
 
     def backup_editable(self, eventtime):
-        state = self._status("print_stats", eventtime).get("state")
+        state = print_state(self.printer)
         return (state in ("standby", "complete", "cancelled", "error")
-                and not self._paused() and self.continuing is None
+                and not paused(self.printer) and self.continuing is None
                 and self.box_count() > 0)
 
     def moving(self, eventtime):
         """The Box slots whose filament moves, or is about to."""
-        spare = self._status("vo_box_spare_slots", eventtime)
+        spare = status_of(self.printer, "vo_box_spare_slots", eventtime)
         return set(spare.get("moving", ())) | set(spare.get("queued", ()))
 
     def available_types(self, eventtime):
         busy = self.moving(eventtime)
-        resolved = self._resolved(eventtime)
+        resolved = self.resolved(eventtime)
         tangled = self.tangled()
         types = {}
         for n in range(self.box_count() * 4):
@@ -631,14 +622,14 @@ class BoxRunoutContinue:
         several times a second, so they're worked out again only when an
         inlet, a slot's filament, or a spare slot's move changes."""
         slots = range(self.box_count() * 4)
-        variables = self.variables()
-        spare = self._status("vo_box_spare_slots", eventtime)
+        variables = saved_variables(self.printer)
+        spare = status_of(self.printer, "vo_box_spare_slots", eventtime)
         try:
             info = os.stat(self.list_path)
             stamp = (info.st_mtime_ns, info.st_size)
         except (OSError, TypeError):
             stamp = None
-        boxes, external = self._resolved(eventtime)
+        boxes, external = self.resolved(eventtime)
         if isinstance(boxes, list):
             boxes = [box.get("filament_info") if hasattr(box, "get") else None
                      for box in boxes]
@@ -690,27 +681,9 @@ class BoxRunoutContinue:
     def _now(self):
         return self.reactor.monotonic()
 
-    def _paused(self):
-        return bool(getattr(self.pause_resume, "is_paused", False))
-
-    def _status(self, name, eventtime):
-        # Asked for this module's status in Klipper's subscription pass, the
-        # status the pass reads, so QIDI's Box status, which takes
-        # milliseconds, is read once a pass rather than again here. It's the
-        # pass's own, so it's only read.
-        current = getattr(sys.modules.get("webhooks"), "status_pass", None)
-        if current is not None and current[0] == eventtime:
-            status = current[1](name)
-        else:
-            obj = self.printer.lookup_object(name, None)
-            if obj is None or not hasattr(obj, "get_status"):
-                return {}
-            status = obj.get_status(eventtime)
-        return status if hasattr(status, "get") else {}
-
     def box_count(self):
         try:
-            count = int(self.variables().get("box_count", 0))
+            count = int(saved_variables(self.printer).get("box_count", 0))
         except (TypeError, ValueError):
             return 0
         if self.printer.lookup_object("multi_color_controller", None) is None:
@@ -720,12 +693,9 @@ class BoxRunoutContinue:
     def runout_source(self):
         """"box" or "external" while the print is paused by a runout this can
         continue from, else None. An external spool runout needs a Box."""
-        state = None
-        if self.print_stats is not None:
-            state = self.print_stats.get_status(self._now()).get("state")
-        if state not in ("printing", "paused"):
+        if not printing(self.printer):
             self.runout_seen = None
-        if not self._paused():
+        if not paused(self.printer):
             return None
         if self.tool_without_slot() is not None:
             return "box"
@@ -739,14 +709,14 @@ class BoxRunoutContinue:
 
     def tool(self):
         try:
-            tool = int(self.variables().get("extrude_state", -1))
+            tool = int(saved_variables(self.printer).get("extrude_state", -1))
         except (TypeError, ValueError):
             return None
         return tool if 0 <= tool < 16 else None
 
     def tool_slot(self, tool):
-        variables = self.variables()
-        number = _slot_number(variables.get("value_t%d" % (tool,)))
+        variables = saved_variables(self.printer)
+        number = slot_number(variables.get("value_t%d" % (tool,)))
         return tool if number is None else number
 
     def _off_box(self, tool):
@@ -763,8 +733,8 @@ class BoxRunoutContinue:
     def _start_tool(self):
         """The first tool print start waits on a slot for, or None. Use QIDI
         Box may still be off here, until the prep turns it on."""
-        variables = self.variables()
-        if not self.start_tools or not self._paused() \
+        variables = saved_variables(self.printer)
+        if not self.start_tools or not paused(self.printer) \
                 or not self._pending(LOAD_RETRY) \
                 or "1" not in (_text(variables.get("enable_box")),
                                _text(variables.get(BOX_OFF_FOR_EXTERNAL))):
@@ -779,7 +749,7 @@ class BoxRunoutContinue:
     def tool_without_slot(self):
         """The tool a paused print needs a Box slot for before it can go on,
         or None."""
-        if not self._paused() or self._pending(SPOOL_CHOICE) \
+        if not paused(self.printer) or self._pending(SPOOL_CHOICE) \
                 or self._pending(UNMEASURED):
             return None
         if self._pending(LOAD_RETRY):
@@ -862,7 +832,7 @@ class BoxRunoutContinue:
             self.list_stamp, self.list_sections = stamp, sections
         return self.list_sections
 
-    def _resolved(self, eventtime):
+    def resolved(self, eventtime):
         """QIDI's resolved filaments, 01.01.07.01 on: (the Boxes', the
         external spool's), read once for every slot."""
         # The controller's extra is its external spool adapter's status. The
@@ -873,9 +843,10 @@ class BoxRunoutContinue:
         if callable(getattr(adapter, "get_status", None)):
             extra = adapter.get_status(eventtime)
         else:
-            extra = self._status("multi_color_controller", eventtime).get(
+            extra = status_of(self.printer, "multi_color_controller",
+                              eventtime).get(
                 "extra")
-        return (self._status("box_extras", eventtime).get("boxes"),
+        return (status_of(self.printer, "box_extras", eventtime).get("boxes"),
                 extra.get("filament_info") if hasattr(extra, "get") else None)
 
     def filament(self, number, eventtime, resolved=None):
@@ -885,7 +856,7 @@ class BoxRunoutContinue:
         spool's several."""
         qidi = self._qidi_filament(number, eventtime, resolved)
         library = self.printer.lookup_object("vo_filament_library", None)
-        found = library.by_id(_text(self.variables().get(
+        found = library.by_id(_text(saved_variables(self.printer).get(
             "filament_slot%d" % (number,)))) if library is not None else None
         if not found or not _text(found["entry"].get("type")):
             return qidi
@@ -899,7 +870,7 @@ class BoxRunoutContinue:
         """(type, filament, vendor, color) QIDI has for a slot: the resolved
         filament of 01.01.07.01 on, else the IDs saved by earlier firmware
         through QIDI's filament list."""
-        boxes, external = resolved or self._resolved(eventtime)
+        boxes, external = resolved or self.resolved(eventtime)
         info = None
         if number == EXTERNAL_SLOT:
             info = external
@@ -921,7 +892,7 @@ class BoxRunoutContinue:
                     _text(info.get("filament_str")),
                     _text(info.get("vendor_str")),
                     _colors(info.get("color_rgb_str")))
-        variables = self.variables()
+        variables = saved_variables(self.printer)
         filament_id = _text(variables.get("filament_slot%d" % (number,)))
         listed = self._filament_list()
         entry = listed.get("fila" + filament_id) \
@@ -937,7 +908,7 @@ class BoxRunoutContinue:
     def choices(self, source, eventtime):
         """(slots offered in order, the one the runout setting or the order
         would pick or None, the family that ran out)."""
-        resolved = self._resolved(eventtime)
+        resolved = self.resolved(eventtime)
         no_slot = self.tool_without_slot()
         ran_slot = None if no_slot is not None else self.runout_slot(source)
         ran_out = self._file_filament(no_slot) if no_slot is not None \
@@ -1124,7 +1095,7 @@ class BoxRunoutContinue:
 
     def cmd__VO_BOX_TANGLE_PAUSE(self, gcmd):
         if gcmd.get_int("PAUSE_ID", -1) != self.pause_id \
-                or self.cause != "tangled" or not self._paused():
+                or self.cause != "tangled" or not paused(self.printer):
             return
         tool, slot = self.tangled_tool, self.ran_slot
         label = slot_label(slot)
@@ -1185,12 +1156,12 @@ class BoxRunoutContinue:
         # the part. Checking after RESUME returns would be too late.
         number = self.continuing
         if number is not None and number != EXTERNAL_SLOT:
-            loaded = self.variables().get("last_load_slot")
+            loaded = saved_variables(self.printer).get("last_load_slot")
             present = self._toolhead_filament()
             logging.info("vo_box_runout_continue: expected slot%d, loaded %s,"
                          " toolhead filament %s", number, loaded, present)
-            if (_slot_number(loaded) != number or not present
-                    or self.tool() != self.load_tool or not self._paused()
+            if (slot_number(loaded) != number or not present
+                    or self.tool() != self.load_tool or not paused(self.printer)
                     or self.tool_slot(self.load_tool) != number
                     or self.printer.is_shutdown()):
                 raise gcmd.error("Couldn't confirm filament from %s at the"
@@ -1199,7 +1170,7 @@ class BoxRunoutContinue:
         slot = None if tool is None else self.tool_slot(tool)
         result = self.resume_print(gcmd)
         tangled = self.tangled()
-        if slot in tangled and not self._paused():
+        if slot in tangled and not paused(self.printer):
             # The operator freed its filament and resumed from it.
             tangled.discard(slot)
             self._save_tangled(tangled)
@@ -1209,7 +1180,7 @@ class BoxRunoutContinue:
 
     def _start_retry_pending(self):
         resume = self.printer.lookup_object("gcode_macro RESUME", None)
-        return (self._paused() and not getattr(resume, "in_script", False)
+        return (paused(self.printer) and not getattr(resume, "in_script", False)
                 and any(self._pending(name) for name in START_PAUSES))
 
     def cmd_VO_BOX_TANGLE_CLEAR(self, gcmd):
@@ -1235,8 +1206,8 @@ class BoxRunoutContinue:
         # While print start asks, the saved tool is still an earlier print's.
         follow = (box_slot and tool is not None and self.continuing is None
                   and self._start_tool() is None
-                  and self._paused() and self._status(
-                      "print_stats", self._now()).get("state") == "paused")
+                  and paused(self.printer)
+                  and print_state(self.printer) == "paused")
         result = self.load_filament(gcmd)
         if follow:
             self._follow_load(gcmd, tool, number)
@@ -1245,10 +1216,10 @@ class BoxRunoutContinue:
     def _follow_load(self, gcmd, tool, number):
         """After a Box load during a paused print, the running tool prints
         from the slot it loaded, so the resume doesn't swap it back."""
-        loaded = _slot_number(self.variables().get("last_load_slot"))
+        loaded = slot_number(saved_variables(self.printer).get("last_load_slot"))
         old = self.tool_slot(tool)
         if (loaded != number or old == number or not self._toolhead_filament()
-                or not self._paused() or self.tool() != tool):
+                or not paused(self.printer) or self.tool() != tool):
             return
         order = self.order_for(tool, old, self.orders())
         self._save("value_t%d" % (tool,), "slot%d" % (number,))
@@ -1264,7 +1235,7 @@ class BoxRunoutContinue:
 
     def _continue_slot(self, gcmd, source, tool, number):
         label = slot_label(number)
-        variables = self.variables()
+        variables = saved_variables(self.printer)
         previous = variables.get("value_t%d" % (tool,))
         target = "slot%d" % (number,)
         box_was_off = _text(variables.get("enable_box", 0)) != "1"
@@ -1279,7 +1250,7 @@ class BoxRunoutContinue:
         logging.info("vo_box_runout_continue: T%d continues from %s (was %r,"
                      " source %s)", tool, target, previous, source)
         gcmd.respond_info("Continuing the print from %s." % (label,))
-        loaded = _slot_number(variables.get("last_load_slot"))
+        loaded = slot_number(variables.get("last_load_slot"))
         if self.cause == "tangled" and loaded != number and (
                 self._toolhead_filament() or self._hub_filament()):
             self._unload_tangled(gcmd, tool)
@@ -1296,7 +1267,7 @@ class BoxRunoutContinue:
             failure = str(e)
         finally:
             self.continuing = self.load_tool = None
-        if not self._paused():
+        if not paused(self.printer):
             # Resumed from the new slot, even if something after it failed.
             if order is not None:
                 # The order goes on after the slot, or ends at an unlisted
@@ -1330,7 +1301,7 @@ class BoxRunoutContinue:
     def _unload_tangled(self, gcmd, tool):
         """Unload the tangled slot before another loads, and stop, with the
         print still paused, unless the toolhead and hub then read clear."""
-        slot = _slot_number(self.variables().get("last_load_slot"))
+        slot = slot_number(saved_variables(self.printer).get("last_load_slot"))
         if slot is None or slot >= self.box_count() * 4:
             slot = self.tool_slot(tool)
         label = slot_label(slot)
@@ -1366,7 +1337,7 @@ class BoxRunoutContinue:
         if self._hub_filament():
             raise gcmd.error("VO_RUNOUT_CONTINUE: filament is still at the"
                              " Box hub. Unload it first.")
-        variables = self.variables()
+        variables = saved_variables(self.printer)
         box_was_on = _text(variables.get("enable_box", 0)) == "1"
         self.error = ""
         self.qidi_errors = []
@@ -1399,11 +1370,11 @@ class BoxRunoutContinue:
         load = self.external_load
         if load is None or self.printer.is_shutdown():
             return self.reactor.NEVER
-        if not self._paused():
+        if not paused(self.printer):
             # Resumed some other way.
             self._load_done()
             return self.reactor.NEVER
-        task = self._status("vo_box_motion", eventtime).get("task")
+        task = status_of(self.printer, "vo_box_motion", eventtime).get("task")
         running = hasattr(task, "get") and bool(
             task.get("current_step") or task.get("current_queue")
             or task.get("is_paused"))
@@ -1437,7 +1408,7 @@ class BoxRunoutContinue:
                           " resume. %s" % (e,))
         finally:
             self._load_done()
-        if self._paused() and not self.error:
+        if paused(self.printer) and not self.error:
             self.error = ("The external spool loaded, but the print didn't"
                           " resume.")
 
@@ -1446,14 +1417,14 @@ class BoxRunoutContinue:
         """Use QIDI Box on for the rest of the print. When the print start
         turned it off for the external spool, the print end turns it back on
         anyway; otherwise vo_box_on_for_runout turns it off then."""
-        variables = self.variables()
+        variables = saved_variables(self.printer)
         self._save_base("enable_box", 1)
         if _text(variables.get(BOX_OFF_FOR_EXTERNAL, 0)) != "1":
             self._save_base(BOX_ON_FOR_RUNOUT, 1)
 
     def _box_back_off(self):
         self._save_base("enable_box", 0)
-        if _text(self.variables().get(BOX_ON_FOR_RUNOUT, 0)) == "1":
+        if _text(saved_variables(self.printer).get(BOX_ON_FOR_RUNOUT, 0)) == "1":
             self._save_base(BOX_ON_FOR_RUNOUT, 0)
 
     def _box_off_for_external(self):

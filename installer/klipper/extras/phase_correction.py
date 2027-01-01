@@ -13,13 +13,9 @@
 #
 # - The correction is the step generator's position filter in Valve Oil's
 #   Klipper (MCU_stepper.set_position_filter, chelper phase_shift), not a
-#   wrapper compiled on the printer. QIDI's Klipper has no such filter, so
-#   there every command refuses and the status says why.
-# - Klipper measures and the analysis decides. Each run the analysis asks
-#   for is made here and recorded to a capture file batch by batch
-#   (vo_accel_capture). vo-services phase-correction, a separate
-#   low-priority process waited for with reactor pauses, analyses it and
-#   answers with the next run. Klipper loads no numpy and keeps no samples.
+#   wrapper compiled on the printer.
+# - Klipper measures and vo-services phase-correction decides
+#   (vo_tuning_session). Klipper loads no numpy and keeps no samples.
 #   The analysis's README is rust/vo-services/src/phase_correction/README.md.
 # - Every move a run asks for is checked against the axis limits minus the
 #   margin and the printer's calibration area before it is queued.
@@ -47,68 +43,31 @@
 # Results are in the config folder's vo_phase_correction folder, which Valve
 # Oil UI reads. See docs/tools.md.
 
-import importlib.util
 import json
 import logging
 import math
 import os
 import re
-import shutil
 import struct
-import subprocess
-import sys
-import time
+
+from . import vo_accel_capture as accel_capture
+from . import vo_mainboard_ram as mainboard_ram
+from . import vo_tuning_session as tuning_session
+from .vo_printer_state import saved_variables
+from .vo_tuning_session import SessionError, finite, read_json, write_atomic
 
 
-def _shared(name):
-    """Valve Oil's shared module installed beside this one as vo_<name>.py:
-    extras.vo_<name> in Klipper, else the source file next to this one (the
-    tests load this file on its own)."""
-    if __package__:
-        return importlib.import_module("%s.vo_%s" % (__package__, name))
-    key = "vo_" + name
-    if key not in sys.modules:
-        folder = os.path.dirname(os.path.abspath(__file__))
-        path = os.path.join(folder, key + ".py")
-        if not os.path.exists(path):
-            path = os.path.join(folder, name + ".py")
-        spec = importlib.util.spec_from_file_location(key, path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        sys.modules[key] = module
-    return sys.modules[key]
-
-
-accel_capture = _shared("accel_capture")
-mainboard_ram = _shared("mainboard_ram")
-
-ANALYZER = "/usr/local/lib/valve-oil/vo-services"
-RESULTS_FOLDER = "vo_phase_correction"
-# Outside the config folder, which Moonraker serves.
-SESSION_FOLDER = "~/.cache/valve-oil/phase-correction"
-SETUP_FORMAT = "vo-phase-correction-setup"
-CAPTURE_FORMAT = "vo-phase-correction-capture"
-VERSION = 1
 PROFILE = "profile.json"
 PREVIOUS_PROFILE = "profile.prev.json"
-REPORT_PREFIXES = ("calibration-", "verify-")
-REPORTS_KEPT = 10
 VARIABLE = "vo_phase_correction"
 FALSE_WORDS = ("0", "false", "no", "off", "disable", "disabled", "")
-POLL_SECONDS = .2
 IDLE_READ_SECONDS = 5.
 # The corrected motors' step compression tolerance; Klipper's 25 us default
 # would compress most of the correction away.
 CORRECTED_MAX_ERROR = .000002
-TRAVEL_SPEED = 150.
-Z_SPEED = 10.
 Z_HEIGHT = 20.
-# A standstill recording that measures the accelerometer's sample rate.
-RATE_SECONDS = 1.
-RATE_MIN_SAMPLES = 50
 MAX_SPEEDS = 15
-# The step filter's harmonics and points per table, which Valve Oil's
-# Klipper's phase_shift_limits() must allow.
+# The step filter's harmonics and points per table (chelper/phase_shift.c).
 MAX_HARMONIC = 8
 MAX_POINTS = 16
 # Upstream's speed parameters as electrical frequencies (Hz), converted with
@@ -193,10 +152,6 @@ WHY_TEXT = {
 }
 
 
-class SessionError(Exception):
-    pass
-
-
 class DriverError(Exception):
     """A closed-loop driver read that failed or a driver that is refused."""
 
@@ -206,11 +161,6 @@ class DriverSilent(DriverError):
 
 
 # ------------------------------------------------------------ fingerprints
-def _finite(x):
-    return isinstance(x, (int, float)) and not isinstance(x, bool) \
-        and math.isfinite(x)
-
-
 def wave_label(wave):
     """'default' for Klipper's sine table, else a short stable hash
     (upstream's stepper.wave_label)."""
@@ -235,7 +185,7 @@ def fingerprint_diff(saved, now):
             continue
         if spread and key in STEALTH_ONLY:
             continue
-        if key == "run_current" and _finite(a) and _finite(b):
+        if key == "run_current" and finite(a) and finite(b):
             # The current is stored rounded to the register's resolution.
             if abs(a - b) <= 0.02 * max(abs(a), 1e-6):
                 continue
@@ -686,7 +636,7 @@ def _check_tables(tables, where):
             checked = []
             for point in points:
                 if not (isinstance(point, list) and len(point) == 3
-                        and all(_finite(x) for x in point)):
+                        and all(finite(x) for x in point)):
                     raise ValueError("%s has a bad %s H%d point %r"
                                      % (where, d, h, point))
                 if checked and point[0] <= checked[-1][0]:
@@ -696,21 +646,6 @@ def _check_tables(tables, where):
             entry = out.setdefault(h, [(), ()])
             entry[0 if d == "neg" else 1] = tuple(checked)
     return {h: tuple(v) for h, v in sorted(out.items())}
-
-
-def _read_json(path):
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
-
-
-def _write_atomic(path, data):
-    tmp = os.path.join(os.path.dirname(path),
-                       "." + os.path.basename(path) + ".tmp")
-    with open(tmp, "wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
 
 
 def _check_profile(profile):
@@ -734,11 +669,16 @@ def _check_profile(profile):
 
 
 # --------------------------------------------------------------- the module
-class PhaseCorrection:
+class PhaseCorrection(tuning_session.TuningSession):
+    NAME = "vo_phase_correction"
+    PROGRAM = "phase-correction"
+    TOOL = "Phase correction"
+    NOT_RUNNING = "No phase correction measurement is running."
+    STOPPED = "Phase correction stopped. The profile is unchanged."
+
     def __init__(self, config):
-        self.printer = printer = config.get_printer()
-        self.reactor = printer.get_reactor()
-        self.gcode = printer.lookup_object('gcode')
+        super().__init__(config)
+        printer = self.printer
         self.names = [n.strip() for n in config.get(
             'steppers', 'stepper_x, stepper_y').split(',') if n.strip()]
         if not self.names or len(set(self.names)) != len(self.names):
@@ -765,19 +705,8 @@ class PhaseCorrection:
                 1 <= h <= 8 for h in self.harmonics):
             raise config.error("[%s] harmonics must be ascending integers 1-8."
                                % (config.get_name(),))
-        self.analyzer = config.get('analyzer', ANALYZER)
-        self.timeout = config.getfloat('timeout', 300., above=0.)
-        self.session_root = os.path.expanduser(
-            config.get('session_folder', SESSION_FOLDER))
-        config_file = printer.get_start_args().get('config_file', '')
-        self.config_dir = os.path.dirname(os.path.abspath(config_file))
-        self.results_dir = os.path.join(self.config_dir, RESULTS_FOLDER)
-        self.popen = subprocess.Popen
         self.ffi = self.lib = None
-        self.toolhead = None
-        self.motors = []
         self.motor_ram = None
-        self.chip_name = self.chip = None
         self.available = False
         self.reason = "Klipper hasn't started yet."
         # False when the printer's X/Y motors can never be corrected, as on
@@ -803,8 +732,6 @@ class PhaseCorrection:
         # from _apply's last pause to the end of its status, so one check
         # each does.
         self.settle_checked = None
-        self.session = None
-        self.stop_requested = False
         self.idle_timer = None
         # The closed-loop drivers' check at Klipper's start.
         self.check_timer = None
@@ -812,9 +739,6 @@ class PhaseCorrection:
         self.recheck_drivers = False
         # Closed-loop reads waiting for the G-code running now to end.
         self.reads_queued = False
-        self.run_state = {"phase": None, "progress": None, "message": ""}
-        self.last_report = None
-        self.last_error = None
         self.status = {}
         self._update_status()
         printer.register_event_handler("klippy:connect", self._connect)
@@ -832,8 +756,6 @@ class PhaseCorrection:
         printer.register_event_handler(
             "vo_step_loss_monitor:position_error_reset",
             self._position_error_reset)
-        printer.lookup_object('webhooks').register_endpoint(
-            "vo_phase_correction/stop", self._handle_stop)
         for name, handler, desc in (
                 ("VO_PHASE_CORRECTION_CALIBRATE", self.cmd_CALIBRATE,
                  "Measure the X/Y motors' ripple and save a correction"
@@ -895,12 +817,6 @@ class PhaseCorrection:
 
     def _closed_loop(self):
         return any(m.source.closed_loop for m in self.motors)
-
-    def _respond(self, text):
-        try:
-            self.gcode.respond_info(text)
-        except Exception:
-            logging.exception("vo_phase_correction: respond failed")
 
     # ------------------------------------------------------------- setup
     def _connect(self):
@@ -998,22 +914,7 @@ class PhaseCorrection:
                     " closed-loop drivers, or the Smart 5's mainboard, on X"
                     " and Y." % (name,))
             motors.append(Motor(name, steppers[name], source))
-        if not all(hasattr(steppers[name], "set_position_filter")
-                   and hasattr(steppers[name], "set_max_error")
-                   for name in self.names):
-            raise SessionError(
-                "Phase correction needs Valve Oil's Klipper, whose step"
-                " generator can shift steps.")
-        try:
-            self.ffi, self.lib = self._get_ffi()
-            maxh, nspd = self.ffi.new("int *"), self.ffi.new("int *")
-            self.lib.phase_shift_limits(maxh, nspd)
-            if maxh[0] < MAX_HARMONIC or nspd[0] < MAX_POINTS:
-                raise SessionError("Valve Oil's Klipper's step correction is"
-                                   " older than this module.")
-        except (AttributeError, ImportError, OSError):
-            raise SessionError("Valve Oil's Klipper's step generator has no"
-                               " phase correction.")
+        self.ffi, self.lib = self._get_ffi()
         for motor in motors:
             if isinstance(motor.source, CucAngle):
                 self._open_cuc(motor.name, motor.stepper, motor.source)
@@ -1034,19 +935,7 @@ class PhaseCorrection:
 
     def _get_ffi(self):
         import chelper
-        ffi, lib = chelper.get_ffi()
-        lib.phase_shift_alloc
-        return ffi, lib
-
-    def _find_chip(self):
-        tester = self.printer.lookup_object('resonance_tester', None)
-        for axis, name in getattr(tester, 'accel_chip_names', ()) or ():
-            if name and axis in ('xy', 'x'):
-                chip = self.printer.lookup_object(name, None)
-                if chip is not None and hasattr(chip,
-                                                'start_internal_client'):
-                    return name, chip
-        return None, None
+        return chelper.get_ffi()
 
     def _ready(self):
         self.ready = True
@@ -1226,9 +1115,7 @@ class PhaseCorrection:
         self._update_status()
 
     def _saved_choice(self):
-        variables = getattr(self.printer.lookup_object('save_variables',
-                                                       None),
-                            'allVariables', None) or {}
+        variables = saved_variables(self.printer)
         value = variables.get(VARIABLE)
         if isinstance(value, str):
             return value.strip().lower() not in FALSE_WORDS
@@ -1247,7 +1134,7 @@ class PhaseCorrection:
         if not os.path.exists(path):
             return
         try:
-            profile = _read_json(path)
+            profile = read_json(path)
             self.profile_tables = _check_profile(profile)
             self.profile = profile
         except (OSError, ValueError) as e:
@@ -1623,17 +1510,6 @@ class PhaseCorrection:
             self._settle_quietly()
         return now + IDLE_READ_SECONDS
 
-    def _printing(self):
-        now = self.reactor.monotonic()
-        stats = self.printer.lookup_object('print_stats', None)
-        # print_stats' state, not its status, which also works out the
-        # filament used.
-        if stats is not None and stats.state in ('printing', 'paused'):
-            return True
-        pause = self.printer.lookup_object('pause_resume', None)
-        return bool(pause is not None
-                    and pause.get_status(now).get('is_paused'))
-
     def _busy(self, eventtime):
         if self.homing_moves or self._printing():
             return True
@@ -1834,9 +1710,9 @@ class PhaseCorrection:
             if os.path.exists(path):
                 with open(path, "rb") as f:
                     current = f.read()
-            _write_atomic(path, new)
+            write_atomic(path, new)
             if current is not None:
-                _write_atomic(previous, current)
+                write_atomic(previous, current)
             else:
                 os.remove(previous)
         except (OSError, ValueError) as e:
@@ -1849,19 +1725,6 @@ class PhaseCorrection:
             "Restored the profile saved %s. VO_PHASE_CORRECTION_RESTORE again"
             " swaps back.\n%s" % ((self.profile or {}).get("saved") or "?",
                                   "\n".join(self._motor_lines())))
-
-    def cmd_STOP(self, gcmd):
-        if self.session is None:
-            gcmd.respond_info("No phase correction measurement is running.")
-            return
-        self.stop_requested = True
-        gcmd.respond_info("Phase correction stops after the current run.")
-
-    def _handle_stop(self, web_request):
-        running = self.session is not None
-        if running:
-            self.stop_requested = True
-        web_request.send({"stopping": running})
 
     def cmd_STATUS(self, gcmd):
         self._require_available(gcmd)
@@ -1915,11 +1778,6 @@ class PhaseCorrection:
             hi = [min(hi[0], self.area[2]), min(hi[1], self.area[3])]
         return lo, hi
 
-    @staticmethod
-    def _inside(box, point):
-        lo, hi = box
-        return all(lo[i] - 1e-9 <= point[i] <= hi[i] + 1e-9 for i in (0, 1))
-
     def _speeds_param(self, gcmd):
         value = gcmd.get('SPEEDS', None)
         if value is None or not value.strip():
@@ -1933,16 +1791,6 @@ class PhaseCorrection:
             raise gcmd.error("SPEEDS must be up to %d motor speeds in mm/s,"
                              " separated by commas." % (MAX_SPEEDS,))
         return speeds
-
-    def _motors_param(self, gcmd):
-        name = gcmd.get('STEPPER', None)
-        if name is None or not name.strip():
-            return list(self.motors)
-        for motor in self.motors:
-            if motor.name == name.strip().lower():
-                return [motor]
-        raise gcmd.error("STEPPER must be one of %s."
-                         % ", ".join(m.name for m in self.motors))
 
     def motor_vector(self, name, center, z):
         """Upstream's motor_vector: the toolhead's (x, y, z) displacement per
@@ -1995,34 +1843,6 @@ class PhaseCorrection:
             return list(points[0])
         return None
 
-    def _accel_rate(self, gcmd):
-        """The accelerometer's sample rate, recorded at standstill."""
-        class Counter:
-            n, first, last = 0, None, None
-
-            def samples(self, name, values):
-                count = len(values) // 4
-                if count:
-                    if self.first is None:
-                        self.first = values[0]
-                    self.last = values[4 * (count - 1)]
-                    self.n += count
-        counter = Counter()
-        stream = accel_capture.Stream(self.printer, self.chip, counter)
-        stream.start()
-        try:
-            stream.begin("rate")
-            self.toolhead.dwell(RATE_SECONDS)
-            stream.end()
-            stream.finish(gcmd)
-        except BaseException:
-            stream.stop()
-            raise
-        if counter.n < RATE_MIN_SAMPLES or counter.last <= counter.first:
-            raise gcmd.error("The accelerometer '%s' delivered too few"
-                             " samples." % (self.chip_name,))
-        return (counter.n - 1) / (counter.last - counter.first)
-
     def _measure(self, gcmd, mode):
         self._require_available(gcmd)
         self._require_idle(gcmd)
@@ -2035,9 +1855,8 @@ class PhaseCorrection:
             accel = gcmd.get_float('ACCEL', self.accel, above=0.)
         else:
             repeats = gcmd.get_int('REPEATS', 3, minval=2, maxval=10)
+        accel_capture.require_homed(self.printer, gcmd)
         status = self.toolhead.get_status(self.reactor.monotonic())
-        if not all(axis in status.get('homed_axes', '') for axis in 'xyz'):
-            raise gcmd.error("Home X, Y and Z first.")
         if mode == "verify":
             for motor in motors:
                 if motor.name not in self.profile_tables:
@@ -2051,8 +1870,8 @@ class PhaseCorrection:
                         " Recalibrate first." % (motor.name,
                                                  ", ".join(diffs)))
         try:
-            box, center, z = self.calibration_place(status)
-            vectors = {m.name: self.motor_vector(m.name, center, z)
+            place = self.calibration_place(status)
+            vectors = {m.name: self.motor_vector(m.name, *place[1:])
                        for m in motors}
         except SessionError as e:
             raise gcmd.error(str(e))
@@ -2061,124 +1880,24 @@ class PhaseCorrection:
         if problems:
             raise gcmd.error("Phase correction can't measure because %s."
                              % "; ".join(problems))
-        accel_rate = self._accel_rate(gcmd)
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        setup = {
-            "format": SETUP_FORMAT, "version": VERSION, "mode": mode,
-            "session": stamp, "results_dir": self.results_dir,
-            "harmonics": list(self.harmonics),
-            "motors": [{"name": m.name, "period_mm": m.period(),
-                        "u": vectors[m.name],
-                        "mcu": m.stepper.get_mcu().get_name(),
-                        "fingerprint": m.source.fingerprint(),
-                        # Tables to compare the new ones with, measured with
-                        # the setup the motor has now
-                        "previous": self._diffs(m) == []}
-                       for m in motors],
-            "speeds": speeds, "max_speed": max_speed, "accel": accel,
-            "max_velocity": status['max_velocity'],
-            "max_accel": status['max_accel'],
-            "accel_chip": self.chip_name, "accel_rate": accel_rate,
-            "center": [float(center[0]), float(center[1])],
-            "axis_minimum": list(status['axis_minimum'][:2]),
-            "axis_maximum": list(status['axis_maximum'][:2]),
-            "area": None if self.area is None else {
-                "min": self.area[:2], "max": self.area[2:]},
-            "margin": self.margin, "repeats": repeats, "seed": None,
-            "profile": self.profile,
-            "meta": {"software": self.printer.get_start_args().get(
-                         'software_version'),
-                     "kinematics": self._kinematics()},
-        }
-        self._run_session(gcmd, mode, setup, motors, box, center, z)
+        setup = self._setup(
+            gcmd, mode, status, place[1], self.area, self.margin,
+            [{"name": m.name, "period_mm": m.period(), "u": vectors[m.name],
+              "mcu": m.stepper.get_mcu().get_name(),
+              "fingerprint": m.source.fingerprint(),
+              # Tables to compare the new ones with, measured with the setup
+              # the motor has now
+              "previous": self._diffs(m) == []} for m in motors],
+            harmonics=list(self.harmonics), speeds=speeds,
+            max_speed=max_speed, accel=accel, repeats=repeats, seed=None,
+            profile=self.profile)
+        self._run_session(gcmd, setup, motors, place, tables={})
 
-    def _kinematics(self):
-        configfile = self.printer.lookup_object('configfile')
-        raw = getattr(configfile, 'status_raw_config', None) or {}
-        return str(raw.get('printer', {}).get('kinematics', ''))
+    def _put_back(self, session):
+        self._apply()
 
-    def _run_session(self, gcmd, mode, setup, motors, box, center, z):
-        folder = os.path.join(self.session_root, setup["session"])
-        self.stop_requested = False
-        self.last_error = None
-        self.session = {"mode": mode, "folder": folder, "box": box,
-                        "center": center, "z": z, "run": 0, "tables": {},
-                        "motors": {m.name: m for m in motors},
-                        "max_velocity": setup["max_velocity"],
-                        "max_accel": setup["max_accel"], "placed": False,
-                        "limits": None}
-        self.run_state = {"phase": "analyzing", "progress": None,
-                          "message": "Starting"}
-        self._update_status()
-        finished = False
-        try:
-            os.makedirs(self.results_dir, exist_ok=True)
-            shutil.rmtree(folder, ignore_errors=True)
-            os.makedirs(folder)
-            _write_atomic(os.path.join(folder, "setup.json"),
-                          json.dumps(setup).encode())
-            action = self._invoke(gcmd, ["start", folder])
-            while True:
-                self._take_progress(gcmd, action)
-                if action["action"] == "fail":
-                    raise gcmd.error("Phase correction failed. %s" % (
-                        action.get("message") or "The analysis gave no"
-                        " reason.",))
-                if action["action"] == "done":
-                    self._done(gcmd, action)
-                    finished = True
-                    break
-                if self.stop_requested:
-                    break
-                capture = self._run(gcmd, action)
-                if self.stop_requested:
-                    break
-                action = self._invoke(gcmd, ["next", folder, capture])
-            if not finished:
-                gcmd.respond_info("Phase correction stopped. The profile is"
-                                  " unchanged.")
-        except Exception as e:
-            self.last_error = str(e)
-            if isinstance(e, OSError):
-                raise gcmd.error("Phase correction couldn't write its files"
-                                 " (%s)." % (e,))
-            raise
-        finally:
-            self._end_session()
-
-    def _end_session(self):
-        session = self.session
-        try:
-            self.toolhead.wait_moves()
-        except Exception:
-            logging.exception("vo_phase_correction: waiting for the moves")
-        self.session = None
-        try:
-            self._apply()
-        except Exception as e:
-            logging.exception("vo_phase_correction: restoring the filters")
-            self.last_error = self.last_error or str(e)
-        if session["limits"] is not None:
-            session["limits"].restore()
-        shutil.rmtree(session["folder"], ignore_errors=True)
-        self.stop_requested = False
-        self.run_state = {"phase": None, "progress": None, "message": ""}
+    def _ended(self):
         self._announce()
-        self._update_status()
-
-    def _take_progress(self, gcmd, action):
-        if not isinstance(action, dict) or action.get("action") not in (
-                "run", "done", "fail"):
-            raise gcmd.error("The analysis answered with no action.")
-        messages = [str(m) for m in action.get("messages") or ()]
-        if messages:
-            gcmd.respond_info("\n".join(messages))
-        progress = action.get("progress")
-        if isinstance(progress, dict) and all(
-                isinstance(progress.get(k), int) for k in ("done", "total")):
-            self.run_state["progress"] = {"done": progress["done"],
-                                          "total": progress["total"]}
-        self._update_status()
 
     def _done(self, gcmd, action):
         if action.get("profile"):
@@ -2186,85 +1905,10 @@ class PhaseCorrection:
             if self.profile_error:
                 raise gcmd.error(self.profile_error)
             self._save_choice(True)
-        report = action.get("report")
-        if report:
-            self.last_report = os.path.relpath(
-                report, self.config_dir).replace(os.sep, "/")
+        self._report_path(action)
         lines = [str(line) for line in action.get("summary") or ()]
         if lines:
             gcmd.respond_info("\n".join(lines))
-        self._prune()
-
-    def _prune(self):
-        try:
-            names = os.listdir(self.results_dir)
-        except OSError:
-            return
-        for prefix in REPORT_PREFIXES:
-            reports = sorted(n for n in names if n.startswith(prefix)
-                             and n.endswith(".json"))
-            for name in reports[:-REPORTS_KEPT]:
-                accel_capture.remove(os.path.join(self.results_dir, name))
-
-    def _invoke(self, gcmd, args):
-        """Run vo-services phase-correction ARGS and return its action."""
-        folder = self.session["folder"]
-        out_path = os.path.join(folder, ".out")
-        err_path = os.path.join(folder, ".err")
-        argv = [self.analyzer, "phase-correction"] + args
-        self.run_state.update(phase="analyzing", message="Analyzing")
-        self._update_status()
-        try:
-            with open(out_path, "wb") as out, open(err_path, "wb") as err:
-                proc = self.popen(argv, stdin=subprocess.DEVNULL, stdout=out,
-                                  stderr=err, close_fds=True)
-        except OSError as e:
-            raise gcmd.error("Valve Oil's analysis program couldn't start"
-                             " (%s)." % (e,))
-        deadline = self.reactor.monotonic() + self.timeout
-        while proc.poll() is None:
-            now = self.reactor.monotonic()
-            if now >= deadline:
-                proc.kill()
-                proc.wait()
-                raise gcmd.error("The analysis didn't finish within %.0f s."
-                                 % (self.timeout,))
-            self.reactor.pause(now + POLL_SECONDS)
-
-        def last_line(path):
-            try:
-                with open(path, "rb") as f:
-                    lines = [line.strip() for line in f.read().decode(
-                        "utf-8", "replace").splitlines() if line.strip()]
-            except OSError:
-                return ""
-            return lines[-1] if lines else ""
-        if proc.returncode != 0:
-            message = last_line(err_path)
-            raise gcmd.error("The analysis failed%s" % (
-                ". " + message if message else "."))
-        try:
-            action = json.loads(last_line(out_path))
-        except ValueError:
-            action = None
-        if not isinstance(action, dict):
-            raise gcmd.error("The analysis answered with no action.")
-        return action
-
-    def _point(self, gcmd, value, name):
-        if not (isinstance(value, list) and len(value) == 2
-                and all(_finite(v) for v in value)):
-            raise gcmd.error("The analysis asked for a run with a bad %s."
-                             % (name,))
-        return [float(v) for v in value]
-
-    def _number(self, gcmd, action, name, low=0., high=None):
-        value = action.get(name)
-        if not _finite(value) or value <= low or (
-                high is not None and value > high):
-            raise gcmd.error("The analysis asked for a run with a bad %s."
-                             % (name,))
-        return float(value)
 
     def _check_run(self, gcmd, action):
         """The run the analysis asked for, checked before anything moves."""
@@ -2273,44 +1917,17 @@ class PhaseCorrection:
         if motor is None:
             raise gcmd.error("The analysis asked for a run of a motor not"
                              " being measured.")
-        run = action.get("run")
-        if not isinstance(run, int) or run <= session["run"]:
-            raise gcmd.error("The analysis asked for a run out of order.")
-        if action.get("dir") not in (1, -1):
-            raise gcmd.error("The analysis asked for a run with a bad dir.")
-        speed = self._number(gcmd, action, "speed")
-        head_speed = self._number(gcmd, action, "toolhead_speed",
-                                  high=session["max_velocity"])
+        self._next_run(gcmd, action)
         accel = self._number(gcmd, action, "accel",
                              high=session["max_accel"])
-        start = self._point(gcmd, action.get("start"), "start")
-        end = self._point(gcmd, action.get("end"), "end")
+        start, end = self._ends(gcmd, action)
+        speed, head_speed = self._stroke(gcmd, action, motor, start, end)
         cruise = action.get("cruise")
-        settle = action.get("settle")
+        settle = self._settle_times(gcmd, action.get("settle"))
         if not (isinstance(cruise, list) and len(cruise) == 2
-                and all(_finite(c) for c in cruise)
+                and all(finite(c) for c in cruise)
                 and 0. <= cruise[0] < cruise[1]):
-            raise gcmd.error("The analysis asked for a run with a bad"
-                             " cruise.")
-        if not (isinstance(settle, list) and len(settle) == 3
-                and all(_finite(s) and 0. <= s <= 5. for s in settle)):
-            raise gcmd.error("The analysis asked for a run with a bad"
-                             " settle.")
-        for point in (start, end):
-            if not self._inside(session["box"], point):
-                lo, hi = session["box"]
-                raise gcmd.error(
-                    "The analysis asked for a move to X%.2f Y%.2f, outside"
-                    " the calibration area X%.1f-%.1f Y%.1f-%.1f." % (
-                        point[0], point[1], lo[0], hi[0], lo[1], hi[1]))
-        z = session["z"]
-        moved = (motor.stepper.calc_position_from_coord(end + [z])
-                 - motor.stepper.calc_position_from_coord(start + [z]))
-        length = math.hypot(end[0] - start[0], end[1] - start[1])
-        if not length or (moved > 0.) != (action["dir"] > 0) or abs(
-                head_speed * abs(moved) / length - speed) > 1e-3 * speed:
-            raise gcmd.error("The analysis asked for a stroke that doesn't"
-                             " move %s at %g mm/s." % (motor.name, speed))
+            raise self._bad(gcmd, "cruise")
         tables = action.get("tables")
         wanted = {}
         if tables is not None:
@@ -2344,56 +1961,21 @@ class PhaseCorrection:
         session = self.session
         toolhead = self.toolhead
         session["run"] = action["run"]
-        self.run_state.update(phase="moving", message="%s at %g mm/s, %s" % (
+        self._show(phase="moving", message="%s at %g mm/s, %s" % (
             motor.name, speed, "+" if action["dir"] > 0 else "-"))
-        self._update_status()
         toolhead.wait_moves()
-        if session["limits"] is None:
-            session["limits"] = accel_capture.Limits(
-                self.printer, True, "vo_phase_correction")
+        limits = self._limits()
         session["tables"] = tables
         self._apply()
-        session["limits"].set(accel)
-        if not session["placed"]:
-            # To the calibration height, then to the centre, which is inside
-            # the area, before any stroke. From behind the area the toolhead
-            # first moves straight forward into it, so a printer whose rear
-            # windows narrow X keeps it inside the window it is in.
-            toolhead.manual_move([None, None, session["z"]], Z_SPEED)
-            rear = session["box"][1][1]
-            if toolhead.get_position()[1] > rear:
-                toolhead.manual_move([None, rear, None], min(
-                    TRAVEL_SPEED, session["max_velocity"]))
-            toolhead.manual_move(list(session["center"]) + [None],
-                                 TRAVEL_SPEED)
-            session["placed"] = True
-        position = toolhead.get_position()
-        if math.hypot(position[0] - start[0],
-                      position[1] - start[1]) > 1e-6:
-            toolhead.manual_move(start + [None],
-                                 min(TRAVEL_SPEED, session["max_velocity"]))
-        toolhead.dwell(settle[0])
-        toolhead.wait_moves()
+        limits.set(accel)
+        self._travel(start, settle[0])
         start_pos = motor.position()
-        path = os.path.join(session["folder"],
-                            "run-%d.vopc" % (action["run"],))
-        capture = accel_capture.SpooledCapture(
-            path, "phase_correction", CAPTURE_FORMAT, VERSION)
-        stream = accel_capture.Stream(self.printer, self.chip, capture)
-        stream.start()
-        try:
-            stream.begin("run")
+        with self._capture(gcmd, action["run"], "vopc") as capture:
             toolhead.dwell(settle[1])
             stroke_time = toolhead.get_last_move_time()
             tx_before = self._tx_bytes(motor)
             toolhead.manual_move(end + [None], head_speed)
             toolhead.dwell(settle[2])
-            stream.end()
-            stream.finish(gcmd)
-        except BaseException:
-            stream.stop()
-            capture.discard()
-            raise
         tx_after = self._tx_bytes(motor)
         # The commanded trajectory runs from rest at the stroke's start to
         # the cruise speed at cruise[0], with input shaping off.
@@ -2408,7 +1990,7 @@ class PhaseCorrection:
             "tx_bytes": (tx_after - tx_before
                          if tx_before is not None and tx_after is not None
                          else None)})
-        return path
+        return capture.path
 
 
 def load_config(config):

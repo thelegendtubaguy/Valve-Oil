@@ -36,44 +36,17 @@ pub fn ending(state: JobState) -> (&'static str, Tone) {
 /// The two stats: (label, value, line under it).
 pub fn stats(s: &State, job: &Job) -> [(String, String, String); 2] {
     let meta = s.job_meta();
-    let slicer =
-        meta.and_then(|m| m.estimated_time).filter(|e| *e > 0.0).map_or(String::new(), |e| match s.language() {
-            crate::data::i18n::Language::Hungarian => {
-                format!("Szeletelő szerint {}", format::duration(e, s.language()))
-            }
-            crate::data::i18n::Language::English => format!("Slicer said {}", format::duration(e, s.language())),
-            crate::data::i18n::Language::French => format!("Trancheur : {}", format::duration(e, s.language())),
-            crate::data::i18n::Language::Russian => {
-                format!("По оценке слайсера: {}", format::duration(e, s.language()))
-            }
-            crate::data::i18n::Language::Chinese => {
-                format!("切片软件预估 {}", format::duration(e, s.language()))
-            }
-            crate::data::i18n::Language::Japanese => {
-                format!("スライサーの予測 {}", format::duration(e, s.language()))
-            }
-        });
+    let slicer = meta
+        .and_then(|m| m.estimated_time)
+        .filter(|e| *e > 0.0)
+        .map_or(String::new(), |e| say!(s.language(), "screen.slicer_said", time = format::duration(e, s.language())));
     let total = meta.and_then(|m| m.filament_total).filter(|t| *t > 0.0);
     let used = if job.filament_used > 0.0 { Some(job.filament_used) } else { total };
     let length = used.map_or("—".to_string(), |mm| {
         if mm < 1000.0 {
-            match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("{mm:.0} mm"),
-                crate::data::i18n::Language::English => format!("{mm:.0} mm"),
-                crate::data::i18n::Language::French => format!("{mm:.0} mm"),
-                crate::data::i18n::Language::Russian => format!("{mm:.0} мм"),
-                crate::data::i18n::Language::Chinese => format!("{mm:.0} mm"),
-                crate::data::i18n::Language::Japanese => format!("{mm:.0} mm"),
-            }
+            say!(s.language(), "flows.distance", mm = format_args!("{mm:.0}"))
         } else {
-            match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("{:.1} m", mm / 1000.0),
-                crate::data::i18n::Language::English => format!("{:.1} m", mm / 1000.0),
-                crate::data::i18n::Language::French => format!("{:.1} m", mm / 1000.0),
-                crate::data::i18n::Language::Russian => format!("{:.1} м", mm / 1000.0),
-                crate::data::i18n::Language::Chinese => format!("{:.1} m", mm / 1000.0),
-                crate::data::i18n::Language::Japanese => format!("{:.1} m", mm / 1000.0),
-            }
+            say!(s.language(), "screen.meters", mm = format_args!("{:.1}", mm / 1000.0))
         }
     });
     // The slicer's weight for the whole file, in proportion to what was used.
@@ -84,12 +57,8 @@ pub fn stats(s: &State, job: &Job) -> [(String, String, String); 2] {
     };
     let weight = grams.map_or(String::new(), |g| format::weight(g, s.language()));
     [
-        (
-            crate::data::i18n::text(s.language(), "Printing").into(),
-            format::duration(job.print_duration, s.language()),
-            slicer,
-        ),
-        (crate::data::i18n::text(s.language(), "Filament").into(), length, weight),
+        (s.language().text("Printing").into(), format::duration(job.print_duration, s.language()), slicer),
+        (s.language().text("Filament").into(), length, weight),
     ]
 }
 
@@ -194,27 +163,20 @@ impl Slip {
     }
 
     fn cause(&self, s: &State) -> String {
-        match s.language() {
-            Language::Hungarian => format!("{} motor lépésvesztése", self.motor),
-            Language::English => format!("{} motor lost steps", self.motor),
-            Language::French => format!("Le moteur {} a perdu des pas", self.motor),
-            Language::Russian => format!("Двигатель {} пропустил шаги", self.motor),
-            Language::Chinese => format!("{} 电机丢步", self.motor),
-            Language::Japanese => format!("{} モーターが脱調しました", self.motor),
-        }
+        say!(s.language(), "screen.motor_lost_steps", motor = self.motor)
     }
 
     pub fn status(&self, s: &State) -> String {
         let lang = s.language();
         if self.cancelled.is_none() {
-            return lang.select("Cancelling…", "Отмена печати…").into();
+            return lang.text("Cancelling…").into();
         }
         let outstanding =
             s.printer.get("vo_step_loss_monitor", "slipped_cycles").as_object().is_some_and(|axes| !axes.is_empty());
         if outstanding {
-            lang.select("Home X and Y before moving", "Требуется базирование X и Y").into()
+            lang.text("Home X and Y before moving").into()
         } else {
-            lang.select("Print cancelled", "Печать отменена").into()
+            lang.text("Print cancelled").into()
         }
     }
 
@@ -236,9 +198,9 @@ impl Slip {
         ui.push(Step::Box { r: Rect::new(x, r.y, 44., 44.), radius: 12., fill: t.bad_tint, ring: None });
         ui.push(Step::Icon { icon: Icon::TriangleAlert, x: x + 8., y: r.y + 7., size: 28., color: t.bad });
         let title = if self.cancelled.is_some() {
-            lang.select("Print cancelled automatically", "Печать отменена автоматически")
+            lang.text("Print cancelled automatically")
         } else {
-            lang.select("Cancelling print automatically", "Принтер отменяет печать")
+            lang.text("Cancelling print automatically")
         };
         line(ui, x + 56., 81., title, 21., BOLD, t.bad);
         line(ui, x + 56., 109., &self.filename, 16., SEMIBOLD, t.ink_2);
@@ -249,11 +211,11 @@ impl Slip {
         let down = |y: f32| 146. + (y - 146.) * k;
         line(ui, x, down(162.), &self.cause(s), 23., BOLD, t.ink);
         let (label, icon, next) = if page == SlipPage::Details {
-            let cycles = format!("{} {}", lang.select("Missed step cycles:", "Пропущено циклов:"), self.cycles);
+            let cycles = format!("{} {}", lang.text("Missed step cycles:"), self.cycles);
             let events = [
-                (self.started, lang.select("Print started", "Начало печати")),
+                (self.started, lang.text("Print started")),
                 (Some(self.slipped), cycles.as_str()),
-                (self.cancelled, lang.select("Printer cancelled the print", "Принтер отменил печать")),
+                (self.cancelled, lang.text("Printer cancelled the print")),
             ];
             for (i, (at, what)) in events.into_iter().enumerate() {
                 let Some(at) = at else { continue };
@@ -271,90 +233,29 @@ impl Slip {
                 ring: None,
             });
             if let Some(mm) = self.belt_mm {
-                let belt = match lang {
-                    Language::Hungarian => format!("Szíjelmozdulás: {mm:.1} mm"),
-                    Language::English => format!("Equivalent belt travel: {mm:.1} mm"),
-                    Language::French => format!("Déplacement de courroie équivalent : {mm:.1} mm"),
-                    Language::Russian => format!("Ход ремня: {mm:.1} мм").replace('.', ","),
-                    Language::Chinese => format!("等效皮带行程：{mm:.1} mm"),
-                    Language::Japanese => format!("ベルトの移動量に換算：{mm:.1} mm"),
-                };
+                let mm = format!("{mm:.1}");
+                let mm = if lang == Language::Russian { mm.replace('.', ",") } else { mm };
+                let belt = say!(lang, "screen.equivalent_belt_travel_mm", mm = mm);
                 line(ui, x + 12., down(320.), &belt, 17., SEMIBOLD, t.ink);
             }
-            line(
-                ui,
-                x + 12.,
-                down(346.),
-                lang.select("Actual toolhead shift unknown.", "Точное смещение головки неизвестно."),
-                17.,
-                400,
-                t.ink_2,
-            );
+            line(ui, x + 12., down(346.), lang.text("Actual toolhead shift unknown."), 17., 400, t.ink_2);
             (ui.tr("Back"), Icon::ArrowLeft, SlipPage::Result)
         } else {
-            line(
-                ui,
-                x,
-                down(201.),
-                lang.select("The printer lost the toolhead position.", "Принтер потерял положение головки."),
-                19.,
-                400,
-                t.ink_2,
-            );
-            line(
-                ui,
-                x,
-                down(226.),
-                lang.select("This print can't resume.", "Продолжить печать нельзя."),
-                19.,
-                400,
-                t.ink_2,
-            );
+            line(ui, x, down(201.), lang.text("The printer lost the toolhead position."), 19., 400, t.ink_2);
+            line(ui, x, down(226.), lang.text("This print can't resume."), 19., 400, t.ink_2);
             ui.push(Step::Box {
                 r: Rect::new(x, down(270.), r.w, down(381.) - down(270.)),
                 radius: 10.,
                 fill: t.inset,
                 ring: None,
             });
-            line(
-                ui,
-                x + 14.,
-                down(281.),
-                lang.select("Before moving the toolhead", "Перед перемещением головки"),
-                19.,
-                BOLD,
-                t.ink,
-            );
-            line(
-                ui,
-                x + 14.,
-                down(311.),
-                lang.select("Make sure the toolhead path is clear.", "Убедитесь, что путь головки свободен."),
-                17.,
-                400,
-                t.ink,
-            );
-            line(
-                ui,
-                x + 14.,
-                down(337.),
-                lang.select("Then home X and Y together.", "Затем выполните базирование X и Y."),
-                17.,
-                400,
-                t.ink,
-            );
-            (lang.select("Details", "Подробнее"), Icon::Info, SlipPage::Details)
+            line(ui, x + 14., down(281.), lang.text("Before moving the toolhead"), 19., BOLD, t.ink);
+            line(ui, x + 14., down(311.), lang.text("Make sure the toolhead path is clear."), 17., 400, t.ink);
+            line(ui, x + 14., down(337.), lang.text("Then home X and Y together."), 17., 400, t.ink);
+            (lang.text("Details"), Icon::Info, SlipPage::Details)
         };
         if self.cancelled.is_none() {
-            line(
-                ui,
-                x,
-                row.y + 14.,
-                lang.select("Wait for the printer to stop.", "Дождитесь остановки принтера."),
-                19.,
-                SEMIBOLD,
-                t.ink_2,
-            );
+            line(ui, x, row.y + 14., lang.text("Wait for the printer to stop."), 19., SEMIBOLD, t.ink_2);
             return;
         }
         let (left, right) = row.split_left((r.w - GAP) / 2., GAP);
@@ -425,14 +326,7 @@ fn idle_row(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
     let log = p.logs.get(&h.object);
     let doing = match log.and_then(|l| trend(&l.temps, target)) {
         Some(Trend::Holding) => ui.tr("Holding").to_string(),
-        Some(Trend::Eta(secs)) => match s.language() {
-            crate::data::i18n::Language::Hungarian => format!("Fűtés · {}", format::duration(secs, s.language())),
-            crate::data::i18n::Language::English => format!("Heating · {}", format::duration(secs, s.language())),
-            crate::data::i18n::Language::French => format!("Chauffe · {}", format::duration(secs, s.language())),
-            crate::data::i18n::Language::Russian => format!("Нагрев · {}", format::duration(secs, s.language())),
-            crate::data::i18n::Language::Chinese => format!("加热 · {}", format::duration(secs, s.language())),
-            crate::data::i18n::Language::Japanese => format!("加熱 · {}", format::duration(secs, s.language())),
-        },
+        Some(Trend::Eta(secs)) => say!(s.language(), "screen.heated_for", time = format::duration(secs, s.language())),
         Some(Trend::Rate(r)) if r < 0.0 => ui.tr("Cooling").to_string(),
         Some(Trend::Rate(_)) => ui.tr("Warming").to_string(),
         Some(Trend::Steady) => ui.tr("Steady").to_string(),

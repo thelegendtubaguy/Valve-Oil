@@ -15,7 +15,7 @@ use crate::data::job::Job;
 use crate::data::other_queues::{free, offered, OtherPrint, Picture};
 use crate::data::peers::{Paired, Stage, Take};
 use crate::data::state::State;
-use crate::data::{bed_dry, power_loss, print_queue, queue_text, schedule};
+use crate::data::{bed_dry, power_loss, print_queue, schedule};
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
 use crate::gfx::text::{baseline, TextStyle};
@@ -137,7 +137,7 @@ pub fn home_card(ui: &mut Ui<Action>, s: &State, r: Rect) -> bool {
     ui.push(Step::Box { r: well(bottom), radius: 12.0, fill: inset, ring: None });
     let key = (printer.printer.id.clone(), print.id.clone(), HOME_PICTURE);
     plate::image_in(ui, well(bottom), s.others.pictures.get(&key));
-    let waiting = queue_text::text(language, "other.waiting", &[("name", &printer.printer.name)]);
+    let waiting = say!(language, "queue.other.waiting", name = printer.printer.name);
     let style = TextStyle::new(14.0, SEMIBOLD);
     // The card has one print, and the queue has them all.
     let more = prints.len() > 1 || offered(s).len() > 1;
@@ -163,9 +163,9 @@ pub fn home_card(ui: &mut Ui<Action>, s: &State, r: Rect) -> bool {
     let runs = [(name.as_str(), title, ink, 0.0), (copies.as_str(), count, ink_3, 8.0)];
     widgets::text_runs(ui, x, baseline(y + label, lh(19.0), 19.0), &runs);
     widgets::text_fit(ui, x, y + label + lh(19.0), lh(14.0), &facts(print, language), small, ink_2, room);
-    let here = queue_text::text(language, "other.print_here", &[]);
+    let here = say!(language, "queue.other.print_here");
     let action = Action::Queue(QueueAct::PrintHere(printer.printer.id.clone(), print.id.clone()));
-    plate::answer(ui, button(bottom), ButtonKind::Primary, (Icon::Play, 17.0), &here, 15.0, action, true);
+    plate::answer(ui, button(bottom), ButtonKind::Primary, (Icon::Play, 17.0), here, 15.0, action, true);
     true
 }
 
@@ -205,10 +205,8 @@ pub fn draw_take(ui: &mut Ui<Action>, take: &Take, sending: bool) {
     widgets::card(ui, r);
     let inner = r.inset(pad);
     ui.push(Step::Icon { icon, x: inner.x, y: inner.y + (line - 24.0) / 2.0, size: 24.0, color });
-    for (i, text) in title.iter().enumerate() {
-        widgets::text(ui, inner.x + 36.0, inner.y + i as f32 * line, line, text, title_style, t.ink);
-    }
-    let mut y = inner.y + title_h + 16.0;
+    widgets::lines(ui, (inner.x + 36.0, inner.y), line, &title, title_style, t.ink);
+    let y = inner.y + title_h + 16.0;
     if copies {
         let style = TextStyle::new(17.0, BOLD);
         let percent = format!("{}%", take.percent);
@@ -217,10 +215,7 @@ pub fn draw_take(ui: &mut Ui<Action>, take: &Take, sending: bool) {
         let bar = Rect::new(inner.x, y + lh(17.0) / 2.0 - 5.0, inner.w - percent_w - 12.0, 10.0);
         widgets::bar(ui, bar, take.percent as f32 / 100.0);
     }
-    for text in &why {
-        widgets::text(ui, inner.x, y, lh(17.0), text, body, t.ink_2);
-        y += lh(17.0);
-    }
+    widgets::lines(ui, (inner.x, y), lh(17.0), &why, body, t.ink_2);
     if button {
         let at = Rect::new(inner.x, inner.bottom() - button_h, inner.w, button_h);
         let (text, act) = if failed { ("Close", QueueAct::CloseTake) } else { ("Cancel", QueueAct::StopTake) };

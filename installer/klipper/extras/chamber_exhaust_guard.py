@@ -35,6 +35,8 @@
 
 import logging
 
+from .vo_printer_state import printing
+
 CHECK_TIME = 1.0
 MARGIN = 1.0
 # Readings in a row on one side of the line before the guard acts on it.
@@ -53,7 +55,7 @@ class ChamberExhaustGuard:
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object("gcode")
-        self.check = self.heater = self.fan = self.print_stats = None
+        self.check = self.heater = self.fan = None
         self.sdcard = None
         self.quiet = None
         # stopping: a stop is queued and the fan hasn't reported 0 yet; QIDI's
@@ -70,7 +72,6 @@ class ChamberExhaustGuard:
     def _ready(self):
         self.fan = self.printer.lookup_object("fan_generic " + FAN, None)
         self.sdcard = self.printer.lookup_object("virtual_sdcard", None)
-        self.print_stats = self.printer.lookup_object("print_stats", None)
         self.quiet = self.printer.lookup_object("vo_quiet_hours", None)
         try:
             self.heater = self.printer.lookup_object("heaters").lookup_heater(
@@ -88,12 +89,6 @@ class ChamberExhaustGuard:
             return
         self.check = check
         self.reactor.register_timer(self._sample, self.reactor.NOW)
-
-    def _printing(self, eventtime):
-        if self.print_stats is None:
-            return False
-        # print_stats' status also works out the filament used.
-        return self.print_stats.state in ("printing", "paused")
 
     def _from_print_file(self):
         """True while the print file's own line (or a macro it called) runs."""
@@ -127,7 +122,7 @@ class ChamberExhaustGuard:
     def _sample(self, eventtime):
         if self.printer.is_shutdown():
             return self.reactor.NEVER
-        if self.stopped and not self._printing(eventtime):
+        if self.stopped and not printing(self.printer):
             self.stopped = False
         temp, target = self.heater.get_temp(eventtime)
         speed = self.fan.get_status(eventtime).get("speed", 0.)
@@ -151,7 +146,7 @@ class ChamberExhaustGuard:
                               " exhaust fan")
             self.stopping = False
             return
-        self.stopped = self._printing(self.reactor.monotonic())
+        self.stopped = printing(self.printer)
         message = ("WARNING: Exhaust fan turned off. The chamber is at"
                    " %.0f°C against its %.0f°C target and isn't keeping up;"
                    " if it stays more than %.0f°C below for long, Klipper"

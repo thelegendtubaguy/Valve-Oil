@@ -14,7 +14,6 @@ use crate::data::hotends;
 use crate::data::measured::{self, Advance, MaxFlow, OBJECT};
 use crate::data::qbox;
 use crate::data::state::State;
-use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
 use crate::gfx::text::{baseline, TextStyle};
@@ -195,31 +194,32 @@ pub fn call(s: &State, view: &MeasureView, ask: Ask) -> Option<Call> {
 /// The confirmation: question, what happens, and the button that does it.
 pub fn question(s: &State, view: &MeasureView, ask: Ask) -> (String, String, &'static str) {
     let language = s.language();
-    let tr = |text: &'static str| crate::data::i18n::text(language, text);
+    let tr = |text: &'static str| language.text(text);
     let filament = loaded(s);
     let (name, temp) = filament.as_ref().map_or((String::new(), 0), |f| (f.name.clone(), temp(s, view, f)));
     match ask {
         Ask::Measure(kind) => (
-            tr("Measure {name}?").replace("{name}", &name),
-            tr(match kind {
-                Kind::Advance => "The printer homes X and Y, heats the nozzle to {temp} °C, and extrudes about 2 g of filament down the waste chute. This takes about 7 minutes.",
-                Kind::Flow => "The printer homes X and Y, heats the nozzle to {temp} °C, and extrudes about 2 g of filament down the waste chute. This takes about 5 minutes.",
-            })
-            .replace("{temp}", &temp.to_string()),
+            say!(language, "tune.filament.confirm_title", name = name),
+            match kind {
+                Kind::Advance => say!(language, "tune.filament.confirm_advance", temp = temp),
+                Kind::Flow => say!(language, "tune.filament.confirm_flow", temp = temp),
+            },
             "Measure",
         ),
         Ask::Remove => (
-            tr("Remove {name}?").replace("{name}", &{
+            {
                 let hotend = hotends::fitted(&s.printer, language).map(|h| h.label(language));
-                [Some(name), hotend].into_iter().flatten().collect::<Vec<_>>().join(" · ")
-            }),
+                let name = [Some(name), hotend].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                say!(language, "control.macros.remove_title", name = name)
+            },
             filament.map_or(String::new(), |f| {
                 let advance = f.advance.map(|_| {
                     tr("Prints with this filament use pressure advance from the print file until you measure it again.")
                 });
-                let flow = f.flow.filter(|flow| !flow.least).map(|_| {
-                    tr("Prints with this filament aren't slowed to its max flow until you measure it again.")
-                });
+                let flow = f
+                    .flow
+                    .filter(|flow| !flow.least)
+                    .map(|_| tr("Prints with this filament aren't slowed to its max flow until you measure it again."));
                 advance.into_iter().chain(flow).collect::<Vec<_>>().join(" ")
             }),
             "Remove",
@@ -243,12 +243,7 @@ const BUTTON_H: f32 = 48.0;
 
 /// The top bar: Back, the page's name, and the hotend that's measured with.
 pub fn title(ui: &mut Ui<Action>, s: &State, r: Rect) {
-    let ink = ui.theme.ink;
-    let back = Rect::new(r.x, r.center_y() - 19.0, 44.0, 38.0);
-    let label = Label::new("", 16.0).icon(Icon::ArrowLeft, 20.0);
-    widgets::button(ui, back, ButtonKind::Plain, label, Action::Settings(SettingsAct::Back), true);
-    let (x, style) = (back.right() + 8.0, TextStyle::new(19.0, BOLD));
-    widgets::text(ui, x, r.center_y() - lh(19.0) / 2.0, lh(19.0), ui.tr("Filament"), style, ink);
+    widgets::back_title(ui, r, ui.tr("Filament"), "", Action::Settings(SettingsAct::Back));
     super::hotend::entry(ui, s, r.right(), r.center_y());
 }
 
@@ -261,16 +256,6 @@ fn stage(s: &State) -> &'static str {
         "finishing" => "Finishing",
         _ => "Measuring",
     }
-}
-
-/// Wrapped lines from `y`, and where they end.
-fn lines(ui: &mut Ui<Action>, at: (f32, f32, f32), text: &str, style: TextStyle, color: Color, most: usize) -> f32 {
-    let ((x, mut y, w), height) = (at, lh(style.size));
-    for line in widgets::wrap(ui, text, &style, w, most) {
-        widgets::text(ui, x, y, height, &line, style, color);
-        y += height;
-    }
-    y
 }
 
 pub fn draw(ui: &mut Ui<Action>, s: &State, view: &MeasureView) {
@@ -292,7 +277,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &MeasureView) {
         let count = widgets::wrap(ui, text, &style, rest.w - 2.0 * PAD, 4).len() as f32;
         let (notice, below) = rest.split_top(count * lh(style.size) + 14.0, GAP);
         widgets::rounded(ui, notice, 10.0, warn_tint);
-        lines(ui, (notice.x + PAD, notice.y + 7.0, notice.w - 2.0 * PAD), text, style, warn, 4);
+        widgets::para(ui, (notice.x + PAD, notice.y + 7.0, notice.w - 2.0 * PAD), text, style, warn, 4);
         rest = below;
     }
     let (left, right) = rest.split_left((rest.w - GAP) / 2.0, GAP);
@@ -308,7 +293,7 @@ fn hero(ui: &mut Ui<Action>, s: &State, view: &MeasureView, r: Rect, filament: O
     let Some(filament) = filament else {
         let style = TextStyle::new(17.0, SEMIBOLD);
         let y = r.center_y() - lh(17.0) / 2.0;
-        lines(ui, (r.x + PAD, y, r.w - 2.0 * PAD), ui.tr("Load a filament to measure it."), style, ink_2, 1);
+        widgets::para(ui, (r.x + PAD, y, r.w - 2.0 * PAD), ui.tr("Load a filament to measure it."), style, ink_2, 1);
         return;
     };
     let b = qbox::derive(&s.printer);
@@ -336,8 +321,7 @@ fn hero(ui: &mut Ui<Action>, s: &State, view: &MeasureView, r: Rect, filament: O
         widgets::button(ui, less, ButtonKind::Plain, Label::new("−", 24.0), action(Act::Step(false)), temp > TEMP.0);
         widgets::button(ui, more, ButtonKind::Plain, Label::new("+", 24.0), action(Act::Step(true)), temp < highest(s));
         let (value, style) = (format!("{temp} °C"), TextStyle::new(21.0, BOLD));
-        let at = side.center_x() - ui.measure(&value, &style) / 2.0;
-        widgets::text(ui, at, side.center_y() - lh(21.0) / 2.0, lh(21.0), &value, style, ink);
+        widgets::text_center(ui, (side.center_x(), side.center_y() - lh(21.0) / 2.0), lh(21.0), &value, style, ink);
         right = side.x - GAP;
     }
     if can && filament.key.is_some() {
@@ -353,7 +337,7 @@ fn hero(ui: &mut Ui<Action>, s: &State, view: &MeasureView, r: Rect, filament: O
     // A long name takes a second line in place of the label over it.
     if ui.measure(&filament.name, &style) + pill_w > w {
         let count = widgets::wrap(ui, &filament.name, &style, w, 2).len() as f32;
-        lines(ui, (x, r.center_y() - count * lh(21.0) / 2.0, w), &filament.name, style, ink, 2);
+        widgets::para(ui, (x, r.center_y() - count * lh(21.0) / 2.0, w), &filament.name, style, ink, 2);
         return;
     }
     let y = r.center_y() - (lh(12.5) + 4.0 + lh(21.0)) / 2.0;
@@ -383,7 +367,7 @@ fn panel(ui: &mut Ui<Action>, r: Rect, kind: Kind, temp: Option<Option<i64>>, ca
         inner.w,
     );
     inner = inner.split_top(lh(17.0), 0.0).1;
-    let at = temp.flatten().map(|t| ui.tr("Measured at {temp} °C").replace("{temp}", &t.to_string()));
+    let at = temp.flatten().map(|t| say!(ui.locale(), "screen.measured_at_c", temp = t));
     if !can && at.is_none() {
         return inner;
     }
@@ -403,7 +387,7 @@ fn panel(ui: &mut Ui<Action>, r: Rect, kind: Kind, temp: Option<Option<i64>>, ca
         // On one line at VO UI's size where it takes two at the VO screen's.
         let style = widgets::one_line(ui, &at, TextStyle::new(14.0, 400), w);
         let count = widgets::wrap(ui, &at, &style, w, 2).len() as f32;
-        lines(ui, (foot.x, foot.center_y() - count * lh(style.size) / 2.0, w), &at, style, ink_2, 2);
+        widgets::para(ui, (foot.x, foot.center_y() - count * lh(style.size) / 2.0, w), &at, style, ink_2, 2);
     }
     body
 }
@@ -432,8 +416,7 @@ fn unmeasured(ui: &mut Ui<Action>, r: Rect, kind: Kind, hint: Option<&str>) {
     charts::ghost(ui, Rect { y, ..chart }, kind == Kind::Flow);
     y += chart.h + 14.0;
     for (text, style, color) in title.iter().map(|l| (l, style, ink)).chain(hint.iter().map(|l| (l, small, ink_2))) {
-        let x = r.center_x() - ui.measure(text, &style) / 2.0;
-        widgets::text(ui, x, y, lh(style.size), text, style, color);
+        widgets::text_center(ui, (r.center_x(), y), lh(style.size), text, style, color);
         y += lh(style.size);
     }
 }
@@ -451,7 +434,7 @@ fn advance_card(ui: &mut Ui<Action>, s: &State, r: Rect, own: Option<&Advance>, 
     } else {
         ("Pressure advance in the print file is used.", ink_2)
     };
-    let y = lines(ui, (body.x, body.y, body.w), ui.tr(line), TextStyle::new(14.0, SEMIBOLD), color, 2) + 6.0;
+    let y = widgets::para(ui, (body.x, body.y, body.w), ui.tr(line), TextStyle::new(14.0, SEMIBOLD), color, 2) + 6.0;
     let chart = Rect::new(body.x, y, body.w, body.bottom() - y);
     let advance = s.printer.num("extruder", "pressure_advance");
     charts::curve(ui, chart, &own.curve, advance, measured::flow_now(s));
@@ -482,7 +465,7 @@ fn flow_card(ui: &mut Ui<Action>, r: Rect, own: Option<&MaxFlow>, can: bool) {
     };
     widgets::text_runs(ui, x, baseline(top, size * 1.1, size), &runs);
     let y = if charted { body.y + 6.0 } else { top + size * 1.1 };
-    let y = lines(ui, (body.x, y, body.w), text, hint, ink_2, 3) + 6.0;
+    let y = widgets::para(ui, (body.x, y, body.w), text, hint, ink_2, 3) + 6.0;
     if charted {
         let chart = Rect::new(body.x, y, body.w, body.bottom() - y);
         charts::force(ui, chart, &own.forces, Some(own.held), true);
@@ -541,7 +524,7 @@ pub fn during_print(ui: &mut Ui<Action>, r: Rect, s: &State, skipping: bool) {
     widgets::button(ui, button, ButtonKind::Plain, label, action(Act::Stop), !skipping);
     let w = button.x - inner.x - 14.0;
     let name = s.printer.get(OBJECT, "filament")["name"].as_str().unwrap_or("").to_string();
-    let title = ui.tr("Measuring {name}").replace("{name}", &name);
+    let title = say!(ui.locale(), "home.job.measuring_filament", name = name);
     let y = inner.y - 5.0;
     widgets::text_fit(ui, inner.x, y, lh(16.0), &title, TextStyle::new(16.0, BOLD), ink, w);
     let doing = doing(ui, s);

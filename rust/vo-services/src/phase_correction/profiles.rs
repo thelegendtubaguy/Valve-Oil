@@ -11,8 +11,8 @@ use serde_json::{json, Map, Value};
 use vo_common::pyjson;
 
 use super::models::{Point, Tables, NSPD};
-use super::num::{round_even, significant};
-use super::write_atomic;
+use super::num::significant;
+use crate::tuning::write_text;
 
 pub const PROFILE_VERSION: u64 = 2;
 /// rad: 25 µm at a 0.8 mm electrical period
@@ -65,7 +65,7 @@ pub fn continuous(points: Vec<Point>) -> Vec<Point> {
         .into_iter()
         .map(|[v, m, mut p]| {
             if let Some(q) = prev {
-                p += 2.0 * std::f64::consts::PI * round_even((q - p) / (2.0 * std::f64::consts::PI));
+                p += 2.0 * std::f64::consts::PI * f64::round_ties_even((q - p) / (2.0 * std::f64::consts::PI));
             }
             prev = Some(p);
             [v, m, p]
@@ -208,7 +208,7 @@ fn tables_of(profile: &Value) -> Option<Value> {
     Some(json!(out))
 }
 
-/// `backup_previous` and `write_atomic`: keeps the profile at `path` as `profile.prev.json` unless its tables are the
+/// `backup_previous` and upstream's `write_atomic`: keeps the profile at `path` as `profile.prev.json` unless its tables are the
 /// same, then writes the new one.
 pub fn save(path: &Path, profile: &Value) -> Result<(), String> {
     let old = std::fs::read(path)
@@ -216,13 +216,13 @@ pub fn save(path: &Path, profile: &Value) -> Result<(), String> {
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
     if let Some(old) = old {
         if tables_of(&old) != tables_of(profile) {
-            write_atomic(
+            write_text(
                 &path.with_file_name("profile.prev.json"),
-                &pyjson::dumps_indented(&old, 1, false),
+                pyjson::dumps_indented(&old, 1, false),
             )?;
         }
     }
-    write_atomic(path, &pyjson::dumps_indented(profile, 1, false))
+    write_text(path, pyjson::dumps_indented(profile, 1, false))
 }
 
 #[cfg(test)]

@@ -45,29 +45,11 @@
 # false and recovery is off. On printers without QIDI's closed-loop drivers it
 # does nothing.
 
-import importlib
-import importlib.util
 import logging
 import os
-import sys
 import time
 
-
-def _shared(name):
-    """Valve Oil's shared module installed beside this one as vo_<name>.py:
-    extras.vo_<name> in Klipper, else the source file next to this one (the
-    tests load this file on its own)."""
-    if __package__:
-        return importlib.import_module("%s.vo_%s" % (__package__, name))
-    key = "vo_" + name
-    if key not in sys.modules:
-        folder = os.path.dirname(os.path.abspath(__file__))
-        spec = importlib.util.spec_from_file_location(
-            key, os.path.join(folder, name + ".py"))
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        sys.modules[key] = module
-    return sys.modules[key]
+from . import vo_mainboard_ram as mainboard_ram
 
 ENABLE_VARIABLE = "vo_step_loss_monitor"
 RECOVERY_VARIABLE = "vo_step_loss_recovery"
@@ -89,6 +71,10 @@ POLL_INTERVAL = 0.25
 CONFIRM_GAP = 0.1
 REPLY_TIMEOUT = 0.5
 IDLE_INTERVAL = 1.0
+# While the monitor is off, the mainboard's counts are only logged and are
+# read this often, as each read holds Klipper's main loop until the answer
+# comes. The mainboard keeps the counts, so no slip is missed.
+OFF_INTERVAL = 1.0
 # How long VO_STEP_LOSS_CORRECT waits, once the toolhead stops, for
 # CONFIRM_READS fresh reads of each motor.
 SETTLE_TIMEOUT = 5.0
@@ -167,7 +153,7 @@ class MainboardDetector:
     def read(self, name):
         """(position error in counts, moves the motor didn't turn for)"""
         if self.ram is None:
-            ram = _shared("mainboard_ram").reader(self.printer, self.mcu)
+            ram = mainboard_ram.reader(self.printer, self.mcu)
             if (ram.word(self.STATE), ram.word(self.STATE + 4)) != (
                     self.MAGIC, self.VERSION):
                 raise ValueError("no step loss counts in the mainboard")
@@ -208,6 +194,8 @@ class StepLossMonitor:
         self.stopped = set()
         # Whether the mainboard's last read got no answer.
         self.unread = False
+        # When the mainboard is read next while the monitor is off.
+        self.off_read = 0.
         self.over = {}
         # Send times of each motor's last read within the threshold and of
         # its first read over it.
@@ -373,11 +361,7 @@ class StepLossMonitor:
     def _at_rest(self, start, end):
         if self.motion_report is None:
             return False
-        # Klipper 0.14 renamed motion_report's trapqs to dtrapqs.
-        trapqs = getattr(self.motion_report, "dtrapqs", None)
-        if trapqs is None:
-            trapqs = getattr(self.motion_report, "trapqs", {})
-        trapq = trapqs.get("toolhead")
+        trapq = self.motion_report.dtrapqs.get("toolhead")
         if trapq is None:
             return False
         for eventtime in (start, end):
@@ -515,6 +499,12 @@ class StepLossMonitor:
     def _poll_detector(self, eventtime):
         self.underrun_reads = []
         baseline = self.baseline
+        # A new baseline is read right away, and so are the counts once the
+        # monitor is turned on.
+        if eventtime < self.off_read and len(baseline) == len(STEPPERS) \
+                and not self._enabled():
+            return eventtime + POLL_INTERVAL
+        self.off_read = eventtime + OFF_INTERVAL
         for name in STEPPERS:
             sent = self.reactor.monotonic()
             try:

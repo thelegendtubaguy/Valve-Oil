@@ -37,13 +37,13 @@ sizes. Add a fixture for each new screen or state.
 ## How a screen is written
 
 A screen is a function from the state (`src/data/state.rs`) to a frame. It lays out `Rect`s in CSS pixels, the
-mockups' units, inside `screens::frame::CONTENT`, and records VO UI's components from `src/ui/widgets.rs` into a
-`Ui`: `card`, `button` (plain, primary, danger, chosen), `estop`, `pill`, `section_label`, `rail_item`, `bar`,
-`spool`, `spark`, `confirm`, and text placed in CSS line boxes (`text`, `text_fit`, `text_right`, `text_runs`,
-`wrap`). Untouched text gets Tailwind's line height of 1.5 (`widgets::lh`); `leading-tight` and `leading-none` are
-1.25 and 1. Colors come from `ui.theme`, VO UI's dark theme with the printer's accent. Larger components have their
-own files in `src/ui/`: `keypad`, `keyboard`, `picker`, `segments` (tabs in the top bar), `slider`, `toast`, and
-`toggle`.
+mockups' units, inside `screens::frame::CONTENT`, and records VO UI's components from `src/ui/widgets.rs` into a `Ui`:
+`card`, `button` (plain, primary, danger, chosen), `estop`, `pill`, `section_label`, `rail_item`, `bar`, `spool`,
+`spark`, `confirm`, `back_title`, `stepper`, and text placed in CSS line boxes (`text`, `text_fit`, `text_right`,
+`text_center`, `text_runs`, `para`). Untouched text gets Tailwind's line height of 1.5 (`widgets::lh`);
+`leading-tight` and `leading-none` are 1.25 and 1. Colors come from `ui.theme`, VO UI's dark theme with the printer's
+accent. Larger components have their own files in `src/ui/`: `keypad`, `keyboard`, `picker`, `segments` (tabs in the
+top bar), `slider`, `toast`, and `toggle`.
 
 A screen that keeps something of its own while it shows, such as Control's step size, an open keypad, or a target
 waiting for taps to stop, keeps it in `View` (Control's is `screens::control::ControlView`) and gets its own
@@ -66,26 +66,19 @@ that changes costs the printer a message, and the screen a frame, though Klipper
 update makes one frame, with the charts' sample (`src/app/pace.rs`), while a touch's comes at once. An object only one page needs, such as the
 toolhead's position on Objects, goes in `Printer::extra` while that page shows and comes out after. While the screen
 sleeps, `Printer::asleep` keeps only what wakes it, what standby acts on, and what its screensaver shows (`ASLEEP`).
+A fixture, and a test that uses `Printer::merge` or `set_settings`, drops what isn't in these lists or in `SETTINGS`, the
+configuration sections kept, so a missing field fails its test.
 `App::subscription_tick` sends a subscription that adds objects at once, and one that drops some after a second and
 twice, since QIDI's Moonraker builds Klipper's subscription with this connection's previous one still in it.
 
-Text Valve Oil writes comes in English, French, Hungarian, Russian, Simplified Chinese, and Japanese through `Language::select`
-(`src/data/i18n.rs`) and its French, Chinese, and Japanese tables (`src/data/i18n_fr.rs`, `src/data/i18n_zh.rs`,
-`src/data/i18n_ja.rs`). French, Hungarian, Chinese, and Japanese are tables keyed by the English text, so new English text needs an entry there or it shows in English.
-Both use the terms in `ui/src/i18n/GLOSSARY.md`, as VO UI does, so "Box" stays "Box". Each character is drawn in
-Montserrat when it has the glyph and otherwise in a Noto Sans SC subset (`scripts/fonts/NotoSansSC-VF.ttf`), as a
-browser falls back between fonts. The subset holds the common Chinese characters (`THIRD_PARTY_NOTICES.md` says how
-it is made). An M PLUS 1 subset (`scripts/fonts/MPLUS1-VF.ttf`) gives Japanese its kana and kanji: it comes before
-Noto while the screen is in Japanese and after it otherwise. A test fails when the VO screen's source or those
-messages of VO UI's use a character no font has, so the subset is made
-again with it. Measure and fit text in the language it is drawn in, and add a
-`-ru`, `-hu`, `-zh`, or `-ja` fixture (`"language": "ru"`) for a screen whose labels might not fit
-in that language. Every fixture's layout test runs in all five.
-
-The print queue's wording isn't in those tables. `src/data/queue_text.rs` reads it from VO UI's own messages,
-`ui/src/i18n/locales/<language>/queue.json`, so both say the same. `src/data/history_text.rs` reads the History tab's from
-`history.json`, and the slicer data's names from `files.json`. `src/data/lubricate.rs` reads Control → Lubricate's from
-`lubricate.json`.
+Text Valve Oil writes comes in English, French, Hungarian, Russian, Simplified Chinese, and Japanese ("Translations"
+below), so "Box" stays "Box". Each character is drawn in Montserrat when it has the glyph and otherwise in a Noto Sans
+SC subset (`scripts/fonts/NotoSansSC-VF.ttf`), as a browser falls back between fonts. The subset holds the common
+Chinese characters (`THIRD_PARTY_NOTICES.md` says how it is made). An M PLUS 1 subset (`scripts/fonts/MPLUS1-VF.ttf`)
+gives Japanese its kana and kanji: it comes before Noto while the screen is in Japanese and after it otherwise. A test
+fails when the VO screen's source or messages use a character no font has, so the subset is made again with it. Measure
+and fit text in the language it is drawn in, and add a `-ru`, `-hu`, `-zh`, or `-ja` fixture (`"language": "ru"`) for a
+screen whose labels might not fit in that language. Every fixture's layout test runs in every language.
 
 Prints' tabs are Files, Folders, Queue, History, Share, and USB, in that order (`screens::files::title`). Queue shows on a
 printer that keeps one, Share while a share is set up and the printer is free, and USB while a drive is in. They have to
@@ -102,6 +95,29 @@ history (kept current by Moonraker's history notices), each file's slicer time f
 listing of up to 300 files and folders, and the queued files' metadata, with the few pictures Home shows of them. Prints
 queued on paired printers (`src/data/other_queues.rs`) are held only while Home, the Queue tab, or their print options show
 them, with only the pictures on the screen.
+
+## Translations
+
+The screen says most things in VO UI's words and takes them from VO UI's own messages
+(`ui/src/i18n/locales/<language>/`), so a fix there changes both. What only the screen says is in
+`locales/<language>.json`, in the same form: nested keys, `{{values}}` inside whole sentences, and the terms in
+`ui/src/i18n/GLOSSARY.md`. Translations and fixes to them are welcome as pull requests.
+
+- Messages under `screen` in `locales/<language>.json` are the screen's own, the same keys in every language.
+- The rest have a VO UI message's key and give one language the screen's words in place of VO UI's, such as a shorter
+  one. Take such a line out to say what VO UI says.
+- `locales/vo-ui.json` lists the VO UI messages the source has in English.
+
+In the source, `ui.tr("Cool down")` or `language.text("Cool down")` finds a message by its English. A message with
+values goes by its key, as `say!(language, "files.share.copying", name = file)` does, and so does one whose English
+another message has too. `language.plural` picks the form for a count. For new text, look for it in VO UI's messages
+first. Name its key in `say!`, or list the key in `locales/vo-ui.json`. If VO UI doesn't say it, add it to every
+`locales/<language>.json`.
+
+`build.rs` packs all of it into the program, so nothing is read or kept while the screen runs. The build fails on a
+message a language doesn't have, on two messages with the same English, and on a line that says what VO UI says
+already. `src/data/i18n.rs`'s tests fail on a message nothing shows, on text without a message, and on `{{values}}`
+that differ between languages.
 
 ## Measuring on a printer
 

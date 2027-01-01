@@ -235,7 +235,7 @@ class Printer:
         self.objects = {
             "gcode": self.gcode,
             "toolhead": self.toolhead,
-            "motion_report": Status(trapqs={"toolhead": self.trapq}),
+            "motion_report": Status(dtrapqs={"toolhead": self.trapq}),
             "mcu": Status(estimated_print_time=lambda t: t),
             "print_stats": self.print_stats,
             "print_stats_manager": self.status_manager,
@@ -653,14 +653,23 @@ class MainboardDetectorTest(unittest.TestCase):
         printer.mainboard.count("y", 1)
         return printer
 
+    def test_every_build_of_the_mainboards_firmware_is_read(self) -> None:
+        for build in (1, 2):
+            with self.subTest(build=build):
+                printer = self.printer(version="02.01.01.110-valve-oil.%d" % build, enabled=True)
+                printer.reads(None, 2)
+                printer.mainboard.count("x", -9, 2)
+                printer.read(None)
+                self.assertEqual(printer.gcode.scripts, ["PAUSE"])
+
     def test_a_slip_is_only_logged_until_the_monitor_is_turned_on(self) -> None:
         printer = self.printer()
         printer.reads(None, 4)
         with self.assertLogs(level=logging.INFO) as logs:
             printer.mainboard.count("x", -7, 2)
-            printer.reads(None, 3)
+            printer.reads(None, 5)
             printer.mainboard.count("y", 1, 1)
-            printer.reads(None, 3)
+            printer.reads(None, 5)
         slips = [record.getMessage() for record in logs.records]
         self.assertEqual(len(slips), 2, slips)
         self.assertIn("stepper_x motor slipped 1 step cycle (0.8 mm of belt)", slips[0])
@@ -670,6 +679,34 @@ class MainboardDetectorTest(unittest.TestCase):
         status = printer.monitor.get_status()
         self.assertEqual((status["available"], status["enabled"], status["slipped_cycles"], status["message"]),
                          (True, False, {}, None))
+
+    def test_off_the_mainboard_is_asked_once_a_second_and_on_at_every_poll(self) -> None:
+        """Each read holds Klipper's main loop. Off, a home's new counts are still the baseline at once, and turned on
+        between two of the reads, the next poll reads, so it notices no slip later than one that was always on."""
+        printer = self.printer()
+        asked = []
+        printer.mainboard.on_read = lambda: asked.append(printer.reactor.now)
+        printer.reads(None, 1)
+        start = printer.reactor.now
+        while printer.reactor.now < start + 10.:
+            printer.read(None)
+        self.assertEqual(sorted(set(asked)), [start + second for second in range(11)])
+        printer.home()
+        printer.mainboard.count("x", -12, 5)
+        printer.read(None)
+        self.assertEqual(asked[-1], printer.reactor.now)
+        with self.assertNoLogs(level=logging.INFO):
+            printer.reads(None, 5)
+        printer.objects["save_variables"].allVariables["vo_step_loss_monitor"] = 1
+        printer.mainboard.count("x", -13, 5)
+        printer.read(None)
+        self.assertEqual(printer.gcode.scripts, ["PAUSE"])
+        self.assertIn("slipped 1 step cycle", printer.gcode.console[0])
+        asked.clear()
+        start = printer.reactor.now
+        while printer.reactor.now < start + 2.:
+            printer.read(None)
+        self.assertEqual(sorted(set(asked)), [start + quarter / 4. for quarter in range(1, 9)])
 
     def test_turned_on_a_slip_pauses_the_print_and_warns_until_rehomed(self) -> None:
         printer = self.printer(enabled=True)

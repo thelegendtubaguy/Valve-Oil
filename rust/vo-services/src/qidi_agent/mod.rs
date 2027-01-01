@@ -4,13 +4,12 @@
 //! - the Moonraker extension agent QIDI's components call, under the app's own name and QIDI's firmware version,
 //!   answering the app's methods in its result shapes;
 //! - the print state power-loss resume reads, written as the app writes it ([`print_state`]);
-//! - resuming a print after the Klipper errors the app resumes from ([`resume`]);
+//! - restarting Klipper after the errors the app resumes a print from, and offering the resume ([`resume`]);
 //! - saving box_count;
 //! - the error list ([`errors`]), the print file list and statistics and the official filament list ([`files`]), and
 //!   LAN discovery ([`lan`]);
-//! - the plate thumbnails of .gcode.3mf files under printer_data/gcodes/.thumbs, where QIDI's Moonraker names them
-//!   ([`thumbnails`]);
-//! - and, not one of the app's duties, keeping the camera capturing every frame for a timelapse ([`camera_keeper`]).
+//! - and the plate thumbnails of .gcode.3mf files under printer_data/gcodes/.thumbs, where QIDI's Moonraker names them
+//!   ([`thumbnails`]).
 //!
 //! The app's QIDI cloud work, its P2P remote access, and its decryption of the cloud account for QIDI's MQTT component
 //! are done by nothing, since Valve Oil keeps the printer off QIDI's servers. So is the
@@ -22,7 +21,6 @@
 //! Moonraker's notifications are taken one at a time on the connection's reader thread, holding [`Inner`], as the
 //! Python agent took them on its event loop. Whatever they lead to that waits for Moonraker runs on another thread.
 
-mod camera_keeper;
 mod errors;
 pub(crate) mod files;
 mod lan;
@@ -36,7 +34,7 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
-use vo_common::{clock, paths, signals};
+use vo_common::{clock, lock, paths, signals};
 use vo_moonraker::rpc::{self, Connection, RpcError};
 
 const FIRMWARE_MANIFEST: &str = "/home/qidi/update/firmware_manifest.json";
@@ -104,14 +102,13 @@ fn usb_box_count() -> i64 {
 /// The Klipper objects and fields the agent follows. Each part asks for its own, and Moonraker gets their union, each
 /// object's fields sorted, in the order the parts were set up.
 fn subscribed() -> Map<String, Value> {
-    let parts: [&[(&str, &[&str])]; 7] = [
+    let parts: [&[(&str, &[&str])]; 6] = [
         print_state::OBJECTS,
         resume::OBJECTS,
         &[("save_variables", &["variables"])],
         errors::OBJECTS,
         errors::BOARD_OBJECTS,
         lan::OBJECTS,
-        camera_keeper::OBJECTS,
     ];
     let mut objects: Vec<(&str, Vec<&str>)> = Vec::new();
     for part in parts {
@@ -142,7 +139,6 @@ pub struct Inner {
     print_state: print_state::Recorder,
     resume: resume::Watch,
     errors: errors::Errors,
-    keeper: camera_keeper::Keeper,
     /// Moonraker connected since the SSDP sender last took its values.
     ssdp_stale: bool,
 }
@@ -177,14 +173,11 @@ impl std::fmt::Display for NotConnected {
 
 impl Agent {
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.inner)
     }
 
     fn connection(&self) -> Option<Connection> {
-        self.connection
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        lock(&self.connection).clone()
     }
 
     pub fn connected(&self) -> bool {
@@ -218,21 +211,18 @@ impl Agent {
 
     /// Send an error list event to every Moonraker client, after those before it.
     fn send_event(&self, event: &'static str, entry: Map<String, Value>) {
-        let _ = self
-            .events
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .send((event, entry));
+        let _ = lock(&self.events).send((event, entry));
     }
 
     /// Write a record's print_state rows, after those before them.
-    fn write_print_state(&self, rows: Vec<(&'static str, String)>) {
+    fn write_print_state(&self, rows: Vec<Row>) {
         self.writes.push(rows);
     }
 
     // ---- Moonraker's side --------------------------------------------------------------------------------------
 
     fn status_update(self: &Arc<Self>, inner: &mut Inner, changes: &Map<String, Value>) {
+        let print_before = inner.print_state().map(str::to_string);
         for (name, fields) in changes {
             match fields {
                 Value::Object(fields) => {
@@ -252,9 +242,8 @@ impl Agent {
             }
         }
         print_state::update(self, inner, changes);
-        resume::update(self, inner, changes);
+        resume::update(self, inner, print_before.as_deref(), changes);
         errors::status_update(self, inner, changes);
-        camera_keeper::status_update(self, inner, changes);
     }
 
     /// Keep [`NOTIFICATIONS`] in step with the methods taken here.
@@ -268,11 +257,7 @@ impl Agent {
             }
             "notify_klippy_ready" => {
                 self.lock().klippy_state = Some("ready".into());
-                let agent = Arc::clone(self);
-                thread::spawn(move || agent.subscribe());
-                // box_count is saved with each Klipper start.
-                let agent = Arc::clone(self);
-                thread::spawn(move || agent.save_box_count());
+                self.subscribe();
             }
             "notify_klippy_shutdown" => self.lock().klippy_state = Some("shutdown".into()),
             "notify_klippy_disconnected" => self.lock().klippy_state = Some("disconnected".into()),
@@ -285,10 +270,6 @@ impl Agent {
                 self.thumbnails.file_change(params.as_ref());
                 let mut inner = self.lock();
                 errors::file_change(self, &mut inner, params.as_ref());
-            }
-            "notify_timelapse_event" => {
-                let agent = Arc::clone(self);
-                thread::spawn(move || camera_keeper::refresh(&agent));
             }
             _ => {}
         }
@@ -307,20 +288,41 @@ impl Agent {
         }
     }
 
-    fn subscribe(self: &Arc<Self>) {
+    /// Follow Klipper's status, then save box_count, whose saved value comes with it. The answer is taken on the
+    /// reader thread, in order with the updates after it. The receiver hears once it was taken, or that it won't be.
+    fn subscribe(self: &Arc<Self>) -> mpsc::Receiver<()> {
+        let (taken, done) = mpsc::channel();
+        let Some(connection) = self.connection() else {
+            return done;
+        };
+        let agent = Arc::clone(self);
         let objects = Value::Object(subscribed());
-        match self.call("printer.objects.subscribe", Some(json!({"objects": objects}))) {
-            Ok(result) => {
-                let status = match result.get("status") {
-                    Some(Value::Object(status)) => status.clone(),
+        let failed = |error| log(&format!("subscribing to Klipper's status failed: {error}"));
+        let asked = connection.call_then(
+            "printer.objects.subscribe",
+            Some(json!({"objects": objects})),
+            move |answer| {
+                let mut result = match answer {
+                    Ok(result) => result,
+                    Err(error) => return failed(error),
+                };
+                let status = match result.get_mut("status").map(Value::take) {
+                    Some(Value::Object(status)) => status,
                     _ => Map::new(),
                 };
-                let mut inner = self.lock();
-                inner.status = Map::new();
-                self.status_update(&mut inner, &status);
-            }
-            Err(error) => log(&format!("subscribing to Klipper's status failed: {error}")),
+                {
+                    let mut inner = agent.lock();
+                    inner.status = Map::new();
+                    agent.status_update(&mut inner, &status);
+                }
+                thread::spawn(move || agent.save_box_count());
+                let _ = taken.send(());
+            },
+        );
+        if let Err(error) = asked {
+            failed(error);
         }
+        done
     }
 
     fn klippy_state_now(&self) -> Option<String> {
@@ -332,15 +334,13 @@ impl Agent {
     fn on_connected(self: &Arc<Self>) {
         let state = self.klippy_state_now();
         self.lock().klippy_state = state;
-        self.subscribe();
-        self.save_box_count();
+        let _ = self.subscribe().recv_timeout(CALL_TIMEOUT);
         errors::query_klippy(self);
         {
             let mut inner = self.lock();
             errors::usb_check(self, &mut inner);
             inner.ssdp_stale = true;
         }
-        camera_keeper::refresh(self);
     }
 
     /// Save box_count from the USB Boxes connected, as QIDI's app did: after connecting to Moonraker and each
@@ -392,14 +392,13 @@ impl rpc::Handler for Handler {
 }
 
 /// The notifications [`Agent::notification`] acts on.
-const NOTIFICATIONS: [&str; 7] = [
+const NOTIFICATIONS: [&str; 6] = [
     "notify_status_update",
     "notify_klippy_ready",
     "notify_klippy_shutdown",
     "notify_klippy_disconnected",
     "notify_gcode_response",
     "notify_filelist_changed",
-    "notify_timelapse_event",
 ];
 
 fn connect_once(agent: &Arc<Agent>, socket: &std::path::Path) -> Result<(), String> {
@@ -414,83 +413,151 @@ fn connect_once(agent: &Arc<Agent>, socket: &std::path::Path) -> Result<(), Stri
         connection.close();
         return Err(error.to_string());
     }
-    *agent.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(connection.clone());
+    *lock(&agent.connection) = Some(connection.clone());
     log(&format!(
         "connected to Moonraker as agent {} {}",
         agent.name, agent.version
     ));
     agent.on_connected();
     connection.wait_closed();
-    *agent.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    *lock(&agent.connection) = None;
     connection.close();
     Ok(())
 }
 
+/// A print_state key and its value.
+type Row = (&'static str, String);
+
 /// The print_state rows waiting to be written, in the order they were first asked for, with one value per key: a row
 /// asked for again before it was written is written once, with its newest value. When Moonraker keeps up, each record's
 /// rows are written as they come; after Moonraker stalled (issue #489), the rows asked for meanwhile go once each, not
-/// every value they held in turn.
+/// every value they held in turn. Rows whose write failed wait again. A new print's rows wait until the last one's
+/// record is deleted.
 #[derive(Default)]
 struct Writes {
-    rows: Mutex<Vec<(&'static str, String)>>,
-    waiting: Condvar,
+    waiting: Mutex<Waiting>,
+    news: Condvar,
+}
+
+#[derive(Default)]
+struct Waiting {
+    /// The saved record is of an earlier print and has to go first.
+    delete: bool,
+    rows: Vec<Row>,
+    /// Counts the prints, so a failed write of one doesn't reach the next.
+    print: u64,
 }
 
 impl Writes {
     /// All of a record's rows at once, so they are written together.
-    fn push(&self, record: Vec<(&'static str, String)>) {
+    fn push(&self, record: Vec<Row>) {
         if record.is_empty() {
             return;
         }
-        let mut rows = self.rows.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut waiting = self.lock();
         for (key, value) in record {
-            match rows.iter_mut().find(|(waiting, _)| *waiting == key) {
+            match waiting.rows.iter_mut().find(|(waiting, _)| *waiting == key) {
                 Some(row) => row.1 = value,
-                None => rows.push((key, value)),
+                None => waiting.rows.push((key, value)),
             }
         }
-        self.waiting.notify_one();
+        self.news.notify_one();
     }
 
-    /// Every row waiting to be written, waiting for one.
-    fn take(&self) -> Vec<(&'static str, String)> {
-        let mut rows = self.rows.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        while rows.is_empty() {
-            rows = self.waiting.wait(rows).unwrap_or_else(|poisoned| poisoned.into_inner());
+    /// What waits to be written, waiting for something, and the print it is of.
+    fn take(&self) -> (u64, bool, Vec<Row>) {
+        let mut waiting = self.lock();
+        while waiting.rows.is_empty() && !waiting.delete {
+            waiting = self.news.wait(waiting).unwrap_or_else(|poisoned| poisoned.into_inner());
         }
-        std::mem::take(&mut *rows)
+        (
+            waiting.print,
+            std::mem::take(&mut waiting.delete),
+            std::mem::take(&mut waiting.rows),
+        )
     }
+
+    /// What failed of `print` waits again, except rows with a newer value.
+    fn put_back(&self, print: u64, delete: bool, mut rows: Vec<Row>) {
+        let mut waiting = self.lock();
+        if waiting.print == print {
+            waiting.delete |= delete;
+            rows.retain(|(key, _)| !waiting.rows.iter().any(|(waiting, _)| waiting == key));
+            waiting.rows.splice(..0, rows);
+        }
+    }
+
+    /// Drop the rows of the print that is over, and `delete` its record when another print started.
+    fn forget(&self, delete: bool) {
+        let mut waiting = self.lock();
+        waiting.rows.clear();
+        waiting.delete = delete;
+        waiting.print += 1;
+        self.news.notify_one();
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Waiting> {
+        lock(&self.waiting)
+    }
+}
+
+/// Whether a write to QIDI's config table was saved. QIDI's Moonraker answers one that failed with a status, not an
+/// error.
+fn saved(answer: Result<Value, String>) -> Result<(), String> {
+    let answer = answer?;
+    if answer["status"] == json!("error") {
+        return Err(answer["message"].as_str().unwrap_or("Moonraker didn't save it").into());
+    }
+    Ok(())
 }
 
 /// Writes the rows that wait in one call, which QIDI's Moonraker saves in one transaction: a print saves a record about
 /// once a second, of three or four rows, and each transaction flushes the database to the eMMC. A Moonraker without
-/// that call gets them one at a time.
+/// that call gets them one at a time. Rows that fail are written again with the next, as a print sends most of them once.
+/// Nothing is written while an earlier print's record can't be deleted.
 fn writer(agent: Arc<Agent>) {
     let mut batches = true;
+    let mut failing = false;
     loop {
-        let rows = agent.writes.take();
-        let mut items: Vec<Value> = rows
-            .into_iter()
-            .map(|(key, value)| json!({"section": "print_state", "key": key, "value": value}))
-            .collect();
-        if batches {
-            match agent.call(
-                "server.database.config.update_batch",
-                Some(json!({"items": items.as_slice()})),
-            ) {
+        let (print, mut delete, mut rows) = agent.writes.take();
+        let item = |(key, value): &Row| json!({"section": "print_state", "key": key, "value": value});
+        let mut failure = None;
+        if delete {
+            match saved(agent.call("server.database.config.delete", Some(json!({"section": "print_state"})))) {
+                Err(error) if !error.starts_with(METHOD_NOT_FOUND) => failure = Some(error),
+                _ => delete = false,
+            }
+        }
+        if delete || rows.is_empty() {
+            // Nothing to write, or not yet.
+        } else if batches {
+            let items: Vec<Value> = rows.iter().map(item).collect();
+            match saved(agent.call("server.database.config.update_batch", Some(json!({"items": items})))) {
                 Err(error) if error.starts_with(METHOD_NOT_FOUND) => batches = false,
-                Err(error) => log(&format!("writing print_state failed: {error}")),
-                Ok(_) => {}
+                Err(error) => failure = Some(error),
+                Ok(_) => rows.clear(),
             }
         }
-        if !batches {
-            for item in items.drain(..) {
-                let key = item["key"].clone();
-                if let Err(error) = agent.call("server.database.config.update", Some(item)) {
-                    log(&format!("writing print_state.{key} failed: {error}"));
-                }
-            }
+        if !delete && !batches {
+            rows.retain(
+                |row| match saved(agent.call("server.database.config.update", Some(item(row)))) {
+                    Err(error) => {
+                        failure = Some(error);
+                        true
+                    }
+                    Ok(_) => false,
+                },
+            );
         }
+        let failed = failure.is_some();
+        if let Some(error) = failure {
+            if !failing {
+                log(&format!("writing print_state failed, trying again: {error}"));
+            }
+            agent.writes.put_back(print, delete, rows);
+            thread::sleep(clock::seconds(RECONNECT_SECONDS));
+        }
+        failing = failed;
     }
 }
 
@@ -540,7 +607,6 @@ pub fn main(args: &[String]) -> u8 {
             print_state: print_state::Recorder::new(),
             resume: resume::Watch::default(),
             errors: errors::Errors::new(),
-            keeper: camera_keeper::Keeper::default(),
             ssdp_stale: false,
         }),
         events: Mutex::new(events),
@@ -590,6 +656,27 @@ mod tests {
         }
         assert_eq!(agent_name(None), None);
         assert_eq!(firmware_version(Some(&json!({"SOC": {"version": ""}}))), None);
+    }
+
+    #[test]
+    fn a_failed_record_waits_again_unless_newer_or_of_an_earlier_print() {
+        let writes = Writes::default();
+        let row = |key: &'static str, value: &str| (key, value.to_string());
+        writes.push(vec![row("plate_index", "2"), row("file_position", "2000")]);
+        let (print, delete, failed) = writes.take();
+        writes.push(vec![row("file_position", "3100")]);
+        writes.put_back(print, delete, failed);
+        let (print, _, failed) = writes.take();
+        assert_eq!(failed, [row("plate_index", "2"), row("file_position", "3100")]);
+        // The next print doesn't get them, and its own wait with the delete of this record while that fails.
+        writes.forget(true);
+        writes.put_back(print, false, failed);
+        writes.push(vec![row("file_position", "1500")]);
+        let (print, delete, rows) = writes.take();
+        assert!(delete);
+        assert_eq!(rows, [row("file_position", "1500")]);
+        writes.put_back(print, delete, rows);
+        assert!(writes.take().1);
     }
 
     #[test]

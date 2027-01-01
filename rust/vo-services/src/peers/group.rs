@@ -25,8 +25,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 use vo_common::files;
+use vo_common::random::{hex, unhex};
 
-use super::seal::{derive, hex, unhex, Id, Public, Secret, Signer};
+use super::seal::{derive, Id, Public, Secret, Signer};
 use super::{log, Kind};
 
 /// The most printers in a group. Nothing sent or kept depends on it.
@@ -781,7 +782,7 @@ pub mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     pub fn folder(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("vo-peers-{name}-{}", std::process::id()));
+        let dir = crate::test_folder::root().join(format!("peers-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

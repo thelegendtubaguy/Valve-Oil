@@ -28,15 +28,17 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
+use vo_common::lock;
 use vo_common::paths::host;
+use vo_common::random::{hex, unhex};
 use vo_common::{clock, files, jobs, net, plates};
 use vo_http::Reply;
 
 use crate::status::live::quote;
 
 use super::link::{WAIT, WAIT_SHORT};
-use super::release::{answer_head, free_space, read_head, sealed_length, Opening, PIECE};
-use super::seal::{hex, unhex, Head, Id, Pieces, Secret, Use};
+use super::release::{answer_head, in_pieces, opening, read_head, sealed_length, PIECE};
+use super::seal::{Head, Id, Secret, Use};
 use super::upkeep::Job;
 use super::web::{Error, Web};
 use super::{group, log, Kind, Refusal, Service};
@@ -434,56 +436,12 @@ pub struct Pace(Mutex<Option<Instant>>);
 impl Pace {
     fn wait(&self, bytes: usize) {
         let at = {
-            let mut next = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut next = lock(&self.0);
             let at = next.map_or_else(Instant::now, |next| next.max(Instant::now()));
             *next = Some(at + clock::seconds(bytes as f64 / PACE));
             at
         };
         std::thread::sleep(at.saturating_duration_since(Instant::now()));
-    }
-}
-
-/// A queued print's file as it goes to the printer that takes it.
-struct Giving {
-    service: std::sync::Arc<Service>,
-    file: File,
-    sent: u64,
-    size: u64,
-    pieces: Pieces,
-    ready: Vec<u8>,
-    at: usize,
-    looked: Option<Instant>,
-    idle: bool,
-}
-
-impl Read for Giving {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        if self.at == self.ready.len() {
-            if self.sent == self.size {
-                return Ok(0);
-            }
-            if self
-                .looked
-                .is_none_or(|looked| looked.elapsed() >= clock::seconds(LOOK))
-            {
-                self.idle = self.service.desk.idle();
-                self.looked = Some(Instant::now());
-            }
-            let length = (self.size - self.sent).min(PIECE as u64);
-            if !self.idle {
-                self.service.pace.wait(length as usize);
-            }
-            self.ready.resize(length as usize, 0);
-            self.file.read_exact(&mut self.ready)?;
-            forget(&self.file, self.sent, length);
-            self.sent += length;
-            self.pieces.seal(&mut self.ready, self.sent == self.size);
-            self.at = 0;
-        }
-        let count = buffer.len().min(self.ready.len() - self.at);
-        buffer[..count].copy_from_slice(&self.ready[self.at..self.at + count]);
-        self.at += count;
-        Ok(count)
     }
 }
 
@@ -497,7 +455,7 @@ impl Service {
 
     fn is_same_model(&self, id: Id) -> bool {
         let own = self.own.last().model;
-        let inner = self.lock();
+        let inner = lock(&self.inner);
         let its = inner.book.known().and_then(|group| group.printer(id));
         !own.is_empty() && its.is_some_and(|member| member.model == own)
     }
@@ -512,8 +470,7 @@ impl Service {
                 json!({"picture": picture.map(|bytes| hex(&bytes))})
             }
             Some("queue_take") if self.shares_queue(from) => {
-                let name = self
-                    .lock()
+                let name = lock(&self.inner)
                     .book
                     .known()
                     .and_then(|group| Some(group.printer(from)?.name.clone()));
@@ -534,7 +491,7 @@ impl Service {
         let answer = self.desk.ask("change", body, WAIT_SHORT);
         // The pages of the other printers show the queue as it is now.
         let now = self.now();
-        self.lock().work.doing_soon(now);
+        lock(&self.inner).work.doing_soon(now);
         self.wake();
         match answer {
             Ok(answer) => json!({"ok": answer["ok"], "reason": answer["reason"], "file": answer["file"],
@@ -607,20 +564,26 @@ impl Service {
             Ok((_, size)) => json!({"size": size}),
             Err(reason) => json!({"reason": reason}),
         };
-        let (start, pieces) = answer_head(secret, Use::File, head, &said, found.is_err());
-        let body = found.ok().map(|(file, size)| {
+        let (start, mut pieces) = answer_head(secret, Use::File, head, &said, found.is_err());
+        let body = found.ok().map(|(mut file, size)| {
             log(&format!("Sending a queued print to {}", head.from));
-            let giving = Giving {
-                service: self.handle(),
-                file,
-                sent: 0,
-                size,
-                pieces,
-                ready: Vec::new(),
-                at: 0,
-                looked: None,
-                idle: false,
-            };
+            let service = self.handle();
+            let (mut sent, mut looked, mut idle) = (0, None::<Instant>, false);
+            let giving = in_pieces(Vec::new(), size, move |ready, length, last| {
+                if looked.is_none_or(|looked| looked.elapsed() >= clock::seconds(LOOK)) {
+                    idle = service.desk.idle();
+                    looked = Some(Instant::now());
+                }
+                if !idle {
+                    service.pace.wait(length);
+                }
+                ready.resize(length, 0);
+                file.read_exact(ready)?;
+                forget(&file, sent, length as u64);
+                sent += length as u64;
+                pieces.seal(ready, last);
+                Ok(())
+            });
             (giving, sealed_length(size))
         });
         (start, body)
@@ -650,7 +613,7 @@ impl Service {
     /// The printers whose queues are shown here.
     fn queue_printers(&self) -> Vec<(Id, String)> {
         let own = self.own.last().model;
-        let inner = self.lock();
+        let inner = lock(&self.inner);
         let Some(group) = inner.book.known().filter(|group| group.shares(Kind::Queue)) else {
             return Vec::new();
         };
@@ -669,7 +632,7 @@ impl Service {
         let ask = |(id, name): &(Id, String)| -> Option<Value> {
             let mut answer = self.call(*id, &json!({"call": "queue"}), WAIT).ok()?;
             let prints = answer["prints"].take();
-            let inner = self.lock();
+            let inner = lock(&self.inner);
             let told = &inner.peers.get(id)?.told;
             prints.is_array().then(|| {
                 json!({"id": id.to_string(), "name": name, "state": told.state, "progress": told.progress,
@@ -730,7 +693,7 @@ impl Service {
             stop: false,
             restarted: false,
         };
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         if inner.takes.is_going() {
             return Err(Refusal::new(409, "Another print is on its way here."));
         }
@@ -747,7 +710,7 @@ impl Service {
 
     /// Stop a take that hasn't started, or close one that failed.
     pub fn stop_take(&self, failed: bool) {
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         match &mut inner.takes.now {
             Some(take) if take.stage == Stage::Failed => {
                 if failed {
@@ -762,19 +725,19 @@ impl Service {
     }
 
     fn change_take(&self, change: impl FnOnce(&mut Take)) {
-        if let Some(take) = &mut self.lock().takes.now {
+        if let Some(take) = &mut lock(&self.inner).takes.now {
             change(take);
         }
         self.push();
     }
 
     fn is_stopped(&self) -> bool {
-        self.lock().takes.now.as_ref().is_some_and(|take| take.stop)
+        lock(&self.inner).takes.now.as_ref().is_some_and(|take| take.stop)
     }
 
     /// Go on after a restart.
     pub fn resume_take(&self) {
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         if inner.takes.restarted() {
             inner.work.add(Job::Take);
         }
@@ -782,7 +745,12 @@ impl Service {
 
     /// Bring the print here and start it, or find out after a restart whether it had started.
     pub fn go_on_with_take(&self) {
-        let Some(take) = self.lock().takes.now.clone().filter(|take| take.stage != Stage::Failed) else {
+        let Some(take) = lock(&self.inner)
+            .takes
+            .now
+            .clone()
+            .filter(|take| take.stage != Stage::Failed)
+        else {
             return;
         };
         let part = self.part();
@@ -793,7 +761,7 @@ impl Service {
         if let Err(error) = files::remove(&part) {
             log(&format!("Couldn't delete {}: {error}", part.display()));
         }
-        let mut inner = self.lock();
+        let mut inner = lock(&self.inner);
         let takes = &mut inner.takes;
         if takes.words.len() >= MAX_WORDS {
             takes.words.remove(0);
@@ -831,7 +799,7 @@ impl Service {
 
     /// Where a file is kept until it's whole, on the storage the G-code files are on.
     fn part(&self) -> PathBuf {
-        self.lock().takes.path.with_file_name("incoming.part")
+        lock(&self.inner).takes.path.with_file_name("incoming.part")
     }
 
     fn bring(&self, take: &Take, part: &Path) -> Result<(), Failed> {
@@ -866,10 +834,12 @@ impl Service {
         let (Some(size), Some(pieces)) = (said["size"].as_u64(), pieces) else {
             return Err(Failed::said(&said));
         };
-        if size > MAX_FILE || free_space(&self.desk.gcodes()).is_some_and(|free| free < size.saturating_mul(2) + FREE) {
+        if size > MAX_FILE
+            || files::free_space(&self.desk.gcodes()).is_ok_and(|(free, _)| free < size.saturating_mul(2) + FREE)
+        {
             return Err(Failed::new("full"));
         }
-        let mut body = Opening::new(answer.body, size, pieces);
+        let mut body = opening(answer.body, size, pieces);
         let mut to = File::create(part).map_err(not_saved)?;
         let (mut buffer, mut done) = (vec![0u8; PIECE], 0);
         let mut looked = Instant::now();
@@ -973,17 +943,17 @@ impl Service {
                 // It starts, or Klipper is away.
                 _ => {}
             }
-            let inner = self.lock();
+            let inner = lock(&self.inner);
             drop(self.wait(inner, Some(clock::seconds(ASK_AGAIN))));
         }
     }
 
     /// Tell the other printers what became of their copies.
     pub fn say_words(&self) {
-        let words = self.lock().takes.words.clone();
+        let words = lock(&self.inner).takes.words.clone();
         for word in words {
             let online = {
-                let inner = self.lock();
+                let inner = lock(&self.inner);
                 let paired = inner
                     .book
                     .known()
@@ -1001,7 +971,7 @@ impl Service {
                 }
             };
             if heard {
-                let mut inner = self.lock();
+                let mut inner = lock(&self.inner);
                 inner.takes.words.retain(|other| *other != word);
                 if let Err(error) = inner.takes.save() {
                     log(&format!("Couldn't save what other printers know: {error}"));

@@ -10,7 +10,7 @@ When Klipper stopped on an error, such as a heater or fan fault or a lost Box co
 
 ## QIDI Box disconnects
 
-Boxes dropped with `Lost communication with MCU 'mcu_boxN'`, most often at print start or end with the Box heater on. Klipper was too busy to keep the Box heater checked in, and QIDI's Box firmware restarts the Box instead of reporting that. Valve Oil gives each Box heater QIDI's 5-second limit with either Klipper and has it check in every second, takes the slow work out of print start and end, makes `SAVE_VARIABLE` skip saves that change nothing, and stops reading Box heater sensors after a shutdown. A power cut during a save can no longer leave `saved_variables.cfg` empty or half written.
+Boxes dropped with `Lost communication with MCU 'mcu_boxN'`, most often at print start or end with the Box heater on. Klipper was too busy to keep the Box heater checked in, and QIDI's Box firmware restarts the Box instead of reporting that. Valve Oil gives each Box heater QIDI's 5-second limit and has it check in every second, takes the slow work out of print start and end, makes `SAVE_VARIABLE` skip saves that change nothing, and stops reading Box heater sensors after a shutdown. A power cut during a save can no longer leave `saved_variables.cfg` empty or half written.
 
 For a Box that still drops, the [Valve Oil Box firmware](firmware.md#qidi-box-firmware) keeps it connected so Klipper shows why, keeps it running when a spool tag reader stops answering, keeps its filament feeding from filling its move queue, and the [Box link monitor](troubleshooting.md#box-link-monitor) records what happened.
 
@@ -30,7 +30,7 @@ When reporting a slip, a stall, or a homing timeout, include the `vo_klipper_hea
 
 QIDI runs Klipper, Moonraker, and the touchscreen app at the same priority, so a busy touchscreen or Moonraker could delay Klipper. Klipper now gets the CPU first, then Moonraker, then the touchscreen app. When two services want the same CPU, Klipper gets ten times another service's share and Moonraker three times. Commands you run over SSH come after all of them. Each service also starts on the CPUs QIDI meant for it and stays there, instead of QIDI's script moving them back every 35 seconds.
 
-Klipper has CPUs 1 and 2 to itself. The hourly update check runs on the other two at low priority, and the storage, Wi-Fi, and network interrupts stay there too. On the Smart 5 the mainboard's serial port interrupt goes to CPU 1, beside the toolhead's on CPU 2, instead of sharing CPU 0 with the touchscreen and the camera. A timelapse video and the reading of an uploaded file's details run below Moonraker's priority, so Fluidd, Valve Oil UI, and the VO screen keep answering while they run.
+Klipper has CPUs 1 and 2 to itself. The update check runs on the other two at low priority, and the storage, Wi-Fi, and network interrupts stay there too. On the Smart 5 the mainboard's serial port interrupt goes to CPU 1, beside the toolhead's on CPU 2, instead of sharing CPU 0 with the touchscreen and the camera. A timelapse video and the reading of an uploaded file's details run below Moonraker's priority, so Fluidd, Valve Oil UI, and the VO screen keep answering while they run.
 
 ## Klipper freezing when memory runs low
 
@@ -40,7 +40,7 @@ When another program takes most of the printer's memory, Linux makes room by swa
 
 ## The camera using CPU with nobody watching
 
-QIDI's camera service captures every frame the camera sends, 10 to 15 a second, whether or not anyone is watching. Capturing alone took 10 to 17% of a CPU core on the Max 4 and Smart 5, more than Moonraker uses. Valve Oil has the camera capture about one frame a second while nobody streams it, which brings that down to about 2%. A stream in Fluidd, Valve Oil UI, or a phone app gets every frame again within a tenth of a second, and so does a print with a timelapse, so its frames show the printer as it is. Snapshots taken outside a timelapse print, such as Obico's, can be up to a second old.
+QIDI's camera service captures every frame the camera sends, 10 to 15 a second, whether or not anyone is watching. Capturing alone took 10 to 17% of a CPU core on the Max 4 and Smart 5, more than Moonraker uses. Valve Oil has the camera capture about one frame a second while nobody streams it, which brings that down to about 2%. A stream in Fluidd, Valve Oil UI, or a phone app gets every frame again within a tenth of a second. A timelapse wakes the camera for each picture, so its frames show the printer as it is. Other snapshots, such as Obico's, can be up to a second old.
 
 ## Moonraker freezing and MQTT errors from QIDI's cloud
 
@@ -66,15 +66,13 @@ If Moonraker still doesn't answer, installing, updating, and uninstalling Valve 
 
 ## Fixes from newer Klipper
 
-QIDI's Klipper is upstream Klipper from August 2024 with QIDI's changes. These later upstream fixes are applied to it when Klipper starts:
+QIDI's Klipper is upstream Klipper from August 2024 with QIDI's changes. [Valve Oil's Klipper](klipper.md) has these later upstream fixes:
 
 - Homing moves, including the Box's, can no longer time out because their setup waited behind the move itself.
 - A Box or toolhead board that restarts by itself stops Klipper with `MCU '…' spontaneous restart` instead of failing later with a misleading error.
 - Once Klipper loses contact with a board, commands waiting on it fail with `No communication with MCU` instead of holding up every later command.
 - Heaters turn off if Klipper stops working while temperature readings keep arriving, and a lost board is reported as lost rather than as a heater fault.
 - Smaller fixes to stepper enables, timers, and garbage collection.
-
-`klippy.log` lists the fixes applied at each start. A fix is skipped, and listed as skipped, if QIDI's code isn't exactly the version it was written for.
 
 ## Fixes in Klipper's C code
 

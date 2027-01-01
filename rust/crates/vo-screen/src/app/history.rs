@@ -3,7 +3,7 @@
 //! the operator leaves the tab, and answers that come after are too.
 
 use super::files::Picture;
-use super::{App, Req};
+use super::{changed_prints, within, App, Req};
 use crate::data::commands;
 use crate::data::history::{Details, Fault, Past, AGAIN_MOST, PAGE};
 use crate::screens::files::{FilesTab, LIST_THUMB};
@@ -169,7 +169,7 @@ impl App {
         self.view.history.item.take_if(|item| item.job.job_id == id);
         self.state.files.history.retain(|job| job.job_id != id);
         if self.state.last_job.as_ref().is_some_and(|job| job.job_id == id) {
-            self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History);
+            self.ask_last_print();
         }
         // One read from before the job went may still have it.
         self.history.again |= self.history.reading;
@@ -202,16 +202,8 @@ impl App {
         if !self.history_shows() {
             return;
         }
-        let changed: Vec<&str> = ["item", "source_item"]
-            .iter()
-            .map(|key| &params[0][key])
-            .filter(|item| item["root"] == "gcodes")
-            .filter_map(|item| item["path"].as_str())
-            .collect();
-        let touched = |job: &Past| {
-            let inside = |path: &&str| job.filename.strip_prefix(*path).is_some_and(|rest| rest.starts_with('/'));
-            changed.iter().any(|path| job.filename == *path || inside(path))
-        };
+        let changed: Vec<&str> = changed_prints(params).collect();
+        let touched = |job: &Past| changed.iter().any(|path| within(&job.filename, path));
         if self.state.history.jobs.iter().any(touched) {
             self.history.again = true;
             self.dirty = true;

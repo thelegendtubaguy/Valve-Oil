@@ -10,7 +10,7 @@ use crate::data::printer::TempLog;
 use crate::gfx::color::{Color, Look};
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
-use crate::gfx::text::{baseline, Fonts, TextStyle, LINE_NORMAL};
+use crate::gfx::text::{baseline, Fonts, TextStyle};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -57,11 +57,6 @@ pub const fn lh(size: f32) -> f32 {
     1.5 * size
 }
 
-/// The height of a line with CSS `line-height: normal` (Montserrat's ascender plus descender).
-pub fn lh_normal(size: f32) -> f32 {
-    LINE_NORMAL * size
-}
-
 /// Text in a line box `line_height` tall at `top`, from `x`. Returns its width.
 pub fn text<A: Clone + PartialEq>(
     ui: &mut Ui<A>,
@@ -78,6 +73,36 @@ pub fn text<A: Clone + PartialEq>(
     let w = ui.measure(s, &style);
     ui.push_text(x, baseline(top, line_height, style.size), s.to_string(), style, color, w);
     w
+}
+
+/// `lines`, each in a line box `height` tall from `at` down. Returns where they end.
+pub fn lines<A: Clone + PartialEq, S: AsRef<str>>(
+    ui: &mut Ui<A>,
+    at: (f32, f32),
+    height: f32,
+    lines: &[S],
+    style: TextStyle,
+    color: Color,
+) -> f32 {
+    let (x, mut y) = at;
+    for line in lines {
+        text(ui, x, y, height, line.as_ref(), style, color);
+        y += height;
+    }
+    y
+}
+
+/// `s` wrapped to `w` in at most `max` lines, from `(x, y, w)`'s top down. Returns where they end.
+pub fn para<A: Clone + PartialEq>(
+    ui: &mut Ui<A>,
+    (x, y, w): (f32, f32, f32),
+    s: &str,
+    style: TextStyle,
+    color: Color,
+    max: usize,
+) -> f32 {
+    let wrapped = wrap(ui, s, &style, w, max);
+    lines(ui, (x, y), lh(style.size), &wrapped, style, color)
 }
 
 /// Text cut to `width` with an ellipsis (CSS `truncate`), at VO UI's size first where it's too wide at the VO
@@ -112,6 +137,24 @@ pub fn text_right<A: Clone + PartialEq>(
         ui.push_text(right - w, baseline(top, line_height, style.size), s.to_string(), style, color, w);
     }
     right - w
+}
+
+/// [`text`] with `(cx, top)` at the middle of the line box's top.
+pub fn text_center<A: Clone + PartialEq>(
+    ui: &mut Ui<A>,
+    (cx, top): (f32, f32),
+    line_height: f32,
+    s: &str,
+    style: TextStyle,
+    color: Color,
+) {
+    let x = cx - ui.measure(s, &style) / 2.0;
+    text(ui, x, top, line_height, s, style, color);
+}
+
+/// An icon with its left edge's middle at `(x, cy)`.
+pub fn icon<A: Clone + PartialEq>(ui: &mut Ui<A>, icon: Icon, (x, cy): (f32, f32), size: f32, color: Color) {
+    ui.push(Step::Icon { icon, x, y: cy - size / 2.0, size, color });
 }
 
 /// Runs of text in different styles set on one baseline, as `<span>`s in a line: (text, style, color, gap before).
@@ -197,16 +240,27 @@ pub struct Label<'s> {
     pub icon_size: f32,
     pub text: &'s str,
     pub size: f32,
+    /// Between the icon and the text.
+    pub gap: f32,
     pub stacked: bool,
 }
 
 impl<'s> Label<'s> {
     pub fn new(text: &'s str, size: f32) -> Label<'s> {
-        Label { icon: None, icon_size: 0.0, text, size, stacked: false }
+        Label { icon: None, icon_size: 0.0, text, size, gap: 7.0, stacked: false }
     }
 
     pub fn icon(self, icon: Icon, size: f32) -> Label<'s> {
         Label { icon: Some(icon), icon_size: size, ..self }
+    }
+
+    /// Only an icon.
+    pub fn of(icon: Icon, size: f32) -> Label<'static> {
+        Label::new("", size).icon(icon, size)
+    }
+
+    pub fn gap(self, gap: f32) -> Label<'s> {
+        Label { gap, ..self }
     }
 
     pub fn stacked(self) -> Label<'s> {
@@ -220,20 +274,42 @@ impl<'s> Label<'s> {
         24.0 + if self.stacked {
             text.max(icon)
         } else {
-            text + icon + if icon > 0.0 && text > 0.0 { 7.0 } else { 0.0 }
+            text + icon + if icon > 0.0 && text > 0.0 { self.gap } else { 0.0 }
         }
     }
 }
 
-/// An icon and text centered in `r` with `gap` between them, in one color.
-pub fn centered_label<A: Clone + PartialEq>(
+/// A stepper's look: its buttons' width, the gap beside them, the value box's corners, and the value's size.
+#[derive(Clone, Copy)]
+pub struct StepperLook {
+    pub button: f32,
+    pub gap: f32,
+    pub radius: f32,
+    pub size: f32,
+}
+
+/// − value + across `r`: a button at either end, each its label, its action, and whether it can, and the value in
+/// `ink` on the inset color between them. Returns the value's box.
+pub fn stepper<A: Clone + PartialEq>(
     ui: &mut Ui<A>,
     r: Rect,
-    label: &Label,
-    weight: u16,
-    gap: f32,
-    color: Color,
-) {
+    look: StepperLook,
+    (value, ink): (&str, Color),
+    down: (Label, A, bool),
+    up: (Label, A, bool),
+) -> Rect {
+    let end = |x| Rect::new(x, r.y, look.button, r.h);
+    button(ui, end(r.x), ButtonKind::Plain, down.0, down.1, down.2);
+    button(ui, end(r.right() - look.button), ButtonKind::Plain, up.0, up.1, up.2);
+    let field = r.inset_xy(look.button + look.gap, 0.0);
+    rounded(ui, field, look.radius, ui.theme.inset);
+    let style = TextStyle::new(look.size, BOLD);
+    text_center(ui, (field.center_x(), r.center_y() - lh(look.size) / 2.0), lh(look.size), value, style, ink);
+    field
+}
+
+/// A label centered in `r`, in one color.
+pub fn centered_label<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, label: &Label, weight: u16, color: Color) {
     // At VO UI's size where the label is too wide for the button at the VO screen's.
     let old = Label { size: vo_ui_size(label.size), ..*label };
     let label = if !label.stacked && label.width(ui) > r.w && old.width(ui) < label.width(ui) { &old } else { label };
@@ -259,8 +335,7 @@ pub fn centered_label<A: Clone + PartialEq>(
             y += icon_h;
         }
         for text in lines {
-            let width = ui.measure(&text, &style);
-            self::text(ui, r.center_x() - width / 2.0, y, line, &text, style, color);
+            text_center(ui, (r.center_x(), y), line, &text, style, color);
             y += line;
         }
         return;
@@ -268,7 +343,7 @@ pub fn centered_label<A: Clone + PartialEq>(
     let text = label.text;
     let tw = if text.is_empty() { 0.0 } else { ui.measure(text, &style) };
     let iw = if label.icon.is_some() { label.icon_size } else { 0.0 };
-    let between = if iw > 0.0 && tw > 0.0 { gap } else { 0.0 };
+    let between = if iw > 0.0 && tw > 0.0 { label.gap } else { 0.0 };
     let mut x = r.center_x() - (iw + between + tw) / 2.0;
     if let Some(icon) = label.icon {
         ui.push(Step::Icon { icon, x, y: r.center_y() - iw / 2.0, size: iw, color });
@@ -282,6 +357,18 @@ pub fn centered_label<A: Clone + PartialEq>(
 
 /// `.btn` in `r` that sends `action` when tapped; drawn pressed while held and faded when `enabled` is false.
 pub fn button<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, kind: ButtonKind, label: Label, action: A, enabled: bool) {
+    let ink = blank_button(ui, r, kind, action, enabled);
+    centered_label(ui, r, &label, CONTROL, ink);
+}
+
+/// [`button`] without a label, and the color for one drawn on it.
+pub fn blank_button<A: Clone + PartialEq>(
+    ui: &mut Ui<A>,
+    r: Rect,
+    kind: ButtonKind,
+    action: A,
+    enabled: bool,
+) -> Color {
     let t = ui.theme;
     let pressed = enabled && ui.is_pressed(&action);
     let (mut fill, mut ring, mut ink) = match kind {
@@ -308,10 +395,10 @@ pub fn button<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, kind: ButtonKind, l
         ink = ink.with_alpha(0.45);
     }
     ui.push(Step::Box { r, radius: 10.0, fill, ring: Some(ring) });
-    centered_label(ui, r, &label, CONTROL, 7.0, ink);
     if enabled {
         ui.hit(r, action);
     }
+    ink
 }
 
 /// Keep equal cells when possible; otherwise give each its measured minimum and share spare space.
@@ -363,7 +450,7 @@ pub fn estop<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, label: &str, size: f
     let fill = if ui.is_pressed(&action) { t.crimson.with_alpha(0.3) } else { t.bad_tint };
     let (crimson, red) = (t.crimson, t.bad);
     ui.push(Step::Box { r, radius: 10.0, fill, ring: Some(Ring::inset(crimson, 1.0)) });
-    centered_label(ui, r, &Label::new(label, size).icon(Icon::TriangleAlert, 18.0), BOLD, 6.0, red);
+    centered_label(ui, r, &Label::new(label, size).icon(Icon::TriangleAlert, 18.0).gap(6.0), BOLD, red);
     ui.hit(r, action);
 }
 
@@ -398,6 +485,23 @@ pub fn pill<A: Clone + PartialEq>(ui: &mut Ui<A>, x: f32, y: f32, s: &str, tone:
     w
 }
 
+/// The top bar of a page opened from another: Back, then the page's title, with an error under it in smaller type.
+pub fn back_title<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, title: &str, error: &str, back: A) {
+    let mid = r.center_y();
+    let arrow = Rect::new(r.x, mid - 19.0, 44.0, 38.0);
+    button(ui, arrow, ButtonKind::Plain, Label::new("", 16.0).icon(Icon::ArrowLeft, 20.0), back, true);
+    let x = arrow.right() + 8.0;
+    let (w, ink, bad) = (r.right() - x, ui.theme.ink, ui.theme.bad);
+    if error.is_empty() {
+        text_fit(ui, x, mid - lh(19.0) / 2.0, lh(19.0), title, TextStyle::new(19.0, BOLD), ink, w);
+        return;
+    }
+    let (h, error_h) = (17.0 * 1.25, lh(13.5));
+    let top = mid - (h + error_h) / 2.0;
+    text_fit(ui, x, top, h, title, TextStyle::new(17.0, BOLD), ink, w);
+    text_fit(ui, x, top + h, error_h, error, TextStyle::new(13.5, 400), bad, w);
+}
+
 /// The width `.chip-xs` takes for `s`: 5 px each side of 12.5 px text.
 pub fn chip_width<A: Clone + PartialEq>(ui: &Ui<A>, s: &str) -> f32 {
     ui.measure(s, &TextStyle::new(12.5, SEMIBOLD)) + 10.0
@@ -409,6 +513,21 @@ pub fn chip<A: Clone + PartialEq>(ui: &mut Ui<A>, x: f32, mid: f32, s: &str) {
     let r = Rect::new(x, mid - 9.0, chip_width(ui, s), 18.0);
     ui.push(Step::Box { r, radius: 4.0, fill: t.inset, ring: Some(Ring::inset(t.line, 1.0)) });
     text(ui, x + 5.0, mid - lh(12.5) / 2.0, lh(12.5), s, TextStyle::new(12.5, SEMIBOLD), t.ink_2);
+}
+
+/// In a list's place at the top of `v`: why there is nothing to show, with Try again under it when that can help.
+pub fn nothing<A: Clone + PartialEq>(ui: &mut Ui<A>, v: Rect, why: &str, again: Option<A>) {
+    let style = TextStyle::new(17.0, SEMIBOLD);
+    let mut y = v.y + 48.0;
+    for line in wrap(ui, why, &style, v.w - 48.0, 3) {
+        text_center(ui, (v.center_x(), y), lh(17.0), &line, style, ui.theme.ink_3);
+        y += lh(17.0);
+    }
+    if let Some(again) = again {
+        let label = Label::new(ui.tr("Try again"), 17.0);
+        let w = label.width(ui) + 36.0;
+        button(ui, Rect::new(v.center_x() - w / 2.0, y + 16.0, w, 48.0), ButtonKind::Plain, label, again, true);
+    }
 }
 
 /// `.rail-item`: an icon over its name, in the accent on its tint when it's the screen shown.
@@ -432,15 +551,7 @@ pub fn rail_item<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, icon: Icon, name
     let top = r.center_y() - (24.0 + 4.0 + line * lines.len() as f32) / 2.0;
     ui.push(Step::Icon { icon, x: r.center_x() - 12.0, y: top, size: 24.0, color: ink });
     for (row, text) in lines.into_iter().enumerate() {
-        let w = ui.measure(text, &style);
-        ui.push_text(
-            r.center_x() - w / 2.0,
-            baseline(top + 28.0 + row as f32 * line, line, size),
-            text.to_string(),
-            style,
-            ink,
-            w,
-        );
+        text_center(ui, (r.center_x(), top + 28.0 + row as f32 * line), line, text, style, ink);
     }
     ui.hit(r, action);
 }
@@ -844,38 +955,9 @@ pub fn dim<A: Clone + PartialEq>(ui: &mut Ui<A>, screen: Rect) {
 }
 
 /// A one-line question with two answers, as the mockups' confirm dialogs ask (`CancelAsk`): a card 440 wide in the
-/// middle of `screen`, the question in 21 px bold, and the two buttons 56 tall. Touching outside the card sends
-/// `dismiss`.
+/// middle of `screen`, the question in 21 px bold, `body` under it in 16 px when there is one, in at most three lines,
+/// and the two buttons 56 tall. Touching outside the buttons sends `on_keep`.
 pub fn confirm<A: Clone + PartialEq>(
-    ui: &mut Ui<A>,
-    screen: Rect,
-    question: &str,
-    keep: Label,
-    act: (Label, ButtonKind),
-    on_keep: A,
-    on_act: A,
-) {
-    confirm_with(ui, screen, question, None, keep, act, on_keep, on_act)
-}
-
-/// [`confirm`] with a line under the question, in 16 px wrapped to at most three lines, for a confirmation VO UI
-/// words with a safety check (the power-loss resume's).
-#[allow(clippy::too_many_arguments)]
-pub fn confirm_body<A: Clone + PartialEq>(
-    ui: &mut Ui<A>,
-    screen: Rect,
-    question: &str,
-    body: &str,
-    keep: Label,
-    act: (Label, ButtonKind),
-    on_keep: A,
-    on_act: A,
-) {
-    confirm_with(ui, screen, question, Some(body), keep, act, on_keep, on_act)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn confirm_with<A: Clone + PartialEq>(
     ui: &mut Ui<A>,
     screen: Rect,
     question: &str,
@@ -885,32 +967,43 @@ fn confirm_with<A: Clone + PartialEq>(
     on_keep: A,
     on_act: A,
 ) {
-    const W: f32 = 440.0;
+    confirm_sized(ui, screen, (440.0, 3), question, body, keep, act, (on_keep.clone(), on_keep), on_act);
+}
+
+/// [`confirm`] in a card `w` wide with at most `most` lines of body, where touching the card sends the second of
+/// `on_keep`.
+pub fn confirm_sized<A: Clone + PartialEq>(
+    ui: &mut Ui<A>,
+    screen: Rect,
+    (w, most): (f32, usize),
+    question: &str,
+    body: Option<&str>,
+    keep: Label,
+    act: (Label, ButtonKind),
+    (on_keep, on_card): (A, A),
+    on_act: A,
+) {
     let body_style = TextStyle::new(16.0, 400);
-    let lines = body.map_or(Vec::new(), |b| wrap(ui, b, &body_style, W - 40.0, 3));
-    let body_h = if lines.is_empty() { 0.0 } else { 8.0 + lines.len() as f32 * lh(16.0) };
+    let body = body.map_or(Vec::new(), |b| wrap(ui, b, &body_style, w - 40.0, most));
+    let body_h = if body.is_empty() { 0.0 } else { 8.0 + body.len() as f32 * lh(16.0) };
     dim(ui, screen);
     ui.hit(screen, on_keep.clone());
     // A question that a smaller size doesn't fit on one line takes two.
     let style = TextStyle::new(21.0, BOLD);
-    let small = fitting(ui, question, style, W - 40.0);
-    let long = ui.measure(question, &small) > W - 40.0;
-    let asked = if long { wrap(ui, question, &style, W - 40.0, 2) } else { vec![question.to_string()] };
+    let small = fitting(ui, question, style, w - 40.0);
+    let long = ui.measure(question, &small) > w - 40.0;
+    let asked = if long { wrap(ui, question, &style, w - 40.0, 2) } else { vec![question.to_string()] };
     let asked_h = asked.len() as f32 * lh(21.0);
     let h = 20.0 + asked_h + body_h + 12.0 + 8.0 + 56.0 + 20.0;
-    let r = screen.center(W, h);
+    let r = screen.center(w, h);
     card(ui, r);
-    ui.hit(r, on_keep.clone());
+    ui.hit(r, on_card);
     let inner = r.inset(20.0);
     let (ink, ink_2) = (ui.theme.ink, ui.theme.ink_2);
     for (i, line) in asked.iter().enumerate() {
         text_fit(ui, inner.x, inner.y + i as f32 * lh(21.0), lh(21.0), line, style, ink, inner.w);
     }
-    let mut y = inner.y + asked_h + 8.0;
-    for line in &lines {
-        text(ui, inner.x, y, lh(16.0), line, body_style, ink_2);
-        y += lh(16.0);
-    }
+    lines(ui, (inner.x, inner.y + asked_h + 8.0), lh(16.0), &body, body_style, ink_2);
     let row = Rect::new(inner.x, inner.bottom() - 56.0, inner.w, 56.0);
     let half = (row.w - 12.0) / 2.0;
     button(ui, Rect::new(row.x, row.y, half, row.h), ButtonKind::Plain, keep, on_keep, true);
@@ -920,6 +1013,7 @@ fn confirm_with<A: Clone + PartialEq>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::i18n::Language;
     use crate::gfx::color::Theme;
     use crate::gfx::text::Fonts;
 
@@ -964,7 +1058,7 @@ mod tests {
     fn raw_text_is_not_localized_by_the_renderer() {
         let fonts = Fonts::new();
         let theme = Theme::dark(None);
-        let mut ui: Ui<()> = Ui::new(&fonts, &theme, None).language(crate::data::i18n::Language::Russian);
+        let mut ui: Ui<()> = Ui::new(&fonts, &theme, None).language(Language::Russian);
         text(&mut ui, 0.0, 0.0, lh(16.0), "Settings", TextStyle::new(16.0, REGULAR), theme.ink);
         let frame = ui.finish();
         let Step::Text { text, .. } = &frame.items[0].step else { panic!("text step") };

@@ -3,7 +3,7 @@
 
 use super::printer::Printer;
 use crate::gfx::color::{Color, Look};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::HashMap;
 
 pub const EXTERNAL_SLOT: usize = 16;
@@ -166,6 +166,19 @@ pub(crate) fn resolved(p: &Printer, index: usize) -> Option<Resolved<'_>> {
         .map(Resolved::Whole)
 }
 
+/// `multi_color_controller.box`'s keys for `box_extras.boxes`' filament, as QIDI's controller flattens them.
+pub(super) fn flattened(boxes: &Value) -> Map<String, Value> {
+    let mut flat = Map::new();
+    for (b, bx) in boxes.as_array().into_iter().flatten().enumerate() {
+        for (i, info) in bx["filament_info"].as_array().into_iter().flatten().enumerate() {
+            for (k, v) in info.as_object().into_iter().flatten() {
+                flat.insert(format!("box{b}_filament_info_{i}_{k}"), v.clone());
+            }
+        }
+    }
+    flat
+}
+
 /// What a slot's saved variables say without the firmware's resolved filament: the saved ID and a color saved as one.
 /// Nothing names the filament, so the slot shows as not in the library.
 fn saved(p: &Printer, index: usize) -> Info {
@@ -287,13 +300,14 @@ pub fn derive(p: &Printer) -> BoxState {
     BoxState { box_count, slots, loaded, climates, tools }
 }
 
-fn hub_sensor(p: &Printer) -> Option<f64> {
+/// `qidiBoxHubSensor`.
+pub fn hub_sensor(p: &Printer) -> Option<f64> {
     p.num("box_extras", "b_endstop_state")
         .or_else(|| p.get("multi_color_controller", "box").get("b_endstop_state").and_then(Value::as_f64))
 }
 
 /// `qidiBoxHubSlot`: the Box slot whose filament is at the hub.
-fn hub_slot(p: &Printer, slots: &[Slot]) -> Option<usize> {
+pub(super) fn hub_slot(p: &Printer, slots: &[Slot]) -> Option<usize> {
     let present: Vec<usize> = slots.iter().filter(|s| s.index != EXTERNAL_SLOT && s.present).map(|s| s.index).collect();
     let box_slot = |v: &Value| slot_number(v).filter(|s| *s != EXTERNAL_SLOT);
     let mut named: Vec<usize> = [box_slot(p.variable("vo_box_hub_slot")), box_slot(p.variable("last_load_slot"))]

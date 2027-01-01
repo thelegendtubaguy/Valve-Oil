@@ -194,11 +194,10 @@ fn unavailable(ui: &mut Ui<Action>, s: &State, why: Option<&str>) {
     let retry = why.is_some() && s.connected && s.library.up;
     let below = detail.len() as f32 * lh(15.0) + if retry { 16.0 + BUTTON_H } else { 0.0 };
     let line = Rect::new(v.x, v.center_y() - (lh(21.0) + below) / 2.0, v.w, lh(21.0));
-    widgets::centered_label(ui, line, &Label::new(ui.tr(title), 21.0), SEMIBOLD, 0.0, ui.theme.ink);
+    widgets::centered_label(ui, line, &Label::new(ui.tr(title), 21.0), SEMIBOLD, ui.theme.ink);
     let mut y = line.bottom();
     for text in &detail {
-        let w = ui.measure(text, &detail_style);
-        widgets::text(ui, v.center_x() - w / 2.0, y, lh(15.0), text, detail_style, ui.theme.ink_2);
+        widgets::text_center(ui, (v.center_x(), y), lh(15.0), text, detail_style, ui.theme.ink_2);
         y += lh(15.0);
     }
     if retry {
@@ -212,13 +211,12 @@ fn unavailable(ui: &mut Ui<Action>, s: &State, why: Option<&str>) {
 pub fn ask_clear(ui: &mut Ui<Action>, s: &State, p: &SpoolPage) {
     let name = filament(s, p, spool_of(s, p).ok().flatten()).1.unwrap_or_default();
     let question = ui.tr("Clear the measurements?");
-    let body = ui.tr("Prints with {name} on {hotend} go by the print file until you measure it again.");
     let hotend = hotends::fitted(&s.printer, s.language()).map_or(String::new(), |h| h.label(s.language()));
-    let body = body.replace("{hotend}", &hotend).replace("{name}", &name);
+    let body = say!(ui.locale(), "tune.filament.clear_body", name = name, hotend = hotend);
     let (keep, act) = (Label::new(ui.tr("Cancel"), 17.0), Label::new(ui.tr("Clear"), 17.0));
     let (on_keep, on_act) = (SpoolAct::ClearAnswer(false).into(), SpoolAct::ClearAnswer(true).into());
     let screen = crate::screens::frame::screen();
-    widgets::confirm_body(ui, screen, question, &body, keep, (act, ButtonKind::Danger), on_keep, on_act);
+    widgets::confirm(ui, screen, question, Some(&body), keep, (act, ButtonKind::Danger), on_keep, on_act);
 }
 
 /// Delete's question, with the spool's name under it.
@@ -241,5 +239,5 @@ pub fn ask_delete(ui: &mut Ui<Action>, s: &State, id: u64) {
     let act = (act, ButtonKind::Danger);
     let (on_keep, on_act) = (SpoolAct::DeleteAnswer(false).into(), SpoolAct::DeleteAnswer(true).into());
     let name = spool.map_or("", |sp| sp.name.as_str());
-    widgets::confirm_body(ui, screen, &question, name, keep, act, on_keep, on_act);
+    widgets::confirm(ui, screen, &question, Some(name), keep, act, on_keep, on_act);
 }

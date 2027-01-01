@@ -31,13 +31,12 @@ pub(super) fn draw(
     };
     widgets::text_right(ui, r.right(), r.y, 36.0, counter, TextStyle::new(20.0, BOLD), ui.theme.accent_ink);
     let bottom = Rect::new(r.x, r.bottom() - 36.0, r.w, 30.0);
-    widgets::centered_label(ui, bottom, &Label::new(detail, 19.0), CONTROL, 0.0, ui.theme.ink_2);
+    widgets::centered_label(ui, bottom, &Label::new(detail, 19.0), CONTROL, ui.theme.ink_2);
     widgets::centered_label(
         ui,
         Rect::new(r.x, bottom.y - 36.0, r.w, 30.0),
         &Label::new(&readout, 21.0),
         BOLD,
-        0.0,
         ui.theme.accent_ink,
     );
     true

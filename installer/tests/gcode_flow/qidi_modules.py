@@ -26,14 +26,22 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 # installer/package.yaml offers it no Klipper of Valve Oil's.
 Q2_FIRMWARE = "q2-01.01.03.04"
 FIRMWARE = {"max4": "01.01.07.02", "plus5": "01.01.02.02", "smart5": "smart5-01.01.02.01", "q2": Q2_FIRMWARE}
-# Each firmware's klipper folder: the repository and the commit that has its files.
+# Each firmware's klipper folder: the repository and the commit that has its files. The older ones are what a QIDI
+# firmware update starts on in the safety check (installer/tests/safety/start_states.py update_from).
 SOURCES = {
+    "01.01.07.01": ("Qidi-Max4-Defaults", "a92b41236ea8942e12e748106393bb8b32f31c54"),
+    "01.01.02.01": ("Qidi-Plus5-Defaults", "25001402d9025dc9f494e51f2cba907f8e1b45d6"),
     "01.01.07.02": ("Qidi-Max4-Defaults", "612598a3abd502dd50e5319834cc5ad7a0b8994a"),
     "01.01.02.02": ("Qidi-Plus5-Defaults", "296f85c626823de979e853c8a91744126517be98"),
     "smart5-01.01.02.01": ("Qidi-Smart5-Defaults", "706373df8574104551ccb95b3c3807aab3f303b2"),
     Q2_FIRMWARE: ("Qidi-Q2-Defaults", "3bc54e2c31fe43ead9a0c1f14b2e07d06875fbdb"),
 }
 URL = "https://raw.githubusercontent.com/thelegendtubaguy/{repository}/{commit}/klipper/klippy/{path}"
+# QIDI's modules Valve Oil's Klipper has its own of, by firmware. The printers don't run them, and only the tests that
+# compare Valve Oil's with them do.
+_AHT20 = "370e737caad9aee2af97cc90c5217da93d2fb91bef1370128140abfe6b75014b"
+REPLACED = {firmware: {"extras/aht20_f.so": _AHT20} for firmware in SOURCES}
+REPLACED["smart5-01.01.02.01"]["extras/aht20_f.so"] = "43b24623c3a9628a7222f94a93e5ccb02e8c5540c5c99120125ea6aea5edfca1"
 # Where the modules are, set for the container the tests run in.
 FOLDER_ENV = "VO_QIDI_MODULES"
 
@@ -52,15 +60,16 @@ def q2_builds() -> dict:
 @lru_cache(maxsize=None)
 def builds(firmware: str) -> dict:
     """{path under klippy/: sha256} of QIDI's compiled modules on a firmware."""
+    from installer.runtime.klipper_tree import UNUSED_MODULES, module_name
     from installer.runtime.manifest import load_manifest
 
     if firmware == Q2_FIRMWARE:
         return {"extras/" + name: sha256 for name, sha256 in q2_builds().items()
-                if name.endswith(".so") and name != "c_helper.so"}
+                if name.endswith(".so") and name != "c_helper.so" and module_name("extras/" + name) not in UNUSED_MODULES}
     manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
     for key, files in manifest.system_optimizations.klipper_tree.qidi_modules:
         if key == firmware:
-            return {path: pin.sha256 for path, pin in files}
+            return {**{path: pin.sha256 for path, pin in files}, **REPLACED[firmware]}
     raise KeyError(f"installer/package.yaml pins no QIDI modules for {firmware}")
 
 
@@ -96,7 +105,7 @@ def fetch() -> Path:
 
 # Python modules in klippy/extras that import QIDI's by name, so each firmware needs its own import of them.
 IMPORTS_QIDIS = ("box_config", "box485")
-BOX_MODULES = ("box", "multi_color_controller", "aht20")
+BOX_MODULES = ("box", "multi_color_controller")
 
 
 class Modules:
@@ -110,16 +119,17 @@ class Modules:
 
     def __new__(cls, firmware):
         if firmware not in cls._loaded:
-            self = cls._loaded[firmware] = super().__new__(cls)
+            self = super().__new__(cls)
             self.firmware = firmware
             self.path = folder() / firmware / "extras"
             if not self.path.is_dir():
                 raise RuntimeError(f"QIDI's modules aren't in {self.path}; run the flow tests with "
                                    "scripts/run_installer_core_tests.py, which fetches them")
             # The Box's. The rest need Python packages only the printers have, and box_hardware's objects stand for them.
-            self.names = sorted({path.name.split(".")[0] for path in self.path.glob("*.so")
-                                 if path.name.startswith(BOX_MODULES)} | set(IMPORTS_QIDIS))
+            self.names = sorted({path.split("/")[1].split(".")[0] for path in builds(firmware)
+                                 if path.split("/")[1].startswith(BOX_MODULES)} | set(IMPORTS_QIDIS))
             self.modules, self.original = {}, {}
+            cls._loaded[firmware] = self
         return cls._loaded[firmware]
 
     def activate(self):

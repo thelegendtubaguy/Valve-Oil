@@ -19,7 +19,6 @@ fails an install: a step that can't be done is said, and the next install tries 
 """
 from __future__ import annotations
 
-import glob
 import json
 import os
 import shutil
@@ -85,38 +84,6 @@ def _inside(path: Path, folder: Path) -> bool:
     except ValueError:
         return False
     return True
-
-
-def _config_files(printer_cfg: Path) -> list[Path]:
-    """The config files Klipper reads: printer.cfg and what its [include] sections load, in order."""
-    files: list[Path] = []
-    seen: set[str] = set()
-
-    def visit(path: Path) -> None:
-        key = os.path.realpath(path)
-        if key in seen or not path.is_file():
-            return
-        seen.add(key)
-        files.append(path)
-        try:
-            text = klipper_cfg.read_text(path)
-        except (OSError, UnicodeDecodeError):
-            return
-        for pattern in _includes(text):
-            for name in sorted(glob.glob(os.path.join(path.parent, pattern))):
-                visit(Path(name))
-
-    visit(printer_cfg)
-    return files
-
-
-def _includes(text: str) -> list[str]:
-    patterns = []
-    for line in text.splitlines():
-        match = klipper_cfg.SECTION_RE.match(line)
-        if match and match.group("name").strip().startswith("include "):
-            patterns.append(match.group("name").strip()[len("include "):].strip())
-    return patterns
 
 
 def without_section(text: str, section: str = SECTION) -> str:
@@ -202,7 +169,7 @@ def _remove(paths, found: HandInstall, *, home: Path, config: Path, reporter, ur
     checkout = found.checkout
     links = _config_links(config, checkout)
     # 1 and 2: the config Klipper reads no longer names Shake&Tune or loads its files.
-    for path in _config_files(paths.printer_data_root / PRINTER_CFG):
+    for path in klipper_cfg.config_files(paths.printer_data_root / PRINTER_CFG):
         if _inside(Path(os.path.realpath(path)), checkout) or any(_inside(path, link) for link in links):
             continue
         text = klipper_cfg.read_text(path)

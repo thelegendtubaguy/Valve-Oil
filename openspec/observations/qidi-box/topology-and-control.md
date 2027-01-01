@@ -139,7 +139,7 @@ Static-recovered `box_detect.so` symbols and strings indicate monitoring under `
 /home/qidi/printer_data/config/saved_variables.cfg
 ```
 
-Recovered functions and strings indicate Box config/include updates, `box_count` persistence through `SAVE_VARIABLE`, and Klipper firmware-restart requests. The include matcher is `\[include box(\d+)\.cfg\]`. Klipper imports `box_detect.so`, but its calls are commented out, so it doesn't write `box.cfg`.
+Recovered functions and strings indicate Box config/include updates, `box_count` persistence through `SAVE_VARIABLE`, and Klipper firmware-restart requests. The include matcher is `\[include box(\d+)\.cfg\]`. QIDI's Klipper imports `box_detect.so`, but its calls are commented out, so it doesn't write `box.cfg`. No file of any supported firmware uses it otherwise, nor `motion_accuracy_calibration.so`. `heater_air_core.so` loads with every `[thermistor]` and `[adc_temperature]` section and only registers a list of heaters that stays empty unless the config has `[heater_feng]` (strings and imports of every file on each supported firmware, and `heater_air_core.so` run, 2026-12-31). Valve Oil's Klipper has none of the three.
 
 ### The touchscreen app's box.cfg writer
 

@@ -43,7 +43,7 @@ class QidiBootScriptInstallTests(unittest.TestCase):
     the printer by the address it sets, so the replacement goes in only where it gives the same one."""
 
     def setUp(self):
-        self.printer_root = copy_base_runtime(homing_patched=True)
+        self.printer_root = copy_base_runtime()
         self.root = fake_system_root()
         self.env = build_env(self.printer_root, moonraker_url="http://moonraker.invalid")
         self.env[SYSTEM_ROOT_ENV] = str(self.root)

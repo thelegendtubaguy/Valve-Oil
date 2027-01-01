@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import unittest
 
-from installer.tests.klipper_fakes import BeeperPin, CommandError, ConfigError, Reactor, load_extra
+from installer.tests.klipper_fakes import BeeperPin, CommandError, ConfigError, PrintStats, Reactor, load_extra
 
 alert = load_extra("load_alert")
 beeper_module = load_extra("beeper")
@@ -121,7 +121,7 @@ class Printer:
         self.beeper = BeeperPin(self.reactor, pin)
         self.sensor = Status({"filament_detected": True})
         self.task = {"current_step": "", "is_paused": False}
-        self.print_stats = Status({"state": "standby"})
+        self.print_stats = PrintStats("standby")
         self.status_manager = Status({"sub_status": ""})
         self.pause_resume = PauseResume()
         self.step_loss = type("StepLossMonitor", (), {"action": None})()
@@ -160,22 +160,22 @@ class Printer:
         if self.pause_resume.is_paused:
             return
         self.pause_resume.is_paused = True
-        if self.print_stats.status["state"] == "printing":
-            self.print_stats.status["state"] = "paused"
+        if self.print_stats.state == "printing":
+            self.print_stats.state = "paused"
         for effect in self.on_pause:
             effect()
 
     def printing(self):
-        self.print_stats.status["state"] = "printing"
+        self.print_stats.state = "printing"
 
     def resume(self):
         self.pause_resume.is_paused = False
-        self.print_stats.status["state"] = "printing"
+        self.print_stats.state = "printing"
         self.status_manager.status["sub_status"] = ""
 
     def cancel(self):
         self.pause_resume.is_paused = False
-        self.print_stats.status["state"] = "cancelled"
+        self.print_stats.state = "cancelled"
 
     def get_reactor(self):
         return self.reactor
@@ -348,14 +348,12 @@ class LoadAlertTest(unittest.TestCase):
         self.assert_safe(printer)
 
     def test_an_on_off_beeper_plays_the_rhythm(self):
-        for pin in (BeeperPin.V014, BeeperPin.OLD):
-            with self.subTest(pin=pin):
-                printer = Printer(pin=pin, variables={"vo_load_alert_tune": "waltz"})
-                printer.wait_for_filament()
-                printer.run(105.)
-                self.assertEqual(len(printer.ons()), notes_of("waltz", "call"))
-                self.assertEqual({value for _, value, _ in printer.beeper.sent}, {0., 1.})
-                self.assert_safe(printer)
+        printer = Printer(pin=BeeperPin.ON_OFF, variables={"vo_load_alert_tune": "waltz"})
+        printer.wait_for_filament()
+        printer.run(105.)
+        self.assertEqual(len(printer.ons()), notes_of("waltz", "call"))
+        self.assertEqual({value for _, value, _ in printer.beeper.sent}, {0., 1.})
+        self.assert_safe(printer)
 
     def test_a_host_stall_moves_the_rest_of_the_tune_later(self):
         printer = Printer(variables={"vo_load_alert_tune": "arcade"})

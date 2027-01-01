@@ -6,10 +6,15 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import struct
+import subprocess
+from pathlib import Path
+from unittest import mock
 
 from installer.tests.interface.harness import Printer, Service, for_each_implementation
 from installer.tests.klipper import test_shaketune as module_tests
+from installer.tests.klipper import test_shaper_calibrate as klipper_tests
 
 FOLDER = "/home/qidi/printer_data/config/vo_shaketune/static_freq"
 CAPTURE = f"{FOLDER}/20261206-213000.vost"
@@ -105,6 +110,40 @@ class ShakeTune:
                 self.assertEqual(result.returncode, 0, result.stdout)
                 document = json.loads(self.printer.read(RESULT))
                 self.assertEqual((document["format"], document["tool"]), ("vo-shaketune-result", tool))
+
+    def test_klippers_own_commands(self) -> None:
+        """SHAPER_CALIBRATE and TEST_RESONANCES on Valve Oil's Klipper, with this program behind them."""
+        printer = klipper_tests.ShaperCalibrateTests()
+        self.addCleanup(printer.doCleanups)
+        printer.setUp()
+
+        def program(argv, **options):
+            # Klipper's clock runs much faster here than the program
+            process = subprocess.Popen(self.implementation.command(tuple(argv[2:])), **options)
+            process.wait()
+            return process
+        name = f"vo-test-{os.getpid()}"
+        written = [Path(f"/tmp/{base}_x_{name}.csv") for base in ("calibration_data", "resonances", "raw_data")]
+        for path in written:
+            self.addCleanup(path.unlink, missing_ok=True)
+        run_program = module_tests.shaketune.accel_capture.run_program
+        with mock.patch.object(run_program, "__defaults__", (program,)):
+            printer.add_tester()
+            messages = printer.run_command("SHAPER_CALIBRATE", AXIS="X", NAME=name)
+            printer.run_command("TEST_RESONANCES", AXIS="X", NAME=name, OUTPUT="resonances,raw_data")
+        self.assertEqual(sum(line.startswith("Fitted shaper '") for line in messages), 5)
+        ((used,), saved) = printer.used, printer.printer.configfile.saved
+        self.assertEqual(saved["input_shaper", "shaper_type_x"], used["SHAPER_TYPE_X"])
+        self.assertEqual(saved["input_shaper", "shaper_freq_x"], f"{used['SHAPER_FREQ_X']:.1f}")
+        # The accelerometer's readings here are of 40 Hz on X
+        calibration, resonances, raw = (path.read_text().splitlines() for path in written)
+        self.assertTrue(calibration[0].startswith("freq,psd_x,psd_y,psd_z,psd_xyz,shapers:,zv("))
+        self.assertEqual(resonances[0], "freq,psd_x,psd_y,psd_z,psd_xyz")
+        self.assertEqual(resonances[-1].split(",")[0], "29.7")
+        self.assertEqual(raw[0], "#time,accel_x,accel_y,accel_z")
+        sampled = {"%.6f,%.6f,%.6f,%.6f" % reading for batch in printer.printer.chip.batches for reading in batch["data"]}
+        self.assertGreater(len(raw), 4000)
+        self.assertLessEqual(set(raw[1:]), sampled)
 
 
 for_each_implementation("shaketune", globals(), ShakeTune)

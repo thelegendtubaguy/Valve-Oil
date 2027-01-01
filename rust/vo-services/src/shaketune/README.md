@@ -17,6 +17,13 @@ and `shaper_defs.py` from this repository's `klipper/`. It also ports WobbleScop
 (mjonuschat/wobblescope v0.4.5, GPL-3.0-or-later, `docs/differences-from-shaketune.md` and `crates/core/src/`), listed
 under "Where it differs from upstream".
 
+`resonances.rs` is Klipper's own `SHAPER_CALIBRATE` and `TEST_RESONANCES`, which `klipper/klippy/extras/resonance_tester.py`
+records in the same format. `vo-services shaketune resonances <capture.vost> <output.csv>` writes Klipper's CSV file and
+prints the shaper and the console lines as JSON, and `vo-services shaketune raw <capture.vost> <recording> <output.csv>`
+writes one recording's samples as CSV. They have none of the differences listed below, so they recommend what Klipper's
+Python does. `testdata/resonances.json` holds what that Python makes of synthetic recordings
+(`uv run --with numpy python3 scripts/shaper_calibrate_reference.py`), and the results must be the same text.
+
 | Module | Ports |
 |---|---|
 | `capture.rs` | the capture file (`.vost`, version 1), with its cruise and rest windows |
@@ -100,6 +107,7 @@ WobbleScope's corrections, each ported from the WobbleScope file named in the mo
 | vibrations | the speed curves smoothed over 15 points and the speeds to avoid found over 10, so the speed increment changes them | over 4.96 and 3.31 mm/s, upstream's widths on a default run |
 | vibrations | a range ends one point past its last (at its last point at the end of the curve), and a single point counts | it ends at its last point, and needs two |
 | vibrations | no good speed range stops with an error | it is reported |
+| vibrations | the console calls the quiet speed ranges sorted from best to worse, though they are in order of speed | it says they are in order of speed |
 | vibrations | the motor profile smoothed over 20 bins (31 Hz) with zero padding, each angle weighted by the energy at half its angle | smoothed over 8 Hz with the end values repeated, weighted at the motor's own angle |
 | vibrations | the motor resonance is the strongest bin above 30 Hz | the strongest peak that falls to half its height on both sides inside the range, with a warning when the strongest bin reaches the top |
 | vibrations | symmetry of opposite sides is NaN | 0%. A flat map stays null, printed n/a. |

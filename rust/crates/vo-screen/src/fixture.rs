@@ -104,9 +104,7 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
     };
     s.printer.set_objects(&serde_json::json!({ "objects": v["objects"] }));
     s.printer.merge(&v["status"]);
-    if let Some(settings) = v["settings"].as_object() {
-        s.printer.settings = settings.clone();
-    }
+    s.printer.set_settings(&v["settings"]);
     s.printer.load_temperature_store(&v["temperature_store"]);
     let id = &v["identity"];
     s.identity.name = id["name"].as_str().unwrap_or("").to_string();
@@ -318,29 +316,28 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
     };
     let blank_tag = Default::default();
     let history = crate::screens::history::from_fixture(&mut s, v);
-    (
-        s,
-        View {
-            tab,
-            dialog,
-            files,
-            setup,
-            queue: crate::screens::queue::from_fixture(&v["view"]["queue"]),
-            history,
-            print,
-            qbox,
-            control,
-            preheat,
-            dry,
-            settings,
-            hotend,
-            standby,
-            toast,
-            probe_notice,
-            blank_tag,
-            peers: Default::default(),
-        },
-    )
+    let view = View {
+        tab,
+        dialog,
+        files,
+        setup,
+        queue: crate::screens::queue::from_fixture(&v["view"]["queue"]),
+        history,
+        print,
+        qbox,
+        control,
+        preheat,
+        dry,
+        settings,
+        hotend,
+        standby,
+        toast,
+        probe_notice,
+        blank_tag,
+        peers: Default::default(),
+    };
+    crate::app::as_subscribed(&mut s, &view);
+    (s, view)
 }
 
 /// Files and the print setup: `files` holds the folder as `server.files.get_directory` answers (with its `path`),
@@ -357,9 +354,9 @@ fn files_fixture(s: &mut State, v: &Value, dir: &Path) -> (FilesView, Option<Set
     let f = &v["files"];
     if f["listing"].is_object() {
         let path = f["listing"]["path"].as_str().unwrap_or("");
-        s.files.listing = Some(files::parse_listing(path, &f["listing"]));
+        s.files.set_listing(files::parse_listing(path, &f["listing"]));
     }
-    s.files.usb = f["usb"] == true;
+    s.files.usb |= f["usb"] == true;
     s.share = crate::data::shares::Share::parse(&v["share"]);
     s.files.error = f["error"].as_str().filter(|e| !e.is_empty()).map(String::from);
     s.files.history =

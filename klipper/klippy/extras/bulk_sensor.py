@@ -396,16 +396,69 @@ NATIVE_UNPACK_FMT = "<hhh"
 # Room for about 20 s of an LIS2DW at 1600 Hz (200 messages a second)
 NATIVE_RING_SLOTS = 4096
 IDENTITY_AXES_MAP = ((0, 1.), (1, 1.), (2, 1.))
-# Rings whose fastsink was never freed, kept for the life of the process
+# Memory whose fastsink was never freed, kept for the life of the process
 UNFREED_RINGS = []
 
-class NativeBulkRing:
+# A board's message handed on the serial thread to a function of
+# vo_klippy.so, with memory that function keeps it in (chelper's "fastsink")
+class SerialSink:
+    # The serialqueue and the message block's bytes after its header, the
+    # message's id and the oid, or None when the board's messages can't be
+    # handed over
+    @staticmethod
+    def find(mcu, oid, msgformat):
+        serial = mcu._serial
+        sq = serial.get_serialqueue()
+        if sq is None:
+            return None
+        if not hasattr(chelper.get_ffi()[1], "serialqueue_add_fastsink"):
+            logging.info("bulk_sensor: c_helper.so has no fastsink;"
+                         " using the Python path")
+            return None
+        resp = serial.get_msgparser().lookup_command(msgformat)
+        prefix = list(resp.msgid_bytes)
+        resp.name_to_type['oid'].encode(prefix, oid)
+        return sq, prefix
+    def __init__(self, mcu, sq, prefix, ffi, sink, memory):
+        # The callback and its memory cross from vo_klippy's FFI to
+        # chelper's as addresses. Every object they point into stays
+        # referenced here until free() has unregistered them.
+        self.memory = memory
+        ffi_main, self.ffi_lib = chelper.get_ffi()
+        self.sink = ffi_main.cast("fastsink_cb", int(ffi.cast(
+            "uintptr_t", sink)))
+        self.ctx = ffi_main.cast("void *", int(ffi.cast("uintptr_t",
+                                                        memory)))
+        self.prefix = ffi_main.new("uint8_t[]", bytes(prefix))
+        # The mcu's own klippy:disconnect handler, registered first, has
+        # already stopped the serial thread when this one runs. Holding the
+        # serialqueue keeps it from being freed before free().
+        self.fastsink = None
+        mcu.get_printer().register_event_handler("klippy:disconnect",
+                                                 self.free)
+        self.sq = sq
+        self.fastsink = self.ffi_lib.serialqueue_add_fastsink(
+            sq, self.prefix, len(prefix), self.sink, self.ctx)
+        if self.fastsink == ffi_main.NULL:
+            self.fastsink = self.sq = None
+            raise ValueError("serialqueue_add_fastsink failed")
+    def free(self):
+        if self.fastsink is None:
+            return
+        self.ffi_lib.serialqueue_free_fastsink(self.sq, self.fastsink)
+        self.fastsink = self.sq = None
+    def __del__(self):
+        # When an earlier klippy:disconnect handler fails, free() never
+        # runs, and the serial thread may still write to the memory after a
+        # restart drops this object
+        if getattr(self, "fastsink", None) is not None:
+            UNFREED_RINGS.append(self.memory)
+
+class NativeBulkRing(SerialSink):
     def __init__(self, mcu, oid, sq, prefix):
         self.mcu = mcu
         self.oid = oid
-        self.ffi, self.lib = vo_klippy.get_lib()
-        self.ffi_main, self.ffi_lib = chelper.get_ffi()
-        ffi, lib = self.ffi, self.lib
+        self.ffi, self.lib = ffi, lib = vo_klippy.get_lib()
         nbytes = lib.vo_bulk_ring_bytes(NATIVE_RING_SLOTS)
         # uint64_t for 8-byte alignment
         self.ring = ffi.new("uint64_t[]", (nbytes + 7) // 8)
@@ -419,27 +472,8 @@ class NativeBulkRing:
         self.out_samples = 0
         self.dropped = 0
         self.dropped_base = lib.vo_bulk_ring_dropped(self.ring)
-        # The callback and its ring cross from vo_klippy's FFI to
-        # chelper's as addresses. Every object they point into stays
-        # referenced here until free() has unregistered them.
-        ffi_main, ffi_lib = self.ffi_main, self.ffi_lib
-        self.sink = ffi_main.cast("fastsink_cb", int(ffi.cast(
-            "uintptr_t", lib.vo_bulk_ring_sink)))
-        self.ctx = ffi_main.cast("void *", int(ffi.cast("uintptr_t",
-                                                        self.ring)))
-        self.prefix = ffi_main.new("uint8_t[]", bytes(prefix))
-        # The mcu's own klippy:disconnect handler, registered first, has
-        # already stopped the serial thread when this one runs. Holding the
-        # serialqueue keeps it from being freed before free().
-        self.fastsink = None
-        mcu.get_printer().register_event_handler("klippy:disconnect",
-                                                 self.free)
-        self.sq = sq
-        self.fastsink = ffi_lib.serialqueue_add_fastsink(
-            sq, self.prefix, len(prefix), self.sink, self.ctx)
-        if self.fastsink == ffi_main.NULL:
-            self.fastsink = self.sq = None
-            raise ValueError("serialqueue_add_fastsink failed")
+        SerialSink.__init__(self, mcu, sq, prefix, ffi, lib.vo_bulk_ring_sink,
+                            self.ring)
     # A NativeBulkRing for the sensor's sensor_bulk_data, or None when
     # the Python path has to read them
     @classmethod
@@ -447,21 +481,10 @@ class NativeBulkRing:
         if vo_klippy.get_lib() is None:
             return None
         try:
-            serial = mcu._serial
-            sq = serial.get_serialqueue()
-            if sq is None:
+            source = cls.find(mcu, oid, SENSOR_BULK_FMT)
+            if source is None:
                 return None
-            ffi_main, ffi_lib = chelper.get_ffi()
-            if not hasattr(ffi_lib, "serialqueue_add_fastsink"):
-                logging.info("bulk_sensor: c_helper.so has no fastsink;"
-                             " using the Python path")
-                return None
-            # The message block's bytes after its header: the response's
-            # id, then the oid
-            resp = serial.get_msgparser().lookup_command(SENSOR_BULK_FMT)
-            prefix = list(resp.msgid_bytes)
-            resp.name_to_type['oid'].encode(prefix, oid)
-            native = cls(mcu, oid, sq, prefix)
+            native = cls(mcu, oid, *source)
         except Exception:
             logging.exception("bulk_sensor: can't decode mcu '%s' oid %d"
                               " natively; using the Python path",
@@ -470,17 +493,6 @@ class NativeBulkRing:
         logging.info("bulk_sensor: mcu '%s' oid %d decoded by vo_klippy",
                      mcu.get_name(), oid)
         return native
-    def free(self):
-        if self.fastsink is None:
-            return
-        self.ffi_lib.serialqueue_free_fastsink(self.sq, self.fastsink)
-        self.fastsink = self.sq = None
-    def __del__(self):
-        # When an earlier klippy:disconnect handler fails, free() never
-        # runs, and the serial thread may still write to the ring after a
-        # restart drops this object
-        if getattr(self, "fastsink", None) is not None:
-            UNFREED_RINGS.append(self.ring)
     def clear(self):
         self.lib.vo_bulk_ring_clear(self.ring)
         self.dropped = 0

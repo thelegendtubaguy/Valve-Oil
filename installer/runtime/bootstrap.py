@@ -51,7 +51,7 @@ NOT_PASSED_ENV = ("VO_SUDO_PASSWORD", "TLTG_OPTIMIZED_SUDO_PASSWORD", "VO_MKS_PA
 SYSTEMD_RUN = ("systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--property=KillMode=process")
 SYSTEMD_RUN_PROBE_SECONDS = 60
 # The nice value an install, board flash, or firmware update runs at, when the run itself was started at a lower
-# priority on fewer CPUs: the hourly update check's unit sets it (auto_update.SERVICE_CONTENT).
+# priority on fewer CPUs: the update check's unit sets it (auto_update.SERVICE_CONTENT).
 INSTALL_NICE_ENV = "VO_INSTALL_NICE"
 
 

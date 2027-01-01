@@ -192,7 +192,7 @@ pub fn draw(ui: &mut Ui<Action>, b: &BoxModel, editor: &Editor, current: bool) {
     let save = Rect::new(foot_row().right() - 140.0, foot_row().y, 140.0, foot_row().h);
     if !current || editor.order.len() > 1 {
         let hint = ui.tr(if current { "Drag to reorder" } else { "Reopen to refresh" });
-        widgets::centered_label(ui, foot_row().inset_xy(save.w, 0.0), &Label::new(hint, 15.0), REGULAR, 0.0, t.ink_2);
+        widgets::centered_label(ui, foot_row().inset_xy(save.w, 0.0), &Label::new(hint, 15.0), REGULAR, t.ink_2);
     }
     widgets::button(
         ui,
@@ -241,7 +241,7 @@ fn row(ui: &mut Ui<Action>, r: Rect, number: usize, slot: Option<&Slot>, action_
 }
 
 fn candidate_row(ui: &mut Ui<Action>, r: Rect, slot: Option<&Slot>, index: usize) {
-    widgets::button(ui, r, ButtonKind::Plain, Label::new("", 16.0), BoxAction::BackupAdd(index).into(), true);
+    widgets::blank_button(ui, r, ButtonKind::Plain, BoxAction::BackupAdd(index).into(), true);
     if let Some(slot) = slot {
         let t = ui.theme;
         ui.push(Step::Icon { icon: Icon::Plus, x: r.x + 18.0, y: r.center_y() - 9.0, size: 18.0, color: t.accent_ink });

@@ -8,12 +8,15 @@
 //!   (`retired`).
 //! - `merged` lists what every reader offers, in order.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Params, Transaction};
+use serde::de::IgnoredAny;
 use serde_json::{json, Map, Value};
+use vo_common::pyjson;
 
 /// The letters of the operator's own IDs, in the order they're taken (`QFJ00` to `QFM99`). Neither QIDI's families nor
 /// the vendor catalog use them.
@@ -35,12 +38,12 @@ const REQUIRED_LISTS: [&str; 6] = [
     "filament_dev_chamber_drying_time",
 ];
 
-/// A row of the `merged` view.
+/// A row of the `merged` view, its entry read or as stored.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Filament {
+pub struct Filament<Entry = Map<String, Value>> {
     pub id: String,
     pub name: String,
-    pub entry: Map<String, Value>,
+    pub entry: Entry,
     pub origin: String,
 }
 
@@ -87,10 +90,30 @@ pub fn open(path: &Path) -> Result<Connection, Refusal> {
     Ok(connection)
 }
 
-/// The `merged` view in its order. A row whose entry isn't a JSON object is left out, as no reader could use it.
+/// The `merged` view in its order.
 pub fn merged(connection: &Connection) -> Result<Vec<Filament>, Refusal> {
-    let mut statement = connection.prepare("SELECT id, name, entry, origin FROM merged")?;
-    let rows = statement.query_map([], |row| {
+    rows(connection, "", [], entry_of)
+}
+
+/// The filaments of the `merged` view with a name.
+pub fn named(connection: &Connection, name: &str) -> Result<Vec<Filament>, Refusal> {
+    rows(connection, "WHERE name = ?1", [name], entry_of)
+}
+
+fn entry_of(text: String) -> Option<Map<String, Value>> {
+    serde_json::from_str(&text).ok()
+}
+
+/// The `merged` view's rows, those `of` takes, with the entry as `read` makes it. One it makes nothing of, which isn't a
+/// JSON object, is left out, as no reader could use it.
+fn rows<Entry>(
+    connection: &Connection,
+    of: &str,
+    parameters: impl Params,
+    read: impl Fn(String) -> Option<Entry>,
+) -> Result<Vec<Filament<Entry>>, Refusal> {
+    let mut statement = connection.prepare(&format!("SELECT id, name, entry, origin FROM merged {of}"))?;
+    let rows = statement.query_map(parameters, |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
@@ -101,14 +124,14 @@ pub fn merged(connection: &Connection) -> Result<Vec<Filament>, Refusal> {
     let mut out = Vec::new();
     for row in rows {
         let (id, name, entry, origin) = row?;
-        match serde_json::from_str::<Value>(&entry) {
-            Ok(Value::Object(entry)) => out.push(Filament {
+        match read(entry) {
+            Some(entry) => out.push(Filament {
                 id,
                 name,
                 entry,
                 origin,
             }),
-            _ => super::log(&format!(
+            None => super::log(&format!(
                 "Filament {id} ({name}) has an entry that isn't a JSON object; left out"
             )),
         }
@@ -291,27 +314,22 @@ pub fn in_use(slots: &[(u32, String)], id: &str) -> Vec<String> {
 }
 
 /// The first free ID of `QFJ00` to `QFJ99`, then `QFK..`, then `QFM..`.
-pub fn allocate(taken: &HashSet<&str>) -> Option<String> {
+pub fn allocate(taken: &HashSet<Cow<str>>) -> Option<String> {
     OWN_LETTERS
         .iter()
         .flat_map(|letter| (0..100).map(move |number| format!("QF{letter}{number:02}")))
         .find(|id| !taken.contains(id.as_str()))
 }
 
-/// Every ID a new filament can't take: the merged view's, every row's in the tables, and every ID a release shipped.
-pub fn taken_ids<'a>(
-    filaments: &'a [Filament],
+/// Every ID a new filament can't take: every row's in the tables, which the merged view's are among, and every ID a
+/// release shipped.
+pub fn taken_ids<'a, Row>(
     shipped: &'a HashMap<String, Shipped>,
-    operator: &'a HashMap<String, Operator>,
+    operator: &'a HashMap<String, Row>,
     registry: &'a BTreeSet<String>,
-) -> HashSet<&'a str> {
-    filaments
-        .iter()
-        .map(|filament| filament.id.as_str())
-        .chain(shipped.keys().map(String::as_str))
-        .chain(operator.keys().map(String::as_str))
-        .chain(registry.iter().map(String::as_str))
-        .collect()
+) -> HashSet<Cow<'a, str>> {
+    let ids = shipped.keys().chain(operator.keys()).chain(registry);
+    ids.map(|id| Cow::from(id.as_str())).collect()
 }
 
 /// The report's `time`, which `report_dismissed` records, so a later install's report shows again.
@@ -338,13 +356,18 @@ fn shown_report(mut report: Value) -> Option<Value> {
     Some(report)
 }
 
-/// `GET /api/library`.
+/// `GET /api/library`, as text. Each entry goes in as it is stored, since reading all of them only to write them again is
+/// most of what the answer would cost.
 pub fn library(
     connection: &Connection,
     registry: &BTreeSet<String>,
     slots: &[(u32, String)],
-) -> Result<Value, Refusal> {
-    let filaments = merged(connection)?;
+) -> Result<String, Refusal> {
+    let object = |text: String| {
+        let whole = text.trim_start().starts_with('{') && serde_json::from_str::<IgnoredAny>(&text).is_ok();
+        whole.then_some(text)
+    };
+    let filaments = rows(connection, "", [], object)?;
     let shipped = shipped(connection)?;
     let operator = operator(connection)?;
     let report = meta(connection, "report")?.and_then(|text| serde_json::from_str::<Value>(&text).ok());
@@ -352,17 +375,32 @@ pub fn library(
     let report = report
         .filter(|report| dismissed.as_deref() != Some(report_time(report).as_str()))
         .and_then(shown_report);
-    let next_id = allocate(&taken_ids(&filaments, &shipped, &operator, registry));
-    let items: Vec<Value> = filaments
-        .into_iter()
-        .map(|filament| item(filament, &shipped, &operator, slots))
-        .collect();
-    Ok(json!({"filaments": items, "report": report, "next_id": next_id}))
+    let next_id = allocate(&taken_ids(&shipped, &operator, registry));
+    let mut text = String::from("{\"filaments\": [");
+    for (at, filament) in filaments.iter().enumerate() {
+        let about = pyjson::dumps(&about(filament, &shipped, &operator, slots));
+        let comma = if at == 0 { "" } else { ", " };
+        text += &format!("{comma}{{\"entry\": {}, {}", filament.entry, &about[1..]);
+    }
+    let rest = pyjson::dumps(&json!({"report": report, "next_id": next_id}));
+    Ok(text + "], " + &rest[1..])
 }
 
 /// A filament as `/api/library` lists it.
 pub fn item(
     filament: Filament,
+    shipped: &HashMap<String, Shipped>,
+    operator: &HashMap<String, Operator>,
+    slots: &[(u32, String)],
+) -> Value {
+    let mut item = about(&filament, shipped, operator, slots);
+    item["entry"] = Value::Object(filament.entry);
+    item
+}
+
+/// The same without its entry.
+fn about<Entry>(
+    filament: &Filament<Entry>,
     shipped: &HashMap<String, Shipped>,
     operator: &HashMap<String, Operator>,
     slots: &[(u32, String)],
@@ -380,7 +418,6 @@ pub fn item(
         "id": filament.id,
         "name": filament.name,
         "origin": filament.origin,
-        "entry": Value::Object(filament.entry),
         "shipped": base.map(|base| json!({"name": base.name, "entry": base.entry()})),
         "shipped_changed": changed,
         "in_use": in_use(slots, &filament.id),
@@ -389,9 +426,8 @@ pub fn item(
 
 /// The library's answer for one filament, as `/api/save` gives it back.
 pub fn filament(connection: &Connection, slots: &[(u32, String)], id: &str) -> Result<Value, Refusal> {
-    let filament = merged(connection)?
-        .into_iter()
-        .find(|filament| filament.id == id)
+    let filament = rows(connection, "WHERE id = ?1", [id], entry_of)?
+        .pop()
         .ok_or_else(|| Refusal::NotFound(format!("{id} isn't in the library")))?;
     Ok(item(filament, &shipped(connection)?, &operator(connection)?, slots))
 }
@@ -515,16 +551,15 @@ pub fn save(
         Some(Value::Object(entry)) => entry.clone(),
         _ => return Err(invalid("entry must be an object")),
     };
-    let filaments = merged(transaction)?;
     let shipped = shipped(transaction)?;
     let operator = operator(transaction)?;
     let saved = match id {
         None => {
-            let id = allocate(&taken_ids(&filaments, &shipped, &operator, registry))
+            let id = allocate(&taken_ids(&shipped, &operator, registry))
                 .ok_or_else(|| invalid("every ID from QFJ00 to QFM99 is taken"))?;
             entry.insert("filament_id".into(), Value::String(id.clone()));
             check_entry(&entry)?;
-            check_name_free(&filaments, &name, None)?;
+            check_name_free(transaction, &name, None)?;
             let position: i64 =
                 transaction.query_row("SELECT COALESCE(MAX(position), -1) + 1 FROM operator", [], |row| {
                     row.get(0)
@@ -540,7 +575,7 @@ pub fn save(
                 return Err(invalid(format!("entry.filament_id must be {id}")));
             }
             check_entry(&entry)?;
-            check_name_free(&filaments, &name, Some(&id))?;
+            check_name_free(transaction, &name, Some(&id))?;
             let base = shipped.get(&id);
             let same_as_shipped = base.is_some_and(|base| base.name == name && base.entry() == entry);
             match (operator.get(&id), base) {
@@ -583,10 +618,10 @@ pub fn entry_text(entry: &Map<String, Value>) -> String {
 }
 
 /// Names are unique in the merged view, except for the filament being saved.
-fn check_name_free(filaments: &[Filament], name: &str, id: Option<&str>) -> Result<(), Refusal> {
-    match filaments
+fn check_name_free(connection: &Connection, name: &str, id: Option<&str>) -> Result<(), Refusal> {
+    match named(connection, name)?
         .iter()
-        .find(|filament| filament.name == name && Some(filament.id.as_str()) != id)
+        .find(|filament| Some(filament.id.as_str()) != id)
     {
         Some(other) => Err(Refusal::NameTaken(format!("{} already has the name {name}", other.id))),
         None => Ok(()),
@@ -722,17 +757,22 @@ pub(crate) mod tests {
         connection
     }
 
-    /// A new folder for a test, named apart from every earlier run's.
+    /// A new folder for a test.
     pub fn temp(name: &str) -> std::path::PathBuf {
         static NUMBER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("vo-filaments-{name}-{}-{nanos}-{number}", std::process::id()));
+        let dir = crate::test_folder::root().join(format!("filaments-{name}-{number}"));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// The answer as a page reads it.
+    fn library(
+        connection: &Connection,
+        registry: &BTreeSet<String>,
+        slots: &[(u32, String)],
+    ) -> Result<Value, Refusal> {
+        super::library(connection, registry, slots).map(|text| serde_json::from_str(&text).unwrap())
     }
 
     fn changed(
@@ -823,6 +863,50 @@ pub(crate) mod tests {
         assert_eq!(pla["entry"]["nozzle_temperature"], json!([190, 240]));
         assert_eq!(library["report"], Value::Null);
         assert_eq!(library["next_id"], "QFJ00");
+    }
+
+    #[test]
+    fn the_librarys_text_reads_as_the_merged_views_filaments_do() {
+        let mut connection = setup("text");
+        let slots = [(3, "QFJ00".to_string())];
+        let edit = entry("QFA00", "QIDI \"Ü\" \\", "PLA", [195, 245]);
+        save(
+            &mut connection,
+            &save_body(Some("QFA00"), "Mein PLA \"neu\"", edit),
+            &registry(&[]),
+        )
+        .unwrap();
+        let own = entry("", "Größe\n", "PETG", [220, 260]);
+        save(&mut connection, &save_body(None, "Own", own), &registry(&[])).unwrap();
+        // As Python writes an entry, and rows no reader could use.
+        let python =
+            r#" {"filament_id": "QFB01", "type": "\u00dcber \ud83d\ude00", "price": 1.50, "list": [], "none": null}"#;
+        for (id, text) in [
+            ("QFB01", python),
+            ("QFX01", "[1]"),
+            ("QFX02", "{\"cut"),
+            ("QFX03", "{} {}"),
+        ] {
+            let row = "INSERT OR REPLACE INTO shipped (id, position, name, entry, hash) VALUES (?1, 50, ?1, ?2, '')";
+            connection.execute(row, [id, text]).unwrap();
+        }
+        let answer = library(&connection, &registry(&[]), &slots).unwrap();
+        let (shipped, operator) = (shipped(&connection).unwrap(), operator(&connection).unwrap());
+        let filaments: Vec<Value> = merged(&connection)
+            .unwrap()
+            .into_iter()
+            .map(|filament| item(filament, &shipped, &operator, &slots))
+            .collect();
+        assert_eq!(filaments.len(), 4);
+        assert_eq!(
+            answer,
+            json!({"filaments": filaments, "report": null, "next_id": "QFJ01"})
+        );
+        connection
+            .execute_batch("DELETE FROM shipped; DELETE FROM operator;")
+            .unwrap();
+        let empty = library(&connection, &registry(&[]), &slots).unwrap();
+        assert_eq!(empty, json!({"filaments": [], "report": null, "next_id": "QFJ00"}));
     }
 
     #[test]
@@ -1028,7 +1112,7 @@ pub(crate) mod tests {
     #[test]
     fn ids_run_from_qfj_through_qfk_to_qfm_and_then_out() {
         let mut taken: HashSet<String> = HashSet::new();
-        let next = |taken: &HashSet<String>| allocate(&taken.iter().map(String::as_str).collect());
+        let next = |taken: &HashSet<String>| allocate(&taken.iter().map(Cow::from).collect());
         assert_eq!(next(&taken).as_deref(), Some("QFJ00"));
         taken.extend((0..100).map(|n| format!("QFJ{n:02}")));
         assert_eq!(next(&taken).as_deref(), Some("QFK00"));

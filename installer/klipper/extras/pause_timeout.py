@@ -33,6 +33,17 @@
 # nozzle already off. PAUSE does nothing then, since QIDI's homes, and Z would
 # come down on the finished part, and RESUME only ends the wait.
 #
+# TIMELAPSE_TAKE_FRAME waited without end for Moonraker, with the nozzle hot
+# over the print's parked position. Moonraker answers once Park Time is over,
+# however long the camera takes. Without an answer ANSWER_TIMEOUT after that,
+# the print goes on without the picture. While Moonraker isn't connected, a
+# print doesn't park for a picture at all.
+#
+# The camera captures about a frame a second while nobody watches. It takes a
+# moment to wake, so Moonraker wakes it (vo_moonraker_fixes) as the toolhead sets
+# off to where the picture is taken, to Park Head's position or, with the
+# slicer's smooth timelapse, to the chute.
+#
 # QIDI's corners to park at are the ends of the axes, behind the bed where only
 # the chute fits or past the cutter's strike, and a custom position can be
 # anywhere. Back Left, the default, drove a Plus 5 into its frame and shifted
@@ -49,10 +60,16 @@
 import logging
 
 from .vo_lubricate import clear_area
+from .vo_printer_state import status_of
 
 HOURS_VARIABLE = "vo_pause_timeout_hours"
 DEFAULT_HOURS = 72.
 QIDI_IDLE_MESSAGE = "M118 Pause Timeout: Turn off heaters"
+# Seconds past Park Time that a parked picture waits for Moonraker, which can
+# itself be busy for several seconds.
+ANSWER_TIMEOUT = 15.
+NO_ANSWER = ("Moonraker didn't answer for a timelapse picture, so the print"
+             " goes on without it.")
 TAKE_FRAME = "TIMELAPSE_TAKE_FRAME"
 RENDER = "TIMELAPSE_RENDER"
 # The timelapse macros that pause: the variable that keeps each one waiting,
@@ -113,9 +130,13 @@ class PauseTimeout:
         # since, and the nozzle's target when it paused.
         self.timelapse = None
         self.timelapse_target = 0.
+        # When Moonraker was asked for the picture.
+        self.timelapse_asked = 0.
         # That pause came after the end of the print.
         self.timelapse_after_print = False
         self.waits = {}
+        self.gcode.register_command("_VO_TIMELAPSE_WAKE",
+                                    self.cmd_TIMELAPSE_WAKE)
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.register_event_handler("idle_timeout:idle", self._idle)
 
@@ -167,28 +188,58 @@ class PauseTimeout:
     def _timelapse_macro(self, name, original):
         def run(gcmd):
             paused = self.pause_resume.is_paused
-            if name == TAKE_FRAME and self._macro(name)["park"]["enable"]:
-                if paused or self._behind_the_bed():
+            parks = name == TAKE_FRAME and self._macro(name)["park"]["enable"]
+            if parks:
+                if paused or not self._moonraker_connected() \
+                        or self._behind_the_bed():
                     return
                 self._park_clear()
             if not paused:
                 self.timelapse = name
                 self.timelapse_target = self._extruder().get_heater().target_temp
                 self.timelapse_after_print = self._print_over(name)
-            original(gcmd)
+            if parks:
+                self.cmd_TIMELAPSE_WAKE(gcmd)
+            try:
+                original(gcmd)
+            finally:
+                self.timelapse_asked = self.reactor.monotonic()
         return run
 
+    def cmd_TIMELAPSE_WAKE(self, gcmd):
+        """Wake the camera for a picture that is about to be taken."""
+        macro = self.printer.lookup_object("gcode_macro " + TAKE_FRAME, None)
+        if macro is None or not macro.variables.get("enable"):
+            return
+        try:
+            self.printer.lookup_object("webhooks").call_remote_method(
+                "vo_timelapse_wake")
+        except self.printer.command_error:
+            # Moonraker is gone. The picture wakes the camera otherwise.
+            pass
+
+    def _moonraker_connected(self):
+        """Whether a connected client takes the timelapse's pictures."""
+        webhooks = self.printer.lookup_object("webhooks")
+        return any(not client.is_closed() for client in
+                   webhooks._remote_methods.get("timelapse_newframe", ()))
+
+    def _unanswered(self, name):
+        """Whether Moonraker has had long enough to answer for a picture."""
+        return name == TAKE_FRAME and self.reactor.monotonic() \
+            > self.timelapse_asked + ANSWER_TIMEOUT \
+            + float(self._macro(name)["park"]["time"])
+
     def _behind_the_bed(self):
-        toolhead = self.printer.lookup_object("toolhead")
-        homed = toolhead.get_status(self.reactor.monotonic())["homed_axes"]
-        return "y" in homed and toolhead.get_position()[1] > float(
+        homed = status_of(self.printer, "toolhead")["homed_axes"]
+        position = self.printer.lookup_object("toolhead").get_position()
+        return "y" in homed and position[1] > float(
             self._macro("_vo_printer")["rear_window_y"])
 
     def _park_clear(self):
         """Move the picture's park to the nearest place that's clear."""
         macro = self.printer.lookup_object("gcode_macro " + TAKE_FRAME)
-        status = self.printer.lookup_object("toolhead").get_status(
-            self.reactor.monotonic())
+        status = status_of(self.printer, "toolhead")
         area = clear_area(self._macro("_vo_printer"), status["axis_minimum"],
                           status["axis_maximum"])
         park = macro.variables["park"]
@@ -237,10 +288,14 @@ class PauseTimeout:
         name = gcmd.get("MACRO")
         if not self.timelapse_paused() or self.timelapse != name:
             return
-        if self._macro(name)[TIMELAPSE_PAUSES[name][0]]:
-            self.gcode.run_script_from_command(self.waits[name].render())
-        else:
+        if not self._macro(name)[TIMELAPSE_PAUSES[name][0]]:
             self._end_timelapse_pause()
+        elif self._unanswered(name):
+            logging.info("vo_pause_timeout: %s", NO_ANSWER)
+            gcmd.respond_info(NO_ANSWER)
+            self._end_timelapse_pause()
+        else:
+            self.gcode.run_script_from_command(self.waits[name].render())
 
     def _end_timelapse_pause(self):
         """Resume the print as the timelapse does."""

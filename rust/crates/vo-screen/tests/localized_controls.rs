@@ -1,6 +1,6 @@
 //! Real-font geometry for the translated controls, including their English counterparts.
 use std::path::PathBuf;
-use vo_screen::data::i18n::{self, Language};
+use vo_screen::data::i18n::Language;
 use vo_screen::fixture;
 use vo_screen::gfx::geom::Rect;
 use vo_screen::screens::print_flow::objects::{self, PartState};
@@ -73,19 +73,12 @@ fn full_calibration_actions_fit_in_every_language() {
         ("calibration-interrupted-ru", "I checked the saved mesh"),
         ("calibration-chopper-ru", "Run chopper tuning"),
     ] {
-        for language in [
-            Language::English,
-            Language::Russian,
-            Language::Hungarian,
-            Language::Chinese,
-            Language::Japanese,
-            Language::French,
-        ] {
+        for language in Language::ALL {
             let (mut state, view) = fixture::load(&path(name)).expect("fixture");
             state.system.prefs.language = language;
             let look = Look::new(&state.identity);
             let frame = screens::build(&state, &look, &view, &renderer.fonts, None);
-            button(&frame, i18n::text(language, action), &renderer);
+            button(&frame, language.text(action), &renderer);
         }
     }
 }
@@ -93,14 +86,7 @@ fn full_calibration_actions_fit_in_every_language() {
 #[test]
 fn tag_homing_and_repeat_buttons_keep_full_labels() {
     let renderer = Renderer::new();
-    for language in [
-        Language::English,
-        Language::Russian,
-        Language::Hungarian,
-        Language::Chinese,
-        Language::Japanese,
-        Language::French,
-    ] {
+    for language in Language::ALL {
         for (name, labels) in [
             ("home", vec!["Print again"]),
             ("home-power-loss", vec!["Resume print", "Discard"]),
@@ -129,10 +115,10 @@ fn tag_homing_and_repeat_buttons_keep_full_labels() {
             let look = Look::new(&state.identity);
             let frame = screens::build(&state, &look, &view, &renderer.fonts, None);
             for label in labels {
-                button(&frame, i18n::text(language, label), &renderer);
+                button(&frame, language.text(label), &renderer);
             }
             if name.starts_with("control-move") {
-                let heading = i18n::text(language, "Homing").to_uppercase();
+                let heading = language.text("Homing").to_uppercase();
                 let item = frame
                     .items
                     .iter()
@@ -155,14 +141,7 @@ fn tag_homing_and_repeat_buttons_keep_full_labels() {
 #[test]
 fn print_actions_fit_while_printing_paused_and_resuming() {
     let renderer = Renderer::new();
-    for language in [
-        Language::English,
-        Language::Russian,
-        Language::Hungarian,
-        Language::Chinese,
-        Language::Japanese,
-        Language::French,
-    ] {
+    for language in Language::ALL {
         for (name, resuming, key) in [
             ("printing", false, "Pause"),
             ("printing-paused-external", false, "Resume"),
@@ -176,9 +155,9 @@ fn print_actions_fit_while_printing_paused_and_resuming() {
             }
             let look = Look::new(&state.identity);
             let frame = screens::build(&state, &look, &view, &renderer.fonts, None);
-            let pause = button(&frame, i18n::text(language, key), &renderer);
-            let tune = button(&frame, i18n::text(language, "Tune"), &renderer);
-            let cancel = button(&frame, i18n::cancel_print(language), &renderer);
+            let pause = button(&frame, language.text(key), &renderer);
+            let tune = button(&frame, language.text("Tune"), &renderer);
+            let cancel = button(&frame, language.message("screen.cancel_print").unwrap(), &renderer);
             assert!(pause.right() + 11.9 <= tune.x && tune.right() + 11.9 <= cancel.x);
             let resume_hit = frame.hits.iter().any(|(_, action)| *action == Action::Resume);
             assert_eq!(resume_hit, key == "Resume", "resuming must remain disabled");
@@ -189,19 +168,12 @@ fn print_actions_fit_while_printing_paused_and_resuming() {
 #[test]
 fn current_object_status_does_not_touch_exclusion_button() {
     let renderer = Renderer::new();
-    for language in [
-        Language::English,
-        Language::Russian,
-        Language::Hungarian,
-        Language::Chinese,
-        Language::Japanese,
-        Language::French,
-    ] {
+    for language in Language::ALL {
         let (mut state, view) = fixture::load(&path("objects")).expect("fixture");
         state.system.prefs.language = language;
         let look = Look::new(&state.identity);
         let frame = screens::build(&state, &look, &view, &renderer.fonts, None);
-        let status = i18n::text(language, "Printing now");
+        let status = language.text("Printing now");
         let item = frame
             .items
             .iter()
@@ -219,21 +191,14 @@ fn current_object_status_does_not_touch_exclusion_button() {
 #[test]
 fn fan_tile_keeps_full_heading_and_auxiliary_reading() {
     let renderer = Renderer::new();
-    for language in [
-        Language::English,
-        Language::Russian,
-        Language::Hungarian,
-        Language::Chinese,
-        Language::Japanese,
-        Language::French,
-    ] {
+    for language in Language::ALL {
         for speed in [0.0, 0.4, 1.0] {
             let (mut state, view) = fixture::load(&path("printing")).expect("fixture");
             state.system.prefs.language = language;
             state.printer.merge(&serde_json::json!({"fan_generic auxiliary_cooling_fan": {"speed": speed}}));
             let look = Look::new(&state.identity);
             let frame = screens::build(&state, &look, &view, &renderer.fonts, None);
-            let heading = i18n::text(language, "Part fan").to_uppercase();
+            let heading = language.text("Part fan").to_uppercase();
             let index = frame
                 .items
                 .iter()
@@ -243,7 +208,7 @@ fn fan_tile_keeps_full_heading_and_auxiliary_reading() {
             let rest = &frame.items[index..];
             let end = rest.iter().position(|item| matches!(item.step, Step::Box { .. })).unwrap_or(rest.len());
             check_content(&rest[..end], r, &renderer, 8.0);
-            let aux = format!("{} {:.0}%", i18n::text(language, "Aux fan"), speed * 100.0);
+            let aux = format!("{} {:.0}%", language.text("Aux fan"), speed * 100.0);
             assert!(
                 rest[..end].iter().any(|item| matches!(&item.step, Step::Text{text,..} if text == &aux)),
                 "missing full auxiliary reading {aux}"
@@ -255,14 +220,7 @@ fn fan_tile_keeps_full_heading_and_auxiliary_reading() {
 #[test]
 fn print_action_transitions_redraw_exactly() {
     use vo_screen::ui::frame::MemoryPanel;
-    for language in [
-        Language::English,
-        Language::Russian,
-        Language::Hungarian,
-        Language::Chinese,
-        Language::Japanese,
-        Language::French,
-    ] {
+    for language in Language::ALL {
         let (mut state, view) = fixture::load(&path("printing")).expect("fixture");
         state.system.prefs.language = language;
         let look = Look::new(&state.identity);
@@ -292,14 +250,7 @@ fn all_fixtures_build_in_every_language() {
         if file.extension().is_none_or(|ext| ext != "json") {
             continue;
         }
-        for language in [
-            Language::English,
-            Language::Russian,
-            Language::Hungarian,
-            Language::Chinese,
-            Language::Japanese,
-            Language::French,
-        ] {
+        for language in Language::ALL {
             let (mut state, view) = fixture::load(&file).expect("fixture");
             state.system.prefs.language = language;
             let look = Look::new(&state.identity);
@@ -314,19 +265,12 @@ fn all_fixtures_build_in_every_language() {
 #[test]
 fn resume_confirm_shows_the_whole_safety_check_inside_its_card() {
     let renderer = Renderer::new();
-    for language in [
-        Language::English,
-        Language::Russian,
-        Language::Hungarian,
-        Language::Chinese,
-        Language::Japanese,
-        Language::French,
-    ] {
+    for language in Language::ALL {
         let (mut state, view) = fixture::load(&path("power-loss-resume")).expect("fixture");
         state.system.prefs.language = language;
         let look = Look::new(&state.identity);
         let frame = screens::build(&state, &look, &view, &renderer.fonts, None);
-        let check = i18n::text(language, screens::RESUME_CHECK);
+        let check = language.text(screens::RESUME_CHECK);
         let squash = |text: &str| text.chars().filter(|c| !c.is_whitespace()).collect::<String>();
         let wanted = squash(check);
         let text_items: Vec<&Item> = frame
@@ -362,37 +306,30 @@ fn resume_confirm_shows_the_whole_safety_check_inside_its_card() {
                 .collect();
             assert_eq!(shown.join(" "), check, "the whole check, in order");
         }
-        let back = button(&frame, i18n::text(language, "Back"), &renderer);
+        let back = button(&frame, language.text("Back"), &renderer);
         // The card is 440 wide in the middle of the 800 px layout, with 20 px inside it.
         let inner = Rect::new(200.0, 0.0, 400.0, back.y);
         check_content(&lines, inner, &renderer, 0.0);
-        button(&frame, i18n::text(language, "Resume print"), &renderer);
+        button(&frame, language.text("Resume print"), &renderer);
     }
 }
 
 #[test]
 fn chopper_tuning_shows_its_motor_stage_and_progress_in_every_language() {
     let renderer = Renderer::new();
-    for language in [
-        Language::English,
-        Language::Russian,
-        Language::Hungarian,
-        Language::Chinese,
-        Language::Japanese,
-        Language::French,
-    ] {
+    for language in Language::ALL {
         let (mut state, view) = fixture::load(&path("calibration-chopper-running")).expect("fixture");
         state.system.prefs.language = language;
         let look = Look::new(&state.identity);
         let frame = screens::build(&state, &look, &view, &renderer.fonts, None);
-        let line = format!("stepper_x · {} · 48 / 260", i18n::text(language, "Searching"));
+        let line = format!("stepper_x · {} · 48 / 260", language.text("Searching"));
         let item = frame
             .items
             .iter()
             .find(|item| matches!(&item.step, Step::Text { text, .. } if *text == line))
             .unwrap_or_else(|| panic!("{line:?} missing"));
         check_content(std::slice::from_ref(item), screens::frame::content(), &renderer, 0.0);
-        let title = format!("2. {} · {}", i18n::text(language, "Chopper tuning"), i18n::text(language, "Optional"));
+        let title = format!("2. {} · {}", language.text("Chopper tuning"), language.text("Optional"));
         assert!(
             frame.items.iter().any(|item| matches!(&item.step, Step::Text { text, .. } if *text == title)),
             "{title:?}"
@@ -446,14 +383,7 @@ fn the_z_tilt_card_fits_in_every_language() {
         ("bed-screws-z-tilt-failed", Some("Try again")),
         ("bed-screws-results", Some("Check again")),
     ] {
-        for language in [
-            Language::English,
-            Language::Russian,
-            Language::Hungarian,
-            Language::Chinese,
-            Language::Japanese,
-            Language::French,
-        ] {
+        for language in Language::ALL {
             for printing in [false, true] {
                 let (mut state, view) = fixture::load(&path(name)).expect("fixture");
                 state.system.prefs.language = language;
@@ -462,7 +392,7 @@ fn the_z_tilt_card_fits_in_every_language() {
                 }
                 let look = Look::new(&state.identity);
                 let frame = screens::build(&state, &look, &view, &renderer.fonts, None);
-                let label = i18n::text(language, "Z tilt deviation").to_uppercase();
+                let label = language.text("Z tilt deviation").to_uppercase();
                 let at = frame
                     .items
                     .iter()
@@ -471,7 +401,7 @@ fn the_z_tilt_card_fits_in_every_language() {
                 let Step::Box { r: card, .. } = frame.items[at - 1].step else { panic!("{name}: no card") };
                 check_content(&frame.items[at..at + 5], card, &renderer, 14.0);
                 let below = match action {
-                    Some(action) if !printing => button(&frame, i18n::text(language, action), &renderer).y,
+                    Some(action) if !printing => button(&frame, language.text(action), &renderer).y,
                     // The reason's three lines at most, at the side's foot.
                     _ => screens::frame::content().bottom() - 48.0,
                 };

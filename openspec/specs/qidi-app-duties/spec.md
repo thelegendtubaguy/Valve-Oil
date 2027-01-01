@@ -81,7 +81,7 @@ The next install, update, or uninstall SHALL put back what an earlier release ch
 - **THEN** the file is left as the earlier release wrote it, the run goes on, and later runs don't try again
 
 ### Requirement: Power-loss resume works whichever app is on the screen
-While a print runs, Valve Oil SHALL record the print state QIDI's Moonraker resumes from, in the keys and form QIDI's app writes, whether or not any touchscreen app runs, and SHALL record with it where the toolhead is, while printing and whenever it moves during a pause. Whichever app is on the touchscreen SHALL offer to resume a print whose newest job was interrupted past its first layer. Valve Oil SHALL resume a print without an operator only when it was printing.
+While a print runs, Valve Oil SHALL record the print state QIDI's Moonraker resumes from, in the keys and form QIDI's app writes, whether or not any touchscreen app runs, and SHALL record with it where the toolhead is, while printing and whenever it moves during a pause. Whichever app is on the touchscreen SHALL offer to resume a print whose newest job was interrupted past its first layer.
 
 #### Scenario: Power cut during a print
 - **WHEN** the printer loses power during a print and starts again
@@ -91,18 +91,49 @@ While a print runs, Valve Oil SHALL record the print state QIDI's Moonraker resu
 - **WHEN** a print runs while no touchscreen app runs
 - **THEN** the print state is still recorded
 
+### Requirement: A print's power-loss record is its own
+A print SHALL start with no record of the print before it, however that one ended and whatever starts it, before the earlier print's file is replaced, and nothing of the new print SHALL be recorded beside an earlier print's record. A print resumed after a power cut SHALL keep its record until it is past it.
+
+#### Scenario: Another print starts after an interrupted one
+- **WHEN** a print failed or the power went off during it, another print starts, and the power goes off again before that one's first record
+- **THEN** no resume is offered, whether Valve Oil UI, the VO screen, a slicer, the print queue, a scheduled print, or the console started it
+
+#### Scenario: The record can't be deleted
+- **WHEN** Moonraker's database can't be written as a print starts
+- **THEN** the print starts, the earlier record stays whole, and the new print is recorded only once the earlier record is deleted
+
+#### Scenario: The power goes off again while a resumed print heats and homes
+- **WHEN** a print is resumed after a power cut and the power goes off again before it is past its record
+- **THEN** the resume is offered again from the same record, with the toolhead's height as the restore left it
+
+### Requirement: An operator resumes a print Klipper's error ended
+Valve Oil SHALL NOT resume a print without an operator. When Klipper stops with `Lost communication with MCU`, `Heater extruder not heating at expected rate`, or `Move queue overflow` during a print past its first layer, printing or paused, Valve Oil SHALL restart Klipper's firmware and mark the print's job interrupted, so the resume is offered. A layer an earlier print reached SHALL NOT count for the print.
+
 #### Scenario: Klipper loses the mainboard during a print
 - **WHEN** Klipper stops with `Lost communication with MCU` during a print past its first layer, while printing
-- **THEN** Klipper's firmware is restarted and the print resumes as with the stock app
+- **THEN** Klipper's firmware is restarted, the heaters stay off, and the touchscreen and VO UI offer to resume the print
+- **AND** the print is not resumed until the operator chooses it, unlike with the stock app
+
+#### Scenario: The nozzle stops heating or the move queue overflows
+- **WHEN** Klipper stops with `Heater extruder not heating at expected rate` or `Move queue overflow` during a print past its first layer
+- **THEN** Klipper's firmware is restarted and the resume is offered in the same way
 
 #### Scenario: Klipper loses a board during a pause
 - **WHEN** Klipper stops with `Lost communication with MCU` while the print is paused past the first layer
 - **THEN** Klipper's firmware is restarted, the print is not resumed, and the touchscreen and VO UI offer to resume it
 
+#### Scenario: A lost mainboard stops Klipper as a bed fault
+- **WHEN** the mainboard drops off USB with the bed hot, and Klipper stops with `Heater heater_bed not heating at expected rate` before it reports the board
+- **THEN** Klipper is left stopped and the print is not resumed, also when `Lost communication with MCU` follows
+
+#### Scenario: Klipper stops in a print resumed after a power cut
+- **WHEN** Klipper stops with one of those errors during a print resumed after a power cut, which reports no layer to Klipper
+- **THEN** the layer recorded when the power went off decides, and the resume is offered again
+
 #### Scenario: A board kept Klipper's configuration through the restart
 - **WHEN** Klipper comes back from that restart stopped with `Failed automated reset of MCU`, as after a Box's USB link dropped without the Box losing power
-- **THEN** Klipper's firmware is restarted once more, and the print resumes, or is offered, once Klipper is ready
-- **AND** Klipper stopped by any other error after the restart is left stopped, without the print resumed
+- **THEN** Klipper's firmware is restarted once more, and the resume is offered once Klipper is ready
+- **AND** Klipper stopped by any other error after the restart is left stopped
 
 ### Requirement: The printer stays off QIDI's servers
 On every install, Valve Oil SHALL keep every program on the printer from reaching QIDI's servers and the third-party services QIDI's software uses, from before QIDI's app and Moonraker start, and SHALL NOT block the printer's network, other internet hosts, or the services of add-ons the operator installs. Valve Oil SHALL keep QIDI's LAN-only mode on.

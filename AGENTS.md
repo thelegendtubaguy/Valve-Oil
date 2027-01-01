@@ -42,6 +42,7 @@ The maintainer's standing decisions. A change that breaks one says why, and the 
 - Merge the latest `origin/dev` before asking for review. Dev moves fast, and what it already covers comes out of the change.
 - Prove behavior with targeted tests or replays of field logs. Add no overnight or soak test runners.
 - QIDI behavior a test can run goes into a flow test, not prose in `openspec/observations/`. Agents miss docs, and a test runs every time. Never write a stand-in for QIDI's compiled modules. The tests run the printers' own files (`installer/tests/gcode_flow/qidi_modules.py`), and only hardware is simulated.
+- A QIDI module Valve Oil has replaced, such as `aht20_f.so`, isn't installed, and in the tests ours runs in its place. QIDI's file stays pinned there (`REPLACED` in `qidi_modules.py`) as the reference. A comparison test runs both on the same simulated hardware and fails on any difference that isn't listed with its reason (`installer/tests/klipper/test_aht20_f_native.py`). Write the replacement from what QIDI's module was seen doing, copy nothing from its binary, and put what can be Rust in `rust/crates/vo-klippy`.
 - A Klipper module that sends G-code gets a flow test that has it send some. Add nothing to `NOT_RUN` in `installer/tests/gcode_flow/gcode_senders.py`.
 - Copy no code under a licence GPLv3 can't take, such as PolyForm Strict. Reimplement the idea once it has shown it works.
 
@@ -75,4 +76,4 @@ Install a checkout with `scripts/build_copy_dry_run.sh --host <printer-ip> --ins
 
 ## Versions
 
-`python3 scripts/bump_installer_version.py <version>` sets the version, and `CHANGELOG.md` gets a section for it listing what changes for operators. A change operators can't see gets no changelog line. An unreleased version can be renumbered or folded, since the installer admits state from any version of this package. Edit `installer/supported_upgrade_sources.yaml` by hand when adding a guarded patch target or source-patch provenance.
+`python3 scripts/bump_installer_version.py <version>` sets the version, and `CHANGELOG.md` gets a section for it listing what changes for operators. A change operators can't see gets no changelog line. An unreleased version can be renumbered or folded, since the installer admits state from any version of this package. Edit `installer/supported_upgrade_sources.yaml` by hand when adding a guarded patch target.

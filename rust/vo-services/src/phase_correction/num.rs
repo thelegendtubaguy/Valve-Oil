@@ -25,16 +25,6 @@ pub fn npround(x: f64, digits: i32) -> f64 {
     (x * scale).round_ties_even() / scale
 }
 
-/// Python's `round(x)` to a whole number, ties to even.
-pub fn round_even(x: f64) -> f64 {
-    let r = x.round();
-    if (x - x.trunc()).abs() == 0.5 {
-        2.0 * (x / 2.0).round()
-    } else {
-        r
-    }
-}
-
 /// A float to `significant` digits, as `float("%.<n>g" % x)`.
 pub fn significant(x: f64, significant: usize) -> f64 {
     if !x.is_finite() || x == 0.0 {
@@ -225,9 +215,6 @@ mod tests {
         assert_eq!(fmt_g(146.2), "146.2");
         assert_eq!(pyround(29.25, 1), 29.2);
         assert_eq!(pyround(2.675, 2), 2.67);
-        assert_eq!(round_even(2.5), 2.0);
-        assert_eq!(round_even(-1.5), -2.0);
-        assert_eq!(round_even(0.4), 0.0);
         assert_eq!(pct(Some(-0.894)), "-89%");
         assert_eq!(significant(0.123456789123, 9), 0.123456789);
     }

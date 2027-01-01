@@ -113,6 +113,15 @@ impl App {
         *waiting = waiting.saturating_sub(1);
     }
 
+    /// A print finished: what was read of the history and the last print's file is out of date. A screen that sleeps
+    /// through prints reads it again now, and any other the next time it sleeps.
+    pub(super) fn saver_stale(&mut self) {
+        self.state.saver.read_at = Default::default();
+        if self.view.standby {
+            self.saver_load(false);
+        }
+    }
+
     /// Requests lost with Moonraker's connection are asked again the next time they're wanted.
     pub(super) fn saver_requests_lost(&mut self) {
         self.state.saver.waiting[Part::Gallery as usize] = 0;
@@ -133,7 +142,7 @@ impl App {
             }
             SaverReq::Totals => data.totals = saver::totals(&v),
             SaverReq::First => data.since = saver::first_start(&v),
-            SaverReq::Week => data.week = Some(saver::week(&v, self.state.now)),
+            SaverReq::Week => data.week = Some(saver::week(&v, now)),
         }
         self.saver_changed();
     }
@@ -204,11 +213,10 @@ impl App {
         }
         let Some(path) = self.roots.get("config").map(|c| c.join(saver::IMAGE_FILE)) else { return };
         self.loading.insert("saver-image".into());
-        let tx = self.tx.clone();
-        let spawned = std::thread::Builder::new().name("saver-image".into()).stack_size(256 * 1024).spawn(move || {
+        let spawned = self.spawn("saver-image", 256, move |tx| {
             let _ = tx.send(Event::Saver(Loaded::Image(file, saver::decode_image(&path))));
         });
-        if spawned.is_err() {
+        if !spawned {
             self.loading.remove("saver-image");
         }
     }
@@ -280,36 +288,31 @@ impl App {
         for g in &todo {
             self.loading.insert(format!("saver-picture:{}", g.filename));
         }
-        let tx = self.tx.clone();
         // The timelapse folder is read once for the whole list, not with each slide.
         let photos = self.state.saver.photos.clone().unwrap_or_default();
         let gallery: Vec<(String, f64)> =
             self.state.saver.gallery.iter().map(|g| (g.filename.clone(), g.end_time)).collect();
-        std::thread::Builder::new()
-            .name("saver-pictures".into())
-            .stack_size(512 * 1024)
-            .spawn(move || {
-                let mut photos = photos;
-                let known = todo.iter().all(|g| photos.contains_key(&saver::photo_key(g)));
-                if let (false, Some(dir)) = (known, timelapse.as_deref()) {
-                    let prints: Vec<(&str, f64)> = gallery.iter().map(|(f, t)| (f.as_str(), *t)).collect();
-                    let found = saver::timelapse_pictures(dir, &prints);
-                    let found: Photos =
-                        gallery.iter().zip(found).map(|((f, t), p)| ((f.clone(), t.to_bits()), p)).collect();
-                    photos.extend(found.clone());
-                    if tx.send(Event::Saver(Loaded::Photos(found))).is_err() {
-                        return;
-                    }
+        self.spawn("saver-pictures", 512, move |tx| {
+            let mut photos = photos;
+            let known = todo.iter().all(|g| photos.contains_key(&saver::photo_key(g)));
+            if let (false, Some(dir)) = (known, timelapse.as_deref()) {
+                let prints: Vec<(&str, f64)> = gallery.iter().map(|(f, t)| (f.as_str(), *t)).collect();
+                let found = saver::timelapse_pictures(dir, &prints);
+                let found: Photos =
+                    gallery.iter().zip(found).map(|((f, t), p)| ((f.clone(), t.to_bits()), p)).collect();
+                photos.extend(found.clone());
+                if tx.send(Event::Saver(Loaded::Photos(found))).is_err() {
+                    return;
                 }
-                for g in todo {
-                    let photo = photos.get(&saver::photo_key(&g)).cloned().flatten();
-                    let image = saver::picture(gcodes.as_deref(), photo.as_deref(), &g);
-                    if tx.send(Event::Saver(Loaded::Picture(g.filename, image))).is_err() {
-                        return;
-                    }
+            }
+            for g in todo {
+                let photo = photos.get(&saver::photo_key(&g)).cloned().flatten();
+                let image = saver::picture(gcodes.as_deref(), photo.as_deref(), &g);
+                if tx.send(Event::Saver(Loaded::Picture(g.filename, image))).is_err() {
+                    return;
                 }
-            })
-            .ok();
+            }
+        });
     }
 
     /// Rain's lines, from the last print's file.
@@ -321,14 +324,9 @@ impl App {
         }
         self.state.saver.waiting[Part::Rain as usize] = 1;
         let path: PathBuf = root.join(&job.filename);
-        let tx = self.tx.clone();
-        std::thread::Builder::new()
-            .name("saver-rain".into())
-            .stack_size(256 * 1024)
-            .spawn(move || {
-                let _ = tx.send(Event::Saver(Loaded::Rain(saver::read_rain(&path, &job.filename))));
-            })
-            .ok();
+        self.spawn("saver-rain", 256, move |tx| {
+            let _ = tx.send(Event::Saver(Loaded::Rain(saver::read_rain(&path, &job.filename))));
+        });
     }
 
     /// Makes the screensaver drawings Settings shows whose frames changed, one a pass of the loop and never in the
@@ -602,6 +600,29 @@ mod tests {
             app.pending.values().filter_map(|r| if let Req::Saver(r) = r { Some(*r) } else { None }).collect();
         asked.sort_by_key(|r| *r as u8);
         asked
+    }
+
+    #[test]
+    fn a_print_that_ends_while_the_screen_sleeps_is_read() {
+        let mut app = app("tests/fixtures/saver-stats.json");
+        app.state.connected = true;
+        app.view.standby = true;
+        app.state.system.prefs.screensaver = Saver::Stats;
+        app.state.saver.read_at = [Some(app.state.now); Part::COUNT];
+        let job = json!({"filename": "a.gcode", "job_id": "1", "status": "completed", "end_time": 1.0, "metadata": {}});
+        app.notify("notify_history_changed", json!([{"action": "added", "job": job}]));
+        assert!(saver_asked(&app).is_empty(), "a print that starts changes nothing yet");
+        app.notify("notify_history_changed", json!([{"action": "finished", "job": job}]));
+        assert_eq!(saver_asked(&app), [SaverReq::Totals, SaverReq::First, SaverReq::Week]);
+        // Awake, it's read the next time the screen sleeps.
+        app.pending.clear();
+        app.state.saver.waiting = Default::default();
+        app.view.standby = false;
+        app.state.saver.read_at = [Some(app.state.now); Part::COUNT];
+        app.notify("notify_history_changed", json!([{"action": "finished", "job": job}]));
+        assert!(saver_asked(&app).is_empty());
+        app.saver_load(false);
+        assert_eq!(saver_asked(&app).len(), 3);
     }
 
     #[test]

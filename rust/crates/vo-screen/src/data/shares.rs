@@ -3,7 +3,7 @@
 //! `files.share`). It's set up in VO UI.
 
 use super::files::{is_printable, natural_cmp, Entry, Listing};
-use super::i18n::{text, Language};
+use super::i18n::Language;
 use serde_json::Value;
 
 pub const ADDRESS: &str = "127.0.0.1:7139";
@@ -51,12 +51,11 @@ impl Failure {
             _ => "The share couldn’t be used.",
         };
         let known = message != "The share couldn’t be used.";
-        let message = text(language, message);
+        let message = language.text(message);
         match self.detail.as_str() {
             "" => message.into(),
             _ if known => message.into(),
-            detail if matches!(language, Language::Chinese | Language::Japanese) => format!("{message}{detail}"),
-            detail => format!("{message} {detail}"),
+            detail => format!("{message}{}{detail}", language.space()),
         }
     }
 }

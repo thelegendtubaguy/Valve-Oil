@@ -25,6 +25,7 @@ Automatic updates and **Update now** don't install anything while Klipper isn't 
 
 - `Valve Oil's Klipper isn't checked with QIDI's Klipper modules of firmware …` on a Max 4 with `01.01.06.03` to `01.01.06.05`: the [QIDI firmware update](install.md#qidi-firmware-updates) didn't start. Fix what kept it from starting, listed in [The firmware update didn't start](#the-firmware-update-didnt-start), and run the installer again.
 - `QIDI's Klipper modules on this printer aren't the ones Valve Oil's Klipper was checked with.`: open the prefilled support issue link the installer printed, and attach `vo_klipper_modules.json` from `~/printer_data/logs`. See [Which printers](klipper.md#which-printers).
+- `[…] in … uses a QIDI Klipper module Valve Oil's Klipper doesn't have`: the config has `[motion_accuracy_calibration]`, `[heater_feng]`, or `[heater_air]`, which no QIDI printer uses as shipped. Remove that section from the file the message names, or put a `#` before each of its lines, then install or update again.
 - `/home/qidi/vo-klipper exists and isn't Valve Oil's Klipper. Move it away first.`: move that folder somewhere else, then run the installer again.
 - `QIDI's klipper.service isn't the unit Valve Oil's Klipper launcher was made for.`: [report it](#reporting-a-problem) with the [printer details](#printer-details).
 
@@ -40,7 +41,7 @@ Automatic updates and **Update now** don't install anything while Klipper isn't 
 
 ### QIDI's update folder is empty
 
-**`QIDI's update folder, /home/qidi/update, is empty`** from the installer, an uninstall, or Valve Oil UI's **System → Updates**. Valve Oil reads the printer's QIDI firmware from `/home/qidi/update/firmware_manifest.json`, and QIDI's Offline Update empties that folder before it runs any package, such as an older Valve Oil USB drive with no copy of QIDI's files for the printer's firmware. The installer, uninstall, and the hourly update check put QIDI's files back by themselves, from the copy Valve Oil keeps on the printer or from this project's mirror, so this shows only when neither had them. Connect the printer to the internet and run `~/valve-oil/install.sh` again. Otherwise, download the QIDI firmware the message names for your printer from [QIDI's firmware page](https://wiki.qidi3d.com/en/firmware) and unzip it into `/home/qidi/update`. Don't install QIDI's package itself from the touchscreen for this, since it deletes the files in `~/printer_data/config`.
+**`QIDI's update folder, /home/qidi/update, is empty`** from the installer, an uninstall, or Valve Oil UI's **System → Updates**. Valve Oil reads the printer's QIDI firmware from `/home/qidi/update/firmware_manifest.json`, and QIDI's Offline Update empties that folder before it runs any package, such as an older Valve Oil USB drive with no copy of QIDI's files for the printer's firmware. The installer, uninstall, and the update check put QIDI's files back by themselves, from the copy Valve Oil keeps on the printer or from this project's mirror, so this shows only when neither had them. Connect the printer to the internet and run `~/valve-oil/install.sh` again. Otherwise, download the QIDI firmware the message names for your printer from [QIDI's firmware page](https://wiki.qidi3d.com/en/firmware) and unzip it into `/home/qidi/update`. Don't install QIDI's package itself from the touchscreen for this, since it deletes the files in `~/printer_data/config`.
 
 ## The USB installer
 
@@ -421,7 +422,7 @@ except Exception as exc:
 PY
 ```
 
-It prints the installed Valve Oil version, QIDI's firmware versions for every board, the firmware Klipper says the mainboard, the THR, and each USB Box actually run (**Boards running**, which shows a Valve Oil build such as `open-valve-oil.7`), how many USB Boxes `box.cfg` lists, the kernel, whether automatic updates, zram, and QIDI AI detection are on, whether Valve Oil has saved toolhead board firmware backups, and Klipper's state.
+It prints the installed Valve Oil version, QIDI's firmware versions for every board, the firmware Klipper says the mainboard, the THR, and each USB Box actually run (**Boards running**, which shows a Valve Oil build such as `open-valve-oil.8`), how many USB Boxes `box.cfg` lists, the kernel, whether automatic updates, zram, and QIDI AI detection are on, whether Valve Oil has saved toolhead board firmware backups, and Klipper's state.
 
 ### Logs
 

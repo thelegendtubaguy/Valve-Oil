@@ -2,7 +2,7 @@
 //! chooses Off or a profile, once there is one; VO UI's Tune → Skew adds and removes them, since a calculator's line is
 //! pasted there.
 
-use super::i18n::{text, Language};
+use super::i18n::Language;
 use super::printer::Printer;
 
 /// The Klipper object.
@@ -27,16 +27,16 @@ pub fn print_note(p: &Printer, language: Language) -> Option<String> {
     let corrected = p.get(OBJECT, "print_factors").as_array().is_some_and(|f| !f.is_empty());
     let now = match given {
         Some(name) if name == next => return None,
-        Some("") => text(language, "This print isn't corrected.").to_string(),
-        Some(name) => text(language, "This print keeps {name}.").replace("{name}", name),
-        None if corrected => text(language, "This print keeps its correction.").to_string(),
+        Some("") => language.text("This print isn't corrected.").to_string(),
+        Some(name) => say!(language, "tune.skew.print_keeps", name = name),
+        None if corrected => language.text("This print keeps its correction.").to_string(),
         None => return None,
     };
     let next = match next {
-        "" => text(language, "The next print isn't corrected.").to_string(),
-        name => text(language, "The next print uses {name}.").replace("{name}", name),
+        "" => language.text("The next print isn't corrected.").to_string(),
+        name => say!(language, "tune.skew.next_uses", name = name),
     };
-    let space = if matches!(language, Language::Chinese | Language::Japanese) { "" } else { " " };
+    let space = language.space();
     Some(format!("{now}{space}{next}"))
 }
 
@@ -68,32 +68,6 @@ mod tests {
         ];
         for (profile, given, factors, shown) in cases {
             assert_eq!(note(profile, given, factors).as_deref(), Some(shown));
-        }
-    }
-
-    #[test]
-    fn words_match_vo_uis() {
-        let locales = [
-            (Language::English, include_str!("../../../../../ui/src/i18n/locales/en/tune.json")),
-            (Language::French, include_str!("../../../../../ui/src/i18n/locales/fr/tune.json")),
-            (Language::Hungarian, include_str!("../../../../../ui/src/i18n/locales/hu/tune.json")),
-            (Language::Japanese, include_str!("../../../../../ui/src/i18n/locales/ja/tune.json")),
-            (Language::Russian, include_str!("../../../../../ui/src/i18n/locales/ru/tune.json")),
-            (Language::Chinese, include_str!("../../../../../ui/src/i18n/locales/zh/tune.json")),
-        ];
-        for (language, json) in locales {
-            let tune: Value = serde_json::from_str(json).unwrap();
-            assert_eq!(text(language, "Skew correction"), tune["help"]["skew"]["title"], "{language:?}");
-            for (key, english) in [
-                ("print_keeps", "This print keeps {name}."),
-                ("print_unnamed", "This print keeps its correction."),
-                ("print_off", "This print isn't corrected."),
-                ("next_uses", "The next print uses {name}."),
-                ("next_off", "The next print isn't corrected."),
-            ] {
-                let ours = text(language, english).replace("{name}", "{{name}}");
-                assert_eq!(ours, tune["skew"][key].as_str().unwrap(), "{language:?} {key}");
-            }
         }
     }
 }

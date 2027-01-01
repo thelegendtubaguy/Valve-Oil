@@ -17,17 +17,17 @@
 //! be sent to the loopback address itself.
 
 mod density;
-mod events;
 mod shared;
 mod store;
 mod there;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
+use vo_common::clock;
+use vo_common::random::uuid_bytes;
 use vo_http::{websocket, Reply, Request};
 
 use crate::share::sqlite::{self, Rows};
@@ -97,7 +97,7 @@ impl Spools {
                 return request.respond(unsaved(&error));
             }
             if let Some(connection) = request.websocket() {
-                self.store.hub.serve(connection);
+                self.store.hub.serve(connection, Vec::new(), || ());
             }
             return;
         }
@@ -187,7 +187,7 @@ impl Spools {
             (None, Some(weight)) => Use::Weight(milligrams("use_weight", weight)?),
             _ => return Err(bad("Expected use_length or use_weight.")),
         };
-        self.store.charge(id, amount, now())
+        self.store.charge(id, amount, clock::unix() as i64)
     }
 
     fn weigh(&self, id: i64, body: &Map<String, Value>) -> Answer {
@@ -281,7 +281,7 @@ impl<H, F: Fn() -> Library<H>> Owner for Sharing<'_, F> {
         self.call(|store, filaments| store.changes(ask, filaments))
     }
 
-    fn take(&self, _: &str, changes: &[Change]) -> share::Answer {
+    fn take(&self, changes: &[Change]) -> share::Answer {
         self.call(|store, filaments| store.take(changes, filaments))
     }
 }
@@ -296,10 +296,10 @@ impl<H, F: Fn() -> Library<H>, S: Fn() -> Option<BTreeMap<i64, i64>>> Owner for 
     fn changes(&self, ask: &Ask) -> share::Answer {
         let slots = (self.slots)();
         self.spools
-            .call(|store, filaments| store.slots_changes(ask, slots.as_ref(), now(), filaments))
+            .call(|store, filaments| store.slots_changes(ask, slots.as_ref(), clock::unix() as i64, filaments))
     }
 
-    fn take(&self, _: &str, changes: &[Change]) -> share::Answer {
+    fn take(&self, changes: &[Change]) -> share::Answer {
         self.spools
             .call(|store, filaments| store.slots_take(changes, filaments))
     }
@@ -362,9 +362,7 @@ impl<H> shared::Filaments for Library<H> {
         let items = self.items()?;
         let item = items.local(library).ok()?.into_iter().find(|item| !item.deleted)?;
         // One joined to another filament keeps its ID until no print needs it.
-        share::root(&items, &item.id)
-            .ok()
-            .filter(|id| share::uuid_bytes(id).is_some())
+        share::root(&items, &item.id).ok().filter(|id| uuid_bytes(id).is_some())
     }
 
     fn library_id(&self, shared: &str) -> Option<String> {
@@ -397,12 +395,6 @@ fn unsaved(error: &impl std::fmt::Display) -> Reply {
 
 fn unsaved_message(error: &impl std::fmt::Display) -> String {
     format!("The spool library couldn't be read or saved: {error}")
-}
-
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
 /// A spool's number from the path.
@@ -584,7 +576,7 @@ mod tests {
             },
         };
         assert_eq!(sharing.changes(&Ask::default()).unwrap_err().0, 409);
-        assert_eq!(sharing.take("", &[]).unwrap_err().0, 409);
+        assert_eq!(sharing.take(&[]).unwrap_err().0, 409);
         assert!(!database.exists());
     }
 
@@ -1034,10 +1026,10 @@ mod tests {
         let mut stalled = Listener::connect(&served);
         let mut reading = Listener::connect(&served);
         // Far more than the sockets and the waiting messages hold.
-        let spool = json!({"name": "x".repeat(60_000)});
+        let event = json!({"type": "updated", "resource": "spool", "payload": {"name": "x".repeat(60_000)}});
         for _ in 0..1000 {
-            served.spools.store.hub.send("updated", spool.clone());
-            assert_eq!(reading.change().1, spool);
+            served.spools.store.hub.send(|| event.to_string());
+            assert_eq!(reading.change().1, event["payload"]);
         }
         let mut rest = Vec::new();
         // Ends, with or without a reset, instead of waiting for more.

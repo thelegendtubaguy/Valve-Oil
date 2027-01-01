@@ -14,6 +14,11 @@
 //! While zoomed in, nginx also sends the camera's viewers here instead of to its streamer: `GET /?action=stream` and
 //! `/?action=snapshot` answer as the streamer does, cropped ([`crop`]). A viewer nginx can't serve from here gets the
 //! whole picture from the streamer.
+//!
+//! Moonraker's timelapse takes its frames here (installer/system/vo_moonraker_fixes.py), zoomed in or not. ustreamer
+//! captures about a frame a second while nobody streams, and its snapshot is the last of those.
+//! `GET /?action=snapshot&fresh=1` wakes the camera and answers with a frame captured after the request.
+//! `GET /?action=wake` wakes it for a frame about to be asked for, where the toolhead won't stay long.
 
 mod conf;
 mod crop;
@@ -28,12 +33,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
+use vo_common::lock;
 use vo_common::paths::host;
 use vo_common::signals::Stop;
 use vo_common::{clock, files, listen, notify};
 use vo_http::{ActionCheck, Reply, Request, Server};
+use vo_moonraker::http::moonraker;
 
-use crate::addons::{busy_state, moonraker, MOONRAKER_PRINT_STATS};
+use crate::addons::{busy_state, MOONRAKER_PRINT_STATS};
 use conf::Conf;
 use device::Control;
 use feed::Feed;
@@ -126,7 +133,7 @@ pub fn main(args: &[String]) -> u8 {
     println!("listening on {LISTEN}");
     notify::ready();
     while !stop.wait(clock::seconds(TICK)) {
-        let last = *service.last.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let last = *lock(&service.last);
         if service.requests.load(Ordering::SeqCst) == 0 && last.elapsed() >= clock::seconds(EXIT_AFTER) {
             println!("nothing to do; exiting until the next request");
             return 0;
@@ -176,7 +183,7 @@ impl Service {
                 let path = path.to_string();
                 let reply = match ACTION_CHECK.check(&mut request) {
                     Ok(body) => {
-                        let _one = self.changing.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let _one = lock(&self.changing);
                         match path.as_str() {
                             "/api/control" => self.reply(self.control(&body)),
                             "/api/reset" => self.reply(self.reset()),
@@ -191,7 +198,7 @@ impl Service {
             }
             _ => request.respond(Reply::error(404, "Not found.")),
         }
-        *self.last.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Instant::now();
+        *lock(&self.last) = Instant::now();
         self.requests.fetch_sub(1, Ordering::SeqCst);
     }
 
@@ -204,11 +211,21 @@ impl Service {
 
     /// The camera as its streamer serves it, cropped. 502 has nginx answer from the streamer itself.
     fn watch(&self, request: Request) {
-        let streams = request
-            .query()
-            .is_some_and(|query| query.split('&').any(|pair| pair == "action=stream"));
-        if !streams {
-            return request.respond(match self.feed.still() {
+        let asks = |pair: &str| {
+            request
+                .query()
+                .is_some_and(|query| query.split('&').any(|asked| asked == pair))
+        };
+        if asks("action=wake") {
+            self.feed.wake();
+            return request.respond(Reply::empty(204));
+        }
+        if !asks("action=stream") {
+            let taken = match asks("fresh=1") {
+                true => self.feed.fresh(),
+                false => self.feed.still(),
+            };
+            return request.respond(match taken {
                 Ok(picture) => Reply::bytes(200, "image/jpeg", picture.to_vec())
                     .header("Cache-Control", "no-store")
                     .header("Access-Control-Allow-Origin", "*"),

@@ -19,7 +19,7 @@ from installer.runtime.state_file import load_installed_state
 from installer.runtime.uninstall import run_uninstall
 from installer.tests.host.commands import HostCommands
 from installer.tests.helpers import (EARLIER_AUTO_UPDATE_UNITS, REPO_ROOT, as_earlier_releases_wrote_state, build_env,
-                                     homing_fixture_bytes, moonraker_urlopen, stock_printer_data)
+                                     moonraker_urlopen, stock_printer_data)
 
 FIRMWARE = "01.01.06.03"
 # Modules releases before 26.11.22.3 already installed under vo_ names.
@@ -33,7 +33,7 @@ class EarlierNamesTests(unittest.TestCase):
         earlier_names.EARLIER_PARENT = False
         self.addCleanup(setattr, earlier_names, "EARLIER_PARENT", False)
         self.manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
-        self.root = stock_printer_data(self.manifest, FIRMWARE, homing=homing_fixture_bytes(FIRMWARE))
+        self.root = stock_printer_data(self.manifest, FIRMWARE)
         self.paths = resolve_runtime_paths(
             bundle_root=REPO_ROOT,
             environ=build_env(self.root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats"),

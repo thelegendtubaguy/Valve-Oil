@@ -9,7 +9,7 @@ use super::super::frame::content;
 use super::super::measure_charts;
 use super::Z_STEPS;
 use super::{next, objects, pause_layer, shown, value_text, Knob, PrintAction, PrintView};
-use crate::data::commands::print::tune_fans;
+use crate::data::control;
 use crate::data::control::polar_cooler;
 use crate::data::i18n::Language;
 use crate::data::measured::{self, Curve, Hold};
@@ -45,14 +45,7 @@ pub fn quiet_speed(s: &State) -> Option<f64> {
 /// VO UI's `home.tune.quiet_hours`.
 fn quiet_text(language: Language, speed: f64) -> String {
     let speed = crate::data::gcode::number(speed);
-    match language {
-        Language::English => format!("Quiet hours slow this print to {speed}%."),
-        Language::French => format!("Les heures calmes ralentissent cette impression à {speed} %."),
-        Language::Hungarian => format!("A csendes órák {speed}%-ra lassítják ezt a nyomtatást."),
-        Language::Russian => format!("Тихие часы замедляют эту печать до {speed}%."),
-        Language::Chinese => format!("静音时段会将本次打印速度降至 {speed}%。"),
-        Language::Japanese => format!("静音時間帯のため、この印刷は {speed}% に減速されます。"),
-    }
+    say!(language, "home.tune.quiet_hours", speed = speed)
 }
 
 const QUIET_STYLE: TextStyle = TextStyle::new(16.0, 400);
@@ -71,22 +64,14 @@ fn quiet_notice(ui: &mut Ui<Action>, area: Rect, text: &str) -> f32 {
     let h = quiet_height(ui, area.w, text);
     ui.push(Step::Box { r: Rect::new(area.x, area.y, area.w, h), radius: 8.0, fill: tint, ring: None });
     let x = area.x + 12.0;
-    ui.push(Step::Icon {
-        icon: Icon::Moon,
-        x,
-        y: area.y + 10.0 + (lh(16.0) - 16.0) / 2.0,
-        size: 16.0,
-        color: accent_ink,
-    });
-    for (i, l) in lines.iter().enumerate() {
-        widgets::text(ui, x + 16.0 + 10.0, area.y + 10.0 + i as f32 * lh(16.0), lh(16.0), l, style, ink);
-    }
+    widgets::icon(ui, Icon::Moon, (x, area.y + 10.0 + lh(16.0) / 2.0), 16.0, accent_ink);
+    widgets::lines(ui, (x + 16.0 + 10.0, area.y + 10.0), lh(16.0), &lines, style, ink);
     h
 }
 
 pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
     let p = &s.printer;
-    let fans = tune_fans(p);
+    let fans = control::fans(p);
     let polar = polar_cooler(p);
     let right_rows = fans.len() + polar.is_some() as usize;
     let buttons = layer_and_objects(s);
@@ -115,14 +100,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
 
     // Speed, flow, pressure advance, and Z offset, with the Z steps under them.
     let z_step = Z_STEPS[view.z_step.min(Z_STEPS.len() - 1)];
-    let step = match s.language() {
-        crate::data::i18n::Language::Hungarian => format!("lépés {z_step}"),
-        crate::data::i18n::Language::English => format!("step {z_step}"),
-        crate::data::i18n::Language::French => format!("pas {z_step}"),
-        crate::data::i18n::Language::Russian => format!("шаг {z_step}"),
-        crate::data::i18n::Language::Chinese => format!("步长 {z_step}"),
-        crate::data::i18n::Language::Japanese => format!("ステップ {z_step}"),
-    };
+    let step = say!(s.language(), "screen.z_step_of", step = z_step);
     let mut rows: Vec<(Knob, &str, Option<String>)> = vec![(Knob::Speed, "Speed", None), (Knob::Flow, "Flow", None)];
     if p.num("extruder", "pressure_advance").is_some() {
         rows.push((Knob::PressureAdvance, "Pressure advance", None));
@@ -178,7 +156,8 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
         }
         if let Some(on) = polar {
             let r = Rect::new(card.x, card.y + fans.len() as f32 * row, card.w, row);
-            switch_row(ui, r, "Polar cooler", on, Action::Print(PrintAction::PolarCooler), !fans.is_empty());
+            let action = Action::Print(PrintAction::PolarCooler);
+            switch_row(ui, r, "Polar cooler", on, action, !fans.is_empty(), p.ready());
         }
         y = card.bottom() + GAP;
     }
@@ -199,19 +178,10 @@ fn layer_and_objects(s: &State) -> Vec<(&'static str, String, PrintAction)> {
     let (count, left_out) = objects::count(p);
     let mut buttons: Vec<(&'static str, String, PrintAction)> = Vec::new();
     if count > 0 {
-        let sub = match (s.language(), left_out) {
-            (crate::data::i18n::Language::Hungarian, n) if n > 0 => format!("Még {} / {count}", count - left_out),
-            (crate::data::i18n::Language::English, n) if n > 0 => format!("{} of {count} left", count - left_out),
-            (crate::data::i18n::Language::French, n) if n > 0 => format!("{} sur {count} restants", count - left_out),
-            (crate::data::i18n::Language::Hungarian, _) => format!("{count} a lapon"),
-            (crate::data::i18n::Language::English, _) => format!("{count} on the plate"),
-            (crate::data::i18n::Language::French, _) => format!("{count} sur le plateau"),
-            (crate::data::i18n::Language::Russian, n) if n > 0 => format!("Осталось {} из {count}", count - left_out),
-            (crate::data::i18n::Language::Russian, _) => format!("На столе: {count}"),
-            (crate::data::i18n::Language::Chinese, n) if n > 0 => format!("剩余 {} / {count}", count - left_out),
-            (crate::data::i18n::Language::Japanese, n) if n > 0 => format!("残り {} / {count}", count - left_out),
-            (crate::data::i18n::Language::Chinese, _) => format!("热床上 {count} 个"),
-            (crate::data::i18n::Language::Japanese, _) => format!("ベッド上に {count} 個"),
+        let sub = if left_out > 0 {
+            say!(s.language(), "screen.parts_left", left = count - left_out, count = count)
+        } else {
+            say!(s.language(), "screen.parts_on_plate", count = count)
         };
         buttons.push(("Objects", sub, PrintAction::Objects));
     }
@@ -228,7 +198,7 @@ fn limit_card(ui: &mut Ui<Action>, r: Rect, flow: f64, hold: Hold, ready: bool) 
     let (ink, ink_2, accent_ink) = (t.ink, t.ink_2, t.accent_ink);
     widgets::card(ui, r);
     let number = crate::data::gcode::number(flow);
-    let (off, limit) = (ui.tr("Don't limit"), ui.tr("Limit to {flow} mm³/s").replace("{flow}", &number));
+    let (off, limit) = (ui.tr("Don't limit"), say!(ui.locale(), "home.tune.flow_hold", flow = number));
     let style = TextStyle::new(16.0, CONTROL);
     let w = ui.measure(off, &style).max(ui.measure(&limit, &style)) + 24.0;
     let inner = r.inset_xy(12.0, 0.0);
@@ -241,7 +211,7 @@ fn limit_card(ui: &mut Ui<Action>, r: Rect, flow: f64, hold: Hold, ready: bool) 
     let width = button.x - 8.0 - inner.x;
     let (text, weight, color) = match hold {
         Hold::Held => (format!("{number} {}", ui.tr("mm³/s")), 400, ink_2),
-        Hold::Slowing => (ui.tr("Slowed to {flow} mm³/s").replace("{flow}", &number), SEMIBOLD, accent_ink),
+        Hold::Slowing => (say!(ui.locale(), "home.tune.flow_slowed", flow = number), SEMIBOLD, accent_ink),
         Hold::Off => (ui.tr("No limit until this print ends").to_string(), SEMIBOLD, ink),
     };
     let sub = widgets::one_line(ui, &text, TextStyle::new(14.0, weight), width);
@@ -258,7 +228,7 @@ fn limit_card(ui: &mut Ui<Action>, r: Rect, flow: f64, hold: Hold, ready: bool) 
 
 /// A row with its name and a switch at the right, the whole row its touch target. A row after the first has a line
 /// along its top.
-fn switch_row(ui: &mut Ui<Action>, r: Rect, name: &'static str, on: bool, action: Action, line: bool) {
+fn switch_row(ui: &mut Ui<Action>, r: Rect, name: &'static str, on: bool, action: Action, line: bool, ready: bool) {
     let t = ui.theme;
     let (ink, line_color) = (t.ink, t.line);
     if line {
@@ -268,7 +238,7 @@ fn switch_row(ui: &mut Ui<Action>, r: Rect, name: &'static str, on: bool, action
     let name = ui.tr(name);
     widgets::text(ui, r.x + 12.0, r.center_y() - name_h / 2.0, name_h, name, TextStyle::new(16.0, SEMIBOLD), ink);
     let x = r.right() - 12.0 - toggle::WIDTH;
-    toggle::toggle(ui, x, r.center_y() - toggle::HEIGHT / 2.0, on, r, action, true);
+    toggle::toggle(ui, x, r.center_y() - toggle::HEIGHT / 2.0, on, r, action, ready);
 }
 
 /// The mockup's `StepRow`: the name over a line, and − value +. A row after the first has a line
@@ -299,17 +269,14 @@ fn step_row(
     let name_style = TextStyle::new(16.0, SEMIBOLD);
     let width = minus.x - 8.0 - x;
     let (name_h, sub_h) = (16.0 * 1.25, 14.0 * 1.25);
-    let translated = crate::data::i18n::text(s.language(), name);
+    let translated = s.language().text(name);
     let name_lines =
         if sub.is_none() { widgets::wrap(ui, translated, &name_style, width, 2) } else { vec![translated.into()] };
     let names_h = name_h * name_lines.len() as f32;
     let sub_style = TextStyle::new(14.0, 400);
-    let sub_lines = sub
-        .map_or(Vec::new(), |sub| widgets::wrap(ui, crate::data::i18n::text(s.language(), sub), &sub_style, width, 2));
+    let sub_lines = sub.map_or(Vec::new(), |sub| widgets::wrap(ui, s.language().text(sub), &sub_style, width, 2));
     let top = mid - (names_h + sub_h * sub_lines.len() as f32) / 2.0;
-    for (line, text) in name_lines.iter().enumerate() {
-        widgets::text(ui, x, top + line as f32 * name_h, name_h, text, name_style, ink);
-    }
+    widgets::lines(ui, (x, top), name_h, &name_lines, name_style, ink);
     for (line, text) in sub_lines.iter().enumerate() {
         widgets::text_fit(ui, x, top + names_h + line as f32 * sub_h, sub_h, text, sub_style, ink_3, width);
     }
@@ -324,7 +291,7 @@ fn step_row(
     let ring = pending.then(|| Ring::inset(accent, 1.5));
     ui.push(Step::Box { r: value, radius: 12.0, fill: inset, ring });
     let text = value_text(knob, shown(s, view, knob));
-    let text = crate::data::i18n::text(s.language(), &text).to_string();
+    let text = s.language().text(&text).to_string();
     let style = TextStyle::new(21.0, BOLD);
     let w = ui.measure(&text, &style);
     ui.push(Step::Text {
@@ -377,34 +344,29 @@ fn curve_row(ui: &mut Ui<Action>, r: Rect, filament: &str, curve: Option<&Curve>
 
 /// A 56 tall button with its name in 15 px over a 12 px line in the third ink.
 fn two_line_button(ui: &mut Ui<Action>, r: Rect, title: &str, sub: &str, action: Action) {
-    widgets::button(ui, r, ButtonKind::Plain, Label::new(ui.tr(""), 16.0), action, true);
+    widgets::blank_button(ui, r, ButtonKind::Plain, action, true);
     let t = ui.theme;
     let (ink, ink_3) = (t.ink, t.ink_3);
     let (title_style, sub_style) = (TextStyle::new(16.0, CONTROL), TextStyle::new(13.5, CONTROL));
     let top = r.center_y() - (lh(16.0) + lh(13.5)) / 2.0;
-    let title = crate::data::i18n::text(ui.locale(), title);
+    let title = ui.locale().text(title);
     let fitted = ui.fit(title, &title_style, r.w - 16.0);
-    let w = ui.measure(&fitted, &title_style);
-    widgets::text(ui, r.center_x() - w / 2.0, top, lh(16.0), &fitted, title_style, ink);
+    widgets::text_center(ui, (r.center_x(), top), lh(16.0), &fitted, title_style, ink);
     let fitted = ui.fit(sub, &sub_style, r.w - 16.0);
-    let w = ui.measure(&fitted, &sub_style);
-    widgets::text(ui, r.center_x() - w / 2.0, top + lh(16.0), lh(13.5), &fitted, sub_style, ink_3);
+    widgets::text_center(ui, (r.center_x(), top + lh(16.0)), lh(13.5), &fitted, sub_style, ink_3);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gfx::color::Theme;
-    use crate::gfx::text::Fonts;
-    use crate::screens::{build, Look};
+    use crate::screens::testing::{frame_of, offered_in};
     use serde_json::json;
     use std::path::Path;
 
     fn offered(name: &str) -> Vec<Action> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
         let (s, v) = crate::fixture::load(&path).unwrap();
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-        build(&s, &look, &v, &Fonts::new(), None).hits.into_iter().map(|(_, a)| a).collect()
+        offered_in(&s, &v)
     }
 
     #[test]
@@ -442,8 +404,7 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tune.json");
         let (mut s, v) = crate::fixture::load(&path).unwrap();
         s.printer.merge(&json!({"extruder": {"pressure_advance": null}}));
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-        let hits: Vec<Action> = build(&s, &look, &v, &Fonts::new(), None).hits.into_iter().map(|(_, a)| a).collect();
+        let hits: Vec<Action> = offered_in(&s, &v);
         assert!(!hits.contains(&step(Knob::PressureAdvance)), "no pressure advance from Klipper");
         assert!(hits.contains(&step(Knob::ZOffset)));
     }
@@ -452,10 +413,9 @@ mod tests {
     fn a_pressure_curve_replaces_the_value_and_offers_the_files() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tune.json");
         let (mut s, v) = crate::fixture::load(&path).unwrap();
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
         let mut shown = |extruder: serde_json::Value| {
             s.printer.merge(&json!({ "extruder": extruder }));
-            let ui = build(&s, &look, &v, &Fonts::new(), None);
+            let ui = frame_of(&s, &v);
             let hits: Vec<Action> = ui.hits.iter().map(|(_, a)| a.clone()).collect();
             (
                 hits.contains(&Action::Print(PrintAction::CurveOff)),
@@ -475,10 +435,9 @@ mod tests {
     fn a_max_flow_offers_the_way_past_it_and_back() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tune-max-flow.json");
         let (mut s, v) = crate::fixture::load(&path).unwrap();
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
         let mut shown = |status: serde_json::Value| {
             s.printer.merge(&json!({ measured::OBJECT: status }));
-            let ui = build(&s, &look, &v, &Fonts::new(), None);
+            let ui = frame_of(&s, &v);
             let offers = |on| ui.hits.iter().any(|(_, a)| *a == Action::Print(PrintAction::HoldToFlow(on)));
             (offers(false), offers(true))
         };

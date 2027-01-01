@@ -7,7 +7,7 @@ from __future__ import annotations
 import types
 import unittest
 
-from installer.tests.klipper_fakes import Reactor, load_extra
+from installer.tests.klipper_fakes import PrintStats, Reactor, load_extra
 
 motors_off = load_extra("motors_off")
 
@@ -70,7 +70,7 @@ class Printer:
         self.handlers = {}
         self.steppers = {"stepper_x": False, "stepper_y": False, "stepper_z": False, "stepper_z1": False}
         self.idle = Status(state="Idle")
-        self.print_stats = Status(state="standby")
+        self.print_stats = PrintStats("standby")
         self.pause_resume = types.SimpleNamespace(is_paused=False)
         self.sdcard = Sdcard()
         self.manual_probe = Status(is_active=False)
@@ -164,9 +164,9 @@ class MotorsOffTest(unittest.TestCase):
 
     def test_a_running_or_paused_print_keeps_its_motors(self) -> None:
         # A paused print's motors hold the toolhead and bed where RESUME expects them.
-        for setup in (lambda p: p.print_stats.status.update(state="paused"),
+        for setup in (lambda p: setattr(p.print_stats, "state", "paused"),
                       lambda p: setattr(p.pause_resume, "is_paused", True),
-                      lambda p: p.print_stats.status.update(state="printing"),
+                      lambda p: setattr(p.print_stats, "state", "printing"),
                       lambda p: setattr(p.sdcard, "active", True)):
             printer = Printer()
             setup(printer)
@@ -178,7 +178,7 @@ class MotorsOffTest(unittest.TestCase):
     def test_a_finished_or_cancelled_print_is_not_a_print_in_progress(self) -> None:
         for state in ("complete", "cancelled", "error", "standby"):
             printer = Printer()
-            printer.print_stats.status["state"] = state
+            printer.print_stats.state = state
             printer.move()
             printer.advance(TIMEOUT)
             self.assertEqual(printer.gcode.ran, ["M84"], state)

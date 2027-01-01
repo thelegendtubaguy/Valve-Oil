@@ -16,11 +16,12 @@ use std::collections::{BTreeMap, HashSet};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
+use vo_common::random::uuid_bytes;
 
 use super::shared::{self, Filaments};
 use super::store::{filament_row, Failed, Filament, Work, DROP_ELSEWHERE, DROP_UNUSED_FILAMENT};
 use crate::share::sqlite::{self, stored, Rows};
-use crate::share::{Ask, Change, Group, Item, Log, State, Table};
+use crate::share::{Ask, Change, Group, Item, Log, Table};
 
 pub const KIND: &str = "slots";
 pub const SCHEMA: &str = include_str!("there.sql");
@@ -105,7 +106,7 @@ pub fn told(
 /// Take another printer's slots, returning whether they were new.
 pub fn take(work: &Work, log: &Log, group: &Group, change: &Change, filaments: &dyn Filaments) -> Result<bool, Failed> {
     prepare(work)?;
-    if change.deleted || !change.value["slots"].is_object() || crate::share::uuid_bytes(&change.id).is_none() {
+    if change.deleted || !change.value["slots"].is_object() || uuid_bytes(&change.id).is_none() {
         return Err(Failed::Bad(format!(
             "The slots of printer {} can't be read.",
             change.id
@@ -129,10 +130,6 @@ pub fn page(work: &Work, log: &Log, me: &str, ask: &Ask) -> Result<Value, Failed
     Ok(log.page(&Rows(work), me, ask, &mut value)?)
 }
 
-pub fn state(work: &Work) -> Result<State, Failed> {
-    Ok(Rows(work).state()?)
-}
-
 /// Put a printer's slots where the page finds them, in place of what it had.
 fn show(work: &Work, id: &str, value: &Value, filaments: &dyn Filaments) -> Result<(), Failed> {
     let printer = shared::printer(work, id)?;
@@ -140,7 +137,7 @@ fn show(work: &Work, id: &str, value: &Value, filaments: &dyn Filaments) -> Resu
     for (slot, spool) in slots_of(value) {
         let since = shared::whole(&spool["since"]).unwrap_or(0);
         let (uuid, filament) = match spool["spool"].as_str() {
-            Some(uuid) if crate::share::uuid_bytes(uuid).is_some() => (Some(stored(uuid)), None),
+            Some(uuid) if uuid_bytes(uuid).is_some() => (Some(stored(uuid)), None),
             Some(_) => continue,
             None => {
                 let Some(filament) = shared::filament_of(&spool["filament"], filaments) else {

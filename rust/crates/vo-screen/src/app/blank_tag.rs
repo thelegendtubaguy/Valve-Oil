@@ -14,8 +14,9 @@ use crate::ui::toast::Toast;
 use std::time::Instant;
 
 impl App {
-    /// A touch on the question's card, or on the one about a slot that ran out. Taps act only on the card's buttons and a toast over it; everything else on the
-    /// card does nothing. Touches on the rail and the top bar go on as usual. Returns whether the card took it.
+    /// A touch on the question's card, or on the one about a slot that ran out. Taps act only on the card's buttons and a
+    /// toast over it; everything else on the card does nothing. Touches on the rail and the top bar go on as usual.
+    /// Returns whether the card took it.
     pub(super) fn blank_tag_gesture(&mut self, g: &Gesture) -> bool {
         let at = match *g {
             Gesture::Press(x, y) | Gesture::Tap(x, y) | Gesture::Hold(x, y) => (x, y),
@@ -28,12 +29,13 @@ impl App {
         {
             return false;
         }
-        let hit = self.hits.iter().rev().find(|(r, _)| r.contains(at.0, at.1)).map(|(_, a)| a.clone());
+        let hit = self.hit_at(at).cloned();
         match g {
             Gesture::Press(..) => self.pressed = hit,
-            Gesture::Tap(..) => {
-                self.pressed = None;
-                if let Some(action @ (Action::BlankTag(_) | Action::RunOut(_) | Action::DismissToast)) = hit {
+            Gesture::Tap(x, y) => {
+                if let Some(action @ (Action::BlankTag(_) | Action::RunOut(_) | Action::DismissToast)) =
+                    self.tapped(*x, *y)
+                {
                     self.act(action);
                 }
             }
@@ -147,7 +149,7 @@ mod tests {
         assert_eq!(app.view.tab, Tab::Box);
         let Page::Edit(e) = &app.view.qbox.page else { panic!("no filament page") };
         assert_eq!((e.slot, e.blank.as_deref()), (0, Some("a1b2c3d4")));
-        assert!(e.picked.filament.is_some() && !e.picked.look.is_empty(), "the slot's own filament and color");
+        assert!(e.complete().is_some(), "the slot's own filament and color");
         assert_eq!(question(&app), None, "no question over the page answering it");
 
         tap_on(&mut app, Action::Box(BoxAction::BlankTagSet));
@@ -179,6 +181,17 @@ mod tests {
         app.moonraker(Incoming::Reply { id: asked[0].0, result: Err((400, "Slot 1A has no blank spool tag".into())) });
         assert_eq!(question(&app), Some(0), "asked again");
         assert!(app.view.toast.as_ref().is_some_and(|t| t.text.contains("no blank spool tag")));
+    }
+
+    #[test]
+    fn an_answer_lost_with_the_connection_is_asked_again() {
+        let mut app = blank_app();
+        tap_on(&mut app, Action::BlankTag(Act::Ignore(0, "a1b2c3d4".into())));
+        assert_eq!(question(&app), None);
+        app.moonraker(Incoming::Disconnected);
+        app.state.connected = true;
+        app.state.printer.unanswered = false;
+        assert_eq!(question(&app), Some(0), "Klipper still asks");
     }
 
     #[test]

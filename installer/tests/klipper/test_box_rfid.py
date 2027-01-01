@@ -6,24 +6,18 @@ import json
 import operator
 import random
 import shutil
-import sys
 import tempfile
 import types
 import unittest
 from unittest import mock
 from pathlib import Path
 
-from installer.tests.klipper_fakes import EXTRAS_ROOT, CommandError, load_extra
+from installer.tests.klipper_fakes import CommandError, PrintStats, load_extra
 
-# box_rfid imports its filament catalog from beside itself, as it does under Klipper, and vo_box_spool_roll's
-# box_busy, which these tests answer from the printer's box_busy.
-sys.path.insert(0, str(EXTRAS_ROOT))
-_spool_roll = types.ModuleType("box_spool_roll")
+# vo_box_spool_roll's box_busy, which these tests answer from the printer's box_busy.
+_spool_roll = types.ModuleType("vo_box_spool_roll")
 _spool_roll.box_busy = lambda printer, eventtime: printer.box_busy
-try:
-    box_rfid = load_extra("box_rfid", stand_ins={"box_spool_roll": _spool_roll})
-finally:
-    sys.path.remove(str(EXTRAS_ROOT))
+box_rfid = load_extra("box_rfid", stand_ins={"vo_extras.vo_box_spool_roll": _spool_roll})
 
 # Real tags read through a Max 4 Box (first 9 bytes, the UID, replaced): pages 0..44.
 ANYCUBIC = bytes.fromhex(
@@ -1095,7 +1089,7 @@ class BoxRfidTests(unittest.TestCase):
         read = self.printer.slot7.cmd_SLOT_RFID_READ
 
         def print_starts(gcmd):
-            self.printer.print_stats = types.SimpleNamespace(get_status=lambda eventtime: {"state": "printing"})
+            self.printer.print_stats = PrintStats("printing")
             return read(gcmd)
         self.printer.slot7.cmd_SLOT_RFID_READ = print_starts
         self.printer.commands["VO_BOX_RFID_BLANK_TAG"](Gcmd(SLOT=7, FILAMENT="QFX00", COLORS="ff0000"))
@@ -1107,7 +1101,7 @@ class BoxRfidTests(unittest.TestCase):
         the slot's next read, and only then. A read of another tag, or of another slot, writes nothing."""
         tag = Tag("ntag", BLANK_NTAG)
         module = self.ask(tag)
-        self.printer.print_stats = types.SimpleNamespace(get_status=lambda eventtime: {"state": "printing"})
+        self.printer.print_stats = PrintStats("printing")
         self.printer.spare_slots = types.SimpleNamespace(compute_print_slots=lambda eventtime: [0, 1])
         gcmd = Gcmd(SLOT=7, FILAMENT="QFA00", COLORS="0000FF")
         self.printer.commands["VO_BOX_RFID_BLANK_TAG"](gcmd)
@@ -1127,7 +1121,7 @@ class BoxRfidTests(unittest.TestCase):
     def test_an_answer_with_a_percent_sign_in_the_filaments_name_is_kept_through_a_restart(self):
         self.add_to_library(**{"Shop PLA 15% CF": entry("QFJ00", "Shop")})
         module = self.ask()
-        self.printer.print_stats = types.SimpleNamespace(get_status=lambda eventtime: {"state": "printing"})
+        self.printer.print_stats = PrintStats("printing")
         self.printer.spare_slots = types.SimpleNamespace(compute_print_slots=lambda eventtime: [0, 1])
         self.printer.commands["VO_BOX_RFID_BLANK_TAG"](Gcmd(SLOT=7, FILAMENT="QFJ00", COLORS="0000FF"))
         (answered,) = self.blank_tags(module)
@@ -1159,7 +1153,7 @@ class BoxRfidTests(unittest.TestCase):
         """Setting a slot a running print uses, or may switch to, would change the filament it feeds or a runout
         backup's match, so the answer waits for the print to end, as the VO screen and VO UI wait to ask."""
         module = self.ask()
-        self.printer.print_stats = types.SimpleNamespace(get_status=lambda eventtime: {"state": "printing"})
+        self.printer.print_stats = PrintStats("printing")
         for spare in (None, types.SimpleNamespace(compute_print_slots=lambda eventtime: [7])):
             self.printer.spare_slots = spare
             with self.assertRaises(CommandError):

@@ -1,6 +1,7 @@
 import type { PrinterState } from '../../state/printer'
 import type { PhaseStatus } from './phase-correction'
 import { chopperReady, type ChopperStatus } from './chopper-tuning'
+import { boxHeaterNumber } from '../control/heaters'
 import { hasCommand } from '../../state/klipper-commands'
 import { record, records, text } from '../../lib/json'
 import { usesShaper, type ShakeTuneResult, type ShaperInUse } from './shaketune'
@@ -71,7 +72,8 @@ export function phaseStaleAfterChopper(phase: PhaseStatus, chopper: ChopperStatu
   return phase.motors.some((m) => m.why === 'setup changed') && chopper.motors.some((m) => m.state === 'tuned')
 }
 
-/** A pending save is not ours to silently write along with a new calibration. */
+/** Why a calibration can't start now. A pending save is not ours to silently write along with a new calibration. Input
+ * shaper waits for the printer's own heaters, and a Box can keep heating. */
 export function calibrationBlock(state: PrinterState, heaterTargetsMustBeZero: boolean): 'offline' | 'printing' | 'busy' | 'heating' | 'pending' | null {
   if (state.conn !== 'open' || state.klippy !== 'ready') return 'offline'
   const printState = state.status.print_stats?.state
@@ -81,7 +83,7 @@ export function calibrationBlock(state: PrinterState, heaterTargetsMustBeZero: b
   if (
     heaterTargetsMustBeZero &&
     Object.entries(state.status).some(([name, value]) =>
-      (name === 'extruder' || name.startsWith('extruder') || name === 'heater_bed' || name.startsWith('heater_generic ')) && Number(value.target) > 0,
+      (name === 'extruder' || name.startsWith('extruder') || name === 'heater_bed' || (name.startsWith('heater_generic ') && boxHeaterNumber(name) == null)) && Number(value.target) > 0,
     )
   ) return 'heating'
   return null

@@ -5,11 +5,10 @@
 //! `machine.timelapse.post_settings`, as VO UI saves it, and a setting the printer's `moonraker.conf` sets is shown
 //! but locked.
 
-use super::{open_button, row, stepper, Act, Choose, TimelapsePage};
+use super::{choices_at, open_button, row, stepper, Act, Choose, TimelapsePage};
 use crate::data::state::State;
 use crate::data::timelapse::{self, Group, Kind, Row, MODES, PARK_POSITIONS};
 use crate::gfx::geom::Rect;
-use crate::gfx::icons::Icon;
 use crate::gfx::text::TextStyle;
 use crate::screens::frame::content;
 use crate::screens::{scroll, Action};
@@ -17,7 +16,7 @@ use crate::ui::frame::Ui;
 use crate::ui::picker::{self, Choice};
 use crate::ui::segments::{self, Segment};
 use crate::ui::toggle;
-use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, CONTROL};
+use crate::ui::widgets::{self, lh, Label};
 
 /// A row's height.
 pub const ROW: f32 = 56.0;
@@ -33,12 +32,7 @@ pub(crate) fn list() -> scroll::Rows {
 
 /// The top bar on the page: back, its name, and the tabs.
 pub fn title(ui: &mut Ui<Action>, s: &State, r: Rect, page: &TimelapsePage) {
-    let ink = ui.theme.ink;
-    let back = Rect::new(r.x, r.center_y() - 19.0, 44.0, 38.0);
-    let label = Label::new("", 16.0).icon(Icon::ArrowLeft, 20.0);
-    widgets::button(ui, back, ButtonKind::Plain, label, Action::Settings(Act::Back), true);
-    let x = back.right() + 8.0;
-    widgets::text(ui, x, r.center_y() - lh(19.0) / 2.0, lh(19.0), ui.tr("Timelapse"), TextStyle::new(19.0, BOLD), ink);
+    widgets::back_title(ui, r, ui.tr("Timelapse"), "", Action::Settings(Act::Back));
     let (shown, on) = (s.timelapse.groups(), s.timelapse.group(page.group));
     let tabs: Vec<Segment<Action>> = GROUPS
         .iter()
@@ -116,16 +110,11 @@ fn setting(ui: &mut Ui<Action>, s: &State, r: &'static Row, at: Rect, first: boo
         }
         Kind::Mode => {
             let mode = tl.text(r.key);
-            let style = TextStyle::new(17.0, CONTROL);
-            let widths: Vec<f32> = MODES.iter().map(|(_, name)| 32.0 + ui.measure(ui.tr(name), &style)).collect();
-            let mut x = right - widths.iter().sum::<f32>() - 6.0;
-            for ((id, name), w) in MODES.iter().zip(&widths) {
-                let kind = if mode == *id { ButtonKind::On } else { ButtonKind::Plain };
-                let b = Rect::new(x, cy - 22.0, *w, 44.0);
-                let act = Action::Settings(Act::TimelapseChoice(r.key, id.to_string()));
-                widgets::button(ui, b, kind, Label::new(ui.tr(name), 17.0), act, enabled);
-                x += w + 6.0;
-            }
+            let choice = |(id, name): &(&'static str, &'static str)| {
+                (ui.tr(name), mode == *id, Act::TimelapseChoice(r.key, id.to_string()))
+            };
+            let choices = MODES.iter().map(choice).collect();
+            choices_at(ui, right, cy, choices, enabled);
         }
         Kind::Camera => {
             let act = Action::Settings(Act::Choose(Some(Choose::Camera)));

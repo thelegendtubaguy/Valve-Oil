@@ -11,8 +11,6 @@ use crate::gfx::image::Image;
 use crate::gfx::text::{Fonts, TextStyle};
 use std::rc::Rc;
 
-/// Cached layers kept at most; a screen has a few spools.
-const LAYER_LIMIT: usize = 48;
 /// Still pictures kept at most: the Spools screensaver shows eight spools at a time.
 const STILL_LIMIT: usize = 16;
 
@@ -474,11 +472,6 @@ impl<'a> Canvas<'a> {
         fill_span(self.pixels(), px);
     }
 
-    /// A rectangle in one color, its edges anti-aliased.
-    pub fn fill_rect(&mut self, r: Rect, color: Color) {
-        self.shade_rrect(r, [0.0; 4], None, color);
-    }
-
     /// A rounded rectangle in one color.
     pub fn fill_rrect(&mut self, r: Rect, radius: f32, color: Color) {
         self.shade_rrect(r, [radius; 4], None, color);
@@ -566,14 +559,8 @@ impl<'a> Canvas<'a> {
             return;
         }
         let half = width / 2.0;
-        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-        for &(x, y) in points {
-            x0 = x0.min(x);
-            y0 = y0.min(y);
-            x1 = x1.max(x);
-            y1 = y1.max(y);
-        }
-        let area = Rect::new(x0, y0, x1 - x0, y1 - y0).inset(-(half + 1.0)).outer().intersect(&self.region);
+        let Some(bounds) = Rect::around(points) else { return };
+        let area = bounds.inset(-(half + 1.0)).outer().intersect(&self.region);
         if area.is_empty() {
             return;
         }
@@ -805,10 +792,10 @@ impl<'a> Canvas<'a> {
         if bounds.is_empty() {
             return;
         }
-        let cached = self.icons.layers.borrow().get(&key).cloned();
+        let cached = self.icons.layers.borrow_mut().get(key);
         let image = match cached {
-            Some(image) => image,
-            None => {
+            Ok(image) => image,
+            Err(key) => {
                 let n = (bounds.w * bounds.h) as usize;
                 let (mut black, mut white) = (vec![0u32; n], vec![0u32; n]);
                 let at = IRect::new(0, 0, bounds.w, bounds.h);
@@ -826,11 +813,7 @@ impl<'a> Canvas<'a> {
                     bgra.extend_from_slice(&[b[0].min(alpha), b[1].min(alpha), b[2].min(alpha), alpha]);
                 }
                 let image = Rc::new(Image::from_bgra(key, bounds.w as usize, bounds.h as usize, bgra));
-                let mut layers = self.icons.layers.borrow_mut();
-                if layers.len() >= LAYER_LIMIT {
-                    layers.clear();
-                }
-                layers.insert(key, image.clone());
+                self.icons.layers.borrow_mut().insert(key, image.clone());
                 image
             }
         };

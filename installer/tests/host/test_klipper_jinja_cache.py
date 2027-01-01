@@ -1,7 +1,7 @@
 """Klipper's G-code templates come out of the template cache exactly as Jinja2 compiles them.
 
-The cache (installer/system/vo_klipper_jinja_cache.py) runs in every Klipper process, QIDI's and Valve Oil's, before
-Klipper reads its configuration, and a template that came out of it differently would change what every macro does.
+The cache (installer/system/vo_klipper_jinja_cache.py) runs in every Klipper process before Klipper reads its
+configuration, and a template that came out of it differently would change what every macro does.
 """
 from __future__ import annotations
 
@@ -9,13 +9,16 @@ import configparser
 import contextlib
 import importlib.util
 import sys
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import jinja2
 
 from installer.runtime import klipper_jinja_cache
 from installer.tests.helpers import REPO_ROOT, temp_path
+from installer.tests.klipper_fakes import load_extra
 
 # Every configuration file a printer's Klipper loads templates from: QIDI's stock configs, Valve Oil's macros and
 # printer files, and the display templates Klipper loads for every printer.
@@ -201,6 +204,22 @@ class TemplateCacheTest(unittest.TestCase):
             reread = self.module.TemplateCache(jinja2, str(path))
             self.assertEqual(sorted(source for _, source in reread.load()), ["KEPT", "NEW"])
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_klipper_saves_them_once_ready(self):
+        handlers = {}
+        printer = types.SimpleNamespace(register_event_handler=lambda event, handler: handlers.update({event: handler}))
+        load_extra("klipper_fixes").load_config(types.SimpleNamespace(get_printer=lambda: printer))
+        with scratch() as root:
+            path = root / "cache"
+            cache = self.module.TemplateCache(jinja2, str(path))
+            with CachedEnvironment(cache):
+                klipper_environment().from_string("G28")
+            for installed in (None, types.SimpleNamespace(stats=lambda: None, save=lambda: 1 / 0),
+                              types.SimpleNamespace(stats=lambda: {"used": 1, "compiled": 1}, save=cache.save)):
+                # Nothing about the cache keeps Klipper from becoming ready.
+                with mock.patch.dict(sys.modules, {"vo_klipper_jinja_cache": installed}):
+                    handlers["klippy:ready"]()
+            self.assertTrue(path.is_file())
 
     def test_other_environments_compile_as_before(self):
         # The code depends on more than Klipper's environment varies; anything else isn't shared.

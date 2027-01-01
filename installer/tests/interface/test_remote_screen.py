@@ -234,6 +234,7 @@ class RemoteScreen:
             ({"connection": "keep-alive"}, "400 Bad Request"),
             ({"version": "12"}, "400 Bad Request"),
             ({"key": None}, "400 Bad Request"),
+            ({"key": "caf\u00e9"}, "400 Bad Request"),
             ({"origin": "http://evil.example"}, "403 Forbidden"),
             ({"origin": "http://printer.local:8080"}, "403 Forbidden"),
             ({"origin": "null"}, "403 Forbidden"),

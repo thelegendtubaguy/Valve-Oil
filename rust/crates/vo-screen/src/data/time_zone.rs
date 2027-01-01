@@ -1,6 +1,7 @@
 //! The printer's time zone from the status service (`GET api/time-zone`, `POST api/time-zone`): the zone, where it
 //! came from, and every zone the printer knows, which Settings → About's Time zone page lists by region and place.
 
+use super::i18n::Language;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -106,7 +107,7 @@ impl TimeZone {
     }
 
     /// The time at `epoch` in the zone `name`, as the clock shows it, or None when the printer doesn't know it.
-    pub fn clock(&self, name: &str, epoch: f64, twelve: bool, language: super::i18n::Language) -> Option<String> {
+    pub fn clock(&self, name: &str, epoch: f64, twelve: bool, language: Language) -> Option<String> {
         let mut read = self.read.borrow_mut();
         if !read.contains_key(name) {
             read.insert(name.to_string(), tz::zone(name));

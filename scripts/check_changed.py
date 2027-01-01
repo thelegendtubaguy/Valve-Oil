@@ -65,6 +65,7 @@ CHECKS = (
                  "scripts/check_safety.py",
                  "scripts/klipper_macro_source.py", "scripts/bump_installer_version.py", "scripts/build_*_firmware.py",
                  "scripts/flash_*_firmware.py", "scripts/check_klippy_log.py", "scripts/generate_filament_catalog.py",
+                 "scripts/filament_catalog.json",
                  "scripts/klipper_debug_read.py", "scripts/capture_board_firmware.py",
                  "scripts/printer_survey/")),
     # Each command that can end a print checks for one first, in the installer and in Valve Oil's services (installer-core,
@@ -95,7 +96,7 @@ CHECKS = (
                  "scripts/smoke_test_installer_bundle.py", "scripts/usb_drive_image.py", "scripts/build_vo_services.py",
                  "scripts/render_touchscreen_images.py", "scripts/fonts/", "scripts/thr_bootloaders.py",
                  "scripts/klipper_debug_read.py", "scripts/build_kernel_modules.py", "scripts/build_klipper_chelper.py",
-                 "scripts/lock_addon.py", "scripts/vo_cache.py"),
+                 "scripts/lock_addon.py", "scripts/vo_cache.py", "scripts/build_moonruster.py"),
           # Building the bundle runs Valve Oil UI's npm ci, tests, typecheck, and build.
           needs=("node", "bundle")),
     Check("openspec", ("openspec", "validate", "--all", "--strict"), paths=("openspec/",), needs=("openspec",)),
@@ -105,15 +106,18 @@ CHECKS = (
     Check("rust", (PY, "scripts/check_vo_services.py"), lane="rust",
           paths=("rust/", "installer/tests/interface/", "scripts/build_vo_services.py",
                  "scripts/check_vo_services.py", "scripts/rust_licenses.py", "scripts/shaketune_reference.py",
-                 "scripts/phase_correction_*.py", "scripts/chopper_tuning_*.py",
+                 "scripts/shaper_calibrate_reference.py", "scripts/phase_correction_*.py", "scripts/chopper_tuning_*.py",
                  # The Klipper code the library tests cross-check vo_klippy.so against (LIBRARY_TESTS there).
                  "klipper/klippy/vo_klippy.py", "klipper/klippy/toolhead.py", "klipper/klippy/extras/bulk_sensor.py",
                  "klipper/klippy/extras/lis2dw.py", "klipper/klippy/extras/resonance_tester.py",
+                 "klipper/klippy/extras/aht20_f.py", "klipper/klippy/extras/heaters.py",
+                 "klipper/klippy/extras/verify_heater.py", "installer/klipper/extras/box_heater_refresh.py",
+                 "installer/tests/klipper/box_sensor.py", "installer/tests/klipper/aht20_f_recording.json",
                  "installer/tests/klipper/test_*_native.py",
                  "LICENSES/vo-services-crates.txt",
                  # Built into the VO screen.
                  "scripts/fonts/Montserrat-VF.ttf", "scripts/fonts/NotoSansSC-VF.ttf", "scripts/fonts/MPLUS1-VF.ttf", "ui/public/favicon.svg",
-                 "ui/public/valve-tag-mark.svg"),
+                 "ui/public/valve-tag-mark.svg", "ui/src/i18n/locales/"),
           # Nothing builds or tests rust/'s Markdown, which the docs check covers.
           ignore=("*.md",), needs=("rust",), real_time=True),
     # The network share against real SMB, NFS, and FTP servers. Its container is arm64 and runs the printers' program, so
@@ -121,6 +125,13 @@ CHECKS = (
     Check("shares", (PY, "scripts/check_shares.py"),
           paths=("rust/crates/vo-share/", "rust/vo-services/src/shares/", "scripts/check_shares.py"),
           ignore=("*.md",), lane="rust", real_time=True),
+    # Moonruster in place of QIDI's Moonraker, both under systemd, and Moonruster's license notices. It runs where CI builds
+    # the program, as the network share's check does.
+    Check("moonruster", (PY, "scripts/check_moonruster.py"),
+          paths=("installer/system/vo_moonraker_launch.py", "installer/runtime/moonruster.py",
+                 "installer/system/vo_moonraker_*.py", "installer/system/vo_spool_library.py",
+                 "installer/runtime/moonraker_*.py", "scripts/build_moonruster.py", "scripts/check_moonruster.py", "scripts/moonruster_clients.py",
+                 "scripts/rust_licenses.py", "LICENSES/moonruster-crates.txt"), real_time=True),
     Check("firmware", (FIRMWARE_PY, "scripts/check_firmware.py"),
           paths=("firmware/", "scripts/build_*_firmware.py", "scripts/check_*_firmware.py",
                  "scripts/flash_*_firmware.py", "scripts/check_thr_flashing.py", "scripts/thr_bootloaders.py",

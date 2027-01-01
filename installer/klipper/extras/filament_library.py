@@ -16,8 +16,10 @@
 # written.
 #
 # Every CHECK_TIME seconds a timer asks SQLite for PRAGMA data_version, which
-# changes when another connection commits, and reads the view again only then.
-# A replaced database file is opened again.
+# changes when another connection commits, and reads the views again only then.
+# The entries are parsed only when a row differs from the last ones, as
+# parsing them all holds up a print and the file also has what paired printers
+# share. A replaced database file is opened again.
 #
 # When the database is missing, can't be read, or holds no filaments, QIDI's
 # Box code keeps its own list and the console says so once. When QIDI's
@@ -118,6 +120,7 @@ class FilamentLibrary:
         self.connection = None
         self.file = None  # (device, inode) of the open database
         self.version = None
+        self.rows = None  # the views' rows that what follows was made from
         self.library = None  # {name: entry}, QIDI's shape
         self.names = {}  # {id: name}
         self.tag_names = {}  # {(a tag's ID, its name): the filament's ID here}
@@ -169,9 +172,9 @@ class FilamentLibrary:
         self.connection = self.file = self.version = None
 
     def _read(self):
-        """Read the library again when the database changed. True when new
-        entries were read, False when nothing changed, and LibraryError when
-        it can't be read."""
+        """Read the library again when the database changed. True when a
+        filament or a tag's name is another than before, False when none is,
+        and LibraryError when it can't be read."""
         try:
             info = os.stat(self.path)
             found = (info.st_dev, info.st_ino)
@@ -197,20 +200,22 @@ class FilamentLibrary:
             version = self.connection.execute("PRAGMA data_version").fetchone()[0]
             if version == self.version:
                 return False
-            rows = self.connection.execute(SELECT).fetchall()
-            pairs = self._read_tag_names()
+            rows = (self.connection.execute(SELECT).fetchall(), self._read_tag_names())
         except sqlite3.Error as error:
             if "locked" in str(error) or "busy" in str(error):
                 return False
             self._close()
             raise LibraryError(str(error))
-        entries, names = qidi_shape(rows)
+        if rows == self.rows:
+            self.version = version
+            return False
+        entries, names = qidi_shape(rows[0])
         if not entries:
             self._close()
             raise LibraryError("it holds no filaments")
-        self.version = version
+        self.version, self.rows = version, rows
         self.library, self.names = entries, names
-        self.tag_names = tag_filaments(pairs, names)
+        self.tag_names = tag_filaments(rows[1], names)
         logging.info("vo_filament_library: %d filaments read", len(entries))
         return True
 

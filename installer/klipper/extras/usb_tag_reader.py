@@ -33,12 +33,9 @@
 import logging
 import threading
 
-try:
-    from . import vo_usb_ccid as usb_ccid
-    from . import vo_box_rfid as box_rfid
-except ImportError:  # imported outside Klipper's extras package
-    import usb_ccid
-    import box_rfid
+from . import vo_box_rfid as box_rfid
+from . import vo_usb_ccid as usb_ccid
+from .vo_printer_state import printing, save_variable
 
 SLOT = 16
 SEARCH_INTERVAL = 2.0
@@ -48,7 +45,6 @@ MAX_BACKOFF = 10.0
 # and the next search finds it again.
 STOP_WAIT = usb_ccid.TIMEOUT_MS / 1000.0 + 0.5
 LOG_EVERY = 10  # an open failure is logged when it starts and again at every tenth
-PRINTING = ("printing", "paused")
 
 
 class UsbCard(box_rfid.TagCard):
@@ -100,6 +96,7 @@ class UsbTagReader:
         self.stop = threading.Event()
         self.thread = None
         self.failures = {}  # device key -> [failures in a row, monotonic time to try again]
+        self.searched = None  # what was plugged in when the last search opened no reader
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.register_event_handler("klippy:disconnect", self._stop)
         self.printer.register_event_handler("klippy:shutdown", self._stop)
@@ -153,8 +150,14 @@ class UsbTagReader:
                 self._post(self._connected, None)
 
     def _find(self):
-        """The first CCID reader that opens, or None."""
+        """The first CCID reader that opens, or None. Each device takes several small reads, so while the same ones are
+        plugged in as when none opened, they are only listed until one is to be tried again."""
         now = self.reactor.monotonic()
+        listed = usb_ccid.listed(self.sysfs)
+        if listed is not None and listed == self.searched \
+                and all(now < failure[1] for failure in self.failures.values()):
+            return None
+        self.searched = None
         devices = usb_ccid.ccid_devices(self.sysfs, self.dev_root)
         keys = set(device.key for device in devices)
         for key in [key for key in self.failures if key not in keys]:
@@ -173,6 +176,7 @@ class UsbTagReader:
             logging.info("vo_usb_tag_reader: %s opened", device.describe())
             self._post(self._connected, device.describe())
             return reader
+        self.searched = listed
         return None
 
     def _failed(self, device, exc):
@@ -213,12 +217,6 @@ class UsbTagReader:
                                     % (name,))
         self.reader_name = name
 
-    def _printing(self):
-        stats = self.printer.lookup_object("print_stats", None)
-        if stats is None:
-            return False
-        return stats.get_status(self.reactor.monotonic()).get("state") in PRINTING
-
     def _apply(self, read, device):
         """A finished read of the reader's tag, on Klipper's main loop."""
         if self.printer.is_shutdown():
@@ -234,7 +232,7 @@ class UsbTagReader:
             self.gcode.respond_info("Tag reader: the tag left the reader before it was read. "
                                     "Hold it on the reader until it's read.")
             return
-        if self._printing():
+        if printing(self.printer):
             self.last = {"result": "printing"}
             self.gcode.respond_info("Tag reader: tags are read only between prints, so the external spool is "
                                     "unchanged. Hold the tag to the reader again after the print.")
@@ -264,23 +262,15 @@ class UsbTagReader:
             self.gcode.respond_info("Tag reader: the tag wasn't recognized, so the external spool keeps its "
                                     "filament." + (" A spool tag report is in Klipper's logs." if box is not None else ""))
             return
-        self._save("filament_slot%d" % (SLOT,), filament_id)
+        save_variable(self.printer, "filament_slot%d" % (SLOT,), filament_id)
         if colors:
-            self._save("color_slot%d" % (SLOT,), list(colors))
+            save_variable(self.printer, "color_slot%d" % (SLOT,), list(colors))
         label = name or filament_id
         self.last = {"result": "applied", "filament": label, "colors": list(colors or [])}
         self.gcode.respond_info("Tag reader: the external spool is %s." % (label,))
         ident = read.ident
         self.printer.send_event(box_rfid.SLOT_READ_EVENT, SLOT, box_rfid.tag_id(ident),
                                 box_rfid.uid_bytes(ident).hex().upper(), profile)
-
-    def _save(self, variable, value):
-        save_vars = self.printer.lookup_object("save_variables", None)
-        if save_vars is None:
-            return
-        gcmd = self.gcode.create_gcode_command("SAVE_VARIABLE", "SAVE_VARIABLE",
-                                               {"VARIABLE": variable, "VALUE": repr(value)})
-        save_vars.cmd_SAVE_VARIABLE(gcmd)
 
     def get_status(self, eventtime):
         return {"reader": self.reader_name, "last": self.last}

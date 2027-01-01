@@ -138,7 +138,7 @@ Fluidd's Settings page has a **Valve Oil** section, and Valve Oil UI has [System
 | Command | What it does |
 |---|---|
 | [`~/valve-oil/install.sh`](install.md#updating) | Installs or updates Valve Oil, with the [QIDI firmware update](install.md#qidi-firmware-updates) when one is waiting, and follows, continues, or reports a firmware update already started. `--dry-run` shows what it would do; `--yes` runs without questions, and starts a waiting firmware update without asking. |
-| [`~/valve-oil/auto-update.sh --enable`, `--disable`](install.md#automatic-updates) | Turns automatic updates on or off, without a password. The hourly update check runs either way. |
+| [`~/valve-oil/auto-update.sh --enable`, `--disable`](install.md#automatic-updates) | Turns automatic updates on or off, without a password. The update check runs either way. |
 | [`~/valve-oil/auto-update.sh --status`](install.md#automatic-updates) | Says whether automatic updates are on, the update window, how often the check asks GitHub for a new release, when it last asked, and what's waiting. |
 | [`~/valve-oil/auto-update.sh --window 2-5`, `--window any`](install.md#update-window) | Sets the hours automatic updates start in, or any hour. |
 | [`~/valve-oil/auto-update.sh --timezone America/Chicago`](#time-zone) | Sets the printer's time zone, which the update window is read in. |
@@ -217,11 +217,17 @@ password: your-password
 
 Every option is in [Moonraker's MQTT documentation](https://moonraker.readthedocs.io/en/latest/configuration/#mqtt).
 
+## Moonruster
+
+| Command | What it does |
+|---|---|
+| [`~/valve-oil/moonruster.sh on`, `off`, `status`](moonruster.md) | Runs Moonruster in place of QIDI's Moonraker, which is the default, keeps QIDI's, or says which one runs. |
+
 ## QIDI's AI detection
 
 QIDI's AI detection, which watches the camera for spaghetti and objects left on the bed, is always off with Valve Oil. On the Max 4 it runs on the printer, and every install and update turns off its service, `algo_app`. The service can use about 190 MB of the printer's 486 MB of memory during a print. Nothing on the Plus 5 or Smart 5 runs detection. On the Max 4, a QIDI firmware update starts the service again. After one that Valve Oil runs, Valve Oil's install turns it straight back off.
 
-Valve Oil also keeps QIDI's AI detection settings in Moonraker off, on every printer. Each attempt to turn one on is answered with off and logged in `moonraker.log` as `vo_moonraker_fixes: ai.noodle_detection set to ... was answered with 0; QIDI's AI detection stays off`, with that setting's name.
+Valve Oil also keeps QIDI's AI detection settings in Moonraker off, on every printer. Each attempt to turn one on is answered with off and logged in `moonraker.log` with that setting's name, such as `ai.noodle_detection`.
 
 Uninstall puts the service back as Valve Oil found it when you choose to undo the [OS optimizations](install.md#os-optimizations), and `--keep-system-optimizations` keeps it off. Those settings stay off until you turn them on.
 

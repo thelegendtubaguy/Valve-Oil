@@ -128,6 +128,8 @@ BOX_ON_IN_PRINT = ("The external spool can't be loaded during a print while "
                    "external spool instead.")
 # Steps a retry needs no heat for, or that heat the nozzle themselves.
 SELF_HEATED = ("BOX_HEAT", "EXT_HEAT", "EXT_BITE", "BOX_EJECT")
+# A nozzle this far below a flow's temperature has to heat again, °C.
+HEATED_WITHIN = 5.
 # The external spool's load asks again this often for filament, s.
 EXTERNAL_RETRY = 5.
 # Saved slot states (design D9).
@@ -303,18 +305,22 @@ class LoadFlows:
 
     def _reheat(self, flow):
         """Heat again before a heated flow's failed step runs again, as
-        QIDI's retry did, when the hotend's target fell since: this part
-        turns it off when it can't tell the hub's slot, and so do Klipper's
-        idle timeout and the operator."""
+        QIDI's retry did, when the nozzle cooled or its target fell since.
+        This part turns it off when it can't tell the hub's slot, and so do
+        the engine's HEAT_LEFT, Klipper's idle timeout, and the operator."""
         if flow.current_step not in SELF_HEATED:
             self._heat_again(flow)
 
     def _heat_again(self, flow):
         temperature = flow.temperature or UNKNOWN_TOP
-        target = self.printer.lookup_object("extruder").get_status(
-            self.reactor.monotonic()).get("target", 0.)
-        if target < temperature:
-            self.engine.run_gcode("MOVE_TO_TRASH\nM109 S%d" % (temperature,))
+        status = self.printer.lookup_object("extruder").get_status(
+            self.reactor.monotonic())
+        target = status.get("target", 0.)
+        # A target set just before the retry may still be far off.
+        if target < temperature or status.get(
+                "temperature", target) < temperature - HEATED_WITHIN:
+            self.engine.run_gcode("MOVE_TO_TRASH\nM109 S%g"
+                                  % (max(target, temperature),))
 
     def _complete(self, flow):
         """QIDI's end of a flow: to the chute, the heater and extruder off,
@@ -551,6 +557,7 @@ class LoadFlows:
         finally:
             self.geared_slot = None
             self.box.motion.ungear(slot)
+            self.box.motion.switch_off(slot)
         tripped = self._push(slot, "push after the shake")
         engine.run_gcode("MOVE_TO_TRASH")
         if not tripped:
@@ -680,12 +687,14 @@ class LoadFlows:
         except Exception:
             if motion.geared(slot):
                 motion.ungear(slot)
+            motion.switch_off(slot)
             raise
         finally:
             self.geared_slot = None
         if motion.geared(slot):
             motion.ungear(slot)
         if not passed:
+            motion.switch_off(slot)
             engine.save(self._name(slot), SLOT_LOAD_FAILED)
             # The operator checks that the extruder took it, then resumes.
             engine.save_load_finished()

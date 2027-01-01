@@ -817,6 +817,7 @@ class PrintFlows:
         logging.info("vo_box_motion: print start loads %s for T%d",
                      self._label(target), tool)
         engine.run_gcode("MOVE_TO_TRASH\nM109 S%g" % (temperature,))
+        engine.flow_heated()
         try:
             with self._sensor_off():
                 done = self._change(target, temperature, "start")
@@ -830,6 +831,7 @@ class PrintFlows:
             self._failed("Print start's load of %s" % (self._label(target),),
                          error, ".")
             self._pause_print()
+            engine.load_failed()
 
     def cmd_TRY_RESUME_PRINT(self, gcmd):
         self._load_paused(gcmd, self._resume_print)

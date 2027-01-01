@@ -8,27 +8,23 @@ time.
 ## Requirements
 
 ### Requirement: Managed Klipper source activation
-The installer SHALL deploy firmware-scoped Klipper source only from validated provenance and consider a source change active only after a replacement Klipper process is verified ready.
+Normal install and update SHALL leave QIDI's own files in `~/klipper/klippy/extras` as QIDI ships them, since QIDI's Klipper runs only after an uninstall, and SHALL put back QIDI's `homing.py` where an earlier release replaced it. The installer SHALL consider a change to its modules there active only after a replacement Klipper process is verified ready.
 
-#### Scenario: Managed source deployment is provenance-bound
-- **WHEN** a managed source target matches selected stock content or valid prior-managed state
-- **THEN** its original bytes and metadata are retained before atomic deployment
-- **AND** the payload is verified against the selected release before installed state commits
-- **AND** unknown, escaped, symlinked, tampered, or cross-firmware provenance fails before mutation
+#### Scenario: A printer an earlier release patched
+- **WHEN** install, update, or uninstall finds an earlier release's `homing.py`, recorded in installed state or not, as after a power cut stopped the install that wrote it
+- **THEN** it puts back QIDI's file for that firmware, from installed state or from the release's hash-checked copy, before installed state commits without a record of it
+- **AND** an install that fails puts the earlier release's file back with its configuration and its state
 
-#### Scenario: Unrecorded managed source is taken over
-- **WHEN** a managed source target holds this release's payload or an earlier release's recorded payload for the detected firmware, and installed state has no entry for it, as after a power cut stopped the install that wrote it
-- **THEN** the install proceeds as over recorded prior-managed source, retaining as its original QIDI's file for that firmware from the release's hash-checked copy
-- **AND** uninstall restores that original
+#### Scenario: A file that is neither QIDI's nor an earlier release's
+- **WHEN** install, update, or uninstall finds any other `homing.py`
+- **THEN** it leaves the file alone and goes on
 
-#### Scenario: Source restoration preserves drift
-- **WHEN** rollback, restore, or uninstall processes managed source
-- **THEN** unchanged installer-owned content may return to its retained preimage
-- **AND** content already at the preimage is unchanged
-- **AND** any other live content is preserved and reported as drift
+#### Scenario: An earlier release's restore reads a newer backup
+- **WHEN** an update fails and the operator runs the `restore.sh` of the release still installed on the backup the update made
+- **THEN** the backup holds `homing.py` as that release needs it to
 
 #### Scenario: Activation requires a replacement process
-- **WHEN** managed source changes or pending source activation exists
+- **WHEN** Valve Oil's modules in QIDI's Klipper change or pending source activation exists
 - **THEN** activation remains pending until Klipper becomes ready under a different valid process identity
 - **AND** source-changing install and uninstall operations automatically restart Klipper after a fresh idle-state check without requesting separate confirmation
 - **AND** restart verification allows at least 60 seconds for Klipper to become ready under the replacement process identity
@@ -86,7 +82,7 @@ Install and update SHALL place each bundled package-owned Klipper extra module, 
 
 #### Scenario: Changed module code needs a replacement process
 - **WHEN** install or update, including a `--yes` install and an automatic update, adds an extra module or changes an installed module's code
-- **THEN** the change is a managed source change under Managed Klipper source activation, because Klipper keeps an imported module until its process ends
+- **THEN** the change is a source change under Managed Klipper source activation, because Klipper keeps an imported module until its process ends
 - **AND** the install restarts the Klipper service after a fresh idle-state check without asking, and the change is active once Klipper is ready under a different process
 
 #### Scenario: Earlier host ownership of the probe helper is retired
@@ -170,17 +166,22 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 - **WHEN** install or update finds `~/printer_data/.vo_klipper.json`, which earlier releases wrote for the operator's choice
 - **THEN** it removes the file, and when the file chose QIDI's Klipper, or couldn't be read, its output says that Valve Oil's Klipper runs from the next Klipper start
 
-#### Scenario: Compiled copies of the tree's own modules are passed over
-- **WHEN** QIDI's `~/klipper/klippy` also holds an unlisted compiled module whose import name the tree has its own Python module for, such as `extras/heater_feng.cpython-39-aarch64-linux-gnu.so` beside the tree's `extras/heater_feng.py`
+#### Scenario: Compiled copies of the tree's own modules and unused modules are passed over
+- **WHEN** QIDI's `~/klipper/klippy` also holds an unlisted compiled module whose import name the tree has its own Python module for, such as `extras/closed_loop.so` or `extras/aht20_f.so` beside the tree's `extras/closed_loop.py` and `extras/aht20_f.py`, or one that no stock config, macro, or other QIDI module uses, such as `extras/box_detect.so`
 - **THEN** install, update, and the launcher's record of each start treat QIDI's modules as matching, whatever that file holds, and it isn't copied into the tree or named as not listed in the report
-- **AND** an unlisted compiled module the tree has no module of its own for still counts as a difference
+- **AND** any other unlisted compiled module still counts as a difference
 
 #### Scenario: Install refuses where Valve Oil's Klipper can't be installed
 - **WHEN** install or update, an automatic one included, starts on firmware with no module list, with QIDI's live modules differing from the list, with `~/vo-klipper` existing without the package marker, or with `klipper.service` not starting Klipper as `~/klippy-env/bin/python $KLIPPER_ARGS`
 - **THEN** it installs nothing, says why, and leaves the printer running what it ran
 - **AND** it stops before it reads a board or backs up the configuration, except on an older firmware this release updates from, where the QIDI firmware update is started first as before and the install refuses only when that update doesn't start
 
-#### Scenario: The hourly reconcile finds Valve Oil's Klipper can't be installed
+#### Scenario: The config uses a QIDI module Valve Oil's Klipper leaves out
+- **WHEN** install or update, an automatic one included, starts with `[motion_accuracy_calibration]`, `[heater_feng]`, or `[heater_air]` active in `printer.cfg` or a file it includes, which Klipper wouldn't start with
+- **THEN** it installs nothing, starts no QIDI firmware update, and leaves the printer running what it ran
+- **AND** it names the section, its file, and what to do, and an automatic update or **Update now** reports that as the reason it failed
+
+#### Scenario: An automatic run's reconcile finds Valve Oil's Klipper can't be installed
 - **WHEN** the reconcile of an installation finds the firmware without a module list, QIDI's live modules differing from it, or `klipper.service` changed
 - **THEN** it says so in its log and leaves the installed tree, drop-in, and launcher as they are
 
@@ -229,7 +230,7 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 - **THEN** it uses the prepared declarations when they record a digest of its current declarations, and parses the declarations as before when they don't or can't be loaded
 
 ### Requirement: Klipper's compiled templates kept between starts
-Normal install and update SHALL make Klipper keep each G-code template it compiles, in memory across `RESTART`, `FIRMWARE_RESTART`, and `SAVE_CONFIG` and in `~/printer_data/.vo_klipper_jinja_cache` across Klipper starts, for QIDI's Klipper and Valve Oil's alike, independently of optional OS optimization policy, without replacing anything in QIDI's Klipper virtualenv, and SHALL keep the change reversible. A template SHALL run the code Jinja2 compiles from its text.
+Normal install and update SHALL make Klipper keep each G-code template it compiles, in memory across `RESTART`, `FIRMWARE_RESTART`, and `SAVE_CONFIG` and in `~/printer_data/.vo_klipper_jinja_cache` across Klipper starts, independently of optional OS optimization policy, without replacing anything in QIDI's Klipper virtualenv, and SHALL keep the change reversible. A template SHALL run the code Jinja2 compiles from its text.
 
 #### Scenario: Install adds the cache beside QIDI's virtualenv
 - **WHEN** QIDI's Python 3.9 Klipper virtualenv exists
@@ -281,7 +282,7 @@ QIDI's `SAVE_CONFIG_QD`, which QIDI's calibration macros and touchscreen use, SH
 - **THEN** it stops with QIDI's error and `printer.cfg` is unchanged
 
 #### Scenario: SAVE_CONFIG without a restart
-- **WHEN** `SAVE_CONFIG RESTART=0` runs, in either Klipper
+- **WHEN** `SAVE_CONFIG RESTART=0` runs
 - **THEN** it saves as `SAVE_CONFIG_QD` does, Klipper doesn't restart, and the console says that values Klipper reads only at start take effect at the next restart
 - **AND** with nothing pending it writes nothing and says so, and `RESTART=1` or no `RESTART` saves and restarts as `SAVE_CONFIG` does
 
@@ -385,7 +386,7 @@ Valve Oil's configuration SHALL report an MCU whose commands Klipper keeps resen
 - **THEN** no lossy link is reported and no printer warning is raised
 
 ### Requirement: Valve Oil's Klipper keeps about 2 s of steps queued
-While the toolhead moves, Valve Oil's Klipper SHALL send the boards motor steps 1.95 to 2.2 s before they run, and SHALL plan moves up to 2.5 s ahead, so a lone main-loop block shorter than 1.95 s leaves motion unbroken. Work a block leaves queued, such as an accelerometer's samples during a resonance test, holds the loop again afterwards and counts toward that time. QIDI's Klipper keeps its own lead.
+While the toolhead moves, Valve Oil's Klipper SHALL send the boards motor steps 1.95 to 2.2 s before they run, and SHALL plan moves up to 2.5 s ahead, so a lone main-loop block shorter than 1.95 s leaves motion unbroken. Work a block leaves queued, such as an accelerometer's samples during a resonance test, holds the loop again afterwards and counts toward that time.
 
 #### Scenario: Main-loop block during motion
 - **WHEN** Klipper's main loop is held for less than 1.95 s while the toolhead moves on Valve Oil's Klipper, and nothing holds it for long in the seconds after
@@ -429,16 +430,12 @@ A wait for the toolhead's queued moves, such as `M400`, SHALL end within 5 ms af
 - **THEN** the next command runs once the toolhead has stopped, without a further wait
 
 ### Requirement: Long main-loop blocks are logged
-On Valve Oil's Klipper, Valve Oil's configuration SHALL log each block of Klipper's main loop by one task lasting 0.4 s or more, with its length and the calls the main thread was running during it.
+Valve Oil's configuration SHALL log each block of Klipper's main loop by one task lasting 0.4 s or more, with its length and the calls the main thread was running during it.
 
 #### Scenario: A long block
 - **WHEN** Klipper's main loop is held by one task for 0.4 s or more
 - **THEN** `klippy.log` gives the block's length and the three call stacks sampled most often during it, each with its share of the samples, innermost call first
 - **AND** a block within 10 s of the last report is not reported itself and is counted in the next report
-
-#### Scenario: QIDI's Klipper
-- **WHEN** QIDI's Klipper runs
-- **THEN** no block is logged this way
 
 ### Requirement: Step underruns are reported
 On Valve Oil's Klipper, Valve Oil's configuration SHALL say in `klippy.log` and the console when the boards run out of steps while the toolhead has moves to make, and SHALL raise no printer warning for it.
@@ -479,15 +476,7 @@ Valve Oil's configuration SHALL copy `multi_color_controller`'s status, and each
 - **THEN** it receives the same values and types as with Klipper's deep copy, and changing them does not change the object
 
 ### Requirement: Upstream Klipper fixes
-Valve Oil's configuration SHALL apply upstream Klipper's fixes for homing endstop sync timing, MCU restart shutdowns, command waits on lost MCUs, TMC enable order, heater main-loop and stale-temperature checks, and concurrent timer runs, each only when the function it replaces matches the vendor original it was written for, and SHALL log which were applied and which were skipped.
-
-#### Scenario: Matching vendor Klipper
-- **WHEN** Klipper starts with the vendor functions these fixes were written for
-- **THEN** every fix is applied and `klippy.log` lists them
-
-#### Scenario: Changed vendor Klipper
-- **WHEN** a function a fix replaces differs from that original
-- **THEN** that fix is skipped, the function is unchanged, and `klippy.log` says so
+Valve Oil's Klipper SHALL carry upstream Klipper's fixes for homing endstop sync timing, MCU restart shutdowns, command waits on lost MCUs, TMC enable order, heater main-loop and stale-temperature checks, and concurrent timer runs.
 
 #### Scenario: Lost MCU
 - **WHEN** Klipper declares communication with an MCU lost while a command waits for that MCU's acknowledgement
@@ -502,27 +491,19 @@ Valve Oil's configuration SHALL apply upstream Klipper's fixes for homing endsto
 - **THEN** the callback is not started again until the paused run returns
 
 ### Requirement: Fan and pin requests stay within their MCU's reach
-When the vendor fan and output pin functions match their originals, Valve Oil configuration SHALL queue `M106`, `M107`, `SET_FAN_SPEED`, and `SET_PIN` requests in upstream Klipper's G-code request queue and send each no earlier than 3 s before it takes effect, with the vendor fan and pin code still setting the pin. The fix is listed and skipped as the other upstream Klipper fixes are.
+Valve Oil's Klipper SHALL queue `M106`, `M107`, `SET_FAN_SPEED`, and `SET_PIN` requests in upstream Klipper's G-code request queue and send each no earlier than 3 s before it takes effect.
 
 #### Scenario: Fan or pin request after a long move
 - **WHEN** `M106`, `M107`, `SET_FAN_SPEED`, or `SET_PIN` follows a move that ends more than 3 s ahead of the MCU
-- **THEN** its MCU command is sent 3 s before the move ends, for the move's end
+- **THEN** its MCU command is sent no earlier than 3 s before the move ends, for the move's end
 - **AND** requests for the same time collapse to the last, and a request that changes nothing sends nothing
-
-#### Scenario: Fan or pin request already due
-- **WHEN** a queued fan or pin request's time has passed by the time it is sent
-- **THEN** it is scheduled 0.1 s ahead of the MCU instead
 
 #### Scenario: Shutdown with requests queued
 - **WHEN** Klipper shuts down while fan or pin requests are queued
 - **THEN** they are dropped unsent
 
 ### Requirement: Early stepper enables stay schedulable
-When the vendor stepper enable function matches the original that enables `ENABLE_DELAY_TIME` before a stepper's first step, Valve Oil configuration SHALL schedule the enable at that time but no earlier than 20 ms after the later of the stepper MCU's estimated time and the enable pin's previous change, and no later than the first step. The enable callbacks, the pin, and the vendor `ENABLE delay` log line SHALL use that same time.
-
-#### Scenario: Klipper that enables at the first step
-- **WHEN** the vendor stepper enable has no `ENABLE_DELAY_TIME`, as on the Plus 5
-- **THEN** it is left unchanged and not listed as skipped
+Valve Oil's Klipper SHALL schedule a stepper's enable when QIDI's does, `ENABLE_DELAY_TIME` before its first step, which is 0 on the Plus 5 and Q2, but no earlier than 20 ms after the later of the stepper MCU's estimated time and the enable pin's previous change, and no later than the first step. The enable callbacks, the pin, and QIDI's `ENABLE delay` log line SHALL use that same time.
 
 #### Scenario: First X/Y homing move after a disable
 - **WHEN** X and Y are disabled for homing and the first homing move starts less than `ENABLE_DELAY_TIME` plus 20 ms ahead of the MCU
@@ -530,10 +511,10 @@ When the vendor stepper enable function matches the original that enables `ENABL
 
 #### Scenario: Enough lead
 - **WHEN** the time `ENABLE_DELAY_TIME` before the first step is at least 20 ms ahead of the MCU and of the pin's previous change
-- **THEN** the enable is scheduled at that time, as in the vendor code
+- **THEN** the enable is scheduled at that time, as in QIDI's code
 
 #### Scenario: Disable still pending on the pin
-- **WHEN** the enable pin's disable is scheduled later than the vendor enable time
+- **WHEN** the enable pin's disable is scheduled later than QIDI's enable time
 - **THEN** the enable is scheduled 20 ms after that disable, unless the first step comes sooner
 
 #### Scenario: Shared or absent enable pin
@@ -541,7 +522,7 @@ When the vendor stepper enable function matches the original that enables `ENABL
 - **THEN** it is marked enabled and its callbacks receive the same scheduled time, and no pin change is sent
 
 ### Requirement: Cheaper status updates
-Valve Oil's configuration SHALL replace the vendor once-a-second status update pass, only when it matches the vendor original, with one that sends each subscriber the same updates while skipping objects whose status is the same object as in the previous pass and comparing `multi_color_controller` values natively before the vendor nested comparison. When Klipper can import `msgspec` and the vendor client send matches its original, Klipper SHALL encode what it sends Moonraker with `msgspec`.
+Valve Oil's Klipper SHALL send each subscriber the updates QIDI's once-a-second status pass would, while skipping objects whose status is the same object as in the previous pass and comparing `multi_color_controller` values natively before QIDI's nested comparison. When it can import `msgspec`, it SHALL encode what it sends Moonraker with `msgspec`.
 
 #### Scenario: Subscriber updates
 - **WHEN** Moonraker is subscribed and printer objects change between passes
@@ -551,30 +532,8 @@ Valve Oil's configuration SHALL replace the vendor once-a-second status update p
 - **WHEN** an update holds data `msgspec` rejects, such as a dict key that is not a string
 - **THEN** that update is encoded with `json` as the vendor send does, and Klipper keeps running
 
-### Requirement: Print moves share the main loop
-When the vendor toolhead move queuing and the vendor timer scan match their originals, a toolhead move queued in normal printing SHALL let Klipper's due timers run before the next move once the main loop has worked 20 ms since it last turned to its timers. Homing and probing (drip) moves and moves while the toolhead is priming SHALL keep the vendor timing.
-
-#### Scenario: Long run of print moves
-- **WHEN** queuing moves keeps the main loop busy past 20 ms
-- **THEN** the next move pauses until the timers that are due have run, and the moves are queued unchanged
-
-#### Scenario: Homing move
-- **WHEN** a move is queued in drip mode for homing or probing
-- **THEN** it does not pause for other timers
-
-### Requirement: Long moves queued in pieces
-When the same fix is in place, a toolhead move in normal printing that does not extrude and would take longer than 0.5 s, counting the Z velocity limit, SHALL be queued as equal pieces of at most 0.5 s along the same line at the requested speed, ending exactly at the requested position. Extruding moves and drip moves SHALL be queued whole.
-
-#### Scenario: End-of-print bed drop
-- **WHEN** the end G-code lowers the bed 178 mm at 10 mm/s
-- **THEN** the move is queued as 36 pieces along Z ending at the requested Z, with due timers run between pieces
-
-#### Scenario: Extruding move
-- **WHEN** a move extrudes, however long it takes
-- **THEN** it is queued as one move
-
 ### Requirement: Extended parameters parsed cheaply
-Klipper SHALL parse an extended command's parameters without Python's `shlex` when its parameter text holds no quote, backslash, `#`, or `;`, giving the parameters `shlex` gives, and SHALL parse a command a wrapper passes on only once. On QIDI's Klipper this SHALL apply only when the vendor function matches its original, listed as applied or skipped as the upstream Klipper fixes are.
+Klipper SHALL parse an extended command's parameters without Python's `shlex` when its parameter text holds no quote, backslash, `#`, or `;`, giving the parameters `shlex` gives, and SHALL parse a command a wrapper passes on only once.
 
 #### Scenario: Plain parameters
 - **WHEN** a macro sends `SET_FAN_SPEED FAN=cooling_fan SPEED=0.5`
@@ -585,7 +544,7 @@ Klipper SHALL parse an extended command's parameters without Python's `shlex` wh
 - **THEN** it is parsed with `shlex` as before, including its errors
 
 ### Requirement: Blank script lines skipped
-Klipper SHALL skip blank lines from macros and scripts while the printer is ready, with the result its default handler gives them today. On QIDI's Klipper this SHALL apply only when the vendor function matches its original, listed as the upstream Klipper fixes are. Valve Oil's Klipper SHALL skip comment lines the same way, logging each at debug level as its default handler does.
+Klipper SHALL skip blank lines from macros and scripts while the printer is ready, with the result its default handler gives them today. It SHALL skip comment lines the same way, logging each at debug level as its default handler does.
 
 #### Scenario: Macro with blank lines
 - **WHEN** a macro renders blank lines between its commands while the printer is ready
@@ -601,7 +560,7 @@ Klipper SHALL skip blank lines from macros and scripts while the printer is read
 - **AND** from the console, which needs an acknowledgement, or while the printer is not ready, it is handled as before
 
 ### Requirement: Speed-only moves
-A `G1` or `G0` with `F` and no axis word SHALL set the G-code speed without queuing a move when the toolhead is where G-code last moved it. When something else has moved the toolhead since, when G-code's position has been read back from the move transforms since, or once a part of the print has been cancelled, it SHALL move as before. On QIDI's Klipper this SHALL apply only when the vendor `G1` handler matches its original.
+A `G1` or `G0` with `F` and no axis word SHALL set the G-code speed without queuing a move when the toolhead is where G-code last moved it. When something else has moved the toolhead since, when G-code's position has been read back from the move transforms since, or once a part of the print has been cancelled, it SHALL move as before.
 
 #### Scenario: Speed change in a print
 - **WHEN** a print sends `G1 F3000` between moves

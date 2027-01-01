@@ -2,9 +2,9 @@
 //! each), so both UIs act the same.
 
 use super::files::PrintChoice;
+use super::i18n::Language;
 pub mod print;
 
-use super::printer::Printer;
 use serde_json::{json, Value};
 
 /// A Moonraker method and its params.
@@ -68,20 +68,6 @@ pub fn delete_job(job_id: &str) -> Call {
 /// The probe Z offset notice's "I understand": Valve Oil's `VO_PROBE_OFFSET_ACKNOWLEDGE`, as VO UI and Fluidd send it.
 pub fn probe_offset_acknowledge() -> Call {
     Call::gcode(crate::screens::probe_notice::ACKNOWLEDGE.into())
-}
-
-/// A Box slot's unload (`state/box-model.ts` `boxCommands.unload`): QIDI's controller unloads with
-/// `UNLOAD_FILAMENT_CONTROL`, cold when Valve Oil can cut without heating and the print isn't paused, the external
-/// spool's too; a USB Box with `E_UNLOAD`.
-pub fn unload(p: &Printer, commands: &[String], slot: usize) -> Call {
-    let controller = p.status.contains_key("multi_color_controller") || p.has("multi_color_controller");
-    if !controller {
-        return Call::gcode(format!("E_UNLOAD slot={slot}"));
-    }
-    let can_cold = commands.iter().any(|c| c == "VO_CUT_FILAMENT");
-    let paused = p.text("print_stats", "state") == "paused";
-    let cold = if can_cold && !paused { " COLD=1" } else { "" };
-    Call::gcode(format!("UNLOAD_FILAMENT_CONTROL SLOT={slot}{cold}"))
 }
 
 /// A tool's source for the print (`state/box-model.ts` `boxCommands.mapTool`): a Box slot, or the external spool's
@@ -275,7 +261,7 @@ pub fn screen_brightness(percent: f64) -> Call {
     post_item("valve_oil_ui", "vo_screen.brightness", json!(percent.round().clamp(50.0, 100.0) as u32))
 }
 
-pub fn screen_language(language: crate::data::i18n::Language) -> Call {
+pub fn screen_language(language: Language) -> Call {
     post_item("valve_oil_ui", "vo_screen.language", json!(language.id()))
 }
 
@@ -488,11 +474,11 @@ mod tests {
         assert_eq!(accent(0x30a6a6).params["key"], json!("identity.color"));
         assert_eq!(screen_brightness(20.0).params["value"], json!(50));
         assert_eq!(
-            screen_language(crate::data::i18n::Language::Russian).params,
+            screen_language(Language::Russian).params,
             json!({"namespace": "valve_oil_ui", "key": "vo_screen.language", "value": "ru"})
         );
         assert_eq!(
-            screen_language(crate::data::i18n::Language::English).params,
+            screen_language(Language::English).params,
             json!({"namespace": "valve_oil_ui", "key": "vo_screen.language", "value": "en"})
         );
         assert_eq!(
@@ -572,12 +558,7 @@ mod tests {
 
     #[test]
     fn screen_language_round_trips_through_the_saved_value() {
-        for language in [
-            crate::data::i18n::Language::Hungarian,
-            crate::data::i18n::Language::Russian,
-            crate::data::i18n::Language::Chinese,
-            crate::data::i18n::Language::English,
-        ] {
+        for language in [Language::Hungarian, Language::Russian, Language::Chinese, Language::English] {
             let call = screen_language(language);
             assert_eq!(call.method, "server.database.post_item");
             assert_eq!(call.params["namespace"], "valve_oil_ui");
@@ -586,20 +567,6 @@ mod tests {
                 crate::data::system::ScreenPrefs::from_value(&json!({"language": call.params["value"].clone()}));
             assert_eq!(prefs.language, language);
         }
-    }
-
-    #[test]
-    fn unload_matches_vo_ui() {
-        let mut p = Printer::default();
-        p.set_objects(&json!({"objects": ["multi_color_controller", "print_stats"]}));
-        let cut = vec!["VO_CUT_FILAMENT".to_string()];
-        assert_eq!(unload(&p, &cut, 1), Call::gcode("UNLOAD_FILAMENT_CONTROL SLOT=1 COLD=1".into()));
-        assert_eq!(unload(&p, &cut, EXTERNAL_SLOT), Call::gcode("UNLOAD_FILAMENT_CONTROL SLOT=16 COLD=1".into()));
-        assert_eq!(unload(&p, &[], 1), Call::gcode("UNLOAD_FILAMENT_CONTROL SLOT=1".into()));
-        p.merge(&json!({"print_stats": {"state": "paused"}}));
-        assert_eq!(unload(&p, &cut, 1), Call::gcode("UNLOAD_FILAMENT_CONTROL SLOT=1".into()));
-        let usb = Printer::default();
-        assert_eq!(unload(&usb, &cut, 2), Call::gcode("E_UNLOAD slot=2".into()));
     }
 
     #[test]

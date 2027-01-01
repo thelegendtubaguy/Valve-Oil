@@ -4,6 +4,8 @@
 //! advertises for the printer, which sit below `max_temp` to leave room for overshoot. 0 is off and always allowed.
 
 use super::gcode;
+use super::i18n::Language;
+use super::printer::{heater_label, Printer};
 use serde_json::{Map, Value};
 
 /// The targets a heater accepts besides 0 (off).
@@ -30,6 +32,28 @@ pub fn target_range(config: Option<&Value>, limit: Option<f64>, target: f64) -> 
     TargetRange { min, max, locked: target_max == Some(0.0) && target == 0.0 }
 }
 
+/// The targets a heater on this printer accepts now.
+pub fn range(p: &Printer, object: &str) -> TargetRange {
+    // Klipper names its settings' sections in lower case.
+    let config = p.settings.get(&object.to_lowercase());
+    target_range(config, advertised_max(&p.settings, object), p.num(object, "target").unwrap_or(0.0))
+}
+
+/// The title and accepted range of a heater's keypad.
+pub fn keypad_text(p: &Printer, object: &str, language: Language) -> (String, String) {
+    let title = say!(language, "control.target_stepper.target", name = heater_label(object, language));
+    let range = range(p, object);
+    let text = if range.locked || range.max <= 0.0 {
+        language.text("Off only").into()
+    } else {
+        say!(language, "screen.range_c", min = range.min.ceil().max(0.0), max = range.max.floor())
+    };
+    (title, text)
+}
+
+/// The printer profile's section in `configfile.settings`.
+pub const PROFILE: &str = "gcode_macro _vo_printer";
+
 /// `advertisedMax`: the highest target QIDI advertises for a heater on this printer, from the printer profile's
 /// variable, which Klipper's configfile reports as the text in the config. None when the profile doesn't say.
 pub fn advertised_max(settings: &Map<String, Value>, object: &str) -> Option<f64> {
@@ -39,7 +63,7 @@ pub fn advertised_max(settings: &Map<String, Value>, object: &str) -> Option<f64
         "heater_generic chamber" => "variable_advertised_chamber_max_temp",
         _ => return None,
     };
-    let v = settings.get("gcode_macro _vo_printer")?.get(key)?;
+    let v = settings.get(PROFILE)?.get(key)?;
     let n = v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))?;
     (n > 0.0).then_some(n)
 }
@@ -94,57 +118,28 @@ pub fn target_steps(target: f64, range: TargetRange, step: f64, start: f64) -> (
 }
 
 /// `targetError`: why a target can't be set, or None when it can.
-pub fn target_error(value: f64, range: TargetRange, language: super::i18n::Language) -> Option<String> {
+pub fn target_error(value: f64, range: TargetRange, language: Language) -> Option<String> {
     if !value.is_finite() {
-        return Some(language.select("Enter a number.", "Введите число.").into());
+        return Some(language.text("Enter a number.").into());
     }
     if value == 0.0 {
         return None;
     }
     if range.locked || range.max <= 0.0 {
-        return Some(
-            language
-                .select(
-                    "This heater can’t be turned on with the filament loaded.",
-                    "Этот нагреватель нельзя включить с загруженным филаментом.",
-                )
-                .into(),
-        );
+        return Some(language.text("This heater can’t be turned on with the filament loaded.").into());
     }
     if value < range.min {
-        return Some(match language {
-            super::i18n::Language::Hungarian => {
-                format!("Adj meg 0-t vagy legalább {} °C-ot.", gcode::number(range.min))
-            }
-            super::i18n::Language::English => format!("Enter 0 or at least {} °C.", gcode::number(range.min)),
-            super::i18n::Language::French => format!("Entrez 0 ou au moins {} °C.", gcode::number(range.min)),
-            super::i18n::Language::Chinese => format!("请输入 0 或至少 {} °C。", gcode::number(range.min)),
-            super::i18n::Language::Japanese => {
-                format!("0 または {} °C 以上を入力してください。", gcode::number(range.min))
-            }
-            super::i18n::Language::Russian => format!("Введите 0 или не менее {} °C.", gcode::number(range.min)),
-        });
+        return Some(say!(language, "control.heaters.at_least", min = gcode::number(range.min)));
     }
     if value > range.max {
-        return Some(match language {
-            super::i18n::Language::Hungarian => {
-                format!("Adj meg 0-t vagy legfeljebb {} °C-ot.", gcode::number(range.max))
-            }
-            super::i18n::Language::English => format!("Enter 0 or at most {} °C.", gcode::number(range.max)),
-            super::i18n::Language::French => format!("Entrez 0 ou au plus {} °C.", gcode::number(range.max)),
-            super::i18n::Language::Chinese => format!("请输入 0 或不超过 {} °C。", gcode::number(range.max)),
-            super::i18n::Language::Japanese => {
-                format!("0 または {} °C 以下を入力してください。", gcode::number(range.max))
-            }
-            super::i18n::Language::Russian => format!("Введите 0 или не более {} °C.", gcode::number(range.max)),
-        });
+        return Some(say!(language, "control.heaters.at_most", max = gcode::number(range.max)));
     }
     None
 }
 
 /// Whether `value` can be set as the target: `targetError` finds nothing.
 pub fn target_ok(value: f64, range: TargetRange) -> bool {
-    target_error(value, range, super::i18n::Language::English).is_none()
+    target_error(value, range, Language::English).is_none()
 }
 
 /// The step − and + take until one is chosen (`TargetStepper`'s default).
@@ -251,28 +246,17 @@ mod tests {
     fn target_error_cases() {
         let range = r(40.0, 65.0, false);
         // Always allows 0 to turn the heater off.
-        assert_eq!(target_error(0.0, range, crate::data::i18n::Language::English), None);
-        assert_eq!(
-            target_error(0.0, TargetRange { locked: true, ..range }, crate::data::i18n::Language::English),
-            None
-        );
+        assert_eq!(target_error(0.0, range, Language::English), None);
+        assert_eq!(target_error(0.0, TargetRange { locked: true, ..range }, Language::English), None);
         // Refuses targets outside the range.
-        assert!(target_error(30.0, range, crate::data::i18n::Language::English).is_some());
-        assert!(target_error(70.0, range, crate::data::i18n::Language::English).is_some());
-        assert_eq!(target_error(50.0, range, crate::data::i18n::Language::English), None);
+        assert!(target_error(30.0, range, Language::English).is_some());
+        assert!(target_error(70.0, range, Language::English).is_some());
+        assert_eq!(target_error(50.0, range, Language::English), None);
         // Refuses any target while locked.
-        assert!(
-            target_error(50.0, TargetRange { locked: true, ..range }, crate::data::i18n::Language::English).is_some()
-        );
+        assert!(target_error(50.0, TargetRange { locked: true, ..range }, Language::English).is_some());
         assert!(target_ok(50.0, range) && !target_ok(30.0, range));
-        assert_eq!(
-            target_error(30.0, range, crate::data::i18n::Language::Chinese).as_deref(),
-            Some("请输入 0 或至少 40 °C。")
-        );
-        assert_eq!(
-            target_error(70.0, range, crate::data::i18n::Language::Chinese).as_deref(),
-            Some("请输入 0 或不超过 65 °C。")
-        );
+        assert_eq!(target_error(30.0, range, Language::Chinese).as_deref(), Some("请输入 0 或至少 40 °C。"));
+        assert_eq!(target_error(70.0, range, Language::Chinese).as_deref(), Some("请输入 0 或不超过 65 °C。"));
     }
 
     #[test]
@@ -327,5 +311,17 @@ mod tests {
         assert_eq!(start_target("heater_generic heater_box1"), 45.0);
         assert_eq!(start_target("heater_generic chamber"), 40.0);
         assert_eq!(target_range(None, None, 0.0), r(0.0, 500.0, false));
+    }
+
+    #[test]
+    fn keypad_says_what_a_heater_takes() {
+        let mut p = Printer::default();
+        p.set_objects(&json!({"objects": ["heater_generic chamber"]}));
+        let settings = |max| json!({"heater_generic chamber": {"target_min_temp": 30, "target_max_temp": max}});
+        p.set_settings(&settings(68));
+        let text = |p: &Printer| keypad_text(p, "heater_generic chamber", Language::English);
+        assert_eq!(text(&p), ("Chamber target".into(), "30 to 68 °C".into()));
+        p.set_settings(&settings(0));
+        assert_eq!(text(&p).1, "Off only");
     }
 }

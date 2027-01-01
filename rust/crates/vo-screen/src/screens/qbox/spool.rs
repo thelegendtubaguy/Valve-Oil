@@ -249,7 +249,7 @@ impl SpoolPage {
 
 /// The top bar's title, or None for the Spools tab's list, which has nothing to go back to.
 pub fn page_title(p: &SpoolPage, language: Language) -> Option<String> {
-    let text = |text| Some(crate::data::i18n::text(language, text).into());
+    let text = |text| Some(language.text(text).into());
     let Some(slot) = p.slot else {
         return if p.opened.is_some() { text("Spool") } else { p.keys.as_ref().and_then(|_| text("Spools")) };
     };
@@ -261,25 +261,19 @@ pub fn page_title(p: &SpoolPage, language: Language) -> Option<String> {
 }
 
 fn title(slot: usize, language: Language) -> String {
-    match (slot == EXTERNAL_SLOT, language) {
-        (true, Language::Hungarian) => "Külső tekercs · Spoolman".into(),
-        (true, Language::English) => "External spool · Spoolman".into(),
-        (true, Language::French) => "Bobine externe · Spoolman".into(),
-        (true, Language::Chinese) => "外部料盘 · Spoolman".into(),
-        (true, Language::Japanese) => "外部スプール · Spoolman".into(),
-        (true, Language::Russian) => "Внешняя катушка · Spoolman".into(),
-        (false, Language::Hungarian) => format!("Box {} · {} tekercs", slot / 4 + 1, slot_label(slot)),
-        (false, Language::English) => format!("Box {} · {} spool", slot / 4 + 1, slot_label(slot)),
-        (false, Language::French) => format!("Box {} · bobine {}", slot / 4 + 1, slot_label(slot)),
-        (false, Language::Chinese) => format!("Box {} · {} 料盘", slot / 4 + 1, slot_label(slot)),
-        (false, Language::Japanese) => format!("Box {} · {} のスプール", slot / 4 + 1, slot_label(slot)),
-        (false, Language::Russian) => format!("Box {} · катушка {}", slot / 4 + 1, slot_label(slot)),
+    if slot == EXTERNAL_SLOT {
+        say!(language, "screen.external_spool_spoolman").into()
+    } else {
+        say!(language, "screen.box_spool", n = slot / 4 + 1, label = slot_label(slot))
     }
 }
 
 /// How many spools the operator can choose from, before the search and material filter.
 pub fn available(s: &State) -> usize {
-    sm::filtered(s.spool_list.spools(), "", None).count()
+    match &s.spool_list {
+        SpoolList::Loaded(list) => list.available(),
+        _ => 0,
+    }
 }
 
 /// The top bar has the list's search.
@@ -670,10 +664,13 @@ fn material_label(ui: &Ui<Action>, m: Option<&str>) -> String {
 }
 
 /// The materials to filter by.
-fn materials(s: &State) -> Vec<String> {
+fn materials(s: &State) -> Rc<[String]> {
     match &s.library.pages {
-        Some(e) if s.own_spools() => e.materials.clone().unwrap_or_default(),
-        _ => sm::materials(s.spool_list.spools()),
+        Some(e) if s.own_spools() => e.materials.as_deref().unwrap_or_default().into(),
+        _ => match &s.spool_list {
+            SpoolList::Loaded(list) => list.materials(),
+            _ => Rc::new([]),
+        },
     }
 }
 
@@ -688,14 +685,7 @@ pub fn last_used(ui: &Ui<Action>, s: &State, sp: &Spool) -> String {
     let language = s.language();
     let Some(at) = sp.last_used else { return ui.tr("Never used").to_string() };
     let ago = format::ago(at, s.now, language);
-    match language {
-        Language::Hungarian => format!("Utoljára használva {ago}"),
-        Language::English => format!("Last used {ago}"),
-        Language::French => format!("Utilisée {ago}"),
-        Language::Chinese => format!("上次使用于 {ago}"),
-        Language::Japanese => format!("最終使用 {ago}"),
-        Language::Russian => format!("Использована {ago}"),
-    }
+    say!(language, "spoolman.select.last_used", ago = ago)
 }
 
 fn sort_label(key: &str) -> &'static str {
@@ -705,14 +695,7 @@ fn sort_label(key: &str) -> &'static str {
 /// "412 g" and "of 1 kg".
 pub fn amounts(sp: &Spool, language: Language) -> (String, Option<String>) {
     let left = sp.remaining_weight.map_or_else(|| "—".to_string(), |w| format::weight(w.max(0.0), language));
-    let of = sp.initial_weight.map(|w| match language {
-        Language::Hungarian => format!("/ {}", format::weight(w, language)),
-        Language::English => format!("of {}", format::weight(w, language)),
-        Language::French => format!("sur {}", format::weight(w, language)),
-        Language::Chinese => format!("/ {}", format::weight(w, language)),
-        Language::Japanese => format!("/ {}", format::weight(w, language)),
-        Language::Russian => format!("из {}", format::weight(w, language)),
-    });
+    let of = sp.initial_weight.map(|w| say!(language, "screen.of_weight", weight = format::weight(w, language)));
     (left, of)
 }
 
@@ -830,7 +813,6 @@ fn registration_picker(ui: &mut Ui<Action>, s: &State, screen: Rect) {
             body,
             &Label::new(ui.tr("Spool settings unavailable"), 17.0),
             SEMIBOLD,
-            0.0,
             ui.theme.ink_2,
         );
         return;
@@ -848,14 +830,9 @@ fn registration_picker(ui: &mut Ui<Action>, s: &State, screen: Rect) {
         true,
     );
     if on {
-        let value = match (grams, s.language()) {
-            (0, _) => ui.tr("Catalog").to_string(),
-            (_, Language::Russian) => format!("{grams} г"),
-            (_, Language::Hungarian) => format!("{grams} g"),
-            (_, Language::English) => format!("{grams} g"),
-            (_, Language::French) => format!("{grams} g"),
-            (_, Language::Chinese) => format!("{grams} g"),
-            (_, Language::Japanese) => format!("{grams} g"),
+        let value = match grams {
+            0 => ui.tr("Catalog").to_string(),
+            grams => format!("{grams} {}", say!(s.language(), "screen.grams_unit")),
         };
         let r = settings::row(ui, weight, "Starting weight", None, false);
         ui.hit(weight, SpoolAct::StartingWeight.into());
@@ -883,13 +860,7 @@ fn top_row(ui: &mut Ui<Action>, s: &State, p: &SpoolPage) {
         let clear = Rect::new(r.right() - 48.0, r.y, 48.0, TOP_H);
         let field = Rect::new(r.x, r.y, clear.x - CHIP_GAP - r.x, TOP_H);
         widgets::rounded(ui, field, 12.0, t.inset);
-        ui.push(Step::Icon {
-            icon: Icon::Search,
-            x: field.x + 12.0,
-            y: field.center_y() - 9.0,
-            size: 18.0,
-            color: t.ink_3,
-        });
+        widgets::icon(ui, Icon::Search, (field.x + 12.0, field.center_y()), 18.0, t.ink_3);
         let style = TextStyle::new(17.0, SEMIBOLD);
         widgets::text_fit(
             ui,
@@ -1006,11 +977,10 @@ fn empty(ui: &mut Ui<Action>, s: &State, p: &SpoolPage, v: Rect) {
         spool_icon(ui, v.center_x(), y + 28.0, 56.0, None);
     }
     let title = Rect::new(v.x, y + above, v.w, line);
-    widgets::centered_label(ui, title, &Label::new(ui.tr(message), 21.0), SEMIBOLD, 0.0, ui.theme.ink);
+    widgets::centered_label(ui, title, &Label::new(ui.tr(message), 21.0), SEMIBOLD, ui.theme.ink);
     for (i, text) in detail.iter().enumerate() {
-        let w = ui.measure(text, &detail_style);
         let y = title.bottom() + 6.0 + i as f32 * lh(15.0);
-        widgets::text(ui, v.center_x() - w / 2.0, y, lh(15.0), text, detail_style, ui.theme.ink_2);
+        widgets::text_center(ui, (v.center_x(), y), lh(15.0), text, detail_style, ui.theme.ink_2);
     }
     let shift = if inline_settings && action.is_some() { (ACTION_W + GAP) / 2.0 } else { 0.0 };
     let top = title.bottom() + details;
@@ -1048,7 +1018,7 @@ fn list(ui: &mut Ui<Action>, s: &State, p: &SpoolPage, v: Rect) {
         let Some(sp) = spool else {
             // Its page is on its way.
             widgets::rounded(ui, r, 12.0, ui.theme.inset);
-            widgets::centered_label(ui, r, &Label::new(ui.tr("Loading…"), 15.0), REGULAR, 0.0, ui.theme.ink_3);
+            widgets::centered_label(ui, r, &Label::new(ui.tr("Loading…"), 15.0), REGULAR, ui.theme.ink_3);
             continue;
         };
         let here = Some(sp.id) == current;
@@ -1147,13 +1117,7 @@ fn search_page(ui: &mut Ui<Action>, keys: &Keys) {
     let done_w = 110.0;
     let field = Rect::new(top.x, top.y, top.w - done_w - 8.0, top.h);
     ui.push(Step::Box { r: field, radius: 12.0, fill: t.inset, ring: Some(Ring::inset(t.accent, 1.5)) });
-    ui.push(Step::Icon {
-        icon: Icon::Search,
-        x: field.x + 14.0,
-        y: field.center_y() - 10.0,
-        size: 20.0,
-        color: t.ink_3,
-    });
+    widgets::icon(ui, Icon::Search, (field.x + 14.0, field.center_y()), 20.0, t.ink_3);
     let style = TextStyle::new(21.0, SEMIBOLD);
     let x = field.x + 44.0;
     let w =
@@ -1171,14 +1135,7 @@ fn search_page(ui: &mut Ui<Action>, keys: &Keys) {
 
 /// The grams the library's keypad takes.
 fn range(min: u32, max: u32, language: Language) -> String {
-    match language {
-        Language::English => format!("{min} to {max} g"),
-        Language::French => format!("{min} à {max} g"),
-        Language::Hungarian => format!("{min}–{max} g"),
-        Language::Russian => format!("От {min} до {max} г"),
-        Language::Chinese => format!("{min} 到 {max} g"),
-        Language::Japanese => format!("{min}〜{max} g"),
-    }
+    say!(language, "spoolman.weight.range", min = min, max = max)
 }
 
 /// What's drawn over the frame: a picker, a question, or the keypad.
@@ -1190,7 +1147,7 @@ pub fn over(ui: &mut Ui<Action>, s: &State, p: &SpoolPage) {
             Picker::Material => {
                 let mats = materials(s);
                 let labels: Vec<(Option<String>, String)> = std::iter::once(None)
-                    .chain(mats.into_iter().map(Some))
+                    .chain(mats.iter().cloned().map(Some))
                     .map(|m| (m.clone(), material_label(ui, m.as_deref())))
                     .collect();
                 let choices: Vec<Choice<Action>> = labels
@@ -1228,11 +1185,11 @@ pub fn over(ui: &mut Ui<Action>, s: &State, p: &SpoolPage) {
         if let Some(check) = left.first() {
             let (title, cancel, go) = (ui.tr("Confirm"), ui.tr("Cancel"), ui.tr("Continue"));
             let body = ui.tr(check.text());
-            widgets::confirm_body(
+            widgets::confirm(
                 ui,
                 screen,
                 title,
-                body,
+                Some(body),
                 Label::new(cancel, 17.0),
                 (Label::new(go, 17.0), ButtonKind::Primary),
                 SpoolAct::Answer(false).into(),
@@ -1243,30 +1200,18 @@ pub fn over(ui: &mut Ui<Action>, s: &State, p: &SpoolPage) {
     if let Some((kind, entry, selected)) = &p.weight {
         let (min, max) = (kind.min(), kind.max(s));
         let own = p.own.as_ref();
-        let (title, range) = match (*kind, s.language()) {
-            (Weight::Initial(_) | Weight::Remaining(_), language) if own.is_some() => {
+        let (title, range) = match *kind {
+            Weight::Initial(_) | Weight::Remaining(_) if own.is_some() => {
                 let title = if min == 0 { "Left" } else { "Starting weight" };
-                (ui.tr(title).to_string(), range(min, max, language))
+                (ui.tr(title).to_string(), range(min, max, s.language()))
             }
-            (Weight::Starting | Weight::Initial(_), _) => {
+            Weight::Starting | Weight::Initial(_) => {
                 (ui.tr("Starting weight").to_string(), ui.tr("0 (catalog) to 100000 g").to_string())
             }
-            (Weight::Remaining(id), Language::Hungarian) => {
-                (format!("Maradék a tekercsen (#{id})"), format!("0–{max} g"))
-            }
-            (Weight::Remaining(id), Language::English) => {
-                (format!("Filament left on spool #{id}"), format!("0 to {max} g"))
-            }
-            (Weight::Remaining(id), Language::French) => {
-                (format!("Filament restant sur la bobine n° {id}"), format!("0 à {max} g"))
-            }
-            (Weight::Remaining(id), Language::Chinese) => (format!("料盘 #{id} 的剩余耗材"), format!("0 到 {max} g")),
-            (Weight::Remaining(id), Language::Japanese) => {
-                (format!("スプール #{id} の残りのフィラメント"), format!("0〜{max} g"))
-            }
-            (Weight::Remaining(id), Language::Russian) => {
-                (format!("Остаток филамента на катушке #{id}"), format!("От 0 до {max} g"))
-            }
+            Weight::Remaining(id) => (
+                say!(s.language(), "spoolman.weight.title", id = id),
+                say!(s.language(), "screen.zero_to_g", max = max),
+            ),
         };
         let value = entry.parse::<u32>().ok();
         let hint = suggested(s, *kind).map(|grams| grams.round().to_string()).unwrap_or_default();

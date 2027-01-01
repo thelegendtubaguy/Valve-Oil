@@ -6,13 +6,14 @@
 use super::super::Action;
 use super::{PauseDraft, PauseEdit, PrintAction};
 use crate::data::commands::print as cmd;
+use crate::data::i18n::Language;
 use crate::data::printer::Printer;
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
 use crate::gfx::text::TextStyle;
 use crate::ui::frame::Ui;
 use crate::ui::toggle;
-use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, SEMIBOLD};
+use crate::ui::widgets::{self, lh, ButtonKind, Label, StepperLook, BOLD, SEMIBOLD};
 use serde_json::Value;
 
 const VARIABLES: &str = "gcode_macro SET_PRINT_STATS_INFO";
@@ -40,24 +41,17 @@ pub fn available(p: &Printer) -> Option<(bool, bool, u32, u32)> {
 }
 
 /// The Tune button's line when Pause at layer is offered: "Off", "Next layer", or "Layer 140".
-pub fn armed(p: &Printer, language: crate::data::i18n::Language) -> Option<String> {
+pub fn armed(p: &Printer, language: Language) -> Option<String> {
     available(p)?;
     let vars = p.status.get(VARIABLES)?;
     let on = |k: &str| vars.get(k).and_then(|v| v.get("enable")).and_then(Value::as_bool) == Some(true);
     Some(if on("pause_next_layer") {
-        crate::data::i18n::text(language, "Next layer").into()
+        language.text("Next layer").into()
     } else if on("pause_at_layer") {
         let layer = vars.get("pause_at_layer").and_then(|v| v.get("layer")).and_then(Value::as_u64).unwrap_or(0);
-        match language {
-            crate::data::i18n::Language::Hungarian => format!("{layer}. réteg"),
-            crate::data::i18n::Language::English => format!("Layer {layer}"),
-            crate::data::i18n::Language::French => format!("Couche {layer}"),
-            crate::data::i18n::Language::Russian => format!("Слой {layer}"),
-            crate::data::i18n::Language::Chinese => format!("第 {layer} 层"),
-            crate::data::i18n::Language::Japanese => format!("レイヤー {layer}"),
-        }
+        say!(language, "screen.layer_n", layer = layer)
     } else {
-        crate::data::i18n::text(language, "Off").into()
+        language.text("Off").into()
     })
 }
 
@@ -117,16 +111,8 @@ fn act(e: PauseEdit) -> Action {
 pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
     let p = &s.printer;
     let Some((next, at, current, total)) = available(p) else { return };
-    let error = layer_error(p, d).map(|_| match s.language() {
-        crate::data::i18n::Language::Hungarian => format!("Adj meg {current} utáni réteget, legfeljebb {total} lehet."),
-        crate::data::i18n::Language::English => format!("Enter a layer after {current}, up to {total}."),
-        crate::data::i18n::Language::French => format!("Entrez une couche après la {current}, jusqu’à {total}."),
-        crate::data::i18n::Language::Russian => format!("Введите слой после {current}, не выше {total}."),
-        crate::data::i18n::Language::Chinese => format!("请输入 {current} 之后的层数，最大 {total}。"),
-        crate::data::i18n::Language::Japanese => {
-            format!("{current} より後、{total} までのレイヤーを入力してください。")
-        }
-    });
+    let error =
+        layer_error(p, d).map(|_| say!(s.language(), "home.pause_layer.layer_error", current = current, total = total));
     let mut h = 20.0 + lh(21.0) + 8.0 + lh(15.0) + 12.0;
     if next {
         h += 52.0 + if d.next { 48.0 } else { 0.0 };
@@ -145,7 +131,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
     widgets::card(ui, r);
     ui.hit(r, Action::Print(PrintAction::Ignore));
     let t = ui.theme;
-    let (ink, ink_2, ink_3, bad, inset) = (t.ink, t.ink_2, t.ink_3, t.bad, t.inset);
+    let (ink, ink_2, ink_3, bad) = (t.ink, t.ink_2, t.ink_3, t.bad);
     let inner = r.inset(20.0);
     widgets::text_fit(
         ui,
@@ -157,14 +143,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
         ink,
         inner.w,
     );
-    let now = match s.language() {
-        crate::data::i18n::Language::Hungarian => format!("Aktuális réteg · {current} / {total}."),
-        crate::data::i18n::Language::English => format!("Now on layer {current} of {total}."),
-        crate::data::i18n::Language::French => format!("Couche {current} sur {total} en cours."),
-        crate::data::i18n::Language::Russian => format!("Сейчас слой {current} из {total}."),
-        crate::data::i18n::Language::Chinese => format!("当前位于第 {current} 层，共 {total} 层。"),
-        crate::data::i18n::Language::Japanese => format!("現在 {total} 層中 {current} 層目です。"),
-    };
+    let now = say!(s.language(), "home.pause_layer.now", current = current, total = total);
     let mut y = inner.y + lh(21.0) + 8.0;
     widgets::text(ui, inner.x, y, lh(15.0), &now, TextStyle::new(15.0, 400), ink_2);
     y += lh(15.0) + 12.0;
@@ -177,7 +156,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
             row.x,
             row.center_y() - lh(16.0) / 2.0,
             lh(16.0),
-            crate::data::i18n::text(ui.locale(), label),
+            ui.locale().text(label),
             TextStyle::new(16.0, SEMIBOLD),
             ink,
         );
@@ -231,38 +210,11 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
                 TextStyle::new(16.0, SEMIBOLD),
                 ink,
             );
-            let plus = Rect::new(row.right() - 52.0, row.y, 52.0, 52.0);
-            let value = Rect::new(plus.x - 8.0 - 86.0, row.y, 86.0, 52.0);
-            let minus = Rect::new(value.x - 8.0 - 52.0, row.y, 52.0, 52.0);
-            widgets::button(
-                ui,
-                minus,
-                ButtonKind::Plain,
-                Label::new(ui.tr("−"), 22.0),
-                act(PauseEdit::Layer(false)),
-                d.layer > current + 1,
-            );
-            widgets::button(
-                ui,
-                plus,
-                ButtonKind::Plain,
-                Label::new(ui.tr("+"), 22.0),
-                act(PauseEdit::Layer(true)),
-                d.layer < total,
-            );
-            widgets::rounded(ui, value, 12.0, inset);
-            let text = d.layer.to_string();
-            let style = TextStyle::new(21.0, BOLD);
-            let w = ui.measure(&text, &style);
-            widgets::text(
-                ui,
-                value.center_x() - w / 2.0,
-                value.center_y() - lh(21.0) / 2.0,
-                lh(21.0),
-                &text,
-                style,
-                ink,
-            );
+            let look = StepperLook { button: 52.0, gap: 8.0, radius: 12.0, size: 21.0 };
+            let side = |sign, up, can| (Label::new(sign, 22.0), act(PauseEdit::Layer(up)), can);
+            let (down, up) = (side("−", false, d.layer > current + 1), side("+", true, d.layer < total));
+            let r = row.split_right(206.0, 0.0).1;
+            widgets::stepper(ui, r, look, (&d.layer.to_string(), ink), down, up);
             y += 60.0;
             if let Some(e) = &error {
                 widgets::text_fit(ui, inner.x, y, lh(14.0), e, TextStyle::new(14.0, 400), bad, inner.w);
@@ -289,7 +241,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
         ButtonKind::Primary,
         Label::new(ui.tr("Accept"), 17.0),
         act(PauseEdit::Accept),
-        error.is_none(),
+        p.ready() && error.is_none(),
     );
 }
 
@@ -313,7 +265,7 @@ mod tests {
         assert_eq!(available(&printer(false)), None);
         let p = printer(true);
         assert_eq!(available(&p), Some((true, true, 128, 272)));
-        assert_eq!(armed(&p, crate::data::i18n::Language::English).as_deref(), Some("Layer 140"));
+        assert_eq!(armed(&p, Language::English).as_deref(), Some("Layer 140"));
         assert_eq!(available(&Printer::default()), None);
     }
 

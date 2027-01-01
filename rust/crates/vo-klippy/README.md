@@ -3,7 +3,7 @@
 `vo_klippy.so` is a library Valve Oil's Klipper loads with cffi. It decodes the accelerometer's `sensor_bulk_data`
 messages, which Python did at about 0.2 of a core on a Max 4 streaming the LIS2DW at 1600 Hz. It also plans the
 resonance test's moves, which took Klippy's one core through the toolhead's lookahead on a Max 4 until the boards ran
-out of steps.
+out of steps. It reads each QIDI Box's temperature and humidity sensor in place of QIDI's compiled `aht20_f.so`.
 
 Klipper's serial thread hands each matching message block to `vo_bulk_ring_sink`, which keeps its sequence and data in
 a ring in memory Klippy allocates (`vo_bulk_ring_bytes`, `vo_bulk_ring_init`). The message never reaches Python. Once
@@ -90,6 +90,35 @@ The calls return 0 or a negative code, and append nothing on an error.
 | -7 | A plan whose times, positions, or speeds overflow |
 | -8 | A state `vo_sweep_init` didn't set up, or last refused |
 | -9 | A `print_time` that isn't finite, or a `max_duration` that is NaN |
+
+## QIDI Box sensor
+
+The `vo_aht20_` functions (`src/aht20.rs`) are everything between the AHT20's bus and a checked reading. Klippy's
+timer (`klippy/extras/aht20_f.py`) calls `vo_aht20_step`, reports the event it gives, sends the command it asks for
+without waiting, and calls again after `wait` seconds. The board's reply goes from the serial thread to
+`vo_aht20_sink`.
+
+```c
+struct vo_aht20_out {
+    int32_t event;         /* 0 nothing, 1 a reading, 2 a failed measurement, 3 the fourth in a row */
+    int32_t humidity;      /* percent */
+    double temperature;    /* C */
+    const char *fault;     /* why a measurement failed */
+    double wait;
+    int32_t off;           /* the wait is an off heater's, which a target ends */
+    int32_t write_len; uint8_t write[4];
+    int32_t read_len;
+};
+size_t vo_aht20_bytes(void);
+int32_t vo_aht20_init(void *state, size_t bytes, uint32_t prefix_len);
+void vo_aht20_sink(void *state, double eventtime, uint8_t *data, int32_t len);
+int32_t vo_aht20_step(void *state, double now, double report_wait, int32_t off, struct vo_aht20_out *out);
+```
+
+A failed measurement has no temperature, and the heater is off until the next reading. A read without a reply is sent
+again after 10, 10, 20, 40, and 80 ms, and the measurement fails 160 ms after the last. After one with no reply, a late
+reply isn't taken for the next measurement's. The commands, their timing, and the conversion are what QIDI's module
+was seen doing. `installer/tests/klipper/test_aht20_f_native.py` compares the two and lists each difference with why.
 
 ## Tests
 

@@ -1293,7 +1293,7 @@ EXAMPLES = {
                                              "minutes.",
                                      "footer": f"Valve Oil {_VERSION} · USB installer · QIDI firmware 01.01.06.05"}),
     "03-auto-updates": ("question", {**_HEADER, "header_step": "Question 1 of 1", "title": "Keep Valve Oil updated?",
-                                     "text": ["The printer checks for a new release every hour and installs it by "
+                                     "text": ["The printer checks for a new release every 6 hours and installs it by "
                                               "itself.",
                                               "It never updates during a print, while a print is paused, or while a "
                                               "heater is on. You can turn this off later."],

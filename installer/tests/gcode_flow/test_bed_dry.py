@@ -124,6 +124,18 @@ class BedDryTests(checks.FlowTestCase):
                     self.assertTrue(any("Filament dries on the bed at 70 °C for 12 hours" in line
                                         for line in printer.responses.lines))
 
+    def test_a_dry_homes_what_a_stopped_home_left_made_up(self):
+        """The Q2 sets made-up positions before it homes, and Klipper counts them as homed. A dry that trusted them
+        lowered the bed and moved to the chute from wherever the toolhead really was."""
+        for unknown, homes in (("xyz", ["G28 X Y", "G28 Z"]), ("z", ["G28 Z"])):
+            with self.subTest(unknown=unknown):
+                printer = self.printer("q2")
+                self.profile(printer)["homing_positions_unknown"] = unknown
+                printer.command("VO_BED_DRY TEMP=70 HOURS=12")
+                checks.assert_no_errors(self, printer)
+                self.assertEqual([c.line for c in printer.trace if c.name == "G28"], homes)
+                self.assertEqual(self.profile(printer)["homing_positions_unknown"], "")
+
     def test_out_of_range_or_missing_values_are_refused_before_anything_moves_or_heats(self):
         for printer_id in PRINTERS:
             printer = self.printer(printer_id, homed="")

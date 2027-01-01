@@ -142,7 +142,7 @@ class SetupTest(unittest.TestCase):
         self.assertTrue(printer.module.tones)
 
     def test_a_beeper_section_left_in_the_config_is_kept(self):
-        for pin, section in ((BeeperPin.V014, beeper_module.ON_OFF), (BeeperPin.PWM, beeper_module.PWM)):
+        for pin, section in ((BeeperPin.ON_OFF, beeper_module.ON_OFF), (BeeperPin.PWM, beeper_module.PWM)):
             with self.subTest(section=section):
                 printer = Printer(pin=pin, sections=(section,))
                 self.assertEqual(set(printer.config.fileconfig.sections), {section})
@@ -248,14 +248,12 @@ class M300Test(unittest.TestCase):
         self.assertEqual([hz for _, hz in printer.changes()], [440])
 
     def test_an_on_off_beeper_beeps_each_note(self):
-        for pin in (BeeperPin.V014, BeeperPin.OLD):
-            with self.subTest(pin=pin):
-                printer = Printer(pin=pin)
-                printer.m300(S=523, P=200)
-                printer.m300(S=659, P=200)
-                printer.run(110.)
-                self.assertEqual([value for _, value, _ in printer.beeper.sent], [1., 0., 1., 0.])
-                self.assert_safe(printer)
+        printer = Printer(pin=BeeperPin.ON_OFF)
+        printer.m300(S=523, P=200)
+        printer.m300(S=659, P=200)
+        printer.run(110.)
+        self.assertEqual([value for _, value, _ in printer.beeper.sent], [1., 0., 1., 0.])
+        self.assert_safe(printer)
 
 
 if __name__ == "__main__":

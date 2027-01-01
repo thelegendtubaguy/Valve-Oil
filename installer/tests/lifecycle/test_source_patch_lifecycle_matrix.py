@@ -32,7 +32,8 @@ from installer.runtime.box_enablement import (
     maybe_write_required_tool_slot_variables,
     saved_variable_verify_marker_path,
 )
-from installer.runtime import (auto_update, firmware_update, install_screen, printer_time_zone, sudo, update_window,
+from installer.runtime import (auto_update, firmware_update, install_screen, printer_time_zone, sudo, update_due,
+                               update_window,
                                valve_oil_status)
 from installer.runtime.board_images import load_board_manifest, pinned_board_image
 from installer.runtime.errors import InstallerError
@@ -72,6 +73,7 @@ from installer.runtime.models import (
 from installer.runtime.reporter import PlainReporter
 from installer.runtime.restore_helper import RestoreHelperError, run_restore_helper
 from installer.runtime.runner import run_install
+from installer.runtime.source_patches import patched_sources
 from installer.runtime.state_file import load_installed_state, write_installed_state
 from installer.runtime.uninstall import run_uninstall
 from installer.runtime.system_optimizations import maybe_apply_system_optimizations
@@ -84,27 +86,16 @@ from installer.tests.helpers import (
     fake_host_run,
     fake_system_root,
     homing_fixture_bytes,
-    homing_smart5_fixture_bytes,
-    homing_sync_reset_26_11_18_1_bytes,
-    homing_sync_reset_fixture_bytes,
     moonraker_urlopen,
+    patch_homing_as_earlier_releases,
     snapshot_tree,
     stock_printer_data,
     temp_path,
 )
 
 
-DESIRED_HOMING_SHA256 = "b6542c5a288fa159ff0b9ed80dacae8264964da9a65fd5c9fe0aa4c4ac43b76e"
-SYNC_RESET_DESIRED_HOMING_SHA256 = "104c28418a13fdcd38202447e454308fc36db84dafbfb3d4773c0be6062d057e"
-SOURCE_CASES = (
-    ("01.01.06.03", "standard", DESIRED_HOMING_SHA256),
-    ("01.01.06.04", "standard", DESIRED_HOMING_SHA256),
-    ("01.01.06.04", "sync-reset", SYNC_RESET_DESIRED_HOMING_SHA256),
-    ("01.01.06.05", "sync-reset", SYNC_RESET_DESIRED_HOMING_SHA256),
-)
-# Restoring a source writes back the recorded preimage whatever the variant, so restore paths need one case per
-# payload family and firmware config group, not every admitted variant.
-RESTORE_CASES = (SOURCE_CASES[0], SOURCE_CASES[3])
+# One firmware of each group of Max 4 stock configs.
+RESTORE_FIRMWARES = ("01.01.06.03", "01.01.06.05")
 # The Q2C runs the Q2's support on its own stock files.
 Q2_FIRMWARES = ("q2-01.01.03.04", "q2c-01.01.03.04")
 
@@ -146,19 +137,9 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
             REPO_ROOT / "installer/supported_upgrade_sources.yaml"
         )
 
-    def _fixture(self, firmware: str, *, source_variant: str = "standard"):
-        printer = self.manifest.printer_for_firmware(firmware)
-        stock_source = (
-            homing_smart5_fixture_bytes()
-            if printer.id == "smart5"
-            # The Q2 and Q2C ship the Max 4 01.01.06.04 homing.py.
-            else homing_fixture_bytes("01.01.06.04")
-            if printer.id in ("q2", "q2c")
-            else homing_sync_reset_fixture_bytes()
-            if source_variant == "sync-reset"
-            else homing_fixture_bytes(firmware)
-        )
-        printer_root = stock_printer_data(self.manifest, firmware, homing=stock_source)
+    def _fixture(self, firmware: str):
+        printer_root = stock_printer_data(self.manifest, firmware)
+        stock_source = homing_fixture_bytes(firmware)
         paths = resolve_runtime_paths(
             bundle_root=REPO_ROOT,
             environ=build_env(
@@ -221,55 +202,51 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                 value,
             )
 
-    def test_fresh_stock_install_applies_source_and_records_preimage_for_all_variants(self):
-        for firmware, source_variant, desired_sha256 in SOURCE_CASES:
-            with self.subTest(firmware=firmware, source_variant=source_variant):
-                printer_root, paths, stock_source = self._fixture(
-                    firmware, source_variant=source_variant
-                )
+    def test_every_homing_py_an_earlier_release_installed_has_qidis_to_go_back_to(self):
+        paths = self._fixture("01.01.06.03")[1]
+        (paths.managed_klipper_root / "klippy/extras/homing.py").write_bytes(b"an earlier release's")
+        for known in self.compatibility.source_patches:
+            with self.subTest(firmware=known.firmware, desired=known.desired_sha256):
+                with mock.patch("installer.runtime.source_patches.sha256_bytes", side_effect=lambda value: (
+                        known.desired_sha256 if value == b"an earlier release's" else hashlib.sha256(value).hexdigest())):
+                    (entry,) = patched_sources(paths=paths, state=None, firmware=known.firmware,
+                                               upgrade_sources=self.compatibility)
+                self.assertEqual(hashlib.sha256(entry.original_bytes).hexdigest(), known.original_sha256)
+
+    def test_install_leaves_qidis_homing_py_alone_and_puts_back_one_an_earlier_release_patched(self):
+        # The firmwares 26.11.18.1 and 26.11.18.2 patched. The test above covers every other release's file.
+        for firmware in ("01.01.06.03", "01.01.06.04", "01.01.07.01", "01.01.02.01", "smart5-01.01.02.01"):
+            with self.subTest(firmware=firmware):
+                printer_root, paths, stock_source = self._fixture(firmware)
+                homing = paths.managed_klipper_root / "klippy/extras/homing.py"
                 self._run_install(paths)
+                self.assertEqual(homing.read_bytes(), stock_source)
+                for recorded in (True, False):
+                    patch_homing_as_earlier_releases(paths, recorded=recorded)
+                    self._run_install(paths)
+                    self.assertEqual(homing.read_bytes(), stock_source)
+                    self.assertEqual(load_installed_state(printer_root / "config/vo_state.yaml").source_patches, ())
 
-                self._assert_homing_speed(printer_root, "65")
-                self._assert_homing_retract_speed(printer_root, "500.0")
-                self.assertEqual(
-                    hashlib.sha256(
-                        (paths.managed_klipper_root / "klippy/extras/homing.py").read_bytes()
-                    ).hexdigest(),
-                    desired_sha256,
-                )
-                state = load_installed_state(
-                    printer_root / "config/vo_state.yaml"
-                )
-                self.assertEqual(len(state.source_patches), 1)
-                entry = state.source_patches[0]
-                self.assertEqual(entry.firmware, firmware)
-                self.assertEqual(entry.original_bytes, stock_source)
-                self.assertEqual(entry.original_sha256, hashlib.sha256(stock_source).hexdigest())
-
-    def test_install_takes_over_a_patched_source_an_unfinished_install_never_recorded(self):
-        # A power cut can stop an install after it patched homing.py and before it wrote its state.
-        for left_by, homing in (("26.11.18.1", homing_sync_reset_26_11_18_1_bytes()),
-                                ("this release", (REPO_ROOT / "installer/klipper/qidi/homing-sync-reset.py").read_bytes())):
-            with self.subTest(left_by=left_by):
-                printer_root, paths, stock_source = self._fixture("01.01.07.01", source_variant="sync-reset")
-                homing_path = paths.managed_klipper_root / "klippy/extras/homing.py"
-                homing_path.write_bytes(homing)
-
+    def test_uninstall_puts_back_a_homing_py_an_earlier_release_patched(self):
+        for recorded in (True, False):
+            with self.subTest(recorded=recorded):
+                printer_root, paths, stock_source = self._fixture("01.01.06.03")
                 self._run_install(paths)
+                patch_homing_as_earlier_releases(paths, recorded=recorded)
+                run_uninstall(paths, self.manifest, self.compatibility, PlainReporter(io.StringIO()),
+                              input_stream=io.StringIO("Y\n"), urlopen=self._fixture_urlopen(printer_root))
+                self.assertEqual((paths.managed_klipper_root / "klippy/extras/homing.py").read_bytes(), stock_source)
 
-                self.assertEqual(hashlib.sha256(homing_path.read_bytes()).hexdigest(),
-                                 SYNC_RESET_DESIRED_HOMING_SHA256)
-                state = load_installed_state(printer_root / "config/vo_state.yaml")
-                self.assertEqual([entry.original_bytes for entry in state.source_patches], [stock_source])
-                run_uninstall(
-                    paths,
-                    self.manifest,
-                    self.compatibility,
-                    PlainReporter(io.StringIO()),
-                    input_stream=io.StringIO("Y\n"),
-                    urlopen=self._fixture_urlopen(printer_root),
-                )
-                self.assertEqual(homing_path.read_bytes(), stock_source)
+    def test_an_operators_own_homing_py_stays(self):
+        printer_root, paths, stock_source = self._fixture("01.01.06.03")
+        homing = paths.managed_klipper_root / "klippy/extras/homing.py"
+        self._run_install(paths)
+        patch_homing_as_earlier_releases(paths)
+        homing.write_bytes(stock_source + b"# mine\n")
+        self._run_install(paths)
+        run_uninstall(paths, self.manifest, self.compatibility, PlainReporter(io.StringIO()),
+                      input_stream=io.StringIO("Y\n"), urlopen=self._fixture_urlopen(printer_root))
+        self.assertEqual(homing.read_bytes(), stock_source + b"# mine\n")
 
     def test_uninstall_restores_a_section_an_unfinished_install_deleted_before_any_record(self):
         # An install that deletes QIDI's sections and then dies leaves no record of them; earlier releases then
@@ -277,7 +254,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         section = "filament_switch_sensor filament_switch_sensor"
         for recorded in ("this release", "an earlier release"):
             with self.subTest(recorded=recorded):
-                printer_root, paths, _ = self._fixture("01.01.07.01", source_variant="sync-reset")
+                printer_root, paths, _ = self._fixture("01.01.07.01")
                 cfg = printer_root / "config/printer.cfg"
                 stock_text = klipper_cfg.resolve_unique_section(cfg.read_text(encoding="utf-8"), section).text
                 cfg.write_text(klipper_cfg.delete_section(cfg.read_text(encoding="utf-8"), section), encoding="utf-8")
@@ -306,7 +283,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
     def test_install_refuses_firmware_whose_soc_file_names_another_printer(self):
         for firmware, other_prefix in (("01.01.07.01", "QD_PLUS5_SOC_"), ("01.01.02.01", "QD_MAX4_SOC_")):
             with self.subTest(firmware=firmware):
-                printer_root, paths, _ = self._fixture(firmware, source_variant="sync-reset")
+                printer_root, paths, _ = self._fixture(firmware)
                 (printer_root / "firmware_manifest.json").write_text(
                     json.dumps({"SOC": {"file": f"{other_prefix}{firmware}_Release_NA", "version": firmware}}),
                     encoding="utf-8",
@@ -321,7 +298,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
 
     def test_firmware_shared_by_two_printers_needs_the_soc_file_name(self):
         # The Plus 5 and Smart 5 both ship 01.01.02.01; without the SOC file name the printer is unknown.
-        printer_root, paths, _ = self._fixture("01.01.02.01", source_variant="sync-reset")
+        printer_root, paths, _ = self._fixture("01.01.02.01")
         (printer_root / "firmware_manifest.json").write_text(
             json.dumps({"SOC": {"version": "01.01.02.01"}}), encoding="utf-8"
         )
@@ -369,10 +346,6 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         # The printer measures its own fast push, so none is saved.
         saved_variables = (printer_root / "config/saved_variables.cfg").read_text(encoding="utf-8")
         self.assertNotIn("vo_box_load_fast_length", saved_variables)
-        self.assertEqual(
-            hashlib.sha256((paths.managed_klipper_root / "klippy/extras/homing.py").read_bytes()).hexdigest(),
-            "9121c7218f2860ab4ffd731b4aeaac77a68bb7b2be067cab91c2c183fd1eb37f",
-        )
         # Issue #414: Klipper of earlier releases moved QIDI's filaments above the Smart 5's 315 C out of QIDI's list,
         # recording each with the entry before it, and uninstall puts them back where they were.
         database = printer_root.parent / "filament_config"
@@ -412,7 +385,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertEqual((paths.managed_klipper_root / "klippy/extras/homing.py").read_bytes(), stock_source)
 
     def test_plus5_install_uses_the_plus5_baseline_and_uninstall_restores_it(self):
-        printer_root, paths, stock_source = self._fixture("01.01.02.01", source_variant="sync-reset")
+        printer_root, paths, stock_source = self._fixture("01.01.02.01")
         stock = {
             name: (printer_root / "config" / name).read_bytes()
             for name in ("printer.cfg", "klipper-macros-qd/kinematics.cfg", "klipper-macros-qd/filament.cfg",
@@ -449,10 +422,6 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         saved_variables = (printer_root / "config/saved_variables.cfg").read_text(encoding="utf-8")
         self.assertNotIn("vo_box_load_fast_length", saved_variables)
         self.assertNotIn("vo_box_load_approach_speed =", saved_variables)
-        self.assertEqual(
-            hashlib.sha256((paths.managed_klipper_root / "klippy/extras/homing.py").read_bytes()).hexdigest(),
-            SYNC_RESET_DESIRED_HOMING_SHA256,
-        )
 
         run_uninstall(
             paths,
@@ -475,7 +444,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         # Without vo_chopper_tuning nothing puts the stock chopper registers in place for the X/Y sensorless home, so
         # the drivers go back to the stock registers they homed on before. The saved input shaper and the tuning
         # results stay.
-        printer_root, paths, _ = self._fixture("01.01.02.01", source_variant="sync-reset")
+        printer_root, paths, _ = self._fixture("01.01.02.01")
         self._run_install(paths)
         cfg = printer_root / "config/printer.cfg"
         text = cfg.read_bytes().decode("utf-8")
@@ -505,7 +474,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
     def test_uninstall_puts_the_nozzle_back_on_pid(self):
         # QIDI's Klipper doesn't start on MPC or on an option it doesn't know. MPC_CALIBRATE's values are in the
         # SAVE_CONFIG block, and the operator's heater_power in the section itself.
-        printer_root, paths, _ = self._fixture("01.01.02.01", source_variant="sync-reset")
+        printer_root, paths, _ = self._fixture("01.01.02.01")
         self._run_install(paths)
         cfg = printer_root / "config/printer.cfg"
         text = cfg.read_bytes().decode("utf-8").replace("\r\n", "\n")
@@ -608,7 +577,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         snapshots = [(firmware, None) for printer in self.manifest.printers for firmware in printer.firmware]
         for firmware, config in snapshots:
             with self.subTest(firmware=firmware, config=config):
-                printer_root, paths, _ = self._fixture(firmware, source_variant="sync-reset")
+                printer_root, paths, _ = self._fixture(firmware)
                 if config is not None:
                     shutil.rmtree(printer_root / "config/klipper-macros-qd")
                     shutil.copytree(REPO_ROOT / config, printer_root / "config", dirs_exist_ok=True)
@@ -725,13 +694,6 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         for patch_id, (name, section) in deleted.items():
             with self.subTest(deleted=patch_id):
                 self.assertFalse(klipper_cfg.has_section((config / name).read_text(encoding="utf-8"), section))
-        self.assertEqual(
-            hashlib.sha256((paths.managed_klipper_root / "klippy/extras/homing.py").read_bytes()).hexdigest(),
-            DESIRED_HOMING_SHA256,
-        )
-        # homing.py is the only QIDI source patched; the Q2's own neopixel.py, box_extras.so and box_stepper.so are not.
-        state = load_installed_state(config / "vo_state.yaml")
-        self.assertEqual([entry.destination for entry in state.source_patches], ["klippy/extras/homing.py"])
         # No Q2 Box load has been traced, so no Box motion default is saved.
         self.assertNotRegex((config / "saved_variables.cfg").read_text(encoding="utf-8"),
                             r"(?m)^(vo|tltg)_box_\w+ =")
@@ -988,7 +950,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
 
     def test_plus5_update_replaces_earlier_release_values_and_uninstall_restores_the_originals(self):
         firmware = "01.01.02.01"
-        printer_root, paths, _ = self._fixture(firmware, source_variant="sync-reset")
+        printer_root, paths, _ = self._fixture(firmware)
         cfg = printer_root / "config/printer.cfg"
         # The earlier release's 565 mm/s probing travel and error macro name, and an operator's own top speed
         # above 450.
@@ -1057,8 +1019,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertEqual({firmware for variant in patch.variants for firmware in variant.firmwares}, set(firmwares))
         for firmware in firmwares:
             with self.subTest(firmware=firmware):
-                plus5 = self.manifest.printer_for_firmware(firmware).id == "plus5"
-                printer_root, paths, _ = self._fixture(firmware, source_variant="sync-reset" if plus5 else "standard")
+                printer_root, paths, _ = self._fixture(firmware)
                 conf = printer_root / "config/crowsnest.conf"
                 stock = conf.read_bytes()
                 self._run_install(paths)
@@ -1103,7 +1064,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
 
     def test_install_leaves_extra_modules_readable_by_klipper(self):
         # Klipper may run as another user than the installer.
-        printer_root, paths, _ = self._fixture("01.01.07.01", source_variant="sync-reset")
+        printer_root, paths, _ = self._fixture("01.01.07.01")
         modules = [
             paths.managed_klipper_root / module.destination
             for module in self.manifest.install.extra_modules
@@ -1120,7 +1081,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
             self.assertEqual(module.stat().st_mode & 0o777, 0o644, module.name)
 
     def test_installs_end_with_klipper_running_what_they_installed(self):
-        printer_root, paths, _ = self._fixture("01.01.02.01", source_variant="sync-reset")
+        printer_root, paths, _ = self._fixture("01.01.02.01")
         fake = self._fixture_urlopen(printer_root)
         restarts = []
 
@@ -1471,7 +1432,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertEqual(option("value_t1"), "'slot2'")
 
     def test_flow_controller_box_detection_does_not_require_box_extras(self):
-        printer_root, paths, _ = self._fixture("01.01.07.01", source_variant="sync-reset")
+        printer_root, paths, _ = self._fixture("01.01.07.01")
         (printer_root / "config/box.cfg").write_text("# [include box1.cfg]\n", encoding="utf-8")
         saved_variables_path = printer_root / "config/saved_variables.cfg"
         saved_variables_path.write_text("[Variables]\nbox_count = 1\nenable_box = 0\n", encoding="utf-8")
@@ -1805,10 +1766,8 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         )
 
     def test_prior_managed_homing_values_migrate(self):
-        firmware, source_variant, _ = SOURCE_CASES[0]
-        printer_root, paths, stock_source = self._fixture(
-            firmware, source_variant=source_variant
-        )
+        firmware = RESTORE_FIRMWARES[0]
+        printer_root, paths, stock_source = self._fixture(firmware)
         cfg = printer_root / "config/printer.cfg"
         cfg.write_text(
             cfg.read_text(encoding="utf-8")
@@ -1906,13 +1865,10 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         }
         self.assertEqual({entry.expected for entry in speeds.values()}, {"50"})
         self.assertEqual({entry.desired for entry in speeds.values()}, {"65"})
-        self.assertEqual(state.source_patches[0].original_bytes, stock_source)
 
     def test_auto_update_child_initializes_defaults_and_advances_checksum(self):
-        firmware, source_variant, desired_sha256 = SOURCE_CASES[0]
-        printer_root, _, _ = self._fixture(
-            firmware, source_variant=source_variant
-        )
+        firmware = RESTORE_FIRMWARES[0]
+        printer_root, _, _ = self._fixture(firmware)
         bundle_root = self._installed_bundle(printer_root, "auto-update-lifecycle-")
         paths = resolve_runtime_paths(
             bundle_root=bundle_root,
@@ -1949,7 +1905,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         def child_run(command, **kwargs):
             child_calls.append((command, kwargs))
             self.assertEqual(kwargs["env"][LOCK_HELD_ENV], "1")
-            # The hourly unit ran the check at nice 10 on CPUs 0 and 3; the install it starts runs at nice 0 on every
+            # The timer's unit ran the check at nice 10 on CPUs 0 and 3; the install it starts runs at nice 0 on every
             # CPU, as before, since board flashes have timing windows.
             self.assertEqual({(priority, cpus) for _, priority, cpus in priorities}, {(0, tuple(range(os.cpu_count())))})
             child_paths = resolve_runtime_paths(
@@ -2012,15 +1968,6 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertEqual(
             json.loads(state_path(paths).read_text(encoding="utf-8"))["latest_checksum"],
             checksum,
-        )
-        self.assertEqual(
-            hashlib.sha256(
-                (
-                    printer_root
-                    / "klipper/klippy/extras/homing.py"
-                ).read_bytes()
-            ).hexdigest(),
-            desired_sha256,
         )
         self.assertFalse(paths.restart_marker_path.exists())
 
@@ -2363,7 +2310,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
     def _waiting_printer(self, latest="99.1.1.1"):
         """An installed Max 4 on QIDI firmware this release updates from, with a Box connected since the last install
         on QIDI's Box firmware, a newer release published, and a Klipper restart an earlier install left pending."""
-        printer_root, paths, _ = self._fixture("01.01.06.05", source_variant="sync-reset")
+        printer_root, paths, _ = self._fixture("01.01.06.05")
         (printer_root / "config/vo_state.yaml").write_text("", encoding="utf-8")
         (printer_root / "config/box.cfg").write_text("[mcu mcu_box1]\nserial: /dev/serial/by-id/usb-box1\n",
                                                      encoding="utf-8")
@@ -2415,8 +2362,8 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertEqual(sum(url.endswith(".sha256") for url in state["opened"]), 1)
 
     def test_timer_runs_ask_github_only_as_often_as_the_operator_chose(self):
-        # Operators pick how often the printer asks GitHub for a new release (every 6 hours unless they choose). The
-        # hourly runs between reuse GitHub's last answer and still show what's waiting; Check now always asks, and an
+        # Operators pick how often the printer asks GitHub for a new release (every 6 hours unless they choose). A run
+        # between, for something that waits, reuses GitHub's last answer; Check now always asks, and an
         # enrolled printer that could install a waiting release asks every run, so it installs the latest one.
         printer_root, paths, urlopen, forbidden, state = self._waiting_printer()
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats")
@@ -2506,7 +2453,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertEqual(sum(url.endswith(".sha256") for url in state["opened"]), 1)
 
     def test_a_check_waits_for_a_paired_printer_without_the_installer_lock(self):
-        # While a paired printer still downloads the release, the hourly check waits up to 10 minutes for it, and then
+        # While a paired printer still downloads the release, the check waits up to 10 minutes for it, and then
         # copies 74 MB. Holding the installer lock for that would refuse every print start (vo_print_guard), so prints,
         # installs, and Update now go ahead of both, and the check decides again after them, under the lock.
         from installer.runtime import peers_service
@@ -2671,7 +2618,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         # Turning experimental updates off never installs an older stable release: the dev build stays until a stable
         # release at least as new is out. A manual install leaves no checksum, so the next check mustn't take the same
         # release for a new one either.
-        printer_root, paths, _ = self._fixture("01.01.07.01", source_variant="sync-reset")
+        printer_root, paths, _ = self._fixture("01.01.07.01")
         bundle = temp_path("manual-dev-bundle-")
         shutil.copytree(REPO_ROOT / "installer", bundle / "installer")
         shutil.copytree(REPO_ROOT / "firmware", bundle / "firmware")
@@ -2715,7 +2662,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
     def test_an_older_bundle_is_refused_before_it_replaces_the_installed_one(self):
         # Its installer would refuse the newer installed state after the bundle folder had been replaced, and the check
         # would download and try it again every hour. Refused before the swap, the same archive isn't fetched again.
-        printer_root, paths, _ = self._fixture("01.01.07.01", source_variant="sync-reset")
+        printer_root, paths, _ = self._fixture("01.01.07.01")
         self._run_install(paths)
         bundle_root = self._installed_bundle(printer_root, "older-bundle-")
         installed_metadata = f'package_version: "{self.manifest.package.version}"\nchannel: release\n'
@@ -2848,7 +2795,9 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         printer_root, paths, urlopen, forbidden, state = self._waiting_printer()
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats")
         env["VO_AUTO_UPDATE_CHECKSUM_URL"] = "https://example.invalid/latest.sha256"
-        # As the hourly unit runs it: the check stays at the unit's low priority, off Klipper's CPUs.
+        env["VO_BOOT_ID_PATH"] = str(printer_root.parent / "boot_id")
+        Path(env["VO_BOOT_ID_PATH"]).write_text("0b1e-1\n", encoding="utf-8")
+        # As the timer's unit runs it: the check stays at the unit's low priority, off Klipper's CPUs.
         env[INSTALL_NICE_ENV] = str(auto_update.INSTALL_NICE)
         before = snapshot_tree(printer_root)
         copied = printer_root.parent / auto_update.PEER_COPY  # an update a power cut stopped while it copied
@@ -2885,6 +2834,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                                   stream=io.StringIO()), 0)
             self.assertFalse(copied.exists())
             self.assertEqual(lock_free_while_fetching, [True])
+            self.assertEqual(self._next_check(paths)["left"], "0")
             # A check that finds an install, uninstall, or update running skips without failing its service. Without
             # GitHub's last answer, this run asks again.
             auto_update.latest_release_path(paths).unlink()
@@ -2894,6 +2844,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                                       stream=skipped), 0)
             self.assertIn(messages.AUTO_UPDATE_SKIPPED_ANOTHER_RUN, skipped.getvalue())
             self.assertEqual(lock_free_while_fetching, [True, False])  # the second time, this test held it
+            self.assertIsNone(self._next_check(paths), "the timer's next run is a whole check")
 
         self.assertFalse(any(url.endswith(".tar.gz") for url in state["opened"]))
         self.assertEqual(json.loads(state_path(paths).read_text(encoding="utf-8"))["latest_checksum"], "2" * 64)
@@ -2923,6 +2874,78 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                                            deliver=forbidden, read_session=forbidden)
         self.assertEqual(result.action, "skipped-active-print")
         self.assertTrue(all(item.blocked_by[0].code == "printing" for item in valve_oil_status.load_status(paths).pending))
+
+    def _next_check(self, paths):
+        """What auto-update.sh finds in the file that says when the timer's next check is due, None without one."""
+        try:
+            fields = update_due.path(paths).read_text(encoding="utf-8").split()
+        except FileNotFoundError:
+            return None
+        return dict(zip(("boot", "enrolled", "experimental", "began", "due", "left", "start", "end"), fields, strict=True))
+
+    def test_an_automatic_run_says_whether_the_timers_next_one_has_something_to_do(self):
+        """Between checks the timer's runs end at once (update_due.py). An update that waits for the window or an idle
+        printer, and a check that failed, still get one within the hour."""
+        printer_root, paths, urlopen, forbidden, _ = self._waiting_printer()
+        paths.restart_marker_path.unlink()
+        enrollment_path(paths).write_text("1\n", encoding="utf-8")
+        boot = printer_root.parent / "boot_id"
+        boot.write_text("0b1e-1\n", encoding="utf-8")
+        env = build_env(printer_root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats") | {
+            "VO_BOOT_ID_PATH": str(boot)}
+        idle, waiting = [True], [()]
+
+        def run(action, *arguments):
+            def check(**kwargs):
+                if isinstance(action, Exception):
+                    raise action
+                return auto_update.AutoUpdateRunResult(action=action, checksum="2" * 64)
+
+            def ensure_idle(*args, **kwargs):
+                if not idle[0]:
+                    raise errors.ActivePrintError("printing")
+            nothing = mock.Mock(return_value=None)
+            with mock.patch.multiple(
+                    "installer.runtime.cli", run_auto_update_check=check, repair_installer_ownership=nothing,
+                    prefetch_latest_release=mock.Mock(return_value=("2" * 64, "99.1.1.1")), copy_before_update=nothing,
+                    recover_pending_system_optimization=nothing, maybe_reconcile_system_optimizations=nothing,
+                    maybe_reconcile_tool_slots_after_box_count_change=nothing, _verify_completed_host_reboot=nothing,
+                    maybe_schedule_recommended_reboot=nothing), \
+                    mock.patch("installer.runtime.cli.release_notes.prefetch", nothing), \
+                    mock.patch("installer.runtime.cli.safety.ensure_printer_idle", ensure_idle), \
+                    mock.patch("installer.runtime.cli.safety.ensure_klipper_ready", nothing), \
+                    mock.patch("installer.runtime.valve_oil_status.load_status",
+                               lambda paths: types.SimpleNamespace(pending=waiting[0], run=None)):
+                code = main(["auto-update", "--run", "--plain", *arguments], bundle_root=REPO_ROOT, environ=env,
+                            stream=io.StringIO())
+            self.assertEqual(code, 1 if isinstance(action, Exception) else 0)
+            return self._next_check(paths)
+
+        done = run("already-current")
+        self.assertEqual((done["boot"], done["enrolled"], done["left"], done["start"]), ("0b1e-1", "1", "0", "any"))
+        self.assertEqual(int(done["due"]) - int(done["began"]), 6 * 3600 - 8 * 60)
+        update_window.set_window(paths, update_window.Window(2, 5))
+        for action in ("skipped-outside-window", "skipped-active-print", "skipped-klipper-not-ready"):
+            with self.subTest(action=action):
+                left = run(action)
+                self.assertEqual((left["left"], left["start"], left["end"]), ("1", "2", "5"))
+        # A print kept the run from looking after the host's files, and a board still waits.
+        idle[0] = False
+        self.assertEqual(run("already-current")["left"], "1")
+        idle[0], waiting[0] = True, (object(),)
+        self.assertEqual(run("boards-not-updated")["left"], "1")
+        # What failed, and what installed something, is followed by a whole check.
+        for action in ("skipped-checksum-unavailable", "updated", "update-folder-missing",
+                       auto_update.AutoUpdateError("no")):
+            with self.subTest(action=action):
+                waiting[0] = ()
+                self.assertIsNotNone(run("already-current"))
+                self.assertIsNone(run(action))
+        # Check now only looks. What it finds is installed by the timer's next run, as before.
+        before = run("already-current")
+        self.assertEqual(run("checked", "--check-only"), before)
+        waiting[0] = (object(),)
+        self.assertIsNone(run("checked", "--check-only"))
 
     def test_a_check_asked_for_on_an_enrolled_printer_only_looks(self):
         # Valve Oil UI's Check now runs `auto-update --run --check-only` whether or not automatic updates are on. On an
@@ -3072,9 +3095,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
 
     def test_enrolled_auto_update_recovers_after_firmware_config_cleanup(self):
         firmware = "01.01.07.01"
-        printer_root, installed_paths, _ = self._fixture(
-            firmware, source_variant="sync-reset"
-        )
+        printer_root, installed_paths, _ = self._fixture(firmware)
         self._run_install(installed_paths)
         enrollment_path(installed_paths).write_text("1\n", encoding="utf-8")
 
@@ -3090,9 +3111,6 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         )
         (printer_root / "config/saved_variables.cfg").write_bytes(saved_variables)
         (printer_root / "config/box.cfg").write_bytes(box_config)
-        (installed_paths.managed_klipper_root / "klippy/extras/homing.py").write_bytes(
-            homing_sync_reset_fixture_bytes()
-        )
 
         # The update check of an install that stopped before it moved to ~/valve-oil runs from the earlier folder.
         bundle_root = self._installed_bundle(printer_root, "auto-update-recovery-", LEGACY_BUNDLE_ROOT_NAME)
@@ -3167,12 +3185,6 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertIn(
             "[include vo-macros/*.cfg]",
             (printer_root / "config/printer.cfg").read_text(encoding="utf-8"),
-        )
-        self.assertEqual(
-            hashlib.sha256(
-                (paths.managed_klipper_root / "klippy/extras/homing.py").read_bytes()
-            ).hexdigest(),
-            SYNC_RESET_DESIRED_HOMING_SHA256,
         )
 
     def test_uninstall_removes_enrollment_before_the_update_check(self):
@@ -3329,27 +3341,18 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                 self.assertEqual(list(staging_root(paths).iterdir()), [])
                 self.assertFalse(any(staging_root(paths).parent.rglob("escaped*")))
 
-    def test_source_write_failure_rolls_back_source_and_marker(self):
-        for firmware, source_variant, _ in RESTORE_CASES:
-            with self.subTest(firmware=firmware, source_variant=source_variant):
-                printer_root, paths, stock_source = self._fixture(
-                    firmware, source_variant=source_variant
-                )
-                with mock.patch(
-                    "installer.runtime.runner.mirror_tree",
-                    side_effect=RuntimeError("force failure after source deployment"),
-                ):
-                    with self.assertRaisesRegex(RuntimeError, "force failure"):
-                        self._run_install(paths)
-
-                self.assertEqual(
-                    (paths.managed_klipper_root / "klippy/extras/homing.py").read_bytes(),
-                    stock_source,
-                )
-                self.assertFalse(paths.restart_marker_path.exists())
-                self.assertFalse(
-                    (printer_root / "config/vo_state.yaml").exists()
-                )
+    def test_a_failed_update_puts_an_earlier_releases_homing_py_back_with_its_state(self):
+        printer_root, paths, _ = self._fixture("01.01.06.03")
+        self._run_install(paths)
+        patch_homing_as_earlier_releases(paths)
+        homing, state_file = paths.managed_klipper_root / "klippy/extras/homing.py", printer_root / "config/vo_state.yaml"
+        before = homing.read_bytes(), load_installed_state(state_file)
+        with mock.patch("installer.runtime.runner.mirror_tree",
+                        side_effect=RuntimeError("force failure after source deployment")), \
+                self.assertRaisesRegex(RuntimeError, "force failure"):
+            self._run_install(paths)
+        self.assertEqual((homing.read_bytes(), load_installed_state(state_file)), before)
+        self.assertFalse(paths.restart_marker_path.exists())
 
     def test_restore_rejects_non_idle_printer_after_confirmation_without_replacement(self):
         printer_root, paths, _ = self._fixture("01.01.06.03")
@@ -3452,11 +3455,9 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                     self.assertEqual((printer_root / "config/printer.cfg").read_bytes(), printer_before)
 
     def test_source_inclusive_restore_restores_stock_source(self):
-        for firmware, source_variant, _ in RESTORE_CASES:
-            with self.subTest(firmware=firmware, source_variant=source_variant):
-                printer_root, paths, stock_source = self._fixture(
-                    firmware, source_variant=source_variant
-                )
+        for firmware in RESTORE_FIRMWARES:
+            with self.subTest(firmware=firmware):
+                printer_root, paths, stock_source = self._fixture(firmware)
                 install = self._run_install(paths)
                 assert install.backup_zip_path is not None
                 expected_config = load_backup_snapshot(
@@ -3516,11 +3517,9 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertFalse(paths.recovery_sentinel_path.exists())
 
     def test_uninstall_restores_stock_config_and_source(self):
-        for firmware, source_variant, _ in RESTORE_CASES:
-            with self.subTest(firmware=firmware, source_variant=source_variant):
-                printer_root, paths, stock_source = self._fixture(
-                    firmware, source_variant=source_variant
-                )
+        for firmware in RESTORE_FIRMWARES:
+            with self.subTest(firmware=firmware):
+                printer_root, paths, stock_source = self._fixture(firmware)
                 # Operator speeds: two above the 565 mm/s cap, one below it.
                 cfg = printer_root / "config/printer.cfg"
                 text = klipper_cfg.set_option_value(

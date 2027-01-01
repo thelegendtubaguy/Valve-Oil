@@ -6,6 +6,7 @@
 
 use super::frame::content;
 use super::Action;
+use crate::data::i18n::Language;
 use crate::data::printer::Klippy;
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
@@ -30,14 +31,14 @@ pub fn shown(s: &State) -> bool {
 }
 
 /// VO UI's `klippyTitle`.
-pub fn title(k: Klippy, language: crate::data::i18n::Language) -> &'static str {
+pub fn title(k: Klippy, language: Language) -> &'static str {
     let english = match k {
         Klippy::Startup => "Klipper is starting…",
         Klippy::Shutdown => "Klipper stopped",
         Klippy::Error => "Klipper reported an error",
         _ => "Klipper isn’t running",
     };
-    crate::data::i18n::text(language, english)
+    language.text(english)
 }
 
 /// Klipper's message as lines, without blank ones (as VO UI splits it).
@@ -98,15 +99,9 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
         let h = 32.0 + (first.len() + rest.len()) as f32 * line + gap;
         ui.push(Step::Box { r: Rect::new(inner.x, box_top, inner.w, h), radius: 12.0, fill: inset, ring: None });
         let mut y = box_top + 16.0;
-        for l in &first {
-            widgets::text(ui, inner.x + 16.0, y, line, l, style, ink);
-            y += line;
-        }
+        y = widgets::lines(ui, (inner.x + 16.0, y), line, &first, style, ink);
         y += gap;
-        for l in &rest {
-            widgets::text(ui, inner.x + 16.0, y, line, l, TextStyle::new(size, 400), ink_3);
-            y += line;
-        }
+        widgets::lines(ui, (inner.x + 16.0, y), line, &rest, TextStyle::new(size, 400), ink_3);
     }
 
     let row = Rect::new(inner.x, inner.bottom() - 60.0, inner.w, 60.0);
@@ -139,28 +134,10 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
             .filter(|p| p.state == "running" && p.index > 0)
             .map(|p| {
                 let name = crate::data::vo_status::progress_step(&p.steps[p.index - 1], s.language());
-                match s.language() {
-                    crate::data::i18n::Language::Hungarian => format!("{}/{}. lépés · {name}", p.index, p.steps.len()),
-                    crate::data::i18n::Language::English => format!("Step {} of {}: {name}", p.index, p.steps.len()),
-                    crate::data::i18n::Language::French => format!("Étape {} sur {} : {name}", p.index, p.steps.len()),
-                    crate::data::i18n::Language::Russian => format!("Шаг {} из {}: {name}", p.index, p.steps.len()),
-                    crate::data::i18n::Language::Chinese => {
-                        format!("第 {} 步，共 {} 步：{name}", p.index, p.steps.len())
-                    }
-                    crate::data::i18n::Language::Japanese => {
-                        format!("手順 {} / {}：{name}", p.index, p.steps.len())
-                    }
-                }
+                say!(s.language(), "updates.install.step_named", n = p.index, total = p.steps.len(), step = name)
             });
         let text = match step {
-            Some(step) => match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("A Valve Oil frissül. {step}"),
-                crate::data::i18n::Language::English => format!("Valve Oil is updating. {step}"),
-                crate::data::i18n::Language::French => format!("Valve Oil se met à jour. {step}"),
-                crate::data::i18n::Language::Russian => format!("Valve Oil обновляется. {step}"),
-                crate::data::i18n::Language::Chinese => format!("Valve Oil 正在更新。{step}"),
-                crate::data::i18n::Language::Japanese => format!("Valve Oil をアップデート中です。{step}"),
-            },
+            Some(step) => say!(s.language(), "screen.updating_step", step = step),
             None => ui.tr("Valve Oil is updating.").to_string(),
         };
         let y = row.center_y() - lh(16.0);

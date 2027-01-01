@@ -104,7 +104,7 @@ Every install and update applies these. Each release is tested with them on. Uni
 
 - Fallback DNS servers `1.1.1.1` and `8.8.8.8`, on Max 4 firmware `01.01.06.03` only. Later QIDI firmware adds its own.
 - The printer's package sources pointed at Debian's official servers.
-- Unused services turned off: `xl2tpd`, `bluetooth`, and [QIDI's AI detection](settings.md#qidis-ai-detection), `algo_app`, on the Max 4, which runs it on the printer.
+- Unused services turned off: `xl2tpd`, `bluetooth`, `lightdm` (a desktop login that never comes up), and [QIDI's AI detection](settings.md#qidis-ai-detection), `algo_app`, on the Max 4, which runs it on the printer.
 - [ADB](#adb) taken off the network.
 - [Limits on SSH connections](#ssh-connection-limits) that haven't logged in yet, so a burst of them can't use up the printer's memory.
 - A fix for a broken QIDI boot service that left the printer's storage in slow synchronous mode.
@@ -166,7 +166,7 @@ QIDI's touchscreen app did much more than draw the screen. It doesn't run while 
 Valve Oil:
 
 - **Records each print's progress** for resuming after a power cut, as the app did, so the VO screen and Valve Oil UI can [offer to resume it](valve-oil-ui.md#resuming-after-a-power-cut).
-- **Restarts Klipper after a lost connection to a board,** a heater that didn't heat at the expected rate, or a full move queue, past the print's first layer, and resumes a print that was printing, as the app did. A paused print isn't resumed. The touchscreen and Valve Oil UI offer to resume it, as after a power cut, so nothing moves or heats until you choose. When the restart ends with `Failed automated reset of MCU`, as when a Box's USB link dropped without the Box losing power, Valve Oil restarts Klipper's firmware once more, which the app didn't.
+- **Restarts Klipper after a lost connection to a board,** a heater that didn't heat at the expected rate, or a full move queue, past the print's first layer. The touchscreen and Valve Oil UI then [offer to resume the print](valve-oil-ui.md#resuming-after-a-power-cut), as after a power cut, and nothing moves or heats until you choose. The app resumed the print by itself. When the restart ends with `Failed automated reset of MCU`, as when a Box's USB link dropped without the Box losing power, Valve Oil restarts Klipper's firmware once more, which the app didn't.
 - **Mounts USB drives** at `USB` in the file list, with the app's settings, and unmounts them when they're removed. QIDI's other USB mounter, which mounted a drive again each time the system saw it, is switched off.
 - **Keeps `MCU_ID.cfg` naming the mainboard,** and removes `SAVE_CONFIG`'s `printer-*.cfg` backups, at startup and when the mainboard connects, as the app did.
 - **Saves the number of USB Boxes** for QIDI's Box macros.
@@ -245,7 +245,7 @@ If the printer can no longer be reached over the network, join it to one from th
 
 ### Automatic updates
 
-The update check runs 5 minutes after the printer starts or an install finishes, then every hour. It asks GitHub for a new Valve Oil release every 6 hours unless you choose otherwise. Change that with **Check for updates** in Valve Oil UI's [System → Updates](valve-oil-ui.md#updates) or the VO screen's **Settings → Updates**, to every hour, every 12 hours, or once a day, week, or month. The checks in between still show what's waiting and install it.
+The update check runs 5 minutes after the printer starts or an install finishes, then every 6 hours unless you choose otherwise. Change that with **Check for updates** in Valve Oil UI's [System → Updates](valve-oil-ui.md#updates) or the VO screen's **Settings → Updates**, to every hour, every 12 hours, or once a day, week, or month. A check that failed, such as with no internet connection, runs again within the hour. With automatic updates on, so does one that found an update that couldn't install yet, once no print is running.
 
 When a release is waiting, Valve Oil UI and the VO screen list what changed in each release since the one installed, from the release's notes on GitHub.
 
@@ -257,7 +257,7 @@ Turn automatic updates on or off with the **Automatic updates** switch in Fluidd
 ```bash
 ~/valve-oil/auto-update.sh --enable    # turn automatic updates on
 ~/valve-oil/auto-update.sh --disable   # turn them off
-~/valve-oil/auto-update.sh --status    # whether they're on, the update window, how often it asks GitHub, the last check, and what's waiting
+~/valve-oil/auto-update.sh --status    # whether they're on, the update window, how often it checks, the last check, and what's waiting
 ~/valve-oil/auto-update.sh --run       # check now; installs only with automatic updates on
 ~/valve-oil/auto-update.sh --run --check-only   # check now and install nothing, as Check now does
 ```
@@ -276,7 +276,7 @@ Turning it off installs nothing older. The development build stays until a stabl
 
 #### Update window
 
-An **Update window** sets the hours automatic updates start in, such as 02:00 to 05:00. Outside it, the hourly check still shows what's waiting but installs nothing. A window can run past midnight, such as 22:00 to 04:00. An update starts within the window's first hour and may run past its end. Each check does one step, so when a release, QIDI firmware, and board firmware are all waiting, a short window can spread them over several nights. **Update now** and `./install.sh` ignore the window.
+An **Update window** sets the hours automatic updates start in, such as 02:00 to 05:00. Outside it, the check still shows what's waiting but installs nothing. A window can run past midnight, such as 22:00 to 04:00. An update starts within the window's first hour and may run past its end. Each check does one step, so when a release, QIDI firmware, and board firmware are all waiting, a short window can spread them over several nights. **Update now** and `./install.sh` ignore the window.
 
 The window is read in the [printer's time zone](settings.md#time-zone), which the first install sets while the printer is on UTC. Setting a window in Fluidd or Valve Oil UI while the printer is still on UTC and Valve Oil hasn't set its zone sets it to your browser's.
 

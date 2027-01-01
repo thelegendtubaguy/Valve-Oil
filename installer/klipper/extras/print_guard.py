@@ -1,7 +1,7 @@
 # Valve Oil print guard: no print, Box drying, bed dry, or calibration starts
 # while Valve Oil's installer runs.
 #
-# An installer run (install, update, uninstall, the hourly update check on a
+# An installer run (install, update, uninstall, the update check on a
 # printer with automatic updates) holds ~/printer_data/.vo_installer.lock
 # exclusively, checks that the printer is idle, and then changes files and
 # restarts Klipper. A print that starts after that check would be cut off.
@@ -16,6 +16,15 @@
 # until it has finished, and no update restarts Klipper partway through it.
 # Commands not listed are seen by the installer's idle check
 # (installer/runtime/safety.py command_running) once they move.
+#
+# A start also deletes the power-loss record of the print before it, which
+# QIDI's Moonraker keeps when that print failed or the power went off during
+# it. QIDI's resume prints whichever file is in ~/printer_data/.cache from the
+# record's layer and position, so an earlier print's record would drive the
+# nozzle into the new one. Klipper deletes it from Moonraker's database, which
+# QIDI's own Klipper module (extras/database.py) opens too, so it goes whether
+# or not Moonraker answers. Moonraker's start (moonraker_klippy_apis.py) and
+# vo_print_starter delete it before they put the new file in .cache.
 #
 # A QIDI firmware update restarts the services and the host and doesn't hold
 # the lock in between, so its pending record also stops a start.
@@ -114,8 +123,13 @@ import fcntl
 import logging
 import os
 import re
+import sqlite3
+import threading
+from urllib.parse import quote
 
 import greenlet
+
+from .vo_printer_state import paused, print_active, saved_variables
 
 PRINT_COMMANDS = ("SDCARD_PRINT_FILE", "SDCARD_POWER_OFF_CONTINUES_PINT_FILE",
                   "M24")
@@ -141,6 +155,11 @@ RESUME_COMMAND = "SDCARD_POWER_OFF_CONTINUES_PINT_FILE"
 TOOLHEAD_SENSOR = "filament_switch_sensor filament_switch_sensor"
 INSTALLER_LOCK = ".vo_installer.lock"
 FIRMWARE_UPDATE_RECORD = ".vo_firmware_update_pending.json"
+MOONRAKER_DATABASE = os.path.join("database", "moonraker-sql.db")
+FORGET_RECORD = "DELETE FROM config WHERE section = 'print_state'"
+# How long Moonraker may hold its database before a start goes on without it.
+DATABASE_TIMEOUT = 5.
+WAIT_INTERVAL = .01
 # The operator's commands refused while a print runs or is paused: homing,
 # probing, leveling, and calibrations that home. MOVE_SCREW is QIDI's
 # move_screw1 to 4. QIDI's TRY_INTO_EXTRUDER and FILAMENT_IN_OUT_HOTEND are
@@ -214,6 +233,7 @@ class PrintGuard:
         data = os.path.dirname(os.path.dirname(os.path.abspath(config_file)))
         self.lock_path = os.path.join(data, INSTALLER_LOCK)
         self.record_path = os.path.join(data, FIRMWARE_UPDATE_RECORD)
+        self.database_path = os.path.join(data, MOONRAKER_DATABASE)
         # Whether the motors went off since the print started.
         self.motors_went_off = False
         # The print loop's greenlet, once a line of its file has failed.
@@ -260,26 +280,13 @@ class PrintGuard:
         endpoints["gcode/script"] = self._operator_script(
             endpoints["gcode/script"])
 
-    def _print_active(self):
-        print_stats = self.printer.lookup_object("print_stats", None)
-        sd = self.printer.lookup_object("virtual_sdcard", None)
-        # print_stats' state, not its status, which also works out the
-        # filament used.
-        return ((print_stats is not None and print_stats.state
-                 in ("printing", "paused", "extracting"))
-                or (sd is not None and sd.is_active()))
-
-    def _paused(self):
-        pause_resume = self.printer.lookup_object("pause_resume", None)
-        return bool(getattr(pause_resume, "is_paused", False))
-
     def _goes_on(self):
         """Whether the print is paused only for its timelapse."""
         pauses = self.printer.lookup_object("vo_pause_timeout", None)
         return pauses is not None and pauses.print_goes_on()
 
     def _motor_off(self, *args):
-        self.motors_went_off = self.motors_went_off or self._print_active()
+        self.motors_went_off = self.motors_went_off or print_active(self.printer)
 
     def _reset_file(self):
         self.motors_went_off = False
@@ -306,7 +313,7 @@ class PrintGuard:
     def position_lost(self):
         """Whether the motors went off during the print, running or paused,
         and Z hasn't been homed since."""
-        if not self.motors_went_off or not self._print_active():
+        if not self.motors_went_off or not print_active(self.printer):
             return False
         homed = self.printer.lookup_object("toolhead").get_status(
             self.printer.get_reactor().monotonic())["homed_axes"]
@@ -317,7 +324,7 @@ class PrintGuard:
             if self.failed_loop not in (None, greenlet.getcurrent()):
                 gcmd.respond_info("Print not in progress")
                 return
-            if (not self._paused() or self._goes_on()) \
+            if (not paused(self.printer) or self._goes_on()) \
                     and self.position_lost():
                 logging.info("vo_print_guard: PAUSE refused: the motors went "
                              "off during the print")
@@ -331,7 +338,7 @@ class PrintGuard:
                 script = web_request.get_str("script")
             except Exception:
                 script = None
-            if isinstance(script, str) and self._print_active():
+            if isinstance(script, str) and print_active(self.printer):
                 refused = self._refused(script)
                 if refused is not None:
                     logging.info("vo_print_guard: refused the operator's %s "
@@ -344,7 +351,7 @@ class PrintGuard:
     def _refused(self, script):
         """(command, message) for the first line of an operator's script
         that can't run during the print, or None."""
-        running = not self._paused()
+        running = not paused(self.printer)
         user_macros = self.printer.lookup_object("vo_user_macros", None)
         for line in script.split("\n"):
             line = line.strip()
@@ -394,8 +401,7 @@ class PrintGuard:
         the toolhead, as Valve Oil's RESUME checks."""
         if not self._toolhead_empty():
             return False
-        save_vars = self.printer.lookup_object("save_variables", None)
-        variables = getattr(save_vars, "allVariables", None) or {}
+        variables = saved_variables(self.printer)
         sensor = self.printer.lookup_object("gcode_macro VO_FILAMENT_SENSOR",
                                             None)
         checks = getattr(sensor, "variables", {}).get("pause_enabled", 1)
@@ -413,16 +419,54 @@ class PrintGuard:
 
     def _keeping_print(self, name, original):
         def handler(gcmd):
-            if self._print_active():
+            if print_active(self.printer):
                 logging.info("vo_print_guard: %s refused: a print is in progress", name)
                 raise gcmd.error("%s can't run while a print is running or paused. "
                                  "Cancel the print first." % (name,))
             return original(gcmd)
         return handler
 
+    def forget_record(self):
+        """Delete the power-loss record of the print before this one, whole
+        or not at all. The disk write runs in a thread. One that fails is
+        logged and the print starts, and vo-qidi-agent deletes the record
+        before it writes the new print's."""
+        if not os.path.isfile(self.database_path):
+            logging.info("vo_print_guard: no %s, so no power-loss record to "
+                         "delete", self.database_path)
+            return
+
+        def forget():
+            try:
+                connection = sqlite3.connect(
+                    "file:%s?mode=rw" % (quote(self.database_path),),
+                    uri=True, timeout=DATABASE_TIMEOUT)
+                try:
+                    with connection:
+                        connection.execute(FORGET_RECORD)
+                finally:
+                    connection.close()
+            except sqlite3.Error:
+                logging.exception("vo_print_guard: deleting the last print's "
+                                  "power-loss record failed")
+        thread = threading.Thread(target=forget, name="vo-forget-record")
+        thread.start()
+        reactor = self.printer.get_reactor()
+        while thread.is_alive():
+            reactor.pause(reactor.monotonic() + WAIT_INTERVAL)
+
+    def _starts_print(self, name):
+        """Whether the command starts a print other than one resumed after a
+        power cut, which goes on with its record. QIDI's resume names its file
+        by its whole path, and a print's own name never starts with a /."""
+        if name != "M24":
+            return name == "SDCARD_PRINT_FILE"
+        filename = self.printer.lookup_object("print_stats").filename
+        return bool(filename) and not filename.startswith("/")
+
     def _guarded(self, name, original):
         def handler(gcmd):
-            if self._print_active():
+            if print_active(self.printer):
                 return original(gcmd)
             try:
                 handle = os.open(self.lock_path, os.O_RDONLY | os.O_CREAT | os.O_CLOEXEC, 0o644)
@@ -454,6 +498,8 @@ class PrintGuard:
                 if name == RESUME_COMMAND and self._toolhead_empty():
                     logging.info("vo_print_guard: %s refused: no filament at the toolhead", name)
                     raise gcmd.error(NO_FILAMENT)
+                if self._starts_print(name):
+                    self.forget_record()
                 return original(gcmd)
             finally:
                 os.close(handle)

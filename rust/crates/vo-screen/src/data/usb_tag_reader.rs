@@ -1,7 +1,7 @@
 //! The USB spool tag reader for the external spool (`vo_usb_tag_reader`, Valve Oil's Klipper module): the reader
 //! plugged in and what its last read did, as VO UI shows them on the external spool.
 
-use super::i18n::{text, Language};
+use super::i18n::Language;
 use super::printer::Klippy;
 use super::state::State;
 
@@ -55,18 +55,11 @@ impl Reader {
     /// The row's text, as VO UI words it.
     pub fn line(&self, language: Language) -> String {
         match &self.last {
-            Last::None => text(language, "Tag reader ready").into(),
-            Last::Applied(filament) => match language {
-                Language::English => format!("Tag read: {filament}"),
-                Language::French => format!("Étiquette lue : {filament}"),
-                Language::Russian => format!("Метка считана: {filament}"),
-                Language::Hungarian => format!("Címke beolvasva: {filament}"),
-                Language::Chinese => format!("已读取标签：{filament}"),
-                Language::Japanese => format!("タグを読み取りました：{filament}"),
-            },
-            Last::Unrecognized => text(language, "Tag not recognized").into(),
-            Last::Printing => text(language, "Tag ignored during a print").into(),
-            Last::Incomplete => text(language, "Tag moved away too soon").into(),
+            Last::None => language.text("Tag reader ready").into(),
+            Last::Applied(filament) => say!(language, "box.slot.tag_reader.applied", filament = filament),
+            Last::Unrecognized => language.text("Tag not recognized").into(),
+            Last::Printing => language.text("Tag ignored during a print").into(),
+            Last::Incomplete => language.text("Tag moved away too soon").into(),
         }
     }
 }

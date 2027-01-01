@@ -10,32 +10,11 @@ pub fn duration(seconds: f64, language: Language) -> String {
     let s = seconds.round() as u64;
     let (h, m) = (s / 3600, (s % 3600) / 60);
     if h > 0 {
-        match language {
-            Language::Hungarian => format!("{h} ó {m:02} p"),
-            Language::Chinese => format!("{h} 小时 {m:02} 分钟"),
-            Language::Japanese => format!("{h} 時間 {m:02} 分"),
-            Language::English => format!("{h} h {m:02} m"),
-            Language::French => format!("{h} h {m:02}"),
-            Language::Russian => format!("{h} ч {m:02} мин"),
-        }
+        say!(language, "common.time.hours_minutes", h = h, mm = format_args!("{m:02}"))
     } else if m > 0 {
-        match language {
-            Language::Hungarian => format!("{m} perc"),
-            Language::Chinese => format!("{m} 分钟"),
-            Language::Japanese => format!("{m} 分"),
-            Language::English => format!("{m} min"),
-            Language::French => format!("{m} min"),
-            Language::Russian => format!("{m} мин"),
-        }
+        say!(language, "common.time.minutes", m = m)
     } else {
-        match language {
-            Language::Hungarian => format!("{s} mp"),
-            Language::Chinese => format!("{s} 秒"),
-            Language::Japanese => format!("{s} 秒"),
-            Language::English => format!("{s} s"),
-            Language::French => format!("{s} s"),
-            Language::Russian => format!("{s} с"),
-        }
+        say!(language, "common.time.seconds", s = s)
     }
 }
 
@@ -43,11 +22,7 @@ pub fn duration(seconds: f64, language: Language) -> String {
 pub fn ago(epoch: f64, now: f64, language: Language) -> String {
     let d = now - epoch;
     if d < 90.0 {
-        match language {
-            Language::Chinese => "刚刚".into(),
-            Language::Japanese => "たった今".into(),
-            _ => language.select("just now", "только что").into(),
-        }
+        language.text("just now").into()
     } else if d < 3600.0 {
         let n = (d / 60.0).round() as u64;
         match language {
@@ -70,17 +45,7 @@ pub fn ago(epoch: f64, now: f64, language: Language) -> String {
         }
     } else if d < 86400.0 * 14.0 {
         let n = (d / 86400.0).round() as u64;
-        match language {
-            Language::Hungarian if n == 1 => "1 napja".into(),
-            Language::English if n == 1 => "1 day ago".into(),
-            Language::French if n == 1 => "il y a 1 jour".into(),
-            Language::Hungarian => format!("{n} napja"),
-            Language::Chinese => format!("{n} 天前"),
-            Language::Japanese => format!("{n} 日前"),
-            Language::English => format!("{n} days ago"),
-            Language::French => format!("il y a {n} jours"),
-            Language::Russian => format!("{n} {} назад", plural(n, "день", "дня", "дней")),
-        }
+        language.plural("common.time.days_ago", n, &[])
     } else {
         let (y, mo, day, _, _) = local_time(epoch);
         match language {
@@ -119,14 +84,7 @@ pub fn size(bytes: u64) -> String {
 
 /// A weight in grams as VO UI's Spoolman card shows it: "412 g", "1 kg", "1.2 kg".
 pub fn weight(grams: f64, language: Language) -> String {
-    let (g_unit, kg_unit) = match language {
-        Language::Hungarian => ("g", "kg"),
-        Language::Chinese => ("g", "kg"),
-        Language::Japanese => ("g", "kg"),
-        Language::English => ("g", "kg"),
-        Language::French => ("g", "kg"),
-        Language::Russian => ("г", "кг"),
-    };
+    let (g_unit, kg_unit) = if language == Language::Russian { ("г", "кг") } else { ("g", "kg") };
     if grams >= 1000.0 {
         let kg = grams / 1000.0;
         if (kg - kg.round()).abs() < 0.05 {
@@ -150,7 +108,7 @@ pub fn length(mm: f64, language: Language) -> String {
 }
 
 /// A number to `digits` places, without the zeros at its end.
-fn trim(value: f64, digits: usize) -> String {
+pub fn trim(value: f64, digits: usize) -> String {
     let text = format!("{value:.digits$}");
     text.trim_end_matches('0').trim_end_matches('.').to_string()
 }
@@ -165,13 +123,13 @@ static LOCAL: std::sync::Mutex<Option<vo_common::tz::Local>> = std::sync::Mutex:
 
 /// The printer's offset from UTC in seconds at `time`.
 fn local_offset(time: i64) -> i64 {
-    let mut local = LOCAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut local = vo_common::lock(&LOCAL);
     local.get_or_insert_with(vo_common::tz::Local::new).offset(time)
 }
 
 /// Look at `/etc/localtime` again at the next local time, as after setting the zone.
 pub fn zone_changed() {
-    *LOCAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    *vo_common::lock(&LOCAL) = None;
 }
 
 /// Local (year, month, day, hour, minute) of an epoch time, by the printer's time zone (`/etc/localtime`).
@@ -187,6 +145,40 @@ pub fn local_epoch(day: i64, hour: u32, minute: u32) -> f64 {
     let local = day * 86400 + hour as i64 * 3600 + minute as i64 * 60;
     let guess = local - local_offset(local);
     (local - local_offset(guess)) as f64
+}
+
+/// Spoolman's and the services' times, ISO 8601 in UTC (`2026-12-01T10:22:33Z`, with fractions, another zone, or none),
+/// as seconds since the epoch.
+pub fn parse_time(s: &str) -> Option<f64> {
+    let s = s.trim();
+    let (date, time) = s.split_once(['T', ' '])?;
+    let mut d = date.splitn(3, '-').map(|p| p.parse::<i64>().ok());
+    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+    // The zone: Z, +HH:MM, -HH:MM, or none (UTC).
+    let (clock, offset) = match time.find(['Z', '+', '-']) {
+        Some(i) => {
+            let zone = &time[i..];
+            let off = if zone == "Z" {
+                0
+            } else {
+                let sign = if zone.starts_with('-') { -1 } else { 1 };
+                let digits: String = zone[1..].chars().filter(char::is_ascii_digit).collect();
+                let h: i64 = digits.get(..2)?.parse().ok()?;
+                let mm: i64 = digits.get(2..4).map_or(Some(0), |p| p.parse().ok())?;
+                sign * (h * 3600 + mm * 60)
+            };
+            (&time[..i], off)
+        }
+        None => (time, 0),
+    };
+    let mut c = clock.splitn(3, ':');
+    let (hh, mm) = (c.next()?.parse::<i64>().ok()?, c.next()?.parse::<i64>().ok()?);
+    let ss = c.next().map_or(Some(0.0), |p| p.parse::<f64>().ok())?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let days = vo_common::tz::days_from_civil(y, m as u32, day as u32);
+    Some((days * 86_400 + hh * 3600 + mm * 60 - offset) as f64 + ss)
 }
 
 /// The clock: "14:32" on a 24-hour printer, as the mockups show it, and "2:32 PM" on a 12-hour one.
@@ -243,18 +235,7 @@ pub fn hour(h: u32, twelve: bool, language: Language) -> String {
 
 /// The hour on a 12-hour clock and the half of the day it's in.
 fn twelve_hour(h: u32, language: Language) -> (u32, &'static str) {
-    let half = match (language, h < 12) {
-        (Language::Russian, true) => "ДП",
-        (Language::Russian, false) => "ПП",
-        (Language::Hungarian, true) => "de.",
-        (Language::Hungarian, false) => "du.",
-        (Language::Chinese, true) => "上午",
-        (Language::Japanese, true) => "午前",
-        (Language::Chinese, false) => "下午",
-        (Language::Japanese, false) => "午後",
-        (_, true) => "AM",
-        (_, false) => "PM",
-    };
+    let half = if h < 12 { say!(language, "screen.am") } else { say!(language, "screen.pm") };
     (if h.is_multiple_of(12) { 12 } else { h % 12 }, half)
 }
 

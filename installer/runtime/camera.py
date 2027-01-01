@@ -9,8 +9,8 @@ frame captured, up to a second old. So:
 - QIDI's camera entry in Moonraker's database names the snapshot-polling viewer (mjpegstreamer-adaptive), which would
   show a frame a second. Install switches it to the MJPEG stream viewer while it is still QIDI's, and records that in
   RECORD; uninstall switches it back while it is still as install left it.
-- Moonraker's timelapse takes its frames as snapshots. vo-qidi-agent's camera keeper holds a stream client
-  while a print with timelapse on runs, so every frame is a fresh one.
+- Moonraker's timelapse takes its frames as snapshots. vo_moonraker_fixes sends those of the printer's camera to
+  vo-services camera, which wakes the camera for each and answers with a frame captured after the request.
 
 crowsnest reads crowsnest.conf when it starts, so after install and uninstall it is restarted when the running
 ustreamer's --slowdown differs from crowsnest.conf's. Nothing here fails an install or uninstall: a step Moonraker

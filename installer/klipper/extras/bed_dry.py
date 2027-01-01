@@ -52,6 +52,8 @@
 import logging
 import time
 
+from .vo_printer_state import print_active, saved_variables
+
 TEMP_RANGE = (40., 100.)
 HOURS_RANGE = (1., 24.)
 # Below the Z axis's maximum the bed is lowered to, mm.
@@ -135,7 +137,7 @@ class BedDry:
                              % HOURS_RANGE)
         if self.drying():
             raise gcmd.error(REFUSAL)
-        if self._printing():
+        if print_active(self.printer):
             raise gcmd.error("Filament can't dry on the bed while a print is "
                              "printing or paused.")
         park = self._park()
@@ -176,13 +178,6 @@ class BedDry:
         return handler
 
     # --------------------------------------------------------- the dry
-    def _printing(self):
-        stats = self.printer.lookup_object("print_stats", None)
-        sd = self.printer.lookup_object("virtual_sdcard", None)
-        return ((stats is not None
-                 and getattr(stats, "state", None) in ("printing", "paused"))
-                or (sd is not None and sd.is_active()))
-
     def _variables(self, name):
         macro = self.printer.lookup_object("gcode_macro " + name, None)
         return getattr(macro, "variables", {}) if macro is not None else {}
@@ -229,6 +224,11 @@ class BedDry:
         in front of the chute, and returns once the moves have finished."""
         toolhead = self.printer.lookup_object("toolhead")
         homed = toolhead.get_status(self.reactor.monotonic())["homed_axes"]
+        # A home that stopped partway can leave made-up positions, which
+        # Klipper counts as homed.
+        unknown = self._variables("_vo_printer").get(
+            "homing_positions_unknown") or ""
+        homed = [axis for axis in homed if axis not in unknown]
         homes = []
         if "x" not in homed or "y" not in homed:
             homes.append("G28 X Y")
@@ -283,8 +283,7 @@ class BedDry:
         fan = self.printer.lookup_object(AUX_FAN, None)
         if fan is None or self.chamber is None:
             return None
-        save_variables = self.printer.lookup_object("save_variables", None)
-        saved = (getattr(save_variables, "allVariables", None) or {}).get(
+        saved = saved_variables(self.printer).get(
             AUX_FAN_VARIABLE,
             self._variables("_vo_globals").get("chamber_heat_aux_fan", 50))
         try:

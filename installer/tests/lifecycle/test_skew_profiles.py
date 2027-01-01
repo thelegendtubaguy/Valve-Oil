@@ -10,7 +10,7 @@ from installer.runtime.manifest import load_manifest
 from installer.runtime.reporter import PlainReporter
 from installer.runtime.runner import run_install
 from installer.runtime.uninstall import run_uninstall
-from installer.tests.helpers import REPO_ROOT, build_env, homing_fixture_bytes, moonraker_urlopen, stock_printer_data
+from installer.tests.helpers import REPO_ROOT, build_env, moonraker_urlopen, stock_printer_data
 
 FIRMWARE = "01.01.06.03"
 PROFILES = "vo_skew_profile = 'Calilantern'\nvo_skew_profiles = {'Calilantern': [-0.0012027932, 0.0003005214, -0.0000671755]}\n"
@@ -19,7 +19,7 @@ PROFILES = "vo_skew_profile = 'Calilantern'\nvo_skew_profiles = {'Calilantern': 
 class SkewProfilesLifecycleTests(unittest.TestCase):
     def test_an_update_keeps_the_profiles_and_an_uninstall_leaves_no_skew_section(self) -> None:
         manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
-        root = stock_printer_data(manifest, FIRMWARE, homing=homing_fixture_bytes(FIRMWARE))
+        root = stock_printer_data(manifest, FIRMWARE)
         paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=build_env(
             root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats"))
         variables = paths.config_root / "saved_variables.cfg"

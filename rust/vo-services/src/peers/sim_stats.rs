@@ -2,16 +2,17 @@
 
 use serde_json::{json, Value};
 
-use super::super::unix_time;
 use super::super::upkeep::Job;
+use super::super::Kind;
 use super::{seeds, World, REACHES};
+use vo_common::{clock, lock};
 
 /// From the end of a print until every page has it.
 const COUNTS: u64 = 120;
 
 /// Let Moonraker have prints of an hour that ended now.
 fn add_jobs(world: &World, number: usize, count: usize) {
-    let now = unix_time();
+    let now = clock::unix() as u64;
     let job = json!({"start_time": now - 3600, "end_time": now, "print_duration": 3600, "filament_used": 1000,
                      "status": "completed", "metadata": {}});
     let mut history = world.wires.history.lock().unwrap();
@@ -99,6 +100,36 @@ fn a_printer_that_was_off_hears_of_a_print_from_a_third() {
         world.stop(0);
         world.start(2);
         all_show(&world, &[Some(2), None, None]);
+    });
+}
+
+#[test]
+fn news_of_a_large_groups_logs_leaves_what_was_asked_of_the_statistics() {
+    seeds(|seed| {
+        let mut world = World::new("stats-large", 5, seed);
+        *world.wires.loses.lock().unwrap() = 0;
+        world.all_agree(REACHES);
+        print(&world, 0);
+        world.pass(5 * 60);
+        // In a group of this size only the minute's question tells how far these go.
+        let known = |world: &World| -> Vec<usize> {
+            let of = |number: usize| {
+                let inner = lock(&world.service(number).inner);
+                let peers = inner.peers.values();
+                peers.filter(|peer| peer.told.heads.contains_key(&Kind::Stats)).count()
+            };
+            (0..5).map(of).collect()
+        };
+        let before = known(&world);
+        assert!(before.iter().all(|count| *count >= 3), "{before:?}");
+        // Spools are charged, which is news of the logs from every printer.
+        for number in 0..5 {
+            let item = world.change(number);
+            world.reaches_all(item);
+            assert_eq!(known(&world), before);
+        }
+        let hours: Vec<_> = (0..5).map(|number| hours(&world, number)[0]).collect();
+        assert_eq!(hours, [Some(1); 5]);
     });
 }
 

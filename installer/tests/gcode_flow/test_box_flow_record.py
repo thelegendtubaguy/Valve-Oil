@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import pathlib
+import sys
 import time
 from dataclasses import replace
 from unittest import mock
@@ -464,7 +465,7 @@ class CutCountTests(checks.FlowTestCase):
         printer.gcode.register_command("_VO_CUTTER_STRIKE_MOTION", None)
         printer.gcode.register_command("_VO_CUTTER_STRIKE_MOTION", strike)
         cutter = printer.lookup_object("vo_cold_cut")
-        with mock.patch.object(cutter, "_save_cuts", side_effect=OSError("disk full")), \
+        with mock.patch.object(sys.modules[type(cutter).__module__], "save_variable", side_effect=OSError("disk full")), \
                 self.assertLogs(level=logging.ERROR):
             printer.command("VO_CUT_FILAMENT")
         self.assertEqual(self.cuts(printer)["total"], 1)

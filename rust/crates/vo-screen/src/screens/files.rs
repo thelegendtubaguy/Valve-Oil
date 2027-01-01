@@ -17,7 +17,6 @@ use crate::app::shares::copying;
 use crate::data::files::{filament_summary, Entry, Outcome, PastPrint, Sort};
 use crate::data::format;
 use crate::data::print_queue;
-use crate::data::queue_text;
 use crate::data::shares::{self, on_share, Copy};
 use crate::data::state::State;
 use crate::gfx::color::Color;
@@ -176,15 +175,10 @@ fn folder_icon(path: &str) -> Icon {
     }
 }
 
-/// Whether a USB drive is in: the gcodes root lists QIDI's `USB` folder, or the operator is in it.
+/// Whether a USB drive is in: the gcodes root listed QIDI's `USB` folder when it was last read, or the operator is in
+/// it.
 pub fn usb_present(s: &State, view: &FilesView) -> bool {
-    if view.path == USB || view.path.starts_with("USB/") {
-        return true;
-    }
-    if view.tab == FilesTab::Share {
-        return s.files.usb;
-    }
-    s.files.listing.as_ref().filter(|l| l.path.is_empty()).is_some_and(|l| l.dirs.iter().any(|d| d.path == USB))
+    view.path == USB || view.path.starts_with("USB/") || s.files.usb
 }
 
 /// Whether Files offers the network share: one is set up and the printer has nothing under way, no print that runs or is
@@ -341,14 +335,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &FilesView) {
         let msg = if let Some(e) = s.files.error.as_ref().filter(|_| on_share) {
             e.clone()
         } else if let Some(e) = &s.files.error {
-            match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("A mappa nem nyílt meg. {e}"),
-                crate::data::i18n::Language::English => format!("Couldn’t open this folder: {e}"),
-                crate::data::i18n::Language::French => format!("Impossible d’ouvrir ce dossier : {e}"),
-                crate::data::i18n::Language::Russian => format!("Не удалось открыть папку: {e}"),
-                crate::data::i18n::Language::Chinese => format!("打开此文件夹失败：{e}"),
-                crate::data::i18n::Language::Japanese => format!("このフォルダーを開けませんでした：{e}"),
-            }
+            say!(s.language(), "files.browser.open_failed", error = e)
         } else if listing.is_none() {
             ui.tr("Loading…").to_string()
         } else if view.path.is_empty() && view.tab == FilesTab::Folders {
@@ -360,21 +347,8 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &FilesView) {
         } else {
             ui.tr("This folder is empty.").to_string()
         };
-        let style = TextStyle::new(17.0, widgets::SEMIBOLD);
-        let ink_3 = ui.theme.ink_3;
-        let lines = widgets::wrap(ui, &msg, &style, v.w - 48.0, 3);
-        let mut y = v.y + 48.0;
-        for line in lines {
-            let w = ui.measure(&line, &style);
-            widgets::text(ui, v.center_x() - w / 2.0, y, lh(17.0), &line, style, ink_3);
-            y += lh(17.0);
-        }
-        if on_share && s.files.error.is_some() {
-            let label = Label::new(ui.tr("Try again"), 17.0);
-            let w = label.width(ui) + 36.0;
-            let again = Rect::new(v.center_x() - w / 2.0, y + 16.0, w, 48.0);
-            widgets::button(ui, again, ButtonKind::Plain, label, act(FilesAction::Folder(view.path.clone())), true);
-        }
+        let again = (on_share && s.files.error.is_some()).then(|| act(FilesAction::Folder(view.path.clone())));
+        widgets::nothing(ui, v, &msg, again);
     } else {
         let hits = ui.hit_count();
         match view.layout {
@@ -429,12 +403,7 @@ fn copy_progress(ui: &mut Ui<Action>, s: &State, copy: &Copy) {
     widgets::text_fit(ui, x, card.y + 20.0, lh(19.0), &name, TextStyle::new(19.0, BOLD), ink, room);
     let far = copy.size.map_or(ui.tr("Loading…").to_string(), |size| {
         let (copied, size) = (format::size(copy.copied), format::size(size));
-        match s.language() {
-            crate::data::i18n::Language::English => format!("{copied} of {size}"),
-            crate::data::i18n::Language::French => format!("{copied} sur {size}"),
-            crate::data::i18n::Language::Russian => format!("{copied} из {size}"),
-            _ => format!("{copied} / {size}"),
-        }
+        say!(s.language(), "files.share.progress", copied = copied, size = size)
     });
     widgets::text_fit(ui, x, card.y + 20.0 + lh(19.0), lh(15.0), &far, TextStyle::new(15.0, 400), ink_3, room);
     let done = copy.size.filter(|&size| size > 0).map_or(0.0, |size| copy.copied as f32 / size as f32);
@@ -445,10 +414,10 @@ fn copy_progress(ui: &mut Ui<Action>, s: &State, copy: &Copy) {
 /// switch at the right of `area`, the bar's title area.
 pub fn title(ui: &mut Ui<Action>, s: &State, view: &FilesView, area: Rect) {
     let mid = area.center_y();
-    let queue = queue_text::text(s.language(), "title", &[]);
+    let queue = say!(s.language(), "queue.title");
     let mut names = vec![(ui.tr("Files"), FilesTab::Files), (ui.tr("Folders"), FilesTab::Folders)];
     if queue_offered(s) {
-        names.push((queue.as_str(), FilesTab::Queue));
+        names.push((queue, FilesTab::Queue));
     }
     names.push((ui.tr("History"), FilesTab::History));
     if share_offered(s) {
@@ -507,22 +476,9 @@ pub fn title(ui: &mut Ui<Action>, s: &State, view: &FilesView, area: Rect) {
         let pad = segments::pad_for(ui, &tabs(size), room(switch_w), TAB_PAD_TIGHT, 16.0);
         segments::segments(ui, area.x, mid - 22.0, 38.0, pad, tabs(size));
     } else {
-        let back = Rect::new(area.x, mid - 19.0, 44.0, 38.0);
-        let label = Label::new(ui.tr(""), 19.0).icon(Icon::ArrowLeft, 20.0);
-        widgets::button(ui, back, ButtonKind::Plain, label, act(FilesAction::Up), true);
-        let x = back.right() + 8.0;
         let path = shares::on_share(&view.path).unwrap_or(&view.path).replace('/', " / ");
-        let ink = ui.theme.ink;
-        widgets::text_fit(
-            ui,
-            x,
-            mid - lh(19.0) / 2.0,
-            lh(19.0),
-            &path,
-            TextStyle::new(19.0, BOLD),
-            ink,
-            right - 12.0 - x,
-        );
+        let bar = Rect::new(area.x, 0.0, right - 12.0 - area.x, 2.0 * mid);
+        widgets::back_title(ui, bar, &path, "", act(FilesAction::Up));
     }
 }
 
@@ -660,28 +616,9 @@ pub(super) fn picture(
 /// The line under a folder's name: "Folder", with when it last changed when the printer says.
 fn folder_line(s: &State, e: &Entry) -> String {
     if e.modified > 0.0 {
-        match s.language() {
-            crate::data::i18n::Language::Hungarian => {
-                format!("Mappa · módosítva {}", format::ago(e.modified, s.now, s.language()))
-            }
-            crate::data::i18n::Language::English => {
-                format!("Folder · changed {}", format::ago(e.modified, s.now, s.language()))
-            }
-            crate::data::i18n::Language::French => {
-                format!("Dossier · modifié {}", format::ago(e.modified, s.now, s.language()))
-            }
-            crate::data::i18n::Language::Russian => {
-                format!("Папка · изменена {}", format::ago(e.modified, s.now, s.language()))
-            }
-            crate::data::i18n::Language::Chinese => {
-                format!("文件夹 · {}修改", format::ago(e.modified, s.now, s.language()))
-            }
-            crate::data::i18n::Language::Japanese => {
-                format!("フォルダー · {}に変更", format::ago(e.modified, s.now, s.language()))
-            }
-        }
+        say!(s.language(), "screen.folder_changed", ago = format::ago(e.modified, s.now, s.language()))
     } else {
-        crate::data::i18n::text(s.language(), "Folder").to_string()
+        s.language().text("Folder").to_string()
     }
 }
 
@@ -798,7 +735,7 @@ mod tests {
             modified: i as f64,
             ..Entry::default()
         };
-        s.files.listing = Some(Listing {
+        s.files.set_listing(Listing {
             path: String::new(),
             dirs: vec![
                 Entry { name: "USB".into(), path: "USB".into(), ..Entry::default() },
@@ -883,7 +820,10 @@ mod tests {
         assert_eq!(names, vec!["dir Calibration"]);
         assert!(usb_present(&s, &view));
         let mut no_usb = state(3);
-        no_usb.files.listing.as_mut().unwrap().dirs.remove(0);
+        let mut root = no_usb.files.listing.take().unwrap();
+        assert!(usb_present(&no_usb, &view), "the tab stays while the root is read again");
+        root.dirs.remove(0);
+        no_usb.files.set_listing(root);
         assert!(!usb_present(&no_usb, &view), "USB hides with no drive in");
     }
 
@@ -915,14 +855,7 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/prints-tabs-ru.json");
         let (mut s, view) = crate::fixture::load(&path).unwrap();
         s.twelve_hour = true;
-        for language in [
-            Language::English,
-            Language::Russian,
-            Language::Hungarian,
-            Language::Chinese,
-            Language::Japanese,
-            Language::French,
-        ] {
+        for language in Language::ALL {
             s.system.prefs.language = language;
             for state in ["standby", "printing"] {
                 s.printer.merge(&serde_json::json!({"print_stats": {"state": state}}));

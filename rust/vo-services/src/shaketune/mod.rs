@@ -2,6 +2,9 @@
 //! module (`installer/klipper/extras/shaketune.py`), which records a tool's measurements to a capture file and runs
 //! this as a separate low-priority process.
 //!
+//! `vo-services shaketune resonances <capture.vost> <output.csv>` and `raw <capture.vost> <recording> <output.csv>` do the
+//! same for Klipper's own `SHAPER_CALIBRATE` and `TEST_RESONANCES` (`resonances.rs`).
+//!
 //! A port of Shake&Tune (Frix-x/klippain-shaketune, GPL-3.0, Copyright (C) 2024 Félix Boisselier) and of Klipper's
 //! `shaper_calibrate.py` and `shaper_defs.py` (GPL-3.0, Copyright (C) 2020-2024 Dmitry Butyugin), with the fixes
 //! listed in `README.md`, many of them ported from WobbleScope (mjonuschat/wobblescope, GPL-3.0-or-later, by Morton
@@ -14,6 +17,7 @@ mod common;
 pub(crate) mod dsp;
 mod input_shaper;
 mod recording;
+mod resonances;
 mod result;
 mod shaper;
 mod static_freq;
@@ -32,7 +36,8 @@ use vo_common::paths;
 use capture::{Capture, Samples};
 use recording::Faults;
 
-const USAGE: &str = "usage: vo-services shaketune analyze <capture.vost> <result.json>";
+const USAGE: &str = "usage: vo-services shaketune <analyze <capture.vost> <result.json> | resonances <capture.vost> \
+                     <output.csv> | raw <capture.vost> <recording> <output.csv>>";
 
 /// What an analysis found: console lines, the warnings among them, and the result's `data` at full precision.
 #[derive(Debug, Default)]
@@ -138,9 +143,13 @@ pub(crate) fn lower_priority() {
     }
 }
 
-fn analyze(input: &Path, output: &Path) -> Result<(), String> {
+fn open(input: &Path) -> Result<Capture, String> {
     let file = File::open(input).map_err(|e| format!("Can't read the capture {}: {e}", input.display()))?;
-    let mut capture = Capture::open(Box::new(file))?;
+    Capture::open(Box::new(file))
+}
+
+fn analyze(input: &Path, output: &Path) -> Result<(), String> {
+    let mut capture = open(input)?;
     let found = run(&mut capture)?;
     let name = output.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
     let result = result::document(&capture, &name, found);
@@ -151,20 +160,22 @@ fn analyze(input: &Path, output: &Path) -> Result<(), String> {
 }
 
 pub fn main(args: &[String]) -> u8 {
-    match args {
-        [command, input, output] if command == "analyze" => {
-            lower_priority();
-            match analyze(&paths::host(input), &paths::host(output)) {
-                Ok(()) => 0,
-                Err(message) => {
-                    eprintln!("{}", message.replace('\n', " "));
-                    1
-                }
-            }
-        }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    lower_priority();
+    let done = match args[..] {
+        ["analyze", input, output] => analyze(&paths::host(input), &paths::host(output)),
+        ["resonances", input, output] => resonances::csv(&paths::host(input), &paths::host(output)),
+        ["raw", input, recording, output] => resonances::raw(&paths::host(input), recording, &paths::host(output)),
         _ => {
             eprintln!("{USAGE}");
-            2
+            return 2;
+        }
+    };
+    match done {
+        Ok(()) => 0,
+        Err(message) => {
+            eprintln!("{}", message.replace('\n', " "));
+            1
         }
     }
 }

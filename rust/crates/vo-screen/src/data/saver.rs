@@ -6,6 +6,7 @@
 use super::format;
 use super::i18n::Language;
 use super::job::FileMeta;
+use super::schedule::nth;
 use crate::gfx::color::Color;
 use crate::gfx::image::{image_id, Image};
 use serde_json::Value;
@@ -14,6 +15,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
+use vo_common::tz::days_from_civil;
 
 /// The most recent finished prints the Gallery goes through.
 pub const GALLERY_JOBS: usize = 12;
@@ -72,6 +74,21 @@ pub struct Totals {
     pub filament: f64,
 }
 
+/// Seconds printed on each of seven local days, `day` last.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Week {
+    pub day: i64,
+    pub secs: [f64; 7],
+}
+
+impl Week {
+    /// The seven days up to `today`: those since it was read have nothing printed yet.
+    pub fn until(&self, today: i64) -> [f64; 7] {
+        let at = |i: usize| usize::try_from(i as i64 + today - self.day).ok();
+        std::array::from_fn(|i| at(i).and_then(|i| self.secs.get(i)).copied().unwrap_or(0.0))
+    }
+}
+
 /// The lines Rain lets fall and the file they come from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rain {
@@ -88,8 +105,7 @@ pub struct SaverData {
     pub totals: Option<Totals>,
     /// When the first print in the history started.
     pub since: Option<f64>,
-    /// Seconds printed on each of the last seven local days, today last.
-    pub week: Option<[f64; 7]>,
+    pub week: Option<Week>,
     pub rain: Option<Rain>,
     /// Screensavers drawn small for Settings' screensaver page, and smaller for its row on Settings → Screen, while
     /// Settings shows them.
@@ -205,38 +221,20 @@ pub fn first_start(result: &Value) -> Option<f64> {
     result.get("jobs")?.as_array()?.first()?.get("start_time")?.as_f64()
 }
 
-/// Days since 1970-01-01 for a civil date (Howard Hinnant's `days_from_civil`).
-pub fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y } as i64;
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (m as i64 + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
-}
-
 /// The local day an epoch time falls on, as days since 1970-01-01.
 pub fn local_day(epoch: f64) -> i64 {
     let (y, m, d, _, _) = format::local_time(epoch);
-    days_from_civil(y, m, d)
+    days_from_civil(y.into(), m, d)
 }
 
 /// The weekday's letter for a day since 1970-01-01, a Thursday.
 pub fn weekday_letter(day: i64, language: Language) -> &'static str {
-    (match language {
-        Language::Hungarian => ["Cs", "P", "Szo", "V", "H", "K", "Sze"],
-        Language::Chinese => ["四", "五", "六", "日", "一", "二", "三"],
-        Language::Japanese => ["木", "金", "土", "日", "月", "火", "水"],
-        Language::English => ["T", "F", "S", "S", "M", "T", "W"],
-        Language::French => ["J", "V", "S", "D", "L", "M", "M"],
-        Language::Russian => ["Ч", "П", "С", "В", "П", "В", "С"],
-    })[day.rem_euclid(7) as usize]
+    nth(say!(language, "screen.date.weekday_letters"), day.rem_euclid(7) as usize)
 }
 
 /// Seconds printed on each of the seven local days up to `now`'s, today last, from `server.history.list` (each job's
 /// print time counts on the day it started).
-pub fn week(result: &Value, now: f64) -> [f64; 7] {
+pub fn week(result: &Value, now: f64) -> Week {
     let today = local_day(now);
     let mut out = [0.0; 7];
     for j in result.get("jobs").and_then(Value::as_array).into_iter().flatten() {
@@ -246,76 +244,14 @@ pub fn week(result: &Value, now: f64) -> [f64; 7] {
             out[6 - back as usize] += secs.max(0.0);
         }
     }
-    out
+    Week { day: today, secs: out }
 }
 
 /// The month and year an epoch time falls in: "March 2026".
 pub fn month_year(epoch: f64, language: Language) -> String {
-    const ENGLISH: [&str; 12] = [
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
-    ];
-    const RUSSIAN: [&str; 12] = [
-        "января",
-        "февраля",
-        "марта",
-        "апреля",
-        "мая",
-        "июня",
-        "июля",
-        "августа",
-        "сентября",
-        "октября",
-        "ноября",
-        "декабря",
-    ];
-    let (y, m, _, _, _) = format::local_time(epoch);
-    let months = match language {
-        // Chinese writes the month as a number between the year and 月.
-        Language::Chinese => return format!("{y}年{}月", m.clamp(1, 12)),
-        Language::Japanese => return format!("{y}年{}月", m.clamp(1, 12)),
-        Language::Hungarian => [
-            "január",
-            "február",
-            "március",
-            "április",
-            "május",
-            "június",
-            "július",
-            "augusztus",
-            "szeptember",
-            "október",
-            "november",
-            "december",
-        ],
-        Language::English => ENGLISH,
-        Language::French => [
-            "janvier",
-            "février",
-            "mars",
-            "avril",
-            "mai",
-            "juin",
-            "juillet",
-            "août",
-            "septembre",
-            "octobre",
-            "novembre",
-            "décembre",
-        ],
-        Language::Russian => RUSSIAN,
-    };
-    format!("{} {y}", months[(m.clamp(1, 12) - 1) as usize])
+    let (year, month, _, _, _) = format::local_time(epoch);
+    let month = nth(say!(language, "screen.date.month_names"), month.clamp(1, 12) as usize - 1);
+    say!(language, "screen.date.month_year", month = month, year = year)
 }
 
 /// The lines Rain shows from a piece of G-code: moves, the slicer's feature and layer comments, and fan and
@@ -369,17 +305,12 @@ pub fn read_rain(path: &Path, file: &str) -> Option<Rain> {
     (lines.len() >= 20).then(|| Rain { file: file.to_string(), lines })
 }
 
-/// The timelapse picture Moonraker's timelapse wrote for a print, in `dir`, written within [`TIMELAPSE_AFTER`] of the
-/// print's end. The newest such picture wins. Moonraker's timelapse, QIDI's and moonraker-timelapse alike, names it
-/// `timelapse_<file>_<date>.jpg` with the file's whole name (`timelapse_stand.gcode.3mf_20261205_1430.jpg`), beside
-/// the `.mp4`. A picture named for the file without its `.gcode` or `.gcode.3mf` (`timelapse_stand_20261205_1430.jpg`)
-/// is taken too. The date, `%Y%m%d_%H%M` unless set otherwise, holds no dot, which tells `stand.gcode`'s pictures from
-/// `stand_2.gcode`'s.
-pub fn timelapse_picture(dir: &Path, filename: &str, end_time: f64) -> Option<std::path::PathBuf> {
-    timelapse_pictures(dir, &[(filename, end_time)]).pop().flatten()
-}
-
-/// [`timelapse_picture`] for each of `prints` (file name, end time), in order, from one read of `dir`.
+/// The timelapse picture Moonraker's timelapse wrote for each of `prints` (file name, end time), in order, from one read
+/// of `dir`, written within [`TIMELAPSE_AFTER`] of the print's end. The newest such picture wins. Moonraker's timelapse,
+/// QIDI's and moonraker-timelapse alike, names it `timelapse_<file>_<date>.jpg` with the file's whole name
+/// (`timelapse_stand.gcode.3mf_20261205_1430.jpg`), beside the `.mp4`. A picture named for the file without its `.gcode`
+/// or `.gcode.3mf` (`timelapse_stand_20261205_1430.jpg`) is taken too. The date, `%Y%m%d_%H%M` unless set otherwise,
+/// holds no dot, which tells `stand.gcode`'s pictures from `stand_2.gcode`'s.
 pub fn timelapse_pictures(dir: &Path, prints: &[(&str, f64)]) -> Vec<Option<PathBuf>> {
     let names: Vec<(String, String)> = prints
         .iter()
@@ -616,9 +547,16 @@ mod tests {
     }
 
     #[test]
+    fn the_week_moves_on_at_midnight() {
+        let week = Week { day: 100, secs: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0] };
+        assert_eq!(week.until(100), week.secs);
+        assert_eq!(week.until(102), [3.0, 4.0, 5.0, 6.0, 7.0, 0.0, 0.0]);
+        assert_eq!(week.until(200), [0.0; 7]);
+        assert_eq!(week.until(99), [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0], "a clock set back");
+    }
+
+    #[test]
     fn days_and_letters() {
-        assert_eq!(days_from_civil(1970, 1, 1), 0);
-        assert_eq!(days_from_civil(2026, 12, 7), 20794);
         assert_eq!(weekday_letter(0, Language::English), "T");
         assert_eq!(weekday_letter(days_from_civil(2026, 12, 7), Language::English), "M");
         assert_eq!(weekday_letter(days_from_civil(2026, 12, 7), Language::Russian), "П");
@@ -689,6 +627,8 @@ mod tests {
 
     #[test]
     fn a_print_takes_its_timelapse_picture_written_after_it_ended() {
+        let timelapse_picture =
+            |dir: &Path, name: &str, end: f64| timelapse_pictures(dir, &[(name, end)]).pop().flatten();
         let dir = std::env::temp_dir().join(format!("vo-saver-timelapse-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         // A 64 by 36 frame, mid grey.

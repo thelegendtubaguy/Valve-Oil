@@ -420,7 +420,11 @@ fn a_tag_both_knew_is_one_spool_with_what_is_left_on_the_one_used_last() {
 fn two_spools_here_that_are_one_elsewhere_become_one_and_both_numbers_lead_to_it() {
     let mut two: [Printer; 2] = printers("two-here");
     let one = two[0].start(TAG);
-    let other = two[0].start(&[6; 7]);
+    let crimson = Filament {
+        name: Some("Crimson".into()),
+        ..red()
+    };
+    let other = number_of(&two[0].slot(Action::New, None, Some(&[6; 7]), Some(crimson)).unwrap());
     two[0].weigh(one, Some(1000), None);
     two[0].charge(one, 100, 10);
     two[0].charge(other, 20, 50);
@@ -428,7 +432,12 @@ fn two_spools_here_that_are_one_elsewhere_become_one_and_both_numbers_lead_to_it
     two[1].slot(Action::Give, Some(there), Some(&[6; 7]), None);
     two[1].charge(there, 3, 30);
     meet(&mut two);
-    // The one used last stays, as the likeliest to be in a slot.
+    // The one used last stays, as the likeliest to be in a slot, and nothing of the other one's filament.
+    let filaments: String = Connection::open(two[0].store.path())
+        .unwrap()
+        .query_row("SELECT group_concat(name) FROM filament", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(filaments, "Crimson");
     for id in [one, other] {
         let spool = two[0].store.spool(id).unwrap();
         assert_eq!((number_of(&spool), weights(&spool).0), (other, 123.0));

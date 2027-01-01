@@ -96,14 +96,7 @@ pub fn shown(s: &State, view: &View) -> Option<BlankTag> {
 
 /// The card's title.
 pub fn title(label: &str, language: Language) -> String {
-    match language {
-        Language::English => format!("{label}’s spool has a blank tag"),
-        Language::Russian => format!("На катушке {label} пустая метка"),
-        Language::Hungarian => format!("Üres tekercscímke · {label}"),
-        Language::Chinese => format!("{label} 的料盘标签是空白的"),
-        Language::Japanese => format!("{label}のスプールのタグは空です"),
-        Language::French => format!("L’étiquette de la bobine {label} est vierge"),
-    }
+    say!(language, "box.blank_tag.title", slot = label)
 }
 
 const CARD_W: f32 = 600.0;
@@ -166,24 +159,17 @@ pub(super) fn card(
         size: ICON,
         color: t.accent,
     });
-    for line in &title_lines {
-        widgets::text(ui, inner.x + title_x, y, lh(TITLE_SIZE), line, title_style, t.ink);
-        y += lh(TITLE_SIZE);
-    }
+    widgets::lines(ui, (inner.x + title_x, y), lh(TITLE_SIZE), &title_lines, title_style, t.ink);
     y = inner.y + title_h + 12.0;
-    for line in &body {
-        widgets::text(ui, inner.x, y, lh(BODY_SIZE), line, body_style, t.ink_2);
-        y += lh(BODY_SIZE);
-    }
+    widgets::lines(ui, (inner.x, y), lh(BODY_SIZE), &body, body_style, t.ink_2);
     widgets::button_row(ui, Rect::new(inner.x, inner.bottom() - BUTTON_H, inner.w, BUTTON_H), 10.0, buttons);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gfx::color::Theme;
-    use crate::gfx::text::Fonts;
-    use crate::screens::{build, Dialog, Look};
+    use crate::screens::testing::{frame_of, offered_in};
+    use crate::screens::Dialog;
     use serde_json::json;
     use std::path::Path;
 
@@ -192,9 +178,7 @@ mod tests {
     }
 
     fn targets(s: &State, v: &View) -> Vec<Action> {
-        let fonts = Fonts::new();
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-        build(s, &look, v, &fonts, None).hits.into_iter().map(|(_, a)| a).collect()
+        offered_in(s, v)
     }
 
     fn shown_slot(s: &State, v: &View) -> Option<usize> {
@@ -282,9 +266,7 @@ mod tests {
     #[test]
     fn the_rail_and_stop_stay_in_reach() {
         let (s, v) = load("box-blank-tag.json");
-        let fonts = Fonts::new();
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
-        let frame = build(&s, &look, &v, &fonts, None);
+        let frame = frame_of(&s, &v);
         assert_eq!(frame.hit_at(400.0, 100.0), Some(Action::BlankTag(Act::Covered)));
         assert_eq!(frame.hit_at(790.0, 470.0), Some(Action::BlankTag(Act::Covered)));
         assert!(!matches!(frame.hit_at(42.0, 400.0), Some(Action::BlankTag(_))), "the rail");

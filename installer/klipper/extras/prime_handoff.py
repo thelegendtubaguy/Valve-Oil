@@ -30,6 +30,8 @@
 import logging
 import os
 
+from .vo_printer_state import printing
+
 MOVES = ("G0", "G1", "G2", "G3")
 STATE = "_vo_prime_handoff"
 SPEED = 1800
@@ -124,7 +126,6 @@ class PrimeHandoff:
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object("gcode")
         self.gcode_move = None
-        self.print_stats = None
         self.sdcard = None
         self.pending = 0.
         self.in_print = False
@@ -146,17 +147,10 @@ class PrimeHandoff:
 
     def _connect(self):
         self.gcode_move = self.printer.lookup_object("gcode_move")
-        self.print_stats = self.printer.lookup_object("print_stats", None)
         self.sdcard = self.printer.lookup_object("virtual_sdcard", None)
 
     def get_status(self, eventtime):
         return {"pending": self.pending}
-
-    def _printing(self):
-        if self.print_stats is None:
-            return False
-        # print_stats' status also works out the filament used.
-        return self.print_stats.state in ("printing", "paused")
 
     def _move_extruder(self, distance):
         # SAVE/RESTORE_GCODE_STATE keep the G-code E position, so a print in
@@ -178,7 +172,7 @@ class PrimeHandoff:
         """Where the print file being printed first extrudes after the prime
         line, or None."""
         handle = getattr(self.sdcard, "current_file", None)
-        if handle is None or not self._printing():
+        if handle is None or not printing(self.printer):
             return None
         try:
             return first_extrusion(
@@ -236,7 +230,7 @@ class PrimeHandoff:
             return
         self._move_extruder(-length)
         self.pending = length
-        self.in_print = self._printing()
+        self.in_print = printing(self.printer)
         for name in MOVES:
             original = self.gcode.register_command(name, None)
             if original is None:
@@ -250,7 +244,7 @@ class PrimeHandoff:
 
     def _wrap(self, original):
         def move(gcmd):
-            if self.in_print and not self._printing():
+            if self.in_print and not printing(self.printer):
                 self._release()
             elif self._extrudes(gcmd):
                 length = self.pending

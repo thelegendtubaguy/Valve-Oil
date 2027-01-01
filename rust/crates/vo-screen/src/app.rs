@@ -158,8 +158,6 @@ enum Req {
     Print(print_flow::Reply),
     /// An answer to the build plate question, or to the wait for the timelapse.
     Plate(plate::Reply),
-    /// The Box heaters' configured limits.
-    BoxSettings,
     /// Recent console lines.
     GcodeStore,
     /// For Settings, Klipper stopped, and standby.
@@ -224,6 +222,17 @@ pub fn run() -> ExitCode {
     app.renderer.set_scale(scale);
     app.run(rx);
     ExitCode::SUCCESS
+}
+
+/// The print files, or folders, a `notify_filelist_changed` is about: where one is now, and where it was.
+fn changed_prints(params: &Value) -> impl Iterator<Item = &str> {
+    let items = ["item", "source_item"].into_iter().map(|key| &params[0][key]);
+    items.filter(|item| item["root"] == "gcodes").filter_map(|item| item["path"].as_str())
+}
+
+/// Whether `file` is `path` or inside it.
+fn within(file: &str, path: &str) -> bool {
+    file.strip_prefix(path).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// Reads lines from a FIFO (or file) and passes them to the loop, for scripted taps while measuring. A FIFO is read
@@ -325,8 +334,9 @@ pub struct App {
     listing_ready: bool,
     /// The subscription Moonraker has from this screen, once Klipper's objects are subscribed.
     subscribed: Option<Value>,
-    /// The subscription wanted, and what it was worked out from: Move, Calibration, the page's extras, and standby.
-    want: Option<((bool, bool, usize, Option<Asleep>, usize), Value)>,
+    /// The subscription wanted, and what it was worked out from: Move, Calibration, Files' share, the page's extras, and
+    /// standby.
+    want: Option<(([bool; 3], usize, Option<Asleep>, usize), Value)>,
     /// When a subscription that leaves something out was first wanted ([`NARROW_AFTER`]).
     narrow_since: Option<Instant>,
     /// Fluidd's general settings and temperature presets as last read, each its own key.
@@ -360,6 +370,30 @@ pub struct App {
     slot_spool_ids: std::collections::BTreeSet<u64>,
     /// The last list of the library's spools read.
     library_run: u64,
+}
+
+/// Has [`crate::data::printer::Printer::subscription`] take in what the page on show reads.
+fn watch(state: &mut State, view: &View) {
+    let standby = view.standby;
+    let printer = &mut state.printer;
+    // Move is hidden while the bed dries.
+    let control = view.tab == Tab::Control && !crate::data::bed_dry::drying(printer);
+    printer.watch_moves = !standby && view.control.watching_moves(control);
+    printer.watch_share = !standby && view.tab == Tab::Files && state.share.set;
+    printer.watch_calibration =
+        !standby && view.tab == Tab::Settings && view.settings.pane == crate::screens::settings::Pane::Calibration;
+    printer.asleep = standby.then_some(match state.system.prefs.screensaver {
+        crate::data::system::Saver::Logo => Asleep::Status,
+        crate::data::system::Saver::Spools => Asleep::Boxes,
+        _ => Asleep::Readings,
+    });
+}
+
+/// Leaves of a state read from a file what Moonraker would send for the page on show.
+pub(crate) fn as_subscribed(state: &mut State, view: &View) {
+    watch(state, view);
+    print_flow::watch_objects(state, view);
+    state.printer.keep_subscribed();
 }
 
 impl App {
@@ -481,6 +515,7 @@ impl App {
             if self.trim_at.is_some_and(|at| now >= at) {
                 // A screen left behind, or every screen drawn once: what it ran no longer needs to stay mapped.
                 self.trim_at = None;
+                self.renderer.icons.layers.borrow_mut().clear();
                 let kb = self.trim();
                 self.note(format_args!("dropped {kb} kB of the program's pages"));
             }
@@ -765,7 +800,17 @@ impl App {
     }
 
     fn send(&mut self, call: Call) {
+        let saves = call.method == "server.database.post_item";
         self.request(call.method, call.params, Req::Action);
+        if saves {
+            // Settings asked for before this change would put the old value back: asked again instead.
+            let asked = self.pending.len();
+            let settings = |why: &Req| matches!(why, Req::Fluidd | Req::FluiddPresets | Req::Identity | Req::Screen);
+            self.pending.retain(|_, why| !settings(why));
+            if self.pending.len() < asked {
+                self.request_identity();
+            }
+        }
     }
 
     fn handle(&mut self, event: Event) {
@@ -882,12 +927,9 @@ impl App {
         if self.blank_tag_gesture(&g) || self.peers_gesture(&g) || self.hotend_gesture(&g) {
             return;
         }
-        let hit = |hits: &[(Rect, Action)], x: f32, y: f32| {
-            hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, a)| a.clone())
-        };
         match g {
             Gesture::Press(x, y) => {
-                self.pressed = hit(&self.hits, x, y);
+                self.pressed = self.hit_at((x, y)).cloned();
                 self.uninstall_press((x, y));
                 self.print_press();
                 self.plate_press();
@@ -901,23 +943,25 @@ impl App {
                 self.files_drag_end();
             }
             Gesture::Tap(x, y) => {
-                self.pressed = None;
                 self.dirty = true;
-                if self.slide((x, y), (x, y), true) {
-                    return;
-                }
-                if let Some(action) = hit(&self.hits, x, y) {
-                    self.act(action);
+                match self.tapped(x, y) {
+                    Some(Action::Settings(screens::settings::Act::Brightness)) => {
+                        self.slide((x, y), (x, y), true);
+                    }
+                    Some(action) => self.act(action),
+                    None => {}
                 }
             }
             Gesture::Hold(x, y) => {
-                if let Some(action) = hit(&self.hits, x, y) {
+                if let Some(action) =
+                    self.hit_at((x, y)).cloned().filter(|action| self.pressed.as_ref() == Some(action))
+                {
                     self.held(action);
                 }
             }
             Gesture::Drag { from, to } if self.slide(from, to, false) => {}
             Gesture::Drag { from, to } => {
-                if let Some(Action::Control(a)) = hit(&self.hits, from.0, from.1) {
+                if let Some(Action::Control(a)) = self.hit_at(from).cloned() {
                     self.dirty |= control::drag(&mut self.view.control, &self.state, &a, from, to);
                 }
                 self.view.print.cancel_hold = None;
@@ -949,6 +993,21 @@ impl App {
                 self.files_drag_end();
             }
         }
+    }
+
+    /// The topmost target under a finger.
+    fn hit_at(&self, (x, y): (f32, f32)) -> Option<&Action> {
+        crate::ui::frame::hit_at(&self.hits, x, y).map(|(_, action)| action)
+    }
+
+    /// What a tap at (x, y) acts on: what the finger went down on, while it's still there. A page that changed under the
+    /// finger does nothing, so a tap never starts another print or presses another button than the one touched. A switch
+    /// names the state it turns to, so one that the printer turned meanwhile still takes the state the operator asked for.
+    pub(super) fn tapped(&mut self, x: f32, y: f32) -> Option<Action> {
+        let pressed = self.pressed.take()?;
+        let there = self.hit_at((x, y))?;
+        let switch = |a: &Action| format!("{a:?}").replace("true", "false");
+        (*there == pressed || switch(there) == switch(&pressed)).then_some(pressed)
     }
 
     /// The press decides which Box list, strip or backup handle owns a drag.
@@ -1129,27 +1188,15 @@ impl App {
     /// print's Objects page shows it, and while the screen sleeps, only what the sleeping screen reads. More is
     /// subscribed at once; less after [`NARROW_AFTER`], and twice ([`data_printer::narrows`]).
     pub(super) fn subscription_tick(&mut self, now: Instant) {
-        let standby = self.view.standby;
-        let printer = &mut self.state.printer;
-        // Move is hidden while the bed dries.
-        let control = self.view.tab == Tab::Control && !crate::data::bed_dry::drying(printer);
-        printer.watch_moves = !standby && self.view.control.watching_moves(control);
-        printer.watch_calibration = !standby
-            && self.view.tab == Tab::Settings
-            && self.view.settings.pane == crate::screens::settings::Pane::Calibration;
-        printer.asleep = standby.then_some(match self.state.system.prefs.screensaver {
-            crate::data::system::Saver::Logo => Asleep::Status,
-            crate::data::system::Saver::Spools => Asleep::Boxes,
-            _ => Asleep::Readings,
-        });
+        watch(&mut self.state, &self.view);
+        let printer = &self.state.printer;
         let ready = self.state.connected && self.listing && printer.klippy == Klippy::Ready;
         let Some(sent) = self.subscribed.as_ref().filter(|_| ready && !printer.objects.is_empty()) else {
             self.narrow_since = None;
             return;
         };
         let inputs = (
-            printer.watch_moves,
-            printer.watch_calibration,
+            [printer.watch_moves, printer.watch_calibration, printer.watch_share],
             printer.extra.len(),
             printer.asleep,
             printer.objects.len(),
@@ -1204,13 +1251,8 @@ impl App {
                     self.send(commands::tag_format(format));
                 }
                 Effect::HeaterSettings => {
-                    if self.loading.insert("box-settings".into()) {
-                        self.request(
-                            "printer.objects.query",
-                            json!({"objects": {"configfile": ["settings"]}}),
-                            Req::BoxSettings,
-                        );
-                    }
+                    let settings = json!({"objects": {"configfile": ["settings"]}});
+                    self.request("printer.objects.query", settings, Req::Settings);
                 }
                 Effect::SpoolPage => self.spool_page_opened(),
                 Effect::SpoolRows => self.read_slot_spools(true),
@@ -1231,6 +1273,18 @@ impl App {
                 }
                 Effect::BlankTag(slot, tag, call) => self.blank_tag_send(slot, tag, call),
             }
+        }
+    }
+
+    /// Moonraker's active spool, or null for none: its details are read from Spoolman.
+    fn active_spool(&mut self, id: &Value) {
+        match id.as_u64() {
+            Some(id) => self.request(
+                "server.spoolman.proxy",
+                json!({"request_method": "GET", "path": format!("/v1/spool/{id}"), "use_v2_response": true}),
+                Req::Spool,
+            ),
+            None => self.state.spool = None,
         }
     }
 
@@ -1390,9 +1444,11 @@ impl App {
 
     /// Requests in flight are lost with the connection: the marks that stop each being asked twice go with them.
     fn forget_requests(&mut self) {
-        self.loading.retain(|k| !k.starts_with("meta:") && !k.starts_with("spool:") && k != "box-settings");
+        self.loading.retain(|k| !k.starts_with("meta:") && !k.starts_with("spool:"));
         self.state.power_loss.sending = false;
         self.state.box_sent = None;
+        // An answer that Klipper may not have got: its status says whether the question still stands.
+        self.view.blank_tag.sent.clear();
         self.saver_requests_lost();
     }
 
@@ -1566,7 +1622,7 @@ impl App {
                 self.state.printer.unanswered = false;
                 self.listing_ready = self.state.printer.klippy == Klippy::Ready;
                 self.request("printer.gcode.help", Value::Null, Req::Commands);
-                self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History);
+                self.ask_last_print();
                 self.request("server.temperature_store", json!({"include_monitors": false}), Req::TempStore);
                 self.request("printer.objects.query", json!({"objects": {"configfile": ["settings"]}}), Req::Settings);
                 self.after_status();
@@ -1623,14 +1679,7 @@ impl App {
                 self.load_last_thumbnail();
                 self.queue_fetch();
             }
-            Req::SpoolId => match v["spool_id"].as_u64() {
-                Some(id) => self.request(
-                    "server.spoolman.proxy",
-                    json!({"request_method": "GET", "path": format!("/v1/spool/{id}"), "use_v2_response": true}),
-                    Req::Spool,
-                ),
-                None => self.state.spool = None,
-            },
+            Req::SpoolId => self.active_spool(&v["spool_id"]),
             Req::Spool => {
                 self.state.spool = Spool::parse(&v["response"]);
             }
@@ -1724,10 +1773,6 @@ impl App {
             Req::RecordedLayer(job) => self.power_loss_layer(job, Some(&v)),
             Req::PowerLossResume(job) => self.power_loss_resumed(job, None),
             Req::PowerLossDiscard(job) => self.power_loss_discarded(job, Ok(&v)),
-            Req::BoxSettings => {
-                self.loading.remove("box-settings");
-                qbox::take_settings(&mut self.state, &v);
-            }
             Req::GcodeStore => {
                 let lines: Vec<String> = v["gcode_store"]
                     .as_array()
@@ -1798,9 +1843,6 @@ impl App {
                 self.queue_fetch();
             }
             Req::Objects | Req::Subscribe | Req::Resubscribe => self.klippy_lost(),
-            Req::BoxSettings => {
-                self.loading.remove("box-settings");
-            }
             Req::TagWrite(slot, filament, format, after) => {
                 self.tag_ended((slot, filament, format, after), Some(message.to_string()))
             }
@@ -1945,7 +1987,10 @@ impl App {
                     .and_then(PastJob::from_job);
                 match job {
                     Some(job) => self.last_job(Some(job)),
-                    None => self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History),
+                    None => self.ask_last_print(),
+                }
+                if change["action"] == "finished" {
+                    self.saver_stale();
                 }
             }
             "notify_filelist_changed" => {
@@ -1957,15 +2002,10 @@ impl App {
                 }
                 // The last print's file, or a folder it's in, changed: history says again whether it's still there.
                 let last = self.state.last_job.as_ref().map(|j| j.filename.as_str()).unwrap_or("");
-                let touched = ["item", "source_item"].iter().any(|key| {
-                    let item = &params[0][key];
-                    let path = item["path"].as_str().unwrap_or("");
-                    item["root"].as_str() == Some("gcodes")
-                        && !last.is_empty()
-                        && (path.is_empty() || last == path || last.starts_with(&format!("{path}/")))
-                });
+                let touched =
+                    !last.is_empty() && changed_prints(params).any(|path| path.is_empty() || within(last, path));
                 if touched {
-                    self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History);
+                    self.ask_last_print();
                 }
                 // VO UI saved the Image screensaver's picture, or it went.
                 let image = ["item", "source_item"].iter().any(|key| {
@@ -1994,7 +2034,10 @@ impl App {
                     self.spool_page_opened();
                 }
             }
-            "notify_active_spool_set" => self.request("server.spoolman.get_spool_id", Value::Null, Req::SpoolId),
+            "notify_active_spool_set" => {
+                self.dirty = true;
+                self.active_spool(&params[0]["spool_id"]);
+            }
             // A timelapse setting changed in VO UI or Fluidd. Its frames and renders come here too, and change nothing.
             "notify_timelapse_event" => self.dirty |= self.state.timelapse.changed(&params[0]),
             // Console lines, for a failed Box step's error; the next frame shows it.
@@ -2073,13 +2116,8 @@ impl App {
 
     /// Moonraker says a file or a folder changed.
     fn job_file_changed(&mut self, params: &Value) {
-        for key in ["item", "source_item"] {
-            let item = &params[0][key];
-            let Some(path) = item["path"].as_str().filter(|_| item["root"].as_str() == Some("gcodes")) else {
-                continue;
-            };
-            let inside = format!("{path}/");
-            self.job_files_stale(|file| path.is_empty() || file == path || file.starts_with(&inside));
+        for path in changed_prints(params) {
+            self.job_files_stale(|file| path.is_empty() || within(file, path));
         }
     }
 
@@ -2134,16 +2172,24 @@ impl App {
             return;
         }
         self.pictures.insert(name.to_string(), picture.clone());
-        let (tx, name, file) = (self.tx.clone(), name.to_string(), root.join(name));
-        std::thread::Builder::new()
-            .name("thumbnail".into())
-            .stack_size(256 * 1024)
-            .spawn(move || {
-                thumbs::wait_written(&file, &picture.path);
-                let decoded = thumbs::decode_file(&picture.path);
-                let _ = tx.send(Event::Thumb(name, picture, decoded));
-            })
-            .ok();
+        let (name, file) = (name.to_string(), root.join(name));
+        self.spawn("thumbnail", 256, move |tx| {
+            thumbs::wait_written(&file, &picture.path);
+            let decoded = thumbs::decode_file(&picture.path);
+            let _ = tx.send(Event::Thumb(name, picture, decoded));
+        });
+    }
+
+    /// Asks Moonraker for the newest print in its history.
+    fn ask_last_print(&mut self) {
+        self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History);
+    }
+
+    /// Runs `work` on a thread of its own with `stack` KB of stack, handing what it sends to the loop. False when no
+    /// thread could be started.
+    fn spawn(&self, name: &str, stack: usize, work: impl FnOnce(Sender<Event>) + Send + 'static) -> bool {
+        let tx = self.tx.clone();
+        std::thread::Builder::new().name(name.into()).stack_size(stack * 1024).spawn(move || work(tx)).is_ok()
     }
 
     fn load_last_thumbnail(&mut self) {
@@ -2167,17 +2213,12 @@ impl App {
             return;
         }
         self.library_at = Some(Instant::now() + LIBRARY_EVERY);
-        let tx = self.tx.clone();
-        std::thread::Builder::new()
-            .name("filament-db".into())
-            .stack_size(256 * 1024)
-            .spawn(move || {
-                // Streamed from the file: a few fields of each filament are kept.
-                let path = paths::host(crate::data::filaments::DATABASE_PATH);
-                let (read, modified) = crate::data::filaments::read_library(&path);
-                let _ = tx.send(Event::FilamentDb(read, modified));
-            })
-            .ok();
+        self.spawn("filament-db", 256, |tx| {
+            // Streamed from the file: a few fields of each filament are kept.
+            let path = paths::host(crate::data::filaments::DATABASE_PATH);
+            let (read, modified) = crate::data::filaments::read_library(&path);
+            let _ = tx.send(Event::FilamentDb(read, modified));
+        });
     }
 
     /// Reads the filament library again when its copy's modified time isn't the one read, once it has been read.
@@ -2217,6 +2258,94 @@ mod tests {
 
     fn metadata_asked(app: &App) -> usize {
         app.pending.values().filter(|r| matches!(r, Req::Meta(_))).count()
+    }
+
+    #[test]
+    fn a_tap_acts_only_on_what_the_finger_went_down_on() {
+        use crate::screens::plate::PlateAct;
+        use crate::screens::settings::Act;
+        let r = Rect::new(100.0, 100.0, 80.0, 56.0);
+        let tap = |app: &mut App, down: Action, up: Action| {
+            app.hits = vec![(r, down)];
+            app.gesture(Gesture::Press(120.0, 120.0));
+            app.hits = vec![(r, up)];
+            app.gesture(Gesture::Tap(120.0, 120.0));
+        };
+        let mut app = app();
+        tap(&mut app, Action::Tab(Tab::Files), Action::Tab(Tab::Settings));
+        assert_eq!(app.view.tab, Tab::Home, "the page changed under the finger");
+        let start = |id: &str| Action::Plate(PlateAct::Start(id.into()));
+        app.hits = vec![(r, start("1"))];
+        app.gesture(Gesture::Press(120.0, 120.0));
+        app.hits = vec![(r, start("2"))];
+        assert_eq!(app.tapped(120.0, 120.0), None, "another print is next now");
+        app.gesture(Gesture::Tap(120.0, 120.0));
+        assert_eq!(app.view.tab, Tab::Home, "and a tap with nothing pressed does nothing");
+        tap(&mut app, Action::Tab(Tab::Files), Action::Tab(Tab::Files));
+        assert_eq!(app.view.tab, Tab::Files);
+        // A switch that turned meanwhile takes the state asked for.
+        let during = |on| Action::Settings(Act::SleepDuringPrint(on));
+        tap(&mut app, during(true), during(false));
+        assert!(app.state.system.prefs.sleep_during_print);
+        // Cancel that comes up under a held finger isn't held.
+        app.hits = vec![(r, Action::Tune)];
+        app.gesture(Gesture::Press(120.0, 120.0));
+        app.hits = vec![(r, Action::Cancel)];
+        app.gesture(Gesture::Hold(120.0, 120.0));
+        assert_eq!(app.view.print.cancel_hold, None);
+        app.gesture(Gesture::Press(120.0, 120.0));
+        app.gesture(Gesture::Hold(120.0, 120.0));
+        assert!(app.view.print.cancel_hold.is_some());
+    }
+
+    #[test]
+    fn a_settings_read_sent_before_a_change_doesnt_undo_it() {
+        let mut app = app();
+        let asked = |app: &App| -> Vec<u64> {
+            let ids = app.pending.iter().filter(|(_, r)| matches!(r, Req::Screen)).map(|(id, _)| *id);
+            ids.collect()
+        };
+        app.request_identity();
+        let before = asked(&app)[0];
+        app.settings_act(crate::screens::settings::Act::Sleep(30));
+        assert_eq!(app.state.system.prefs.sleep_minutes, 30);
+        app.moonraker(Incoming::Reply { id: before, result: Ok(json!({"value": {"sleep_minutes": 5}})) });
+        assert_eq!(app.state.system.prefs.sleep_minutes, 30, "the old value came after the change");
+        let after = asked(&app);
+        assert!(after.len() == 1 && after[0] != before, "asked again");
+        app.moonraker(Incoming::Reply { id: after[0], result: Ok(json!({"value": {"sleep_minutes": 30}})) });
+        app.pending.clear();
+        app.settings_act(crate::screens::settings::Act::Sleep(10));
+        assert_eq!(asked(&app).len(), 0, "a change with no read on its way asks nothing");
+    }
+
+    #[test]
+    fn the_share_waits_for_what_klipper_runs_now() {
+        let mut app = app();
+        app.state.printer.set_objects(&json!({"objects": ["webhooks", "print_stats", "idle_timeout"]}));
+        let idle = |app: &mut App| {
+            watch(&mut app.state, &app.view);
+            app.state.printer.subscription()["objects"]["idle_timeout"].clone()
+        };
+        app.view.tab = Tab::Files;
+        assert_eq!(idle(&mut app), Value::Null, "no share");
+        app.state.share.set = true;
+        assert_eq!(idle(&mut app), json!(["state"]));
+        app.view.tab = Tab::Home;
+        assert_eq!(idle(&mut app), Value::Null);
+    }
+
+    #[test]
+    fn a_new_active_spool_is_read_with_one_request() {
+        let mut app = app();
+        app.state.place = Some(Place::Spoolman);
+        app.pending.clear();
+        app.notify("notify_active_spool_set", json!([{"spool_id": 7}]));
+        let asked: Vec<bool> = app.pending.values().map(|r| matches!(r, Req::Spool)).collect();
+        assert_eq!(asked, [true]);
+        app.state.spool = Some(Spool { id: 7, ..Spool::default() });
+        app.notify("notify_active_spool_set", json!([{"spool_id": null}]));
+        assert_eq!((app.state.spool.is_none(), app.pending.len()), (true, 1));
     }
 
     #[test]
@@ -2601,9 +2730,8 @@ mod tests {
     fn requests_lost_with_moonraker_are_asked_again() {
         let mut app = app();
         app.loading.insert("meta:part.gcode".into());
-        app.loading.insert("box-settings".into());
         app.moonraker(Incoming::Disconnected);
-        assert!(!app.loading.contains("meta:part.gcode") && !app.loading.contains("box-settings"));
+        assert!(!app.loading.contains("meta:part.gcode"));
     }
 
     #[test]
@@ -2795,10 +2923,10 @@ mod tests {
         if let qbox::Page::Edit(e) = &mut app.view.qbox.page {
             e.same_as_x = 0.0;
         }
-        let picked = box_edit(&app).picked.clone();
+        let picked = box_edit(&app).picked();
         box_drag(&mut app, (300.0, 118.0), (100.0, 130.0));
         assert_eq!(box_edit(&app).same_as_x, 200.0);
-        assert_eq!(box_edit(&app).picked, picked, "a drag picks no slot");
+        assert_eq!(box_edit(&app).picked(), picked, "a drag picks no slot");
         // It stops at the last card, the external spool, with all of it in view.
         assert!(offered(&app, BoxAction::SameAs(crate::data::qbox::EXTERNAL_SLOT)).is_none());
         box_drag(&mut app, (300.0, 118.0), (-3000.0, 118.0));
@@ -2810,23 +2938,23 @@ mod tests {
         // A drag that starts on the rows below scrolls nothing and opens nothing.
         let x = box_edit(&app).same_as_x;
         box_drag(&mut app, (400.0, 250.0), (100.0, 250.0));
-        assert_eq!((box_edit(&app).same_as_x, box_edit(&app).step), (x, None));
-        assert_eq!(box_edit(&app).picked, picked);
+        assert_eq!((box_edit(&app).same_as_x, box_edit(&app).pick.step), (x, None));
+        assert_eq!(box_edit(&app).picked(), picked);
     }
 
     #[test]
     fn box_in_use_drags_sideways_and_the_palette_stays() {
         let mut app = box_app("box-slot-edit-color.json");
-        let color = box_edit(&app).picked.look;
+        let look = box_edit(&app).look;
         box_drag(&mut app, (300.0, 112.0), (100.0, 112.0));
         assert_eq!(box_edit(&app).in_use_x, 200.0);
-        assert_eq!(box_edit(&app).picked.look, color, "a drag picks no color");
+        assert_eq!(box_edit(&app).look, look, "a drag picks no color");
         // A drag over the palette moves nothing.
         let black = offered(&app, BoxAction::Color(crate::gfx::color::Color::hex(0))).unwrap();
         box_drag(&mut app, (400.0, 300.0), (100.0, 200.0));
         assert_eq!(box_edit(&app).in_use_x, 200.0);
         assert_eq!(offered(&app, BoxAction::Color(crate::gfx::color::Color::hex(0))), Some(black));
-        assert_eq!((box_edit(&app).step, box_edit(&app).picked.look), (Some(qbox::Step::Color), color));
+        assert_eq!((box_edit(&app).pick.step, box_edit(&app).look), (Some(qbox::Step::Color), look));
     }
 
     #[test]
@@ -2834,7 +2962,8 @@ mod tests {
         // Every Bambu PLA fits the page.
         let mut app = box_app("box-slot-edit-filament.json");
         app.draw(Instant::now());
-        let wood = offered(&app, BoxAction::Filament("QFZ33".into())).expect("Bambu PLA Wood, the last");
+        let wood = offered(&app, BoxAction::Pick(qbox::edit::PickAct::Filament("QFZ33".into())))
+            .expect("Bambu PLA Wood, the last");
         assert!(wood.bottom() <= 468.0, "{wood:?}");
         // With more than fit, the last one is reached by dragging the list up.
         let db = app.state.filament_db.as_mut().unwrap();
@@ -2851,19 +2980,23 @@ mod tests {
         }
         app.state.offer_filaments();
         app.draw(Instant::now());
-        assert!(offered(&app, BoxAction::Filament("QFZ929".into())).is_none());
-        let picked = box_edit(&app).picked.clone();
+        assert!(offered(&app, BoxAction::Pick(qbox::edit::PickAct::Filament("QFZ929".into()))).is_none());
+        let picked = box_edit(&app).picked();
         box_drag(&mut app, (400.0, 400.0), (400.0, -2000.0));
-        let last = offered(&app, BoxAction::Filament("QFZ929".into())).expect("the last filament, scrolled to");
+        let last = offered(&app, BoxAction::Pick(qbox::edit::PickAct::Filament("QFZ929".into())))
+            .expect("the last filament, scrolled to");
         assert!(last.bottom() <= 472.0 && last.h == 48.0, "{last:?}");
-        assert!(box_edit(&app).list_y > 0.0);
-        assert_eq!(box_edit(&app).picked, picked, "a drag picks no filament");
+        assert!(box_edit(&app).pick.list_y > 0.0);
+        assert_eq!(box_edit(&app).picked(), picked, "a drag picks no filament");
         // The chips scrolled under the label can't be tapped there.
-        assert!(app.hits.iter().all(|(r, a)| !matches!(a, Action::Box(BoxAction::Filament(_))) || r.y >= 86.0));
+        assert!(app
+            .hits
+            .iter()
+            .all(|(r, a)| !matches!(a, Action::Box(BoxAction::Pick(qbox::edit::PickAct::Filament(_)))) || r.y >= 86.0));
         // A sideways drag on the list leaves it where it is.
-        let y = box_edit(&app).list_y;
+        let y = box_edit(&app).pick.list_y;
         box_drag(&mut app, (400.0, 300.0), (100.0, 300.0));
-        assert_eq!(box_edit(&app).list_y, y);
+        assert_eq!(box_edit(&app).pick.list_y, y);
     }
 
     pub(super) fn spool_app(fixture: &str) -> App {

@@ -23,10 +23,12 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
+use vo_common::{lock, pyjson};
 
 fn log(message: &str) {
     println!("vo_qidi_files: {message}");
@@ -196,41 +198,6 @@ fn grams(value: Option<&str>) -> String {
     }
 }
 
-/// Python's "%f".
-fn percent_f(value: f64) -> String {
-    if value.is_nan() {
-        return "nan".into();
-    }
-    if value.is_infinite() {
-        return if value > 0.0 { "inf" } else { "-inf" }.into();
-    }
-    format!("{value:.6}")
-}
-
-/// Python's str() of a JSON value.
-fn python_str(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        Value::Bool(true) => "True".into(),
-        Value::Bool(false) => "False".into(),
-        Value::Null => "None".into(),
-        Value::Number(number) if number.is_f64() => vo_common::pyjson::float_repr(number.as_f64().unwrap_or(0.0)),
-        other => other.to_string(),
-    }
-}
-
-/// Python's truth of a JSON value.
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64() != Some(0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(items) => !items.is_empty(),
-    }
-}
-
 struct Plate {
     bed_type: String,
     colours: Vec<String>,
@@ -325,30 +292,6 @@ pub(crate) mod zip {
         let mut buffer = vec![0u8; length];
         file.read_exact(&mut buffer).map_err(|_| bad("Truncated file header"))?;
         Ok(buffer)
-    }
-
-    fn crc32(bytes: &[u8]) -> u32 {
-        static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
-        let table = TABLE.get_or_init(|| {
-            let mut table = [0u32; 256];
-            for (index, slot) in table.iter_mut().enumerate() {
-                let mut value = index as u32;
-                for _ in 0..8 {
-                    value = if value & 1 != 0 {
-                        0xEDB8_8320 ^ (value >> 1)
-                    } else {
-                        value >> 1
-                    };
-                }
-                *slot = value;
-            }
-            table
-        });
-        let mut crc = !0u32;
-        for byte in bytes {
-            crc = table[((crc ^ u32::from(*byte)) & 0xff) as usize] ^ (crc >> 8);
-        }
-        !crc
     }
 
     fn decode_name(raw: &[u8], flags: u16) -> String {
@@ -515,18 +458,10 @@ pub(crate) mod zip {
                     .map_err(|error| format!("Error -3 while decompressing data: {error:?}"))?,
                 other => return Err(format!("compression type {other}")),
             };
-            if crc32(&content) != crc {
+            if crc32fast::hash(&content) != crc {
                 return Err(format!("Bad CRC-32 for file '{name}'"));
             }
             Ok(content)
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        #[test]
-        fn crc32_is_zips() {
-            assert_eq!(super::crc32(b"123456789"), 0xCBF4_3926);
         }
     }
 }
@@ -602,10 +537,10 @@ fn read_3mf(
         let filaments: Vec<_> = xml_children(plate, "filament").collect();
         let nozzle = match nozzle {
             None => String::new(),
-            Some(Value::Number(value)) => percent_f(value.as_f64().unwrap_or(0.0)),
-            Some(Value::Bool(flag)) => percent_f(f64::from(u8::from(flag))),
+            Some(Value::Number(value)) => pyjson::percent_f(value.as_f64().unwrap_or(0.0)),
+            Some(Value::Bool(flag)) => pyjson::percent_f(f64::from(u8::from(flag))),
             Some(Value::String(text)) => match parse_float(&text) {
-                Some(value) => percent_f(value),
+                Some(value) => pyjson::percent_f(value),
                 None => return Err(format!("could not convert string to float: '{text}'")),
             },
             Some(other) => return Err(format!("float() argument must be a string or a number, not {other}")),
@@ -613,8 +548,8 @@ fn read_3mf(
         plates.push(Plate {
             bed_type: details
                 .get("bed_type")
-                .filter(|value| truthy(value))
-                .map(python_str)
+                .filter(|value| pyjson::truthy(value))
+                .map(pyjson::text)
                 .unwrap_or_default(),
             colours: filaments
                 .iter()
@@ -807,12 +742,17 @@ struct Cache {
 struct Snapshot {
     created: Instant,
     root: PathBuf,
+    /// [`Files::changes`] before the files were looked at.
+    changes: u64,
     stats: Value,
 }
 
 #[derive(Default)]
 pub struct Files {
     cache: Mutex<Cache>,
+    /// Counts the changes Moonraker reported. Kept beside the cache, which is held through a whole scan, so taking one
+    /// never waits for that.
+    changes: AtomicU64,
 }
 
 fn stamp(metadata: &std::fs::Metadata) -> (i64, u64) {
@@ -848,15 +788,11 @@ impl Files {
         cache.files.retain(|path, _| seen.contains(path));
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Cache> {
-        self.cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     fn snapshot<'a>(&self, cache: &'a mut Cache, printer_data: &Path) -> &'a Snapshot {
-        let current = cache
-            .snapshot
-            .as_ref()
-            .is_some_and(|snapshot| snapshot.root == printer_data && snapshot.created.elapsed() < SNAPSHOT_TTL);
+        let changes = self.changes.load(Ordering::SeqCst);
+        let current = cache.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.root == printer_data && snapshot.changes == changes && snapshot.created.elapsed() < SNAPSHOT_TTL
+        });
         if !current {
             self.scan(cache, printer_data);
             let mut types: Vec<(String, i64)> = Vec::new();
@@ -884,6 +820,7 @@ impl Files {
             cache.snapshot = Some(Snapshot {
                 created: Instant::now(),
                 root: printer_data.to_path_buf(),
+                changes,
                 stats,
             });
         }
@@ -891,18 +828,18 @@ impl Files {
     }
 
     pub fn invalidate(&self) {
-        self.lock().snapshot = None;
+        self.changes.fetch_add(1, Ordering::SeqCst);
     }
 
     pub fn list(&self, printer_data: &Path) -> Value {
-        let mut cache = self.lock();
+        let mut cache = lock(&self.cache);
         self.snapshot(&mut cache, printer_data);
         Value::Array(cache.files.values().map(|(_, entry)| entry.clone()).collect())
     }
 
     /// The app's statistics over its file list: plate 1's time and weight only, .cache copies included.
     pub fn stats(&self, printer_data: &Path) -> Value {
-        let mut cache = self.lock();
+        let mut cache = lock(&self.cache);
         self.snapshot(&mut cache, printer_data).stats.clone()
     }
 
@@ -910,7 +847,7 @@ impl Files {
     pub fn filament_list(&self, printer_data: &Path) -> Value {
         let path = printer_data.join(FILAMENT_LIST);
         let key = std::fs::metadata(&path).ok().map(|metadata| stamp(&metadata));
-        let mut cache = self.lock();
+        let mut cache = lock(&self.cache);
         if let Some((known, value)) = &cache.filaments {
             if *known == key {
                 return value.clone();
@@ -1087,6 +1024,26 @@ mod tests {
             1002,
             "unnotified changes expire"
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_change_is_taken_during_a_scan() {
+        let root = test_data();
+        let files = Arc::new(Files::default());
+        assert_eq!(files.list(&root), json!([]));
+        // Held, as it is through a scan.
+        let scan = lock(&files.cache);
+        let (taken, change) = std::sync::mpsc::channel();
+        let invalidating = Arc::clone(&files);
+        thread::spawn(move || {
+            invalidating.invalidate();
+            let _ = taken.send(());
+        });
+        change.recv_timeout(Duration::from_secs(5)).unwrap();
+        drop(scan);
+        std::fs::write(root.join("gcodes/new.gcode"), "").unwrap();
+        assert_eq!(files.list(&root).as_array().unwrap().len(), 1);
         std::fs::remove_dir_all(root).unwrap();
     }
 

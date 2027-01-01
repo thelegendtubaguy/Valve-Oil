@@ -73,7 +73,7 @@ class Status(StatusCase):
         details = self.details("Valve Oil: not installed", "Firmware manifest: unreadable", "Boards running: unknown",
                                "USB Boxes in box.cfg: no box.cfg", f"Kernel: {kernel()}", "Auto-updates: off",
                                "Time zone: Etc/UTC", "Clock: 24-hour, from the time zone (no country)",
-                               "Klipper: QIDI's", "zram: on")
+                               "Klipper: QIDI's", "Moonraker: QIDI's", "zram: on")
         query = urllib.parse.urlencode({"template": "bug-report.yml", "printer_details": details},
                                        quote_via=urllib.parse.quote)
         return {
@@ -602,7 +602,7 @@ class Status(StatusCase):
             "Boards running: MCU 02.01.01.12-valve-oil.1, THR 02.02.01.08-valve-oil.1, BOX1 02.03.01.21-valve-oil.5",
             "USB Boxes in box.cfg: 2",
             f"Kernel: {kernel()}", "Auto-updates: off", "Time zone: Etc/UTC",
-            "Clock: 24-hour, from the time zone (no country)", "Klipper: QIDI's", "zram: on"))
+            "Clock: 24-hour, from the time zone (no country)", "Klipper: QIDI's", "Moonraker: QIDI's", "zram: on"))
         self.assertNotIn("logs", query)
         # Neither a same-version candidate nor another version can claim to be installed.
         metadata.write_text('package_version: "26.11.11.3"\nchannel: "dev"\ngit_short_sha: "deadbee"\n')
@@ -893,6 +893,28 @@ class StatusTimers(StatusCase):
 class StatusClockReads(StatusCase):
     # Moonraker's value is due to be read again 0.6 s after the last read, instead of 30 s.
     time_scale = 0.02
+
+    def test_a_clock_moonraker_saves_late_still_follows_the_zone(self) -> None:
+        # The service waits 3 s for the write, and Moonraker saves it all the same.
+        fluidd = self.fluidd_time_format()
+        save = self.moonraker.routes["POST /server/database/item"]
+
+        def late(body: bytes):
+            answer = save(body)
+            time.sleep(4)
+            return answer
+
+        self.moonraker.routes["POST /server/database/item"] = late
+        self.start()
+        self.post("/api/time-zone", {"zone": "America/Chicago"})
+        self.get("/api/clock")
+        self.assertEqual(fluidd["value"], "hours12")
+        # Each look at the clock settles it once a read is due.
+        self.wait_until(lambda: self.get("/api/clock")[0] == 200 and
+                        json.loads(self.printer.read(CLOCK_RECORD)) == {"follows": True, "wrote": "hours12"},
+                        "the late write taken for the service's own", timeout=10)
+        self.assertEqual(self.get("/api/clock")[1]["clock"],
+                         {"hours": 12, "follows_zone": True, "country": "US", "zone_hours": 12})
 
     def test_an_unchanged_moonraker_database_isnt_read_again(self) -> None:
         fluidd = self.fluidd_time_format()

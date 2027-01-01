@@ -3,6 +3,7 @@
 //! a screen can be drawn from a state loaded from a file (`vo-screen render`).
 
 use super::filaments::Filament;
+use super::i18n::Language;
 use super::job::{split_key, FileMeta, PastJob};
 use super::printer::Printer;
 use crate::gfx::color::Color;
@@ -221,7 +222,7 @@ impl State {
         super::spoolman::slot_spools(&self.printer, self.place?)
     }
 
-    pub fn language(&self) -> crate::data::i18n::Language {
+    pub fn language(&self) -> Language {
         self.system.prefs.language
     }
 

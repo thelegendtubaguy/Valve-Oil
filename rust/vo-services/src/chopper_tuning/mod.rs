@@ -21,43 +21,6 @@ mod verify;
 #[cfg(test)]
 mod reference;
 
-use vo_common::paths;
-
-use crate::phase_correction::write_atomic;
-use session::Outcome;
-
-const USAGE: &str = "usage: vo-services chopper-tuning start <session-dir> | next <session-dir> <capture>";
-
-fn finish(outcome: Outcome) -> u8 {
-    match outcome {
-        Outcome::Action(action) => {
-            println!("{}", serde_json::to_string(&action).unwrap_or_default());
-            0
-        }
-        Outcome::Fatal(message) => {
-            eprintln!("{}", message.replace('\n', " "));
-            1
-        }
-    }
-}
-
 pub fn main(args: &[String]) -> u8 {
-    let (dir, capture) = match args {
-        [command, dir] if command == "start" => (dir, None),
-        [command, dir, capture] if command == "next" => (dir, Some(capture)),
-        _ => {
-            eprintln!("{USAGE}");
-            return 2;
-        }
-    };
-    crate::shaketune::lower_priority();
-    let dir = paths::host(dir);
-    if !dir.is_dir() {
-        eprintln!("The session folder {} doesn't exist.", dir.display());
-        return 1;
-    }
-    finish(match capture {
-        None => session::start(&dir),
-        Some(capture) => session::next(&dir, &paths::host(capture)),
-    })
+    crate::tuning::main(args, "chopper-tuning", session::start, session::next)
 }

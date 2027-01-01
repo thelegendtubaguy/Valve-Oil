@@ -4,7 +4,7 @@
 
 use super::{App, Event};
 use crate::data::files::decode_png;
-use crate::data::i18n::{text, Language};
+use crate::data::i18n::Language;
 use crate::data::other_queues::{self, OtherQueue, Picture};
 use crate::data::peers::{self, Answer, Kind, Peers, Question};
 use crate::data::status_service;
@@ -104,11 +104,7 @@ pub(super) fn picture(key: &Picture) -> Option<Image> {
 impl App {
     /// Runs `ask` off the drawing thread. Without a thread the reply says the service can't be reached.
     pub(super) fn peers_thread(&mut self, ask: impl FnOnce() -> Reply + Send + 'static, failed: Reply) {
-        let tx = self.tx.clone();
-        let started = std::thread::Builder::new().name("peers-call".into()).stack_size(256 * 1024).spawn(move || {
-            let _ = tx.send(Event::PeersReply(ask()));
-        });
-        if started.is_err() {
+        if !self.spawn("peers-call", 256, |tx| drop(tx.send(Event::PeersReply(ask())))) {
             self.peers_reply(failed);
         }
     }
@@ -230,8 +226,7 @@ impl App {
         if !shown(&self.state, &self.view).is_some_and(|s| s.area().contains(at.0, at.1)) {
             return false;
         }
-        let hit = self.hits.iter().rev().find(|(r, _)| r.contains(at.0, at.1)).map(|(_, a)| a.clone());
-        let hit = hit.filter(|a| matches!(a, Action::Peers(_) | Action::DismissToast));
+        let hit = self.hit_at(at).filter(|a| matches!(a, Action::Peers(_) | Action::DismissToast)).cloned();
         self.view.print.cancel_hold = None;
         self.dirty = true;
         match g {
@@ -390,7 +385,7 @@ impl App {
         let taken = |q: &Question| q.name.to_lowercase() == name.to_lowercase();
         let taken = self.view.settings.peers.iter().filter_map(|p| p.same.as_ref()?.opened()).any(taken);
         if name.is_empty() || taken {
-            let why = text(self.state.language(), "Another name is needed.").to_string();
+            let why = self.state.language().text("Another name is needed.").to_string();
             if let Some(edit) = self.view.settings.edit.as_mut() {
                 edit.message = why;
             }
@@ -426,7 +421,7 @@ impl App {
     /// Why the service refused, or that it isn't there.
     fn peers_why(&self, why: String) -> String {
         if why.is_empty() {
-            text(self.state.language(), UNAVAILABLE).into()
+            self.state.language().text(UNAVAILABLE).into()
         } else {
             why
         }
@@ -523,14 +518,7 @@ impl App {
 }
 
 fn paired_with(name: &str, language: Language) -> String {
-    match language {
-        Language::English => format!("Paired with {name}"),
-        Language::French => format!("Associée à {name}"),
-        Language::Hungarian => format!("Párosítva: {name}"),
-        Language::Russian => format!("Связан с {name}"),
-        Language::Chinese => format!("已与 {name} 配对"),
-        Language::Japanese => format!("{name} とペアリングしました"),
-    }
+    say!(language, "printers.pairing.paired", name = name)
 }
 
 #[cfg(test)]

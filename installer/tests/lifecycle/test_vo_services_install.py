@@ -145,7 +145,7 @@ class MovedServiceTests:
     service: Moved
 
     def setUp(self) -> None:
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         self.root = fake_system_root()
         self.env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
         self.env[SYSTEM_ROOT_ENV] = str(self.root)
@@ -405,7 +405,7 @@ class VoScreenProgramTests(unittest.TestCase):
     in place, and a new program restarts it as the touchscreen app chosen."""
 
     def setUp(self) -> None:
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         self.root = fake_system_root(include_qidiclient=True)
         self.env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
         self.env[SYSTEM_ROOT_ENV] = str(self.root)
@@ -497,7 +497,7 @@ class AppDutyTests(unittest.TestCase):
     off, and the Box monitor, beside the block of QIDI's servers."""
 
     def setUp(self) -> None:
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         self.root = fake_system_root()
         self.env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
         self.env[SYSTEM_ROOT_ENV] = str(self.root)
@@ -588,7 +588,7 @@ class SocketUnitCase:
     OPERATIONS: tuple[str, ...]
 
     def setUp(self) -> None:
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         self.root = fake_system_root()
         self.env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
         self.env[SYSTEM_ROOT_ENV] = str(self.root)
@@ -705,7 +705,7 @@ class ServiceUnitCase:
     OPERATIONS: tuple[str, ...]
 
     def setUp(self) -> None:
-        printer_root = copy_base_runtime(homing_patched=True)
+        printer_root = copy_base_runtime()
         self.root = fake_system_root()
         self.env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
         self.env[SYSTEM_ROOT_ENV] = str(self.root)

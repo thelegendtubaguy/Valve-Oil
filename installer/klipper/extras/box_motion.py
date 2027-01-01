@@ -56,6 +56,8 @@ from .vo_box_motion_feed import BoxFeed
 from .vo_box_motion_insert import InsertMotion
 from .vo_box_motion_load import LoadFlows
 from .vo_box_motion_print import PrintFlows
+from .vo_printer_state import (print_active, print_state, paused,
+                               saved_variables, slot_label, slot_number)
 
 PROFILE_SECTION = "gcode_macro _vo_printer"
 ACCEL_UNIT = "mm/s²"
@@ -166,11 +168,6 @@ RELEASE_MARGIN = 0.25
 # long after its full length the sensor may still say so, s.
 PULL_POLL = 0.010
 PULL_SETTLE = 0.100
-
-
-def slot_label(slot):
-    """Name a slot the way the QIDI Box card does, so slot 5 is 2B."""
-    return "%d%s" % (slot // 4 + 1, "ABCD"[slot % 4])
 
 
 def _whole(value):
@@ -997,6 +994,15 @@ class SlotMotion:
         logging.info("vo_box_motion: %s ungeared from the extruder",
                      slot_label(slot))
 
+    def switch_off(self, slot):
+        """Switch off SLOT's motor, which the extruder's moves switched on
+        while it was geared. A Valve Oil move leaves it as it found it."""
+        enable = self.printer.lookup_object("stepper_enable").lookup_enable(
+            self.hardware.stepper(slot).get_name())
+        if enable.is_motor_enabled():
+            enable.motor_disable(self.printer.lookup_object(
+                "toolhead").get_last_move_time())
+
 
 class SlotMover:
     """A timed slot move, on Valve Oil's own motion queue run from a timer,
@@ -1191,14 +1197,9 @@ TOOL_CHANGE_FLOW = 13
 # before the external spool's.
 PURGE_FLOW, PURGE_LOAD_FLOW, PURGE_EXTERNAL_FLOW = 14, 15, 16
 PRINTING = ("printing", "paused")
-
-
-def slot_number(value):
-    """QIDI's saved slot name ("slot5", "slot16") as its number, or None."""
-    if isinstance(value, str) and value.startswith("slot") \
-            and value[4:].isdigit():
-        return int(value[4:])
-    return None
+# How long a failed load or unload may leave the nozzle hot with no print, and
+# how soon to look again when a command runs at the end of that, s.
+HEAT_LEFT, HEAT_LEFT_AGAIN = 300., 10.
 
 
 def flow_for(action, slot, toolhead, hub, loaded):
@@ -1281,7 +1282,8 @@ class FlowEngine:
     vo_box_motion's task. A step is a method taking the Flow, returning True
     to go on. A step that returns False, or raises, pauses the flow on that
     step with the hotend target as it is; FLOW_RETRY runs the step again and
-    FLOW_STOP ends the flow. A flow runs inside the G-code command that
+    FLOW_STOP ends the flow. With no print, heat the flow left on goes off
+    after HEAT_LEFT. A flow runs inside the G-code command that
     started it, so its steps run G-code with run_script_from_command; a timer
     that needs one sends its command with gcode.run_script. Klipper shutting
     down or restarting drops the flow, so it never resumes after a restart,
@@ -1312,6 +1314,14 @@ class FlowEngine:
         self.task = dict(IDLE_TASK)
         # Between TOOL_CHANGE_START and TOOL_CHANGE_END of a print.
         self.tool_change = False
+        # How many times the nozzle's target was set, by anything, and what
+        # that was when a flow last set it. Any set since makes the heat
+        # someone else's.
+        self.nozzle_sets, self.flow_sets = 0, None
+        # vo-actor: HEAT_LEFT seconds after a failed load or unload; turns the
+        # nozzle off if the heat is still the flow's, with no print, flow, or
+        # command running.
+        self.heat_timer = self.reactor.register_timer(self._check_heat_left)
         self.printer.register_event_handler("klippy:shutdown", self._shutdown)
         self.printer.register_event_handler(
             "print_stats:printer_stats_changed", self._clear_pause_error)
@@ -1426,23 +1436,14 @@ class FlowEngine:
                          "started" if value else "ended")
 
     def print_state(self):
-        """print_stats' state, or None without print_stats."""
-        print_stats = self.printer.lookup_object("print_stats", None)
-        if print_stats is None:
-            return None
-        state = getattr(print_stats, "state", None)
-        if isinstance(state, str):
-            return state
-        return print_stats.get_status(self.reactor.monotonic()).get("state")
+        return print_state(self.printer)
 
     def printing(self):
         """Whether a print is running or paused."""
         return self.print_state() in PRINTING
 
     def print_paused(self):
-        # print_stats says "printing" until a pause's last move ends.
-        return bool(getattr(self.printer.lookup_object("pause_resume", None),
-                            "is_paused", False))
+        return paused(self.printer)
 
     def print_running(self):
         return self.print_state() == "printing" and not self.print_paused()
@@ -1487,7 +1488,7 @@ class FlowEngine:
         self.printer.lookup_object("toolhead").wait_moves()
 
     def variables(self):
-        return self.box._variables()
+        return saved_variables(self.printer)
 
     def save(self, name, value):
         """Save NAME as Klipper's SAVE_VARIABLE does (design D9: slotN,
@@ -1604,8 +1605,69 @@ class FlowEngine:
         if STOP_ENDPOINT in endpoints:
             endpoints[STOP_ENDPOINT] = lambda web_request: self.stop()
 
+    # ------------------------------------------- a failed flow's heat
+    def count_nozzle_sets(self):
+        """At klippy:ready, count each time the nozzle's target is set."""
+        extruder = self.printer.lookup_object("extruder", None)
+        if extruder is None:
+            return
+        heater = extruder.get_heater()
+        original = heater.set_temp
+
+        def set_temp(degrees):
+            self.nozzle_sets += 1
+            return original(degrees)
+        heater.set_temp = set_temp
+
+    def flow_heated(self):
+        """A command heated the nozzle for the flow it runs next."""
+        self.flow_sets = self.nozzle_sets
+
+    def load_failed(self):
+        """A load or unload failed. Heat a flow left on goes off HEAT_LEFT
+        from now."""
+        if self._is_heat_left():
+            self.reactor.update_timer(
+                self.heat_timer, self.reactor.monotonic() + HEAT_LEFT)
+
+    def _is_heat_left(self):
+        """Whether the nozzle heats only because a flow left it on, with no
+        print and no flow that runs or waits for filament."""
+        flow = self.flow
+        return self.flow_sets == self.nozzle_sets \
+            and self.hotend_target() > 0. \
+            and (flow is None or flow.paused and not flow.waiting) \
+            and not print_active(self.printer) and not self.print_paused()
+
+    def _check_heat_left(self, eventtime):
+        if self.printer.is_shutdown() or not self._is_heat_left():
+            return self.reactor.NEVER
+        if self.gcode.get_mutex().test():
+            # A command runs, which may be using the heat or about to set it.
+            return eventtime + HEAT_LEFT_AGAIN
+        # Not set_temperature(), which reaches into the toolhead's queue.
+        self.printer.lookup_object("extruder").get_heater().set_temp(0.)
+        logging.info("vo_box_motion: nozzle off %.0f s after a failed flow",
+                     HEAT_LEFT)
+        self.gcode.respond_info(
+            "The nozzle turned off, %d minutes after a filament load or "
+            "unload failed. Retry heats it again when it needs to."
+            % (HEAT_LEFT // 60,))
+        return self.reactor.NEVER
+
     # ------------------------------------------------------------ running
     def _run(self, flow):
+        before = self.nozzle_sets
+        self.reactor.update_timer(self.heat_timer, self.reactor.NEVER)
+        try:
+            return self._run_scoped(flow)
+        finally:
+            if self.nozzle_sets != before:
+                self.flow_heated()
+            if self.flow is flow and flow.paused:
+                self.load_failed()
+
+    def _run_scoped(self, flow):
         if flow.scope is None:
             return self._steps(flow)
         try:
@@ -2054,6 +2116,7 @@ class BoxMotion:
         slots = self.motion.hardware.find()
         self.takeover.take_over()
         self.engine.take_stop_endpoint()
+        self.engine.count_nozzle_sets()
         self.resume = self.gcode.register_command("RESUME", None)
         if self.resume is not None:
             self.gcode.register_command(
@@ -2062,7 +2125,7 @@ class BoxMotion:
         self._status_cache = None
         logging.info("vo_box_motion: %d QIDI Box slots", len(slots))
         if slots:
-            self._report(self.settings.status(self._variables(),
+            self._report(self.settings.status(saved_variables(self.printer),
                                               sorted(slots))["problems"])
 
     def cmd_RESUME(self, gcmd):
@@ -2071,13 +2134,6 @@ class BoxMotion:
         return self.resume(gcmd)
 
     # ------------------------------------------------------------- settings
-    def _raw_variables(self):
-        return getattr(self.printer.lookup_object("save_variables", None),
-                       "allVariables", None)
-
-    def _variables(self):
-        return self._raw_variables() or {}
-
     def _slots(self):
         return sorted(self.motion.hardware.slots)
 
@@ -2091,7 +2147,8 @@ class BoxMotion:
     def values(self, slot=None):
         """{key: value} SLOT's next moves use, or all slots' without SLOT.
         An invalid saved value is reported on the console once."""
-        values, problems = self.settings.resolve(self._variables(), slot)
+        values, problems = self.settings.resolve(
+            saved_variables(self.printer), slot)
         self._report(problems)
         return values
 
@@ -2102,14 +2159,14 @@ class BoxMotion:
     def behind_hub(self, slot):
         """How far behind the hub SLOT's filament may go, or None if nothing
         measured it."""
-        return self.settings.behind_hub(self._variables(), slot)
+        return self.settings.behind_hub(saved_variables(self.printer), slot)
 
     def measure(self, kind, slot, distance):
         """Save a PUSH, PULL, or RUN distance of SLOT's. An error is only
         logged, since the flow that measured it goes on either way."""
         try:
-            measured = self.settings.with_distance(self._variables(), kind,
-                                                   slot, distance)
+            measured = self.settings.with_distance(
+                saved_variables(self.printer), kind, slot, distance)
             if measured is None:
                 return
             self.recorder.mark("measured", what=kind, mm=round(distance, 1))
@@ -2129,10 +2186,10 @@ class BoxMotion:
     def get_status(self, eventtime=None):
         # SAVE_VARIABLE replaces allVariables on every save, so an unchanged
         # dict object means unchanged settings.
-        raw = self._raw_variables()
+        raw = saved_variables(self.printer)
         cache = self._status_cache
         if cache is None or cache[0] is not raw:
-            status = self.settings.status(raw or {}, self._slots())
+            status = self.settings.status(raw, self._slots())
             cache = self._status_cache = (raw, status)
         # Busy while a Valve Oil slot move runs outside a flow's steps, such
         # as a jog, a spool turn, an insert's grab or run to the hub, a tag
@@ -2163,7 +2220,7 @@ class BoxMotion:
                              "are %s" % (", ".join(unknown), ", ".join(
                                  key.upper() for key in FIELDS)))
         slot = self._slot_param(gcmd) if "SLOT" in params else None
-        variables = self._variables()
+        variables = saved_variables(self.printer)
         changes = {}
         if gcmd.get_int("RESET", 0, minval=0, maxval=1):
             if variables.get(MEASURED) is not None:
@@ -2233,7 +2290,7 @@ class BoxMotion:
             {"VARIABLE": name, "VALUE": repr(value)}))
 
     def _describe(self, slot):
-        variables = self._variables()
+        variables = saved_variables(self.printer)
         settings = self.settings
         values, problems = settings.resolve(variables, slot)
         measured = {} if slot is None else settings.measured(variables, slot)

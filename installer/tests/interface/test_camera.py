@@ -32,6 +32,11 @@ SCALE = 0.05
 MIDDLE = {"factor": 2, "x": 0.5, "y": 0.5}
 
 
+def clock() -> float:
+    """The clock ustreamer's grab times are in."""
+    return time.clock_gettime(time.CLOCK_MONOTONIC)
+
+
 def size(picture: bytes) -> tuple[int, int]:
     """A JPEG's width and height, from its frame header."""
     at = picture.index(b"\xff\xc0")
@@ -39,10 +44,17 @@ def size(picture: bytes) -> tuple[int, int]:
 
 
 class Streamer:
-    """ustreamer's stream and snapshot, 50 frames a second."""
+    """ustreamer's stream and snapshot, 50 frames a second. With `slow`, it captures as with --slowdown: about a frame a
+    second, and every frame from `wakes_after` a client's start. A new client gets the last frame captured first."""
 
     def __init__(self) -> None:
         self.up = True
+        self.slow = False
+        self.wakes_after = 0.1
+        self.behind = 0.7  # how old the last frame is while it sleeps
+        self.headers = True  # say when each frame was captured
+        self.awake_since: float | None = None
+        self.taken: list[float] = []  # when the frames sent with extra_headers were captured
         self.streams = 0  # open now
         self.asked: list[str] = []
         streamer = self
@@ -65,10 +77,18 @@ class Streamer:
                 self.send_header("Content-Type", "multipart/x-mixed-replace;boundary=boundarydonotcross")
                 self.end_headers()
                 streamer.streams += 1
+                if streamer.streams == 1:
+                    streamer.awake_since = clock()
+                picture = b"" if "zero_data=1" in self.path else PICTURE
                 try:
                     while streamer.up:
-                        self.wfile.write(b"--boundarydonotcross\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n"
-                                         % len(PICTURE) + PICTURE + b"\r\n")
+                        grabbed = streamer.captured()
+                        extra = ""
+                        if "extra_headers=1" in self.path and streamer.headers:
+                            streamer.taken.append(grabbed)
+                            extra = f"X-UStreamer-Online: true\r\nX-UStreamer-Grab-Time: {grabbed:.6f}\r\n"
+                        self.wfile.write(b"--boundarydonotcross\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n%s\r\n"
+                                         % (len(picture), extra.encode()) + picture + b"\r\n")
                         time.sleep(0.02)
                 except OSError:
                     pass
@@ -78,6 +98,13 @@ class Streamer:
         self.server = ThreadingHTTPServer(("127.0.0.1", port(8080)), Handler)
         self.server.daemon_threads = True
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def captured(self) -> float:
+        """When the newest frame was captured."""
+        now = clock()
+        if self.slow and (self.awake_since is None or now < self.awake_since + self.wakes_after):
+            return now - self.behind
+        return now
 
     def close(self) -> None:
         self.up = False
@@ -282,6 +309,11 @@ class Camera:
         for _, answer in viewers:
             self.frame(answer)
         self.assertEqual(self.streamer.asked, ["/?action=stream"])
+        # A still asked for as a frame comes is that frame, so it isn't cropped again.
+        for _ in range(10):
+            self.frame(viewers[0][1])
+            self.request("GET", "/?action=snapshot")
+        self.assertLess(self.streamer.asked.count("/?action=snapshot"), 10)
         for connection, answer in viewers:
             answer.close()
             connection.close()
@@ -291,6 +323,55 @@ class Camera:
         for _ in range(3):
             self.request("GET", "/?action=snapshot")
         self.assertEqual(self.streamer.asked, ["/?action=snapshot"])
+
+    def fresh(self) -> tuple[float, float, bytes]:
+        """When a timelapse asked for a frame, when it had it, and the frame."""
+        asked = clock()
+        status, picture = self.request("GET", "/?action=snapshot&fresh=1")
+        self.assertEqual(status, 200)
+        return asked, clock(), picture
+
+    def test_a_timelapse_frame_is_captured_after_it_was_asked_for(self):
+        """ustreamer captures a frame a second with nobody streaming, so its snapshot can be from before the toolhead
+        was parked. The camera sleeps again once the frame is there."""
+        self.streamer.slow = True
+        for zoom, shown in ((None, (160, 120)), (MIDDLE, (80, 48))):
+            if zoom:
+                self.post("zoom", zoom)
+            self.streamer.asked.clear()
+            self.streamer.taken.clear()
+            asked, _, picture = self.fresh()
+            self.assertEqual(size(picture), shown)
+            self.assertLess(self.streamer.taken[0], asked, "the streamer sends an older frame first")
+            self.assertEqual(self.streamer.asked, ["/stream?extra_headers=1"])
+            self.wait(lambda: self.streamer.streams == 0, "the camera sleeps again")
+
+    def test_a_timelapse_gets_the_last_frame_when_no_new_one_comes(self):
+        self.streamer.slow, self.streamer.behind = True, 5.
+        for wakes_after, headers in ((60., True), (0.1, False)):
+            self.streamer.wakes_after, self.streamer.headers = wakes_after, headers
+            asked, got, picture = self.fresh()
+            self.assertEqual(size(picture), (160, 120))
+            self.assertLess(got - asked, 1.4, "Moonraker stops waiting after 1.5 s")
+            self.assertEqual(self.streamer.asked[-1], "/?action=snapshot")
+        self.streamer.up = False
+        time.sleep(0.1)  # a still asked for at once is the last one again
+        self.assertEqual(self.request("GET", "/?action=snapshot&fresh=1")[0], 502)
+
+    def test_the_camera_wakes_ahead_of_a_frame_and_sleeps_after_it(self):
+        self.streamer.slow, self.streamer.wakes_after = True, 0.2
+        for _ in range(2):
+            self.assertEqual(self.request("GET", "/?action=wake")[0], 204)
+        self.wait(lambda: self.streamer.streams == 1, "one stream wakes it")
+        self.assertEqual(self.streamer.asked, ["/stream?zero_data=1"])
+        time.sleep(0.2)
+        asked, _, _ = self.fresh()
+        self.assertGreater(self.streamer.taken[0], asked - 0.3, "the camera captures every frame already")
+        self.wait(lambda: self.streamer.streams == 0, "the camera sleeps again")
+        # A frame that is never asked for doesn't keep it awake either.
+        self.request("GET", "/?action=wake")
+        self.wait(lambda: self.streamer.streams == 1, "it wakes again")
+        self.wait(lambda: self.streamer.streams == 0, "it sleeps again after a while")
 
     def test_a_camera_that_doesnt_answer_is_a_502_so_nginx_turns_to_its_streamer(self):
         self.streamer.up = False

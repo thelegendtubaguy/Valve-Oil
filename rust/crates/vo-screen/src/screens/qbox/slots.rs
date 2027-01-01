@@ -122,34 +122,13 @@ fn top_row(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, unit: usize, s
     if let Some(c) = climate.filter(|c| c.heater.is_some()) {
         let target = c.target.filter(|t| *t > 0.0);
         let text = match (target, heat_left(Some(c), s.now).filter(|l| *l > 0.0)) {
-            (Some(t), Some(left)) => match s.language() {
-                crate::data::i18n::Language::Hungarian => {
-                    format!("Fűtés {} °C · {}", gnum(t), format::duration(left, s.language()))
-                }
-                crate::data::i18n::Language::English => {
-                    format!("Heating {} °C · {}", gnum(t), format::duration(left, s.language()))
-                }
-                crate::data::i18n::Language::French => {
-                    format!("Chauffe {} °C · {}", gnum(t), format::duration(left, s.language()))
-                }
-                crate::data::i18n::Language::Chinese => {
-                    format!("正在加热 {} °C · {}", gnum(t), format::duration(left, s.language()))
-                }
-                crate::data::i18n::Language::Japanese => {
-                    format!("{} °C に加熱中 · {}", gnum(t), format::duration(left, s.language()))
-                }
-                crate::data::i18n::Language::Russian => {
-                    format!("Нагрев до {} °C · {}", gnum(t), format::duration(left, s.language()))
-                }
-            },
-            (Some(t), None) => match s.language() {
-                crate::data::i18n::Language::Hungarian => format!("Fűtés {} °C", gnum(t)),
-                crate::data::i18n::Language::English => format!("Heating {} °C", gnum(t)),
-                crate::data::i18n::Language::French => format!("Chauffe {} °C", gnum(t)),
-                crate::data::i18n::Language::Chinese => format!("正在加热 {} °C", gnum(t)),
-                crate::data::i18n::Language::Japanese => format!("{} °C に加熱中", gnum(t)),
-                crate::data::i18n::Language::Russian => format!("Нагрев до {} °C", gnum(t)),
-            },
+            (Some(t), Some(left)) => say!(
+                s.language(),
+                "box.units.heating_temp_left",
+                temp = gnum(t),
+                time = format::duration(left, s.language())
+            ),
+            (Some(t), None) => say!(s.language(), "box.units.heating_temp", temp = gnum(t)),
             (None, _) => ui.tr("Heat").into(),
         };
         let style = TextStyle::new(ROW, CONTROL);
@@ -297,13 +276,7 @@ fn tile(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot, on: 
     let x0 = cx - w / 2.0;
     widgets::text(ui, x0, y, kind_h, &fitted, style, ink);
     if tag {
-        ui.push(Step::Icon {
-            icon: Icon::Nfc,
-            x: x0 + w - 14.0,
-            y: y + (kind_h - 14.0) / 2.0,
-            size: 14.0,
-            color: ink_3,
-        });
+        widgets::icon(ui, Icon::Nfc, (x0 + w - 14.0, y + kind_h / 2.0), 14.0, ink_3);
     }
     y += kind_h + 2.0;
     let brand_h = BRAND * 1.25;
@@ -332,8 +305,7 @@ fn tile(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot, on: 
             let fitted = ui.fit(&runs[0].0, &bs, inner.w);
             let mut x = cx - total.min(inner.w) / 2.0;
             if runs.len() == 1 {
-                let bw = ui.measure(&fitted, &bs);
-                widgets::text(ui, cx - bw / 2.0, y, brand_h, &fitted, bs, ink_2);
+                widgets::text_center(ui, (cx, y), brand_h, &fitted, bs, ink_2);
             } else {
                 for ((text, color), w) in runs.iter().zip(&widths) {
                     widgets::text(ui, x, y, brand_h, text, bs, *color);
@@ -344,8 +316,7 @@ fn tile(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot, on: 
             // Too long for both: what's left on the spool wins over the brand.
             let (text, color) = &runs[1];
             let fitted = ui.fit(text, &bs, inner.w);
-            let bw = ui.measure(&fitted, &bs);
-            widgets::text(ui, cx - bw / 2.0, y, brand_h, &fitted, bs, *color);
+            widgets::text_center(ui, (cx, y), brand_h, &fitted, bs, *color);
         }
     }
     y += brand_h + 4.0;
@@ -592,13 +563,7 @@ fn slot_text(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot)
     let name_h = if a.rfid_needs_unload || r.h < TEXT_H { NAME * 1.25 } else { lh(NAME) };
     let w = widgets::text_fit(ui, r.x, y, name_h, &name, style, color, r.w - pencil - chip);
     if pencil > 0.0 {
-        ui.push(Step::Icon {
-            icon: Icon::Pencil,
-            x: r.x + w + 8.0,
-            y: y + (name_h - 16.0) / 2.0,
-            size: 16.0,
-            color: ink_3,
-        });
+        widgets::icon(ui, Icon::Pencil, (r.x + w + 8.0, y + name_h / 2.0), 16.0, ink_3);
         ui.hit(Rect::new(r.x - 6.0, y, w + pencil + 12.0, lh(NAME)), BoxAction::Edit(slot.index).into());
     }
     if chip > 0.0 {
@@ -717,13 +682,7 @@ fn operation(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
         let style = TextStyle::new(19.0, BOLD);
         let left = widgets::text_right(ui, r.right(), y + (lh(20.0) - lh(19.0)) / 2.0, lh(19.0), reading, style, ink);
         let icon_x = left - 4.0 - 16.0;
-        ui.push(Step::Icon {
-            icon: Icon::Flame,
-            x: icon_x,
-            y: y + (lh(20.0) - 16.0) / 2.0,
-            size: 16.0,
-            color: t.accent_ink,
-        });
+        widgets::icon(ui, Icon::Flame, (icon_x, y + lh(20.0) / 2.0), 16.0, t.accent_ink);
         title_w = icon_x - GAP - (r.x + 26.0);
     }
     widgets::text_fit(ui, r.x + 26.0, y, lh(20.0), &title, TextStyle::new(20.0, BOLD), ink, title_w);
@@ -786,13 +745,10 @@ fn pause_error(ui: &mut Ui<Action>, r: Rect, error: &str) {
     ui.push(Step::Icon { icon: Icon::CircleAlert, x: r.x, y: r.y + (lh(20.0) - 18.0) / 2.0, size: 18.0, color: t.bad });
     let title = ui.tr("The QIDI Box stopped");
     widgets::text_fit(ui, r.x + 26.0, r.y, lh(20.0), title, TextStyle::new(20.0, BOLD), t.ink, r.w - 26.0);
-    let mut y = r.y + lh(20.0);
+    let y = r.y + lh(20.0);
     let style = TextStyle::new(14.0, REGULAR);
     let lines = ((r.bottom() - y) / WARNING_LINE).floor().max(1.0) as usize;
-    for line in widgets::wrap(ui, error, &style, r.w, lines) {
-        widgets::text(ui, r.x, y, WARNING_LINE, &line, style, t.ink_2);
-        y += WARNING_LINE;
-    }
+    widgets::lines(ui, (r.x, y), WARNING_LINE, &widgets::wrap(ui, error, &style, r.w, lines), style, t.ink_2);
 }
 
 /// With no Box: the external spool's card (VO UI's `ExternalSpoolDeck`) on a printer with QIDI's controller.
@@ -804,8 +760,7 @@ fn external_card(ui: &mut Ui<Action>, s: &State, b: &BoxModel) {
     let Some(slot) = b.slot(EXTERNAL_SLOT).filter(|_| b.has_controller) else {
         let style = TextStyle::new(17.0, SEMIBOLD);
         let msg = ui.tr("No QIDI Box is connected.");
-        let w = ui.measure(msg, &style);
-        widgets::text(ui, c.center_x() - w / 2.0, c.center_y() - lh(17.0) / 2.0, lh(17.0), msg, style, t.ink_3);
+        widgets::text_center(ui, (c.center_x(), c.center_y() - lh(17.0) / 2.0), lh(17.0), msg, style, t.ink_3);
         return;
     };
     widgets::section_label(ui, inner.x, inner.y, ui.tr("External spool"));
@@ -933,25 +888,12 @@ fn spool_button(ui: &mut Ui<Action>, s: &State, r: Rect, slot: &Slot, which: &Sl
     let w = widgets::text_fit(ui, tx, y, 14.0 * 1.25, &sub, style, ink, tw);
     widgets::text_fit(ui, tx + w, y, 14.0 * 1.25, &of, style, ink_2, tw - w);
     let chevron = if new_tag { t.warn } else { t.ink_3 };
-    ui.push(Step::Icon {
-        icon: Icon::ChevronRight,
-        x: r.right() - 12.0 - 18.0,
-        y: r.center_y() - 9.0,
-        size: 18.0,
-        color: chevron,
-    });
+    widgets::icon(ui, Icon::ChevronRight, (r.right() - 12.0 - 18.0, r.center_y()), 18.0, chevron);
 }
 
 /// "Spool #3".
-fn spool_name(language: crate::data::i18n::Language, id: u64) -> String {
-    match language {
-        crate::data::i18n::Language::Hungarian => format!("Tekercs #{id}"),
-        crate::data::i18n::Language::English => format!("Spool #{id}"),
-        crate::data::i18n::Language::French => format!("Bobine n° {id}"),
-        crate::data::i18n::Language::Chinese => format!("料盘 #{id}"),
-        crate::data::i18n::Language::Japanese => format!("スプール #{id}"),
-        crate::data::i18n::Language::Russian => format!("Катушка #{id}"),
-    }
+fn spool_name(language: Language, id: u64) -> String {
+    say!(language, "screen.spool_id", id = id)
 }
 
 /// A Box Valve Oil's Box monitor left out of box.cfg because Klipper can't use its firmware: VO UI's
@@ -979,16 +921,10 @@ fn left_out_card(ui: &mut Ui<Action>, r: Rect, s: &State, l: &LeftOut) {
     let mut y = r.y + 20.0;
     let icon_y = y + (lh(19.0) - 20.0) / 2.0;
     ui.push(Step::Icon { icon: Icon::TriangleAlert, x: r.x + 20.0, y: icon_y, size: 20.0, color: warn });
-    for line in &title {
-        widgets::text(ui, tx, y, lh(19.0), line, title_style, ink);
-        y += lh(19.0);
-    }
+    y = widgets::lines(ui, (tx, y), lh(19.0), &title, title_style, ink);
     for (lines, color) in [(why, ink_2), (next, ink)] {
         y += 10.0;
-        for line in &lines {
-            widgets::text(ui, tx, y, lh(16.0), line, body, color);
-            y += lh(16.0);
-        }
+        y = widgets::lines(ui, (tx, y), lh(16.0), &lines, body, color);
     }
 }
 
@@ -997,116 +933,22 @@ fn left_out_card(ui: &mut Ui<Action>, r: Rect, s: &State, l: &LeftOut) {
 fn needs_firmware_text(language: Language, wait: &NeedsFirmware) -> String {
     let n = wait.number;
     let run = format!("./box-firmware.sh install --box {n}");
-    match (language, wait.support) {
-        (Language::English, false) => {
-            format!("Box {n} is left out until it has the Valve Oil Box firmware. Run {run} over SSH.")
-        }
-        (Language::English, true) => format!(
-            "Box {n} is left out. Valve Oil can't update its firmware yet. Valve Oil UI links a support issue to open."
-        ),
-        (Language::Hungarian, false) => {
-            format!("A Box {n} kimarad, amíg nincs rajta a Valve Oil Box-firmware. Futtasd SSH-n: {run}")
-        }
-        (Language::Hungarian, true) => format!(
-            "A Box {n} kimarad. A Valve Oil még nem tudja frissíteni. A Valve Oil UI-ban találsz egy megnyitható \
-             hibajegyet."
-        ),
-        (Language::Russian, false) => {
-            format!("Box {n} исключён, пока на нём нет прошивки Box от Valve Oil. Выполните по SSH {run}")
-        }
-        (Language::Russian, true) => format!(
-            "Box {n} исключён. Valve Oil пока не может его обновить. Откройте обращение по ссылке в Valve Oil UI."
-        ),
-        (Language::Chinese, false) => {
-            format!("Box {n} 刷入 Valve Oil 的 Box 固件之前不会被使用。请通过 SSH 运行 {run}。")
-        }
-        (Language::Chinese, true) => {
-            format!("Box {n} 未被使用。Valve Oil 暂时无法更新它。请提交 Valve Oil UI 中链接的支持问题。")
-        }
-        (Language::Japanese, false) => {
-            format!("Box {n} は Valve Oil の Box ファームウェアを書き込むまで使われません。SSH で {run} を実行してください。")
-        }
-        (Language::Japanese, true) => format!(
-            "Box {n} は使われていません。Valve Oil はまだ更新できません。Valve Oil UI のリンクからサポート Issue を\
-             作成してください。"
-        ),
-        (Language::French, false) => {
-            format!("La Box {n} est mise de côté sans le firmware Box de Valve Oil. Lancez {run} en SSH.")
-        }
-        (Language::French, true) => format!(
-            "La Box {n} est mise de côté. Valve Oil ne peut pas encore la mettre à jour. Valve Oil UI renvoie vers un \
-             ticket à ouvrir."
-        ),
+    if wait.support {
+        say!(language, "screen.left_out_no_update", n = n)
+    } else {
+        say!(language, "screen.left_out_until_updated", n = n, run = run)
     }
 }
 
 /// The left-out card's title, why the Box is left out, and what to do: VO UI's warning in the screen's language.
 fn left_out_text(language: Language, l: &LeftOut) -> [String; 3] {
     let (n, product) = (l.number, l.product.as_str());
-    let title = match language {
-        Language::English => format!("Box {n} is left out because of its firmware."),
-        Language::Hungarian => format!("A Box {n} a firmware-e miatt kimaradt."),
-        Language::Russian => format!("Box {n} исключён из-за его прошивки."),
-        Language::Chinese => format!("Box {n} 因固件问题未被使用。"),
-        Language::Japanese => format!("Box {n} はファームウェアのため使われていません。"),
-        Language::French => format!("La Box {n} est mise de côté à cause de son firmware."),
-    };
-    let why = match language {
-        Language::English => format!("Its firmware, {product}, doesn't work with this printer's Klipper."),
-        Language::Hungarian => format!("A firmware-e ({product}) nem működik a nyomtató Klipperével."),
-        Language::Russian => format!("Его прошивка ({product}) не работает с Klipper этого принтера."),
-        Language::Chinese => format!("它的固件（{product}）无法与这台打印机的 Klipper 配合使用。"),
-        Language::Japanese => format!("このファームウェア（{product}）は、このプリンターの Klipper では使えません。"),
-        Language::French => format!("Son firmware, {product}, ne fonctionne pas avec le Klipper de cette imprimante."),
-    };
-    let next = match (language, l.support) {
-        (Language::English, false) => format!(
-            "Run ./box-firmware.sh install --box {n} over SSH. It updates the Box if Valve Oil supports what it runs, \
-             or gives you a prefilled support issue to open."
-        ),
-        (Language::English, true) => format!(
-            "Valve Oil can't update it yet. In Valve Oil UI, Box {n}'s firmware warning links a prefilled support \
-             issue to open."
-        ),
-        (Language::Hungarian, false) => format!(
-            "Futtasd SSH-n a ./box-firmware.sh install --box {n} parancsot. Frissíti a Boxot, ha a Valve Oil \
-             támogatja a rajta futó firmware-t, különben ad egy előre kitöltött hibajegyet, amelyet megnyithatsz."
-        ),
-        (Language::Hungarian, true) => format!(
-            "A Valve Oil még nem tudja frissíteni. A Valve Oil UI-ban a Box {n} firmware-figyelmeztetése egy előre \
-             kitöltött hibajegyre mutat, amelyet megnyithatsz."
-        ),
-        (Language::Russian, false) => format!(
-            "Выполните по SSH ./box-firmware.sh install --box {n}. Команда обновит Box, если Valve Oil поддерживает \
-             его прошивку, или даст заполненное обращение в поддержку, которое нужно открыть."
-        ),
-        (Language::Russian, true) => format!(
-            "Valve Oil пока не может его обновить. В Valve Oil UI предупреждение о прошивке Box {n} ведёт на \
-             заполненное обращение в поддержку, которое нужно открыть."
-        ),
-        (Language::Chinese, false) => format!(
-            "通过 SSH 运行 ./box-firmware.sh install --box {n}。如果 Valve Oil 支持它的固件，就会更新这个 Box，\
-             否则会给你一个预先填好的支持问题，请提交它。"
-        ),
-        (Language::Chinese, true) => {
-            format!("Valve Oil 暂时无法更新它。在 Valve Oil UI 中，Box {n} 的固件警告链接到一个预先填好的支持问题，请提交它。")
-        }
-        (Language::Japanese, false) => format!(
-            "SSH で ./box-firmware.sh install --box {n} を実行してください。Valve Oil がその Box のファームウェアに\
-             対応していれば更新し、対応していなければ入力済みのサポート Issue を表示するので、それを作成してください。"
-        ),
-        (Language::Japanese, true) => format!(
-            "Valve Oil はまだ更新できません。Valve Oil UI の Box {n} のファームウェア警告に入力済みのサポート Issue \
-             へのリンクがあるので、それを作成してください。"
-        ),
-        (Language::French, false) => format!(
-            "Lancez ./box-firmware.sh install --box {n} en SSH. Il met à jour la Box si Valve Oil prend en charge son \
-             firmware, sinon il vous donne un ticket de support prérempli à ouvrir."
-        ),
-        (Language::French, true) => format!(
-            "Valve Oil ne peut pas encore la mettre à jour. Dans Valve Oil UI, l’avertissement firmware de la Box {n} \
-             renvoie vers un ticket de support prérempli à ouvrir."
-        ),
+    let title = say!(language, "screen.box_is_left_out_because_of", n = n);
+    let why = say!(language, "screen.its_firmware_doesnt_work_with_this", product = product);
+    let next = if l.support {
+        say!(language, "screen.left_out_open_issue", n = n)
+    } else {
+        say!(language, "screen.left_out_run_update", n = n)
     };
     [title, why, next]
 }

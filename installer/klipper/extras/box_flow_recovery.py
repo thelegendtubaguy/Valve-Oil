@@ -130,12 +130,13 @@
 # as QIDI's.
 
 import contextlib
-import hashlib
-import inspect
 import json
 import logging
 import os
 import re
+
+from .vo_printer_state import (print_state, printing, paused, slot_label,
+                               slot_number)
 
 EXTERNAL_SLOT = "slot16"
 HUB_SLOT_VARIABLE = "vo_box_hub_slot"
@@ -171,15 +172,6 @@ LIFT_SCRIPT = ("SAVE_GCODE_STATE NAME=%s\nG91\nG1 Z0.01 F1200\nG1 Z-0.01\n"
 CHUTE_SCRIPT = ("SAVE_GCODE_STATE NAME=vo_resume_chute\n"
                 "G91\nG1 Z3 F1200\nG90\n_VO_MOVE_TO_TRASH_MOTION\n"
                 "RESTORE_GCODE_STATE NAME=vo_resume_chute")
-# SHA-256 of the source, line endings removed, of QIDI's power-loss resume
-# methods this was written for: Max 4 01.01.06.05 and 01.01.07.01, Plus 5
-# and Smart 5 01.01.02.01.
-POWER_LOSS_RESUME = {
-    "_set_printer_state_internal":
-        "29ac1b6742add751d9afe4ec25ac93487ae9b58d0bc3ebce0f91ef5c0c9bd6ff",
-    "cmd_SDCARD_POWER_OFF_CONTINUES_PINT_FILE":
-        "b3485fd88961ac598812c08f673d938594739751ff8dc155aab6a125d00fde7f",
-}
 # The resume record's toolhead position, which Valve Oil's print-state
 # recorder writes beside QIDI's fields.
 TOOLHEAD_KEY = "vo_toolhead_position"
@@ -201,21 +193,6 @@ LAYER_LINE = re.compile(
 # While a command holding the G-code lock runs, how often the resume looks
 # again, in seconds; the print loop's own wait is 0.05 to 0.1 s.
 LOCK_POLL = .05
-
-
-def _slot_number(slot):
-    if isinstance(slot, str) and slot.startswith("slot") \
-            and slot[4:].isdigit():
-        return int(slot[4:])
-    return None
-
-
-def source_hash(func):
-    try:
-        source = inspect.getsource(func)
-    except (OSError, TypeError):
-        return None
-    return hashlib.sha256(source.replace("\r", "").encode()).hexdigest()
 
 
 def marks_before(fd, pos, pause):
@@ -293,14 +270,6 @@ def first_layer_after(fd, restart, recorded, pause):
         carry, lo = data[end:], lo + len(chunk)
         pause()
     return None
-
-
-def slot_label(slot):
-    """Name a slot the way the QIDI Box card does: slot5 is 2B."""
-    number = _slot_number(slot)
-    if number is None or number >= 16:
-        return "the external spool" if slot == EXTERNAL_SLOT else str(slot)
-    return "%d%s" % (number // 4 + 1, "ABCD"[number % 4])
 
 
 def _mm(value):
@@ -431,25 +400,13 @@ class BoxFlowRecovery:
                                     desc=self.gcode.gcode_help.get(name))
         return True
 
-    # ------------------------------------------------------------------ state
-    def _print_state(self):
-        print_stats = self.printer.lookup_object("print_stats", None)
-        if print_stats is None:
-            return None
-        # The state get_status reports, without building the rest of the
-        # status. This runs for each move dropped in a cancelled part.
-        state = getattr(print_stats, "state", None)
-        if isinstance(state, str):
-            return state
-        return print_stats.get_status(self.reactor.monotonic()).get("state")
-
     # ------------------------------------------------- bed drop on unload
     def drop_bed_before(self, steps):
         """Drops the bed before a flow of STEPS when it cuts or unloads and
         no print is running or paused."""
         if not steps or not any(step in UNLOAD_STEPS for step in steps):
             return
-        if self._print_state() in ("printing", "paused"):
+        if printing(self.printer):
             return
         self._drop_bed(UNLOAD_MIN_Z, UNLOAD_BED_DROP)
 
@@ -470,14 +427,6 @@ class BoxFlowRecovery:
             return
         # Z counts as homed for the move only, where Klipper last had it when
         # that leaves room for the move inside the range Klipper checks.
-        if callable(getattr(kin, "clear_homing_state", None)):
-            clear = lambda: kin.clear_homing_state("z")
-        elif callable(getattr(kin, "note_z_not_homed", None)):
-            clear = kin.note_z_not_homed
-        else:
-            raise self.printer.command_error(
-                "Unload not run: Z isn't homed and this Klipper can't move "
-                "the bed down without homing it. Home Z first.")
         low, high = status["axis_minimum"][2], status["axis_maximum"][2]
         start = max(low, min(pos[2], high - distance))
         toolhead.set_position(pos[:2] + [start] + pos[3:], homing_axes=(2,))
@@ -485,7 +434,7 @@ class BoxFlowRecovery:
             toolhead.manual_move([None, None, start + distance],
                                  BED_DROP_SPEED)
         finally:
-            clear()
+            kin.clear_homing_state("z")
         logging.info("vo_box_flow_recovery: bed dropped %.1f mm before the "
                      "unload, Z not homed", distance)
 
@@ -617,12 +566,6 @@ class BoxFlowRecovery:
         set_state = getattr(sdcard, "_set_printer_state_internal", None)
         if not callable(set_state):
             return
-        for name, expected in POWER_LOSS_RESUME.items():
-            if source_hash(getattr(type(sdcard), name, None)) != expected:
-                logging.info("vo_box_flow_recovery: power-loss resume left "
-                             "as QIDI's: its %s differs from the version "
-                             "this was written for", name)
-                return
 
         def set_printer_state(*args, **kwargs):
             set_state(*args, **kwargs)
@@ -841,10 +784,9 @@ class BoxFlowRecovery:
         # pause_resume is paused from the start of PAUSE, so the pause's own
         # retract, lift, and park go through; print_stats says paused only
         # once the PAUSE line has finished.
-        pause_resume = self.printer.lookup_object("pause_resume", None)
         return self._filament_change or self._tool_change \
-            or bool(getattr(pause_resume, "is_paused", False)) \
-            or self._print_state() == "paused"
+            or paused(self.printer) \
+            or print_state(self.printer) == "paused"
 
     def _drops_moves(self):
         """Whether a move now would be dropped in a cancelled part."""
@@ -919,7 +861,7 @@ class BoxFlowRecovery:
         asked = gcmd.get_int("COLD", None, minval=0, maxval=1)
         if asked == 0:
             return None
-        state = self._print_state()
+        state = print_state(self.printer)
         printing = state in ("printing", "paused")
         cold_cut = self.printer.lookup_object("vo_cold_cut", None) is not None
         if asked is None:
@@ -934,7 +876,7 @@ class BoxFlowRecovery:
         return "asked"
 
     def _absolute_positioning(self):
-        if self._print_state() in ("printing", "paused"):
+        if printing(self.printer):
             return
         gcode_move = self.printer.lookup_object("gcode_move", None)
         if gcode_move is None or getattr(gcode_move, "absolute_coord", True):
@@ -1030,7 +972,7 @@ class BoxFlowRecovery:
         nozzle = self._nozzle()
         if self._cooldown_timer is not None and nozzle is not None \
                 and nozzle[0] >= FAN_OFF_BELOW and not nozzle[1] \
-                and self._print_state() not in ("printing", "paused"):
+                and not printing(self.printer):
             # Full until the nozzle has cooled, also where the flow's own
             # steps turned it off.
             if abs((self._part_fan_speed() or 0.) - 1.) > .005:
@@ -1062,7 +1004,7 @@ class BoxFlowRecovery:
             return False
         nozzle = self._nozzle()
         if nozzle is None or nozzle[0] < FAN_OFF_BELOW or nozzle[1] \
-                or self._print_state() in ("printing", "paused"):
+                or printing(self.printer):
             return True
         return None
 
@@ -1146,7 +1088,7 @@ class BoxFlowRecovery:
         it can't be told. INLETS is each connected slot's inlet sensor, True
         with filament and None if unknown."""
         with_filament = sorted((s for s, present in inlets.items()
-                                if present), key=_slot_number)
+                                if present), key=slot_number)
         recorded = variables.get(HUB_SLOT_VARIABLE, "")
         last = variables.get("last_load_slot", EXTERNAL_SLOT)
         named = []

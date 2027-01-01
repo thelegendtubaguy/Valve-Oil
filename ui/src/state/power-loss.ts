@@ -1,6 +1,7 @@
 // Resuming a print a power cut stopped, as QIDI's touchscreen offers it with "Power loss detected. Resume printing?".
 //
-// Moonraker marks a job `interrupted` when it starts and finds one still in progress. QIDI's touchscreen offers the
+// Moonraker marks a job `interrupted` when it starts and finds one still in progress, and vo-qidi-agent marks a print's
+// job so after some Klipper stops. QIDI's touchscreen offers the
 // resume when the newest job in history is interrupted and the layer QIDI's Moonraker recorded for it
 // (`print_state.current_layer` in its settings table) is above 1. Resuming is `printer.print.power_off_print`, which
 // has Klipper reload QIDI's cached copy of the file and carry on a little before where the power went off; discarding

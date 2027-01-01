@@ -8,15 +8,17 @@ mod tests;
 use super::{App, Req};
 use crate::data::commands::print as cmd;
 use crate::data::commands::{self, Call};
+use crate::data::heaters;
 use crate::data::job::Job;
 use crate::data::printer::Klippy;
+use crate::data::state::State;
 use crate::screens::print_flow::{
-    self as pf, chart, objects, pause_layer, runout, Knob, Overlay, Page, PrintAction, Screen, BUSY_AT_MOST,
-    HOLD_TO_ACT, SHOW_SENT,
+    self as pf, objects, pause_layer, runout, Knob, Overlay, Page, PrintAction, Screen, BUSY_AT_MOST, HOLD_TO_ACT,
+    SHOW_SENT,
 };
-use crate::screens::Action;
+use crate::screens::{Action, View};
 use crate::ui::keypad::{self, Key};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::time::Instant;
 
 /// The least time between moves of the toolhead marker on Objects. Klipper reports the toolhead once a second, so the
@@ -29,14 +31,26 @@ pub enum Reply {
     Runout(Instant),
 }
 
+/// Subscribes to what Objects shows while it shows.
+pub(super) fn watch_objects(state: &mut State, view: &View) {
+    let showing = pf::screen(state, &view.print, &Job::read(&state.printer)) == Some(Screen::Objects);
+    let subscription = showing.then(objects::subscription).into_iter().flatten();
+    state.printer.extra = subscription.map(|(k, v)| (k.to_string(), v)).collect();
+}
+
 impl App {
     /// Sends the runs of taps that have settled, forgets values Klipper now reports, cancels on a held Cancel, and
     /// keeps the print's pages and subscription to what's showing.
     pub(super) fn print_tick(&mut self, now: Instant) {
         let mut calls = Vec::new();
-        let mut changed = false;
         let p = &self.state.printer;
         let v = &mut self.view.print;
+        // Taps before Klipper went away are forgotten, and its own values show again. Sent once it's back, they could
+        // change a print that isn't as it was, and the last ones sent may not have arrived.
+        let mut changed = !p.ready() && !v.pending.is_empty();
+        if changed {
+            v.pending.clear();
+        }
         for e in v.pending.iter_mut() {
             if e.due.is_some_and(|due| due <= now) {
                 let base = e.sent.map_or_else(|| pf::reported(p, &e.knob), |(sent, _)| sent);
@@ -125,15 +139,13 @@ impl App {
         }
         self.read_outlines(showing);
         // The subscription follows `extra` at the end of the loop's pass (App::subscription_tick).
-        if showing == !self.state.printer.extra.is_empty() {
-            return;
+        if !showing && !self.state.printer.extra.is_empty() {
+            if let Some(Value::Object(toolhead)) = self.state.printer.status.get_mut("toolhead") {
+                toolhead.retain(|field, _| field == "homed_axes");
+            }
         }
-        let printer = &mut self.state.printer;
-        if showing {
-            printer.extra = objects::subscription().into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-        } else {
-            printer.extra = Map::new();
-            printer.status.remove("toolhead");
+        if showing == self.state.printer.extra.is_empty() {
+            watch_objects(&mut self.state, &self.view);
         }
     }
 
@@ -232,6 +244,9 @@ impl App {
 
     pub(super) fn print_act(&mut self, a: PrintAction) {
         let now = Instant::now();
+        if a.sends() && !self.state.printer.ready() {
+            return;
+        }
         match a {
             PrintAction::Back => self.view.print.leave(),
             PrintAction::Objects => {
@@ -317,21 +332,14 @@ impl App {
             Key::Cancel => self.view.print.overlay = Some(Overlay::Temps),
             Key::Off => set(self, 0.0),
             Key::Set => {
-                let (_, _, _, can_set) = chart::keypad_state(&self.state, &heater, &entry);
-                match entry.parse::<f64>() {
-                    Ok(v) if can_set => set(self, v.round()),
-                    _ if entry.is_empty() => {}
-                    _ => {
-                        // The range in red, and why in VO UI's error toast.
-                        if let Ok(v) = entry.parse::<f64>() {
-                            let target = self.state.printer.num(&heater, "target").unwrap_or(0.0);
-                            let range = pf::heater_range(&self.state.printer, &heater, target);
-                            if let Some(why) = crate::data::heaters::target_error(v, range, self.state.language()) {
-                                self.toast(crate::ui::toast::Toast::error(why, now));
-                            }
-                        }
-                        self.view.print.overlay = Some(Overlay::Keypad { heater, entry, refused: true });
-                    }
+                let Ok(target) = entry.parse::<f64>() else { return };
+                let range = heaters::range(&self.state.printer, &heater);
+                // The range in red, and why in VO UI's error toast.
+                if let Some(why) = heaters::target_error(target, range, self.state.language()) {
+                    self.toast(crate::ui::toast::Toast::error(why, now));
+                    self.view.print.overlay = Some(Overlay::Keypad { heater, entry, refused: true });
+                } else {
+                    set(self, target);
                 }
             }
             key => {
@@ -363,7 +371,7 @@ impl App {
                     Some(message) => {
                         r.pending = None;
                         r.refused = Some(if message.is_empty() {
-                            crate::data::i18n::text(self.state.language(), "The printer refused the request").to_owned()
+                            self.state.language().text("The printer refused the request").to_owned()
                         } else {
                             message.to_owned()
                         });

@@ -5,6 +5,7 @@ import os
 import signal
 import sys
 import threading
+import time
 import traceback
 import uuid
 from contextlib import ExitStack, contextmanager, nullcontext, suppress
@@ -12,7 +13,7 @@ from functools import partial
 from dataclasses import replace
 from pathlib import Path
 
-from . import addons_cli, boot_path, earlier_names, firmware_update, install_flow, install_screen, messages, progress, release_notes, safety, startup_rfid_skip, thr_firmware, touchscreen, update_folder, update_window, valve_oil_status, vo_screen_service
+from . import addons_cli, boot_path, earlier_names, firmware_update, install_flow, install_screen, messages, moonruster, progress, release_notes, safety, startup_rfid_skip, thr_firmware, touchscreen, update_due, update_folder, update_window, valve_oil_status, vo_screen_service
 from .auto_update import (
     KIND_ENV,
     LOCK_HELD_ENV,
@@ -62,6 +63,7 @@ from .rollback import clear_recovery_sentinel
 from .runner import ensure_klipper_ready_for_new_install, run_install
 from .safety import ensure_no_recovery_sentinel
 from .state_file import StateValidationError
+from .source_patches import known_destinations
 from .system_optimizations import (
     TREE_REFUSAL_FIRMWARE,
     klipper_tree_refusal,
@@ -79,6 +81,11 @@ USB_ORIGIN_ENV = "VO_USB_INSTALL"  # set by the USB installer for the runs it st
 DEFAULT_FIRMWARE_MANIFEST = Path("/home/qidi/update/firmware_manifest.json")
 DEFAULT_MOONRAKER_URL = "http://127.0.0.1:7125/printer/objects/query?print_stats"
 FIRMWARE_MODES = {"box-firmware", "mainboard-firmware", "thr-firmware"}
+# What an automatic run says it did (run_auto_update_check) when nothing of a release or firmware was left to do, and when
+# that waits. After anything else, such as a check that failed or an install, the timer's next run is a whole check.
+DONE_ACTIONS = {"already-current", "boards-updated", "boards-not-updated"}
+WAITING_ACTIONS = {"skipped-outside-window", "skipped-active-print", "skipped-klipper-not-ready",
+                   "skipped-unknown-printer-state", "skipped-older-release"}
 AUTO_UPDATE_SWITCH_MODES = {"enable-auto-updates", "disable-auto-updates", "auto-update-status"}
 # --window not given: the saved window stays as it is.
 _UNCHANGED = object()
@@ -252,7 +259,7 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
 
         # A check on a printer that isn't enrolled, or one asked for with --check-only, uses no sudo at all.
         checking_only = args.mode == "auto-update-check" and (args.check_only or not auto_update_enrolled(paths))
-        if not args.dry_run and not (args.mode in FIRMWARE_MODES and args.box_action == "status") and not checking_only:
+        if not args.dry_run and args.box_action != "status" and not checking_only:
             repair_installer_ownership(paths, reporter=reporter, environ=env, input_stream=input_stream)
 
         if args.mode == "box-firmware":
@@ -287,6 +294,9 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
         if args.mode == "thr-firmware" and args.box_action == "status":
             return thr_firmware.run_thr_firmware(paths=paths, reporter=reporter, action="status", environ=env)
 
+        if args.mode == "moonruster" and args.box_action == "status":
+            return moonruster.run_moonruster(paths=paths, reporter=reporter, action="status", environ=env)
+
         if (not args.dry_run and not checking_only and not in_firmware_update
                 and safety.firmware_update_allows_rescue(paths.printer_data_root)
                 and (paths.printer_data_root / safety.THR_RECOVERY_MARKER).exists()):
@@ -303,6 +313,14 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             with acquire(paths.lock_path):
                 rc = thr_firmware.run_thr_firmware(paths=paths, reporter=reporter, action=args.box_action,
                                                    input_stream=input_stream, environ=env)
+            reporter.debug(event="cli.complete", mode=args.mode, return_code=rc)
+            return rc
+
+        if args.mode == "moonruster":
+            with acquire(paths.lock_path):
+                ensure_no_recovery_sentinel(paths.recovery_sentinel_path)
+                rc = moonruster.run_moonruster(paths=paths, reporter=reporter, action=args.box_action, environ=env,
+                                               input_stream=input_stream)
             reporter.debug(event="cli.complete", mode=args.mode, return_code=rc)
             return rc
 
@@ -349,6 +367,10 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
         if args.mode == "auto-update-check":
             # Fetched before the lock: an exclusive hold stops print starts, and the network may be slow. A timer run
             # before the chosen interval is up reuses GitHub's last answer instead; Check now always asks.
+            began = time.time()
+            if not args.check_only:
+                # Until this run is through, the timer's next one is a whole check, too.
+                update_due.forget(paths)
             channel = selected_update_channel(paths)
             cached = None if args.check_only or release_check_due(
                 paths, channel, enrolled=auto_update_enrolled(paths)) else cached_latest_release(paths, channel)
@@ -389,7 +411,7 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                 try:
                     held.enter_context(acquire_shared(paths.lock_path) if checking_only else acquire(paths.lock_path))
                 except LockAcquisitionError:
-                    # An install, uninstall, or update is running; the next hourly check sees what it leaves. A
+                    # An install, uninstall, or update is running; the timer's next run checks what it leaves. A
                     # failed run here would only mark the service failed.
                     reporter.line(messages.AUTO_UPDATE_SKIPPED_ANOTHER_RUN)
                     reporter.debug(event="cli.complete", mode=args.mode, return_code=0, action="skipped-locked")
@@ -418,6 +440,12 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                         paths=paths, reporter=reporter, environ=env, enrolled=enrolled, act=False,
                         recovery_required=enrolled and paths.recovery_sentinel_path.exists(), latest=latest,
                         checked_at=checked_at)
+                    if args.check_only:
+                        if enrolled and valve_oil_status.load_status(paths).pending:
+                            update_due.forget(paths)  # what it found waits for the timer's next run
+                    elif result.action == "checked":
+                        # An automatic run gets here when the printer was in use, or the window closed, as it waited.
+                        update_due.record(paths, began=began, left=enrolled)
                     reporter.debug(event="cli.complete", mode=args.mode, return_code=0, action=result.action)
                     return 0
                 try:
@@ -480,7 +508,8 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                     # The firmware update runs on its own and stops the services; nothing else runs beside it.
                     reporter.debug(event="cli.complete", mode=args.mode, return_code=0, action=result.action)
                     return 0
-                if result.action in ("already-current", "boards-updated", "boards-not-updated"):
+                through = False
+                if result.action in DONE_ACTIONS:
                     try:
                         safety.ensure_printer_idle(paths.moonraker_url)
                         safety.ensure_klipper_ready(paths.moonraker_url)
@@ -498,6 +527,7 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                             reporter=reporter,
                             environ=env,
                         )
+                        through = True
                 current_manifest = load_manifest(paths.installer_root / "package.yaml")
                 _verify_completed_host_reboot(
                     paths=paths,
@@ -529,6 +559,8 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                         environ=env,
                         require_klipper_idle=True,
                     )
+                if result.action in DONE_ACTIONS | WAITING_ACTIONS:
+                    update_due.record(paths, began=began, left=not through or update_due.something_left(paths))
                 reporter.debug(
                     event="cli.complete",
                     mode=args.mode,
@@ -550,10 +582,8 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                     paths.recovery_sentinel_path,
                     printer_data_root=paths.printer_data_root,
                     external_root=paths.managed_klipper_root,
-                    allowed_external_entries={
-                        patch.id: patch.destination
-                        for patch in manifest.install.source_patches
-                    },
+                    allowed_external_entries=known_destinations(
+                        load_supported_upgrade_sources(paths.installer_root / "supported_upgrade_sources.yaml")),
                     install_label_prefix=manifest.backup.label_prefix,
                 )
                 reporter.emit_clear_recovery_sentinel(removed)
@@ -732,7 +762,7 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             message=getattr(exc, "message", str(exc)),
         )
         reporter.emit_error(exc)
-        if isinstance(exc, (UnsupportedFirmwareError, NotEnoughMemoryError)):
+        if isinstance(exc, (UnsupportedFirmwareError, NotEnoughMemoryError, KlipperTreeRefusedError)):
             # An automatic update or Update now that ran this install shows the owner what to do.
             record_installer_failure(paths, env, exc.message)
         _name_log(reporter)
@@ -1045,11 +1075,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "box-firmware",
             "mainboard-firmware",
             "thr-firmware",
+            "moonruster",
             "usb",
             "screen",
         ],
     )
-    parser.add_argument("box_action", nargs="?", choices=["status", "install", "restore", "rescue"], help="box-firmware, mainboard-firmware, or thr-firmware action: status, install, restore, or rescue (box and mainboard only).")
+    parser.add_argument("box_action", nargs="?", choices=["status", "install", "restore", "rescue", "on", "off"], help="box-firmware, mainboard-firmware, or thr-firmware action: status, install, restore, or rescue (box and mainboard only). moonruster action: on, off, or status.")
     parser.add_argument("--box", type=int, action="append", metavar="N", help="box-firmware: limit install or restore to Box N (repeatable); rescue needs exactly one.")
     parser.add_argument("-v", "--version", dest="show_version", action="store_true", help="Show the installer package version and exit.")
     parser.add_argument("--plain", action="store_true", help="Use plain text output instead of the rich terminal UI.")
@@ -1069,7 +1100,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--keep-stock-screen", action="store_true", help=argparse.SUPPRESS)
     # screen: try the VO screen again after it fell back, as the status service runs it for VO UI (screen_switch.py).
     parser.add_argument("--source", choices=list(touchscreen.SOURCES), default="console", help=argparse.SUPPRESS)
-    parser.add_argument("--keep-system-optimizations", action="store_true", help="During uninstall, keep the DNS, APT, Rockchip root-mount, VPN, Bluetooth, and AI service changes.")
+    parser.add_argument("--keep-system-optimizations", action="store_true", help="During uninstall, keep the DNS, APT, Rockchip root-mount, VPN, Bluetooth, desktop login, and AI service changes.")
     parser.add_argument("--reboot-host", action="store_true", help="Authorize a pending managed host OS reboot after successful uninstall; install reboots without it.")
     parser.add_argument("--require-klipper-idle", action="store_true", help=argparse.SUPPRESS)
     # complete-host-reboot: the operator approved this reboot (uninstall), so it doesn't wait for a ready Klipper.
@@ -1148,7 +1179,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--keep-system-optimizations is only supported with uninstall.")
     if args.flash_thr_fifo and args.mode != "install":
         parser.error("--flash-thr-fifo is only supported with install.")
-    if (args.mode in FIRMWARE_MODES) != (args.box_action is not None):
+    if args.mode == "moonruster":
+        if args.box_action not in ("on", "off", "status"):
+            parser.error("moonruster needs one of on, off, or status.")
+    elif args.box_action in ("on", "off") or (args.mode in FIRMWARE_MODES) != (args.box_action is not None):
         parser.error("box-firmware, mainboard-firmware, and thr-firmware need one of status, install, restore, or rescue; other modes take no action.")
     if args.mode == "thr-firmware" and args.box_action == "rescue":
         parser.error("thr-firmware has no rescue: turn the printer off and on, or run ./thr-firmware.sh restore, and an unfinished THR flash is finished first.")

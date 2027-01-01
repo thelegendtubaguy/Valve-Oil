@@ -467,23 +467,6 @@ fn a_change_that_cant_be_right_is_left_out() {
 }
 
 #[test]
-fn uuids_are_random_and_have_one_form() {
-    let made = uuid();
-    assert_ne!(made, uuid());
-    assert_eq!(uuid_text(&uuid_bytes(&made).unwrap()), made);
-    assert!(made.as_bytes()[14] == b'4' && b"89ab".contains(&made.as_bytes()[19]));
-    for other in [
-        "",
-        "shipped:QFB01",
-        &made.to_uppercase(),
-        &made.replace('-', ""),
-        &made[1..],
-    ] {
-        assert!(uuid_bytes(other).is_none(), "{other}");
-    }
-}
-
-#[test]
 fn a_shared_item_takes_little_room() {
     let connection = database();
     let mut side = Side::new(1, Sqlite(&connection));

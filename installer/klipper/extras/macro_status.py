@@ -26,6 +26,7 @@
 #                  a calibration waiting for SAVE_CONFIG
 
 import logging
+import sys
 
 VENDOR_TOOL_CHANGE = "T_MANAGER"
 SHAPER_AXES = ("x", "y")
@@ -54,7 +55,12 @@ class MacroStatus:
         if obj is None or not hasattr(obj, "get_status"):
             return {}
         try:
-            status = obj.get_status(eventtime)
+            # In Klipper's subscription pass, the status the pass reads once
+            # for every reader, as QIDI's Box controller takes milliseconds.
+            current = getattr(sys.modules.get("webhooks"), "status_pass", None)
+            status = current[1](name) \
+                if current is not None and current[0] == eventtime \
+                else obj.get_status(eventtime)
         except Exception:
             if name not in self.status_failed:
                 logging.exception("vo_macro_status: %s get_status failed",

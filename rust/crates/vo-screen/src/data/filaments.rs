@@ -6,7 +6,7 @@
 //! (PLA with PLA-CF, PLA Aero, and its support under it), brands come Generic first and then A to Z, and each
 //! filament is named without the brand and type it repeats. The colors are VO UI's 36 named ones.
 
-use super::i18n::{self, Language};
+use super::i18n::Language;
 use super::qbox::Slot;
 use super::spoolman::Spool;
 use crate::gfx::color::{Color, Look};
@@ -335,14 +335,10 @@ pub fn type_label(db: &[Filament], kind: &str, language: Language) -> String {
     if let Some(prefix) = kind.strip_suffix("-S") {
         let family = family_of(kind);
         let supports = types(db, family).iter().filter(|t| is_support(t)).count();
-        return match (supports > 1 && prefix != family, language) {
-            (false, _) => i18n::text(language, "Support").to_string(),
-            (true, Language::Hungarian) => format!("{prefix} támasz"),
-            (true, Language::Chinese) => format!("{prefix} 支撑"),
-            (true, Language::Japanese) => format!("{prefix} サポート"),
-            (true, Language::English) => format!("{prefix} Support"),
-            (true, Language::French) => format!("Support {prefix}"),
-            (true, Language::Russian) => format!("Поддержка {prefix}"),
+        return if supports > 1 && prefix != family {
+            say!(language, "box.picker.support_for", type = prefix)
+        } else {
+            language.text("Support").to_string()
         };
     }
     match kind.strip_suffix("-AERO") {
@@ -848,7 +844,7 @@ mod tests {
         let (en, ru) = (color_names("en"), color_names("ru"));
         for ((_, name), (_, key)) in PALETTE.iter().zip(&ui) {
             assert_eq!(en[key].as_str(), Some(*name), "{key}");
-            assert_eq!(ru[key].as_str(), Some(i18n::text(Language::Russian, name)), "{key}");
+            assert_eq!(ru[key].as_str(), Some(Language::Russian.text(name)), "{key}");
         }
         assert_eq!(color_name(Color::hex(0x33373D)), Some("Charcoal"));
         // The earlier palette's off-white is custom now.

@@ -2,15 +2,17 @@
 printer, the warnings it raises, and the guards on the exhaust fan, speed limits, pauses, and the chamber light."""
 from __future__ import annotations
 
+import ast
 import json
 import os
+import sys
 import time
 import types
 import unittest
 from unittest import mock
 
-from installer.tests.helpers import temp_path
-from installer.tests.klipper_fakes import CommandError, Reactor, load_extra
+from installer.tests.helpers import REPO_ROOT, temp_path
+from installer.tests.klipper_fakes import CommandError, PrintStats, Reactor, load_extra
 
 macro_status = load_extra("macro_status")
 
@@ -23,20 +25,6 @@ class _Status:
 
     def get_status(self, eventtime):
         self.calls += 1
-        return self.status
-
-
-class _PrintStats:
-    """print_stats, whose state attribute Valve Oil's modules read, as its status reports it."""
-
-    def __init__(self, state):
-        self.status = {"state": state}
-
-    @property
-    def state(self):
-        return self.status["state"]
-
-    def get_status(self, eventtime=None):
         return self.status
 
 
@@ -95,6 +83,23 @@ class MacroStatusTest(unittest.TestCase):
         self.assertEqual(self.status({"multi_color_controller": rs485})["loaded_slot"], "slot9")
         self.assertEqual(self.status({})["loaded_slot"], "")
         self.assertEqual(self.status({})["max_accel"], 20000.)
+
+    def test_in_klippers_status_pass_qidis_controller_isnt_read_again(self) -> None:
+        """Its status takes milliseconds of Klipper's main loop. On a printer with no USB Box two answers come from it,
+        and the pass that asks for them every second reads it for the interfaces anyway."""
+        answers = {"box_count": 1, "box": {"loaded_slot": "slot9"}}
+        controller = _Status(answers)
+        objects = {"multi_color_controller": controller}
+        alone = self.status(objects, ("T_MANAGER",))
+        self.assertEqual((alone["box_available"], alone["loaded_slot"], controller.calls), (True, "slot9", 2))
+        webhooks = types.SimpleNamespace(status_pass=(1., {"multi_color_controller": answers, "box485": {}}.__getitem__))
+        with mock.patch.dict(sys.modules, {"webhooks": webhooks}):
+            self.assertEqual(self.status(objects, ("T_MANAGER",)), alone)
+            self.assertEqual(controller.calls, 2)
+            # A macro that asks at another time than the pass's gets the status of its own time.
+            webhooks.status_pass = (2., {}.__getitem__)
+            self.assertEqual(self.status(objects, ("T_MANAGER",)), alone)
+            self.assertEqual(controller.calls, 4)
 
     def test_hub_clear_only_when_a_usb_box_hub_reads_no_filament(self) -> None:
         cases = [
@@ -289,6 +294,20 @@ class PrinterWarningsTest(unittest.TestCase):
         self.assertEqual(self.warnings(calibrated, extra={"box_extras": resolved}), [])
         self.assertEqual(self.warnings(calibrated, extra={"box_extras": _Status({"boxes": [{}]})}), [])
 
+    def test_the_box_status_is_the_one_klippers_status_pass_reads(self) -> None:
+        """QIDI's Box status takes milliseconds of Klipper's main loop, and the pass that asks for the warnings reads
+        it anyway."""
+        unknown = {"index": 0, "filament_id": "QFL23", "filament_type": "", "max_temp": 0}
+
+        def boxes_not_asked(eventtime):
+            raise AssertionError("QIDI's Box status was read again")
+        extras = types.SimpleNamespace(get_status=boxes_not_asked)
+        reads = {"box_extras": {"boxes": [{"filament_info": [unknown]}]}}
+        webhooks = types.SimpleNamespace(status_pass=(1., reads.__getitem__))
+        with mock.patch.dict(sys.modules, {"webhooks": webhooks}):
+            warning, = self.warnings({"loaded": True, "unshaped_axes": "", "saved": True}, extra={"box_extras": extras})
+        self.assertIn("slot 1A", warning["title"])
+
     def test_the_external_spool_is_read_from_qidis_external_adapter(self) -> None:
         # The controller's extra is its external spool adapter's status, a small part of the controller's, whose
         # whole status takes about 2 ms on the Max 4.
@@ -436,6 +455,21 @@ class PrinterWarningsTest(unittest.TestCase):
         self.assertEqual(warning["message"], "Valve Oil's Klipper files changed since they were installed. Install "
                                              "Valve Oil again to put it back.")
 
+    def test_qidis_moonraker_in_place_of_moonruster_says_why(self) -> None:
+        calibrated = {"loaded": True, "unshaped_axes": "", "saved": True}
+        module = self.module(calibrated)
+        data = temp_path("printer-warnings-data-")
+        module.data_dir = str(data)
+        note = data / ".vo_moonruster.json"
+        for at, text in enumerate((None, '{"running": "moonruster", "fell_back": null}', "[")):
+            if text:
+                note.write_text(text)
+            self.assertEqual(module.get_status(10. * at)["warnings"], [])
+        note.write_text('{"fell_back": {"at": "2026-12-31T09:12:41Z", "reason": "It stopped by itself."}}')
+        warning, = module.get_status(40.)["warnings"]
+        self.assertEqual(warning["id"], "moonruster_fell_back")
+        self.assertTrue(warning["message"].startswith("It stopped by itself. Run ./moonruster.sh on"))
+
     def test_each_lossy_link_is_named(self) -> None:
         calibrated = {"loaded": True, "unshaped_axes": "", "saved": True}
         seen = []
@@ -561,13 +595,13 @@ class ChamberExhaustGuardTest(unittest.TestCase):
                 sim.messages.append(message)
 
         guard_obj = object.__new__(chamber_exhaust_guard.ChamberExhaustGuard)
-        guard_obj.printer = types.SimpleNamespace(is_shutdown=lambda: False)
+        objects = {"print_stats": PrintStats(lambda: sim.state)}
+        guard_obj.printer = types.SimpleNamespace(is_shutdown=lambda: False, lookup_object=objects.get)
         guard_obj.reactor = Reactor()
         guard_obj.gcode = GCode()
         guard_obj.check = check
         guard_obj.heater = types.SimpleNamespace(get_temp=lambda e: (sim.temp, target))
         guard_obj.fan = types.SimpleNamespace(get_status=lambda e: {"speed": sim.fan})
-        guard_obj.print_stats = type("PrintStats", (), {"state": property(lambda stats: sim.state)})()
         guard_obj.sdcard = types.SimpleNamespace(is_cmd_from_sd=lambda: sim.from_file)
         guard_obj.quiet = None
         guard_obj.stopped = guard_obj.stopping = False
@@ -781,8 +815,7 @@ class VelocityLimitTest(unittest.TestCase):
         self.assertEqual(self.run_command({"ACCEL": "5000"}), (565., []))
 
 
-pause_timeout = load_extra("pause_timeout", "vo_test_extras.vo_pause_timeout", stand_ins={
-    "vo_test_extras": types.ModuleType("vo_test_extras"), "vo_test_extras.vo_lubricate": load_extra("lubricate")})
+pause_timeout = load_extra("pause_timeout")
 
 # printer.cfg's [idle_timeout] G-code on every supported printer, as rendered.
 QIDI_IDLE_GCODE = ("    M118 Pause Timeout: Turn off heaters \n    #PRINT_END\n    M106 S0\n"
@@ -1086,7 +1119,7 @@ class UpdateLightsTest(unittest.TestCase):
                 self.assertEqual(self.start_klipper(held, caselight=caselight)[0], [])
 
 
-prime_handoff = load_extra("prime_handoff", "vo_prime_handoff")
+prime_handoff = load_extra("prime_handoff")
 
 
 class _Move:
@@ -1124,7 +1157,7 @@ class PrimeHandoffTest(unittest.TestCase):
 
         gcode = types.SimpleNamespace(register_command=register_command, gcode_help={},
                                       run_script_from_command=run_script_from_command)
-        print_stats = _PrintStats(state)
+        print_stats = PrintStats(state)
         objects = {
             "gcode": gcode,
             "print_stats": print_stats,
@@ -1165,7 +1198,7 @@ class PrimeHandoffTest(unittest.TestCase):
 
     def test_a_print_that_ends_first_puts_nothing_back(self) -> None:
         run, ran, handlers, klipper, print_stats = self.arm()
-        print_stats.status["state"] = "cancelled"
+        print_stats.state = "cancelled"
         run("G1 E10 F300")
         self.assertEqual(ran, [-0.8, "G1 E10 F300"])
         self.assertIs(handlers["G1"], klipper["G1"])
@@ -1207,7 +1240,7 @@ class PrimeLineTest(unittest.TestCase):
             "gcode": types.SimpleNamespace(register_command=lambda name, func, desc=None: handlers.__setitem__(
                 name, func), run_script_from_command=ran.append),
             "gcode_move": types.SimpleNamespace(),
-            "print_stats": _PrintStats(state),
+            "print_stats": PrintStats(state),
             "virtual_sdcard": types.SimpleNamespace(current_file=handle, file_position=0),
         }
         events, reactor = {}, Reactor()
@@ -1574,25 +1607,17 @@ class _Gcmd:
 
 
 class KlipperStatusTest(unittest.TestCase):
-    """VO_KLIPPER says which Klipper runs, its version, and what no longer matches what was installed; a Klipper the
-    launcher started tells it once it is ready."""
+    """VO_KLIPPER says Klipper's version and what no longer matches what was installed; a Klipper the launcher started
+    tells it once it is ready."""
 
-    def start(self, *, tree="valve_oil", launch_id=None, stays_ready=True):
+    def start(self, *, launch_id=None, stays_ready=True):
         data = temp_path("vo-klipper-")
         (data / "config").mkdir()
-        vo_tree = data / "vo-klipper"
-        (vo_tree / "klippy").mkdir(parents=True)
-        patches = [
-            mock.patch.object(klipper_switch, "TREE_ROOT", str(vo_tree)),
-            mock.patch.object(klipper_switch, "klipper_root",
-                              lambda: str(vo_tree) if tree == "valve_oil" else str(data / "klipper")),
-            mock.patch.dict(os.environ, {"VO_KLIPPER_LAUNCH_ID": launch_id} if launch_id else {}, clear=False),
-        ]
+        environ = mock.patch.dict(os.environ, {"VO_KLIPPER_LAUNCH_ID": launch_id} if launch_id else {}, clear=False)
         if not launch_id:
             os.environ.pop("VO_KLIPPER_LAUNCH_ID", None)
-        for patch in patches:
-            patch.start()
-            self.addCleanup(patch.stop)
+        environ.start()
+        self.addCleanup(environ.stop)
         sim = types.SimpleNamespace(handlers={}, commands={}, reactor=Reactor(), data=data)
         gcode = types.SimpleNamespace(
             register_command=lambda name, handler, desc=None: sim.commands.__setitem__(name, handler))
@@ -1622,13 +1647,13 @@ class KlipperStatusTest(unittest.TestCase):
         sim = self.start(launch_id="launch-7")
         self.assertEqual(json.loads((sim.data / klipper_switch.READY_FILE).read_text()), {"launch_id": "launch-7"})
         self.assertEqual([path.name for path in sim.data.iterdir() if path.name.endswith(".tmp")], [])
-        sim = self.start(tree="qidi")
+        sim = self.start()
         self.assertFalse((sim.data / klipper_switch.READY_FILE).exists())
         # A later ready handler stopped Klipper: the start doesn't count as ready.
         sim = self.start(launch_id="launch-9", stays_ready=False)
         self.assertFalse((sim.data / klipper_switch.READY_FILE).exists())
 
-    def test_vo_klipper_says_which_klipper_runs_and_what_changed(self) -> None:
+    def test_vo_klipper_says_the_version_and_what_changed(self) -> None:
         changed = "QIDI's firmware changed since Valve Oil's Klipper was installed."
         sim = self.start(launch_id="launch-8")
         (sim.data / klipper_switch.STATUS_FILE).write_text(json.dumps(
@@ -1642,8 +1667,26 @@ class KlipperStatusTest(unittest.TestCase):
             {"running": "valve_oil", "launch_id": "launch-1", "version": "v0.14.0-vo2", "problem": changed}))
         self.assertIsNone(sim.status.problem())
         self.assertEqual(self.command(sim), ["Valve Oil's Klipper v0.14.0-vo1 is running."])
-        # QIDI's Klipper runs only when Klipper didn't start through the launcher.
-        sim = self.start(tree="qidi")
-        self.assertIsNone(sim.status.problem())
-        self.assertEqual(self.command(sim), ["QIDI's Klipper is running, because Klipper didn't start through Valve "
-                                             f"Oil's launcher. {klipper_switch.REPAIR}"])
+
+
+class Q2OverlayTest(unittest.TestCase):
+    """The Q2 overlay keeps the behaviour ported from QIDI's Q2 01.01.03.04 Klipper. Steppers enable at the move, the
+    MAX6675 reads 3% high, and print_stats_manager leaves the Z drivers' tpwmthrs alone. QIDI's Q2 source isn't in
+    the repo, so these tests catch a later edit to the overlay, not a difference from QIDI's files."""
+
+    def _constant(self, relative: str, name: str) -> float:
+        tree = ast.parse((REPO_ROOT / "klipper/printers/q2/klippy" / relative).read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets):
+                return eval(compile(ast.Expression(node.value), relative, "eval"))
+        raise AssertionError(f"{name} not in {relative}")
+
+    def test_steppers_enable_at_the_move(self) -> None:
+        self.assertEqual(self._constant("extras/stepper_enable.py", "ENABLE_DELAY_TIME"), 0.)
+
+    def test_max6675_scale(self) -> None:
+        self.assertAlmostEqual(self._constant("extras/spi_temperature.py", "MAX6675_MULT"), 0.25 * 1.03)
+
+    def test_print_stats_manager_leaves_z_tpwmthrs_alone(self) -> None:
+        text = (REPO_ROOT / "klipper/printers/q2/klippy/extras/print_stats_manager.py").read_text(encoding="utf-8")
+        self.assertFalse([line for line in text.splitlines() if "tpwmthrs" in line and not line.lstrip().startswith("#")])

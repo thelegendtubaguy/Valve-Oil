@@ -134,8 +134,7 @@ fn profile(state: &crate::data::state::State, look: &Look, view: &screens::View,
 /// How long each kind of drawing step takes as the renderer draws a whole frame, a band at a time, `n` times.
 fn profile_bands(state: &crate::data::state::State, look: &Look, view: &screens::View, renderer: &Renderer, n: u32) {
     use crate::gfx::canvas::Canvas;
-    use crate::gfx::geom::IRect;
-    use crate::ui::frame::{band_rows, SCREEN};
+    use crate::ui::frame::{band_rows, bands, SCREEN};
     let frame = screens::build(state, look, view, &renderer.fonts, None);
     let rows = band_rows(SCREEN.w);
     let mut data = vec![0u32; (SCREEN.w * rows) as usize];
@@ -148,10 +147,7 @@ fn profile_bands(state: &crate::data::state::State, look: &Look, view: &screens:
     let (mut clear, mut all) = (0.0, 0.0);
     for _ in 0..n {
         let started = std::time::Instant::now();
-        let mut y = 0;
-        while y < SCREEN.h {
-            let band = IRect::new(0, y, SCREEN.w, rows.min(SCREEN.h - y));
-            y += band.h;
+        for band in bands(SCREEN) {
             let mut canvas =
                 Canvas::new(&mut data[..(band.w * band.h) as usize], band, &renderer.fonts, &renderer.icons);
             let first = frame.items.iter().rposition(|item| item.step.opaque_over(&band));
@@ -217,9 +213,8 @@ fn render(args: &[String]) -> ExitCode {
     let frame = screens::build(&state, &look, &view, &renderer.fonts, None);
     let stats = renderer.draw(frame.items, look.theme.page, &mut panel);
     eprintln!("first frame: {} us", stats.micros);
-    if let Some(n) =
-        args.iter().position(|a| a == "--repeat").and_then(|i| args.get(i + 1)).and_then(|n| n.parse::<u32>().ok())
-    {
+    let times = |option| args.iter().skip_while(|a| *a != option).nth(1).and_then(|n| n.parse::<u32>().ok());
+    if let Some(n) = times("--repeat") {
         let (mut record, mut compare) = (0.0, 0.0);
         let mut hits = Vec::new();
         for _ in 0..n {
@@ -233,9 +228,7 @@ fn render(args: &[String]) -> ExitCode {
         let us = |total: f64| total * 1e6 / n as f64;
         eprintln!("unchanged frame: record {:.1} us, compare {:.1} us", us(record), us(compare));
     }
-    if let Some(n) =
-        args.iter().position(|a| a == "--whole").and_then(|i| args.get(i + 1)).and_then(|n| n.parse::<u32>().ok())
-    {
+    if let Some(n) = times("--whole") {
         let started = std::time::Instant::now();
         for _ in 0..n {
             renderer.invalidate();
@@ -244,19 +237,13 @@ fn render(args: &[String]) -> ExitCode {
         }
         eprintln!("whole frame: {:.1} us", started.elapsed().as_secs_f64() * 1e6 / n as f64);
     }
-    if let Some(n) =
-        args.iter().position(|a| a == "--updates").and_then(|i| args.get(i + 1)).and_then(|n| n.parse::<u32>().ok())
-    {
+    if let Some(n) = times("--updates") {
         updates(&mut state, &look, &view, &mut renderer, &mut panel, n);
     }
-    if let Some(n) =
-        args.iter().position(|a| a == "--profile").and_then(|i| args.get(i + 1)).and_then(|n| n.parse::<u32>().ok())
-    {
+    if let Some(n) = times("--profile") {
         profile(&state, &look, &view, &renderer, n);
     }
-    if let Some(n) =
-        args.iter().position(|a| a == "--bands").and_then(|i| args.get(i + 1)).and_then(|n| n.parse::<u32>().ok())
-    {
+    if let Some(n) = times("--bands") {
         profile_bands(&state, &look, &view, &renderer, n);
     }
     if let Err(e) = std::fs::write(&args[1], panel.png()) {

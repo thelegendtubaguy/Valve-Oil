@@ -36,15 +36,7 @@ pub fn shown(s: &State, view: &View) -> Option<usize> {
 }
 
 pub fn title(slot: usize, language: Language) -> String {
-    let label = slot_label(slot);
-    match language {
-        Language::English => format!("{label} ran out"),
-        Language::Russian => format!("Филамент в {label} закончился"),
-        Language::Hungarian => format!("Elfogyott a szál · {label}"),
-        Language::Chinese => format!("{label} 的耗材已用完"),
-        Language::Japanese => format!("{label} のフィラメントがなくなりました"),
-        Language::French => format!("{label} est épuisé"),
-    }
+    say!(language, "box.run_out.title", slot = slot_label(slot))
 }
 
 pub fn draw(ui: &mut Ui<Action>, slot: usize) {

@@ -155,7 +155,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
     };
     let toolhead = view.toolhead.map(|(at, _)| at);
     plate(ui, Rect::new(map_card.x + 10.0, map_card.y + 10.0, MAP, MAP), p, &all, picked, toolhead);
-    list(ui, list_rows().area, &all, view.list_top);
+    list(ui, list_rows().area, &all, view.list_top, p.ready());
 }
 
 /// The mockup's `ObjectsMap`.
@@ -192,6 +192,12 @@ fn plate(
     let ox = m.x as f64 + 10.0 + ((span - (x1 - x0)) * scale) / 2.0;
     let oy = m.y as f64 + 10.0 + ((span - (y1 - y0)) * scale) / 2.0;
     let at = |(x, y): (f64, f64)| (((x - x0) * scale + ox) as f32, ((y1 - y) * scale + oy) as f32);
+    let ready = p.ready();
+    let touch = |ui: &mut Ui<Action>, r: Rect, part: &Part| {
+        if ready {
+            ui.hit(r, ask(&part.name));
+        }
+    };
     // The objects' centers, whose touch targets share the space between them.
     let centers: Vec<(f32, f32)> = all.iter().filter_map(|(p, _)| p.center.map(at)).collect();
     for (part, state) in all {
@@ -211,7 +217,7 @@ fn plate(
             });
             if !gone {
                 let pad = 6.0;
-                ui.hit(Rect::new(lx - pad, ly - pad, hx - lx + 2.0 * pad, hy - ly + 2.0 * pad), ask(&part.name));
+                touch(ui, Rect::new(lx - pad, ly - pad, hx - lx + 2.0 * pad, hy - ly + 2.0 * pad), part);
             }
             let style = TextStyle::new(14.0, BOLD);
             let name = label(&part.name);
@@ -224,7 +230,7 @@ fn plate(
             let dot = at(center);
             ui.push(Step::Circle { cx: dot.0, cy: dot.1, r: 6.0, fill: Some(c), stroke: None });
             if !gone {
-                ui.hit(center_target(dot, (0.0, 0.0), &centers), ask(&part.name));
+                touch(ui, center_target(dot, (0.0, 0.0), &centers), part);
             }
         }
     }
@@ -235,7 +241,7 @@ fn plate(
             for (x, y) in part.polygon.iter().map(|v| at(*v)) {
                 (rx, ry) = (rx.max((x - center.0).abs()), ry.max((y - center.1).abs()));
             }
-            ui.hit(center_target(center, (rx, ry), &centers), ask(&part.name));
+            touch(ui, center_target(center, (rx, ry), &centers), part);
         }
     }
     // The toolhead: a ring and dot with crosshairs, on whole pixels, where the app last read it (once a second).
@@ -283,7 +289,7 @@ fn ask(name: &str) -> Action {
 }
 
 /// The list: a 70 tall row per object from `top`, as many as fit.
-fn list(ui: &mut Ui<Action>, r: Rect, all: &[(Part, PartState)], top: usize) {
+fn list(ui: &mut Ui<Action>, r: Rect, all: &[(Part, PartState)], top: usize, ready: bool) {
     widgets::card(ui, r);
     let t = ui.theme;
     let (ink, ink_3, line) = (t.ink, t.ink_3, t.line);
@@ -304,7 +310,7 @@ fn list(ui: &mut Ui<Action>, r: Rect, all: &[(Part, PartState)], top: usize) {
             let style = TextStyle::new(16.0, CONTROL);
             let w = ui.measure(ui.tr("Leave out"), &style) + 24.0;
             let b = Rect::new(inner.right() - w, mid - 25.0, w, 50.0);
-            widgets::button(ui, b, ButtonKind::Danger, Label::new(ui.tr("Leave out"), 16.0), ask(&part.name), true);
+            widgets::button(ui, b, ButtonKind::Danger, Label::new(ui.tr("Leave out"), 16.0), ask(&part.name), ready);
             right = b.x - 10.0;
         }
         let x = inner.x + 14.0 + 10.0;
@@ -336,14 +342,8 @@ pub fn ask_dialog(ui: &mut Ui<Action>, screen: Rect, name: &str) {
     widgets::confirm(
         ui,
         screen,
-        &match ui.locale() {
-            crate::data::i18n::Language::Hungarian => format!("Kihagyod a nyomtatásból? {}", label(name)),
-            crate::data::i18n::Language::English => format!("Leave {} out of the print?", label(name)),
-            crate::data::i18n::Language::French => format!("Exclure {} de l’impression ?", label(name)),
-            crate::data::i18n::Language::Russian => format!("Исключить {} из печати?", label(name)),
-            crate::data::i18n::Language::Chinese => format!("将 {} 排除在打印之外吗？", label(name)),
-            crate::data::i18n::Language::Japanese => format!("{} を印刷から除外しますか？", label(name)),
-        },
+        &say!(ui.locale(), "screen.leave_out_of_the_print", name = label(name)),
+        None,
         Label::new(ui.tr("Keep it"), 17.0),
         (Label::new(ui.tr("Leave out"), 17.0).icon(Icon::X, 20.0), ButtonKind::Danger),
         Action::Print(PrintAction::Close),

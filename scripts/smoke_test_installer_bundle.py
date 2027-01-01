@@ -22,7 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from installer.runtime import klipper_tree, static_build, vo_services, yaml_twin
+from installer.runtime import klipper_tree, moonruster, static_build, vo_services, yaml_twin
 from installer.runtime.manifest import load_manifest
 from installer.runtime.naming import (
     ARCHIVE_NAME,
@@ -112,25 +112,6 @@ def check_bundle(archive_path: Path, workspace: Path) -> None:
     if "T_MANAGER T=15" not in firmware_0701_filament:
         raise SystemExit("bundle 07.01 stock filament.cfg is missing T_MANAGER tool macros")
     package_manifest = load_manifest(bundle_root / "installer/package.yaml")
-    for patch in package_manifest.install.source_patches:
-        for variant in patch.variants:
-            payload = bundle_root / "installer" / variant.source
-            if not payload.is_file() or payload.is_symlink():
-                raise SystemExit(
-                    f"bundle smoke test is missing source payload: {variant.source}"
-                )
-            payload_bytes = payload.read_bytes()
-            try:
-                compile(payload_bytes, str(payload), "exec")
-            except SyntaxError as exc:
-                raise SystemExit(
-                    f"bundle source payload does not compile: {variant.source}: {exc}"
-                ) from exc
-            if hashlib.sha256(payload_bytes).hexdigest() != variant.desired_sha256:
-                raise SystemExit(
-                    "bundle source payload hash does not match package manifest: "
-                    f"{variant.source}"
-                )
     ui = package_manifest.system_optimizations.valve_oil_ui
     if ui.sha256 is None:
         raise SystemExit("bundled package.yaml does not pin the Valve Oil UI archive")
@@ -288,6 +269,9 @@ def check_klipper_tree(bundle_root: Path, manifest) -> None:
     program = bundle_root / "installer/system/vo_services/vo-services"
     if not program.is_file() or not vo_services.recognized(program.read_bytes()):
         raise SystemExit("bundle smoke test is missing vo-services")
+    program = bundle_root / moonruster.PROGRAM.relative_to(REPO_ROOT)
+    if not program.is_file() or not program.read_bytes().startswith(b"\x7fELF") or not (bundle_root / "moonruster.sh").is_file():
+        raise SystemExit("bundle smoke test is missing Moonruster")
     for firmware, modules in manifest.system_optimizations.klipper_tree.qidi_modules:
         printer = manifest.printer_for_firmware(firmware)
         try:

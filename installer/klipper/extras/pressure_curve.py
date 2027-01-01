@@ -17,8 +17,8 @@
 #
 # The calibration extrudes the loaded filament at the waste chute. The
 # extruder's speed steps an eighth up and down around each flow while the
-# nozzle's load cell is recorded, and vo_pressure_curve_fit works the curve
-# out in a process of its own. It homes only X and Y, never moves Z, and
+# nozzle's load cell is recorded, and vo-services pressure-curve works the
+# curve out in a process of its own. It homes only X and Y, never moves Z, and
 # leaves the bed cold. Klipper joins moves, and so keeps a flow steady, only
 # when X or Y moves, so X creeps a millimetre back and forth. While it runs it
 # holds the G-code queue, so it is stopped through the webhook
@@ -77,13 +77,14 @@ import os
 import re
 import struct
 import subprocess
-import sys
 import time
 
 from kinematics import extruder
 
 from . import bulk_sensor
 from .vo_measure_z_offset import read_settings
+from .vo_printer_state import (status_of, printing, print_active,
+                               saved_variables, save_variable, slot_number)
 from .vo_save_variables_fast import PERCENT
 
 VARIABLE = "vo_pressure_curves"
@@ -98,7 +99,6 @@ KINDS = {"advance": "pressure advance", "flow": "max flow"}
 LOWEST_TEMP, HIGHEST_TEMP = 170., 350.
 TOOLHEAD_SENSOR = "filament_switch_sensor filament_switch_sensor"
 EXTERNAL_SLOT = 16
-RUNNING = ("printing", "paused", "extracting")
 FOLLOW_TIME = 1.
 
 RECORD_COMMAND = "record_cs1237 oid=%c enable=%c"
@@ -141,6 +141,7 @@ SETTLE_TIME, SETTLE_FLOW = 40., 1.5
 WASTE = 85.
 RETRACT = .8
 ANALYSIS_TIMEOUT = 120.
+ANALYZER = "/usr/local/lib/valve-oil/vo-services"
 
 # The max flow test: each flow for HOLD_TIME, or as long as a wipe allows
 MAX_FLOWS = tuple(range(4, 42, 2))
@@ -200,13 +201,6 @@ def block_moves(flow, area):
     return ([(speed * LEAD_TIME, speed), (low * leg, low)]
             + [(high * leg - ramp, high), (low * leg + ramp, low)] * CYCLES,
             speed, leg)
-
-
-def _slot_number(value):
-    if isinstance(value, str) and value.startswith("slot") \
-            and value[4:].isdigit() and int(value[4:]) <= EXTERNAL_SLOT:
-        return int(value[4:])
-    return None
 
 
 def is_flow(saved):
@@ -415,8 +409,6 @@ class PressureCurve:
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object("gcode")
         self.popen = subprocess.Popen
-        self.fit = os.path.join(os.path.dirname(os.path.realpath(__file__)),
-                                "vo_pressure_curve_fit.py")
         self.load_cell = None  # (mcu, oid, record command)
         self.recording = None
         self.running = self.stopping = False
@@ -434,6 +426,8 @@ class PressureCurve:
         self.measures = False  # the print ran Valve Oil's print start
         self.tried = set()  # results this print has measured or tried to
         self.epoch = None  # the abort counter, in a print's measurement
+        self.known = self.known_from = None  # _known()'s, and its source
+        self.tested = None, None, None  # a file, its objects, its test
         self.gcode.register_command(
             "VO_PRESSURE_CURVE_CALIBRATE", self.cmd_CALIBRATE,
             desc="Measure the loaded filament's pressure curve at the waste"
@@ -467,22 +461,11 @@ class PressureCurve:
                                             self._print_over)
 
     # ------------------------------------------------------------- printer
-    def _status(self, name):
-        found = self.printer.lookup_object(name, None)
-        return found.get_status(self.reactor.monotonic()) if found else {}
-
-    def _variables(self):
-        saved = self.printer.lookup_object("save_variables", None)
-        return getattr(saved, "allVariables", None) or {}
-
     def _save(self, variable, saved):
         # Klipper's saved variables can't hold a "%"
         saved = {key: dict(each, name=each["name"].replace("%", PERCENT))
                  for key, each in saved.items()}
-        self.printer.lookup_object("save_variables").cmd_SAVE_VARIABLE(
-            self.gcode.create_gcode_command(
-                "SAVE_VARIABLE", "SAVE_VARIABLE",
-                {"VARIABLE": variable, "VALUE": repr(saved)}))
+        save_variable(self.printer, variable, saved)
 
     def _extruder(self):
         return self.printer.lookup_object("extruder")
@@ -527,9 +510,9 @@ class PressureCurve:
                 "filament": filament and {
                     "id": filament[0], "name": filament[1],
                     "temp": self._usual_temp(filament[0])},
-                "hotend": self.hotend(), "hotends": self._hotends_listed(),
-                "curves": self._listed(self.curves()),
-                "flows": self._listed(self.flows())}
+                "hotend": self.hotend(), "hotends": self._known()["hotends"],
+                "curves": self._known()["advance"],
+                "flows": self._known()["flow"]}
 
     # ------------------------------------------------------------- hotends
     def _own_hotends(self):
@@ -537,7 +520,7 @@ class PressureCurve:
 
     def hotend(self):
         """The ID of the hotend the operator says is fitted."""
-        chosen = self._variables().get(HOTEND_VARIABLE)
+        chosen = saved_variables(self.printer).get(HOTEND_VARIABLE)
         if isinstance(chosen, str) and (chosen in HOTENDS or
                                         chosen in self._own_hotends()):
             return chosen
@@ -569,10 +552,7 @@ class PressureCurve:
     def _choose_hotend(self, hotend):
         if hotend == self.hotend():
             return
-        self.printer.lookup_object("save_variables").cmd_SAVE_VARIABLE(
-            self.gcode.create_gcode_command(
-                "SAVE_VARIABLE", "SAVE_VARIABLE",
-                {"VARIABLE": HOTEND_VARIABLE, "VALUE": repr(hotend)}))
+        save_variable(self.printer, HOTEND_VARIABLE, hotend)
         # They were the other hotend's
         self.result, self.steps = None, []
         if self.measures:
@@ -632,7 +612,7 @@ class PressureCurve:
 
     # -------------------------------------------------------------- curves
     def _saved(self, variable, holds):
-        saved = self._variables().get(variable)
+        saved = saved_variables(self.printer).get(variable)
         if not isinstance(saved, dict):
             return {}
         return {key: dict(each, name=str(each.get("name")).replace(
@@ -670,8 +650,34 @@ class PressureCurve:
                 if key_parts(key)[1] == hotend
                 and self._filament_now(key, each) == filament]
 
-    def curve_of(self, filament):
-        return self._of(filament, self.curves())
+    def _known(self):
+        """What the status lists of KINDS and of the hotends. Klipper asks
+        every second, so it's worked out again only when what it's made from
+        was replaced, as a save does to the saved values and a changed library
+        to its entries. The status shares it, so it's never changed in place,
+        unlike what curves() and flows() give."""
+        variables = saved_variables(self.printer)
+        library = self.printer.lookup_object("vo_filament_library", None)
+        source = [variables.get(name) for name in (
+            VARIABLE, FLOW_VARIABLE, HOTENDS_VARIABLE)] + [
+            library, None if library is None else library.entries(),
+            getattr(library, "tag_names", None)]
+        if self.known is None or any(
+                new is not old for new, old in zip(source, self.known_from)):
+            self.known = {"advance": self._listed(self.curves()),
+                          "flow": self._listed(self.flows()),
+                          "hotends": self._hotends_listed()}
+            self.known_from = source
+        return self.known
+
+    def _result(self, kind, filament):
+        """What was measured of a filament with the fitted hotend, to read,
+        or None."""
+        hotend = self.hotend()
+        for each in self._known()[kind]:
+            if each["hotend"] == hotend and each["id"] == filament:
+                return each
+        return None
 
     def _listed(self, saved):
         # KEY and HOTEND name the result to the commands
@@ -681,8 +687,8 @@ class PressureCurve:
 
     def loaded(self):
         """(ID, name) of the filament in the nozzle, or None."""
-        variables = self._variables()
-        slot = _slot_number(variables.get("last_load_slot"))
+        variables = saved_variables(self.printer)
+        slot = slot_number(variables.get("last_load_slot"))
         filament = variables.get("filament_slot%s" % (slot,))
         if slot is None or not isinstance(filament, str) or not filament:
             return None
@@ -694,17 +700,17 @@ class PressureCurve:
         """Whether there is nothing to measure. After a Box unload QIDI
         records the external spool's slot, so loaded() names its filament. A
         print or a measurement that runs keeps the filament it has."""
-        return (not self.running and not self._in_print() and
-                self._status(TOOLHEAD_SENSOR).get("filament_detected") is False)
+        return (not self.running and not printing(self.printer) and
+                status_of(self.printer, TOOLHEAD_SENSOR).get("filament_detected") is False)
 
     def _usual_temp(self, filament):
         """The nozzle temperature to offer: what the filament was measured
         at, with this hotend or another, or the middle of the library's range,
         or None."""
-        results = self.curves(), self.flows()
-        for each in [self._of(filament, saved) for saved in results] + [
-                each for saved in results for key, each in saved.items()
-                if self._filament_now(key, each) == filament]:
+        known = self._known()
+        for each in [self._result(kind, filament) for kind in KINDS] + [
+                each for kind in KINDS for each in known[kind]
+                if each["id"] == filament]:
             if each is not None and each.get("temp"):
                 return each["temp"]
         library = self.printer.lookup_object("vo_filament_library", None)
@@ -716,18 +722,21 @@ class PressureCurve:
             return None
 
     # ------------------------------------------------- the curve in use
-    def _in_print(self):
-        return self._status("print_stats").get("state") in ("printing",
-                                                            "paused")
-
     def _testing(self):
         """What the print tests, "advance" or "flow", or None."""
-        if not self._in_print():
+        if not printing(self.printer):
             return None
-        stats = self._status("print_stats")
-        name = os.path.basename(stats.get("filename") or "")
-        objects = [str(each.get("name")) for each in
-                   self._status("exclude_object").get("objects") or ()]
+        file = status_of(self.printer, "print_stats").get("filename") or ""
+        objects = status_of(self.printer, "exclude_object").get("objects") or ()
+        # Klipper makes a new list of the objects when it changes
+        if self.tested[0] != file or self.tested[1] is not objects:
+            self.tested = file, objects, self._test_in(file, objects)
+        return self.tested[2]
+
+    @staticmethod
+    def _test_in(file, objects):
+        name = os.path.basename(file)
+        objects = [str(each.get("name")) for each in objects]
         for kind, in_file, in_object in (
                 ("advance", TEST_FILE, TEST_OBJECT),
                 ("flow", FLOW_TEST_FILE, FLOW_TEST_OBJECT)):
@@ -740,7 +749,7 @@ class PressureCurve:
         filament = self.loaded()
         if filament is None:
             return None
-        curve = self.curve_of(filament[0])
+        curve = self._result("advance", filament[0])
         if curve is None:
             return None
         if self._testing() == "advance":
@@ -760,7 +769,7 @@ class PressureCurve:
     def _limit(self):
         """The (max flow, name) to hold prints to, or (0, None)."""
         filament = self.loaded()
-        saved = filament and self._of(filament[0], self.flows())
+        saved = filament and self._result("flow", filament[0])
         # Where the test ended at the force limit, the hotend still kept up
         if not saved or saved.get("least") is not False \
                 or not saved["flow"] >= MAX_FLOWS[0] \
@@ -771,7 +780,7 @@ class PressureCurve:
     def _hold_to_limit(self):
         # Moves already planned keep their speed, and later ones take this
         extruder, (flow, name) = self._extruder(), self._limit()
-        if self.unlimited and not self._in_print():
+        if self.unlimited and not printing(self.printer):
             self.unlimited = False
         if self.unlimited:
             flow = 0.
@@ -848,7 +857,7 @@ class PressureCurve:
     def cmd_LIMIT(self, gcmd):
         limited = gcmd.get_int("ENABLE", minval=0, maxval=1)
         if not limited:
-            if not self._in_print():
+            if not printing(self.printer):
                 raise gcmd.error("The max flow limit can only be turned off"
                                  " during a print.")
             gcmd.respond_info("This print isn't held to a max flow.")
@@ -942,9 +951,7 @@ class PressureCurve:
     def _refusal(self):
         if self.running:
             return "The filament is already being measured."
-        sdcard = self.printer.lookup_object("virtual_sdcard", None)
-        if self._status("print_stats").get("state") in RUNNING \
-                or (sdcard is not None and sdcard.is_active()):
+        if print_active(self.printer):
             return ("The filament can't be measured while a print is running"
                     " or paused.")
         dry = self.printer.lookup_object("vo_bed_dry", None)
@@ -977,7 +984,7 @@ class PressureCurve:
         alert = self.printer.lookup_object("vo_load_alert", None)
         if self._cancelled() or getattr(alert, "operator", 0):
             raise Stopped()
-        if self._status(TOOLHEAD_SENSOR).get("filament_detected") is False:
+        if status_of(self.printer, TOOLHEAD_SENSOR).get("filament_detected") is False:
             raise Stopped("the filament ran out")
 
     def _script(self, *lines):
@@ -1005,7 +1012,7 @@ class PressureCurve:
 
     def _x(self):
         """Where X is for the next G1, past any G-code offset."""
-        return self._status("gcode_move")["gcode_position"][0]
+        return status_of(self.printer, "gcode_move")["gcode_position"][0]
 
     def _creep(self, moves):
         """G1 lines for (filament mm, extruder mm/s) moves, X going back and
@@ -1033,7 +1040,7 @@ class PressureCurve:
         if self.waste + needed > WASTE:
             self._wipe()
         self.waste += needed
-        self.recording.mark(PHASE="steps", V=speed, PER_MM=1, K=0, LEG=leg)
+        self.recording.mark(PHASE="steps", V=speed, LEG=leg)
         self.recording.begin_block()
         self._script(*self._creep(moves))
         self.recording.end_block()
@@ -1168,7 +1175,7 @@ class PressureCurve:
         out = path + ".result"
         with open(out, "w") as answer:
             process = self.popen(
-                ["nice", "-n", "10", sys.executable, self.fit, path],
+                ["nice", "-n", "10", ANALYZER, "pressure-curve", path],
                 stdin=subprocess.DEVNULL, stdout=answer,
                 stderr=subprocess.DEVNULL, close_fds=True)
         try:
@@ -1217,7 +1224,7 @@ class PressureCurve:
                      "G90", "M83", "G1 X%.3f F6000" % self.park, "M400")
 
     def _run(self, temperature, measure, purge):
-        diameter = self._status("configfile")["settings"]["extruder"][
+        diameter = status_of(self.printer, "configfile")["settings"]["extruder"][
             "filament_diameter"]
         area = math.pi * (diameter / 2.) ** 2
         self.stage = "homing"
@@ -1303,7 +1310,7 @@ class PressureCurve:
         filament, name = self.loaded()
         now = self.reactor.monotonic()
         limits = self.printer.lookup_object("toolhead").get_status(now)
-        advance = self._status("extruder")["pressure_advance"]
+        advance = status_of(self.printer, "extruder")["pressure_advance"]
         target = self._extruder().get_heater().get_temp(now)[1]
         self.limits = (
             "SET_VELOCITY_LIMIT ACCEL=%.3f MINIMUM_CRUISE_RATIO=%.3f"
@@ -1380,17 +1387,16 @@ class PressureCurve:
                 or found["entry"].get("filament_vendor") == "Generic":
             return []
         failed = self._of(filament, self._failures())
-        saved = {"advance": self.curves(), "flow": self.flows()}
         return [kind for kind in KINDS
-                if self._of(filament, saved[kind]) is None
+                if self._result(kind, filament) is None
                 and not (failed and kind in failed["kinds"])]
 
     def _measuring_on(self):
-        return self.load_cell is not None and str(self._variables().get(
+        return self.load_cell is not None and str(saved_variables(self.printer).get(
             SETTING)).strip().lower() in TRUE_WORDS
 
     def _find_new(self):
-        variables, new = self._variables(), []
+        variables, new = saved_variables(self.printer), []
         if self._measuring_on() and self._testing() is None:
             for slot in range(EXTERNAL_SLOT + 1):
                 filament = variables.get("filament_slot%d" % slot)
@@ -1399,7 +1405,7 @@ class PressureCurve:
         self.new_slots = new
 
     def cmd_FIND(self, gcmd):
-        self.measures = self._in_print()
+        self.measures = printing(self.printer)
         self._find_new()
 
     def _file_temperatures(self):
@@ -1437,8 +1443,8 @@ class PressureCurve:
         TOOL, after PREVIOUS. Only a shutdown raises."""
         filament = self.loaded()
         if not self.measures or not self._measuring_on() or filament is None \
-                or not self._in_print() or self._testing() is not None \
-                or not self._status(TOOLHEAD_SENSOR).get("filament_detected"):
+                or not printing(self.printer) or self._testing() is not None \
+                or not status_of(self.printer, TOOLHEAD_SENSOR).get("filament_detected"):
             return
         kinds = self._missing(filament[0])
         if not kinds:

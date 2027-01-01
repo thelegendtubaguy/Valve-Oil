@@ -52,7 +52,7 @@
     "block_offline": "等待 Klipper 重新连接。",
     "block_printing": "打印结束或取消后可用。",
     "block_busy": "等待当前打印机命令完成。",
-    "block_heating": "校准输入整形前，请关闭所有加热器。",
+    "block_heating": "校准输入整形前，请关闭打印机的加热器。",
     "block_pending": "请先保存或放弃待应用的配置更改。校准会保存所有待应用的值。",
     "done": "完成",
     "not_confirmed_short": "未确认",

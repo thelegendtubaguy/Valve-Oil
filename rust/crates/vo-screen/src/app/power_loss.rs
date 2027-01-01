@@ -7,13 +7,12 @@
 
 use super::{App, Req};
 use crate::data::commands;
-use crate::data::i18n;
 use crate::data::power_loss;
 use crate::data::printer::Klippy;
 use crate::screens::home::PowerLossAct;
 use crate::screens::Dialog;
 use crate::ui::toast::Toast;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::time::Instant;
 
 /// VO UI's `home.power_loss.busy`.
@@ -55,12 +54,12 @@ impl App {
                 }
                 // Checked again just before it's sent, as VO UI's confirmation does.
                 if !power_loss::allowed_now(&self.state) {
-                    let text = i18n::text(self.state.language(), BUSY);
+                    let text = self.state.language().text(BUSY);
                     self.toast(Toast::error(text, Instant::now()));
                     return;
                 }
                 if power_loss::filament_missing(&self.state) {
-                    let text = i18n::text(self.state.language(), LOAD_FIRST);
+                    let text = self.state.language().text(LOAD_FIRST);
                     self.toast(Toast::error(text, Instant::now()));
                     return;
                 }
@@ -118,7 +117,7 @@ impl App {
             j.status = "cancelled".into();
         }
         self.state.power_loss.handled.push(job_id);
-        self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History);
+        self.ask_last_print();
     }
 }
 
@@ -128,6 +127,7 @@ mod tests {
     use super::*;
     use crate::data::moonraker::Incoming;
     use crate::screens::Action;
+    use serde_json::json;
 
     fn interrupted() -> Value {
         json!({"count": 1, "jobs": [{"job_id": "0000A3", "filename": "parts/bracket.gcode", "status": "interrupted", "end_time": 100.0, "print_duration": 600.0, "metadata": {}}]})

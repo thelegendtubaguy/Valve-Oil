@@ -48,6 +48,8 @@ import subprocess
 import threading
 import time
 
+from .vo_printer_state import saved_variables
+
 OUTPUT_NAME = "vo_box485.log"
 ROTATED_NAME = "vo_box485.log.1"
 REPORT_NAME = "vo_box485_report.json"
@@ -775,11 +777,6 @@ class Box485Monitor:
     def _manager(self):
         return self.printer.lookup_object("box485", None)
 
-    def _variables(self):
-        # allVariables, as box_link_monitor reads them.
-        return getattr(self.printer.lookup_object("save_variables", None),
-                       "allVariables", None) or {}
-
     def _status(self, name):
         obj = self.printer.lookup_object(name, None)
         if obj is None or not hasattr(obj, "get_status"):
@@ -879,7 +876,7 @@ class Box485Monitor:
         return signals
 
     def _register_ids(self):
-        for key, value in self._variables().items():
+        for key, value in saved_variables(self.printer).items():
             if SAVED_ID_VARIABLE.match(key) and value:
                 self.redactor.add(value)
             elif key in SAVED_RS485_VARIABLES and value:
@@ -981,7 +978,7 @@ class Box485Monitor:
         statuses = statuses or {}
         self._register_ids()
         manager = self._manager()
-        variables = self._variables()
+        variables = saved_variables(self.printer)
         globals_status = self._status("gcode_macro _vo_globals")
         objects = sorted(name for name, _ in self.printer.lookup_objects())
         commands = self._box_commands()

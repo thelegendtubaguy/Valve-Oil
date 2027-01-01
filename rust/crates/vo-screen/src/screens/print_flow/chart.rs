@@ -3,9 +3,8 @@
 //! step by 5°, and touching one opens the keypad for any other.
 
 use super::super::Action;
-use super::{heater_range, next, shown, value_text, Knob, PrintAction, PrintView};
+use super::{next, shown, value_text, Knob, PrintAction, PrintView};
 use crate::data::heaters;
-use crate::data::printer::heater_label;
 use crate::data::printer::{Heater, HISTORY};
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
@@ -162,7 +161,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, screen: Rect) {
         widgets::button(ui, minus, ButtonKind::Plain, Label::new(ui.tr("−"), 21.0), step(false), down.is_some());
         widgets::button(ui, plus, ButtonKind::Plain, Label::new(ui.tr("+"), 21.0), step(true), up.is_some());
         let text = value_text(&knob, shown(s, view, &knob));
-        let text = crate::data::i18n::text(s.language(), &text);
+        let text = s.language().text(&text);
         let style = TextStyle::new(16.0, BOLD);
         let fitted = ui.fit(text, &style, target_box.w);
         let w = ui.measure(&fitted, &style);
@@ -180,58 +179,15 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, screen: Rect) {
     }
 }
 
-/// What the keypad shows for a heater, and whether Set can take the entry: (title, range, entry's error, can set).
-pub fn keypad_state(s: &State, heater: &str, entry: &str) -> (String, String, bool, bool) {
-    let p = &s.printer;
-    let target = p.num(heater, "target").unwrap_or(0.0);
-    let range = heater_range(p, heater, target);
-    let name = heater_label(heater, s.language());
-    let title = match s.language() {
-        crate::data::i18n::Language::Hungarian => format!("{name} célértéke"),
-        crate::data::i18n::Language::English => format!("{name} target"),
-        crate::data::i18n::Language::French => format!("Consigne de {name}"),
-        crate::data::i18n::Language::Russian => format!("Цель: {name}"),
-        crate::data::i18n::Language::Chinese => format!("{name} 目标"),
-        crate::data::i18n::Language::Japanese => format!("{name} の目標"),
-    };
-    let span = if range.locked || range.max <= 0.0 {
-        crate::data::i18n::text(s.language(), "Off only").to_string()
-    } else {
-        match s.language() {
-            crate::data::i18n::Language::Hungarian => {
-                format!("{:.0}–{:.0} °C", range.min.max(0.0).ceil(), range.max.floor())
-            }
-            crate::data::i18n::Language::English => {
-                format!("{:.0} to {:.0} °C", range.min.max(0.0).ceil(), range.max.floor())
-            }
-            crate::data::i18n::Language::French => {
-                format!("{:.0} à {:.0} °C", range.min.max(0.0).ceil(), range.max.floor())
-            }
-            crate::data::i18n::Language::Russian => {
-                format!("{:.0}–{:.0} °C", range.min.max(0.0).ceil(), range.max.floor())
-            }
-            crate::data::i18n::Language::Chinese => {
-                format!("{:.0} 至 {:.0} °C", range.min.max(0.0).ceil(), range.max.floor())
-            }
-            crate::data::i18n::Language::Japanese => {
-                format!("{:.0}〜{:.0}°", range.min.max(0.0).ceil(), range.max.floor())
-            }
-        }
-    };
-    let value = entry.parse::<f64>().ok();
-    let error = value.is_some_and(|v| heaters::target_error(v, range, s.language()).is_some());
-    (title, span, error, value.is_some() && !error)
-}
-
 /// The keypad over the screen for a heater's target. Set takes any entry; one out of range is refused with the range
 /// in red, as VO UI refuses it with the range in a message.
 pub fn keypad(ui: &mut Ui<Action>, s: &State, screen: Rect, heater: &str, entry: &str, refused: bool) {
-    let (title, span, _, _) = keypad_state(s, heater, entry);
+    let (title, range) = heaters::keypad_text(&s.printer, heater, s.language());
     let on = |k: Key| Action::Print(PrintAction::Key(k));
     let look = keypad::KeypadLook {
         hint: "",
         title: &title,
-        range: &span,
+        range: &range,
         entry,
         selected: false,
         error: refused,
@@ -244,7 +200,6 @@ pub fn keypad(ui: &mut Ui<Action>, s: &State, screen: Rect, heater: &str, entry:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn scale() {
@@ -253,18 +208,5 @@ mod tests {
         assert_eq!(grid_step(270.0), 50.0);
         assert_eq!(grid_step(100.0), 25.0);
         assert_eq!(grid_step(50.0), 10.0);
-    }
-
-    #[test]
-    fn keypad_takes_targets_in_range() {
-        let mut s = State::default();
-        s.printer.set_objects(&json!({"objects": ["heater_generic chamber"]}));
-        s.printer.set_settings(&json!({"heater_generic chamber": {"min_temp": 0, "max_temp": 70, "target_min_temp": 30, "target_max_temp": 68}}));
-        let (title, span, error, can_set) = keypad_state(&s, "heater_generic chamber", "6");
-        assert_eq!((title.as_str(), span.as_str()), ("Chamber target", "30 to 68 °C"));
-        assert!(error && !can_set, "6 is below the lowest target");
-        assert!(keypad_state(&s, "heater_generic chamber", "60").3);
-        assert!(keypad_state(&s, "heater_generic chamber", "0").3, "0 turns it off");
-        assert!(!keypad_state(&s, "heater_generic chamber", "").3);
     }
 }

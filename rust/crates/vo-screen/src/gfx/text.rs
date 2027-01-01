@@ -6,7 +6,7 @@
 //!
 //! Text is positioned as CSS positions a line: [`baseline`] gives the baseline of a line box of a given height.
 
-use crate::gfx::hash::{hash_of, FxHashMap};
+use crate::gfx::hash::{hash_of, FxHashMap, Gens};
 use ab_glyph_rasterizer::{point, Point, Rasterizer};
 use rustybuzz::ttf_parser::{GlyphId, OutlineBuilder, Tag};
 use rustybuzz::{script, Direction, Face, Feature, ShapePlan, UnicodeBuffer, Variation};
@@ -93,52 +93,6 @@ struct Shaped {
 }
 
 type GlyphKey = (FontId, u16, u32, u16, u8);
-
-/// A cache kept in two generations. A hit in the older one moves to the newer, and when the newer reaches its limit
-/// it becomes the older and the older goes. What's been used since the last turn survives it, so a cache that fills
-/// with a print's passing numbers drops them a generation at a time, never the lines on screen all at once, and holds
-/// at most twice its limit.
-struct Gens<K, V> {
-    new: FxHashMap<K, V>,
-    old: FxHashMap<K, V>,
-    limit: usize,
-}
-
-impl<K: std::hash::Hash + Eq, V: Clone> Gens<K, V> {
-    fn new(limit: usize) -> Gens<K, V> {
-        Gens { new: FxHashMap::default(), old: FxHashMap::default(), limit }
-    }
-
-    fn get(&mut self, key: K) -> Result<V, K> {
-        if let Some(v) = self.new.get(&key) {
-            return Ok(v.clone());
-        }
-        match self.old.remove(&key) {
-            Some(v) => {
-                self.insert(key, v.clone());
-                Ok(v)
-            }
-            None => Err(key),
-        }
-    }
-
-    fn clear(&mut self) {
-        self.new.clear();
-        self.old.clear();
-    }
-
-    fn insert(&mut self, key: K, value: V) {
-        if self.new.len() >= self.limit {
-            self.old = std::mem::take(&mut self.new);
-        }
-        self.new.insert(key, value);
-    }
-
-    #[cfg(test)]
-    fn len(&self) -> usize {
-        self.new.len() + self.old.len()
-    }
-}
 
 /// The typeface and its caches. One per thread that lays out or draws text.
 pub struct Fonts {
@@ -540,24 +494,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn caches_keep_what_was_used_since_the_last_turn() {
-        let mut c: Gens<u32, u32> = Gens::new(3);
-        for k in 0..3 {
-            c.insert(k, k);
-        }
-        // Full: the next one turns the generations, and 0..3 are kept in the older one.
-        c.insert(3, 3);
-        assert_eq!(c.get(1), Ok(1), "a hit in the older generation moves forward");
-        c.insert(4, 4);
-        // Turned again: 1 was used since the last turn and stays; 0 and 2 weren't and go.
-        c.insert(5, 5);
-        assert_eq!(c.get(1), Ok(1));
-        assert_eq!(c.get(0), Err(0));
-        assert_eq!(c.get(2), Err(2));
-        assert!(c.len() <= 6, "never more than two generations");
-    }
-
-    #[test]
     fn figures_are_tabular() {
         let fonts = Fonts::new();
         let style = TextStyle::new(30.0, 700);
@@ -691,13 +627,7 @@ mod tests {
         let mut missing = Vec::new();
         let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         walk(&crate_dir.join("src"), &mut missing, &fonts, &japanese);
-        // VO UI's messages this screen shows.
-        for language in ["ja", "zh"] {
-            for name in ["queue", "history", "lubricate"] {
-                let path = crate_dir.join(format!("../../../ui/src/i18n/locales/{language}/{name}.json"));
-                check(&path, &mut missing, &fonts, &japanese);
-            }
-        }
+        check(concat!(env!("OUT_DIR"), "/messages.txt").as_ref(), &mut missing, &fonts, &japanese);
         missing.dedup();
         // Make scripts/fonts/NotoSansSC-VF.ttf or scripts/fonts/MPLUS1-VF.ttf again as THIRD_PARTY_NOTICES.md says, and
         // it takes these in.

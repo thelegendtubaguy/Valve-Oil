@@ -4,10 +4,10 @@
 
 | Crate | What it is |
 |---|---|
-| `vo-services/` | The program. `main.rs` dispatches subcommands; each service is a module (`qidi_block.rs`, `remote_screen/`, `qidi_agent/`, `addons/`, `camera/`, `filaments/`, `notify/`, `peers/`, `shares/`, `status/`, `ssh_console/`). `websocket.rs` is the WebSocket the remote screen and the SSH console share. |
-| `crates/vo-common/` | What every service shares: host paths, test-scaled waits, device ioctls, interface addresses, signals, readiness, commands, the root helper, job files, Python-style JSON. |
-| `crates/vo-http/` | The HTTP server for the services that listen, and the `X-Valve-Oil` check. |
-| `crates/vo-moonraker/` | Moonraker's Unix socket (JSON-RPC) and its HTTP API. |
+| `vo-services/` | The program. `main.rs` dispatches subcommands; each service is a module (`qidi_block.rs`, `remote_screen/`, `qidi_agent/`, `addons/`, `camera/`, `filaments/`, `notify/`, `peers/`, `shares/`, `status/`, `ssh_console/`). `tuning.rs` is what phase correction and chopper tuning share. |
+| `crates/vo-common/` | What every service shares: host paths, test-scaled waits, device ioctls, interface addresses, signals, readiness, commands, the root helper, job files, files replaced whole, random IDs, UTC times, Python-style JSON and text. |
+| `crates/vo-http/` | The HTTP server for the services that listen, the `X-Valve-Oil` check, and WebSockets. |
+| `crates/vo-moonraker/` | Moonraker's Unix socket (JSON-RPC) and its HTTP API, and Klipper's API socket. |
 | `crates/vo-share/` | The SMB, NFS, and FTP clients for the network share, with `libsmb2` and `libnfs` built in (`vendor/README.md`). |
 | `crates/vo-screen/` | The VO screen, `vo-services screen` (read its `README.md`). |
 | `crates/vo-klippy/` | A library Klippy loads with cffi, which decodes accelerometer data and plans the resonance test's moves off Python's thread (read its `README.md`). |
@@ -18,7 +18,7 @@ There is no async runtime. Each service is a few threads with blocking I/O, as t
 
 - `cargo test` in `rust/` runs the unit tests with the toolchain `rust-toolchain.toml` pins. `cargo fmt` and `cargo clippy --all-targets -- -D warnings` must be clean.
 - `python3 scripts/build_vo_services.py` builds the printers' program in its pinned container (Docker, arm64). The build isn't committed. CI builds it for every pull request that changes it and for what `dev` and `main` publish, and `scripts/build_installer_bundle.py` builds it when you make a bundle, such as with `scripts/build_copy_dry_run.sh`. Builds are kept in `~/.cache/valve-oil/vo-services-builds/` by a hash of their source, so each source is built once. The script prints where the build is, and `--output-dir` copies it somewhere else.
-- The same script builds `crates/vo-klippy`, the library Valve Oil's Klipper loads with cffi, which the installer puts in the tree's `klippy/chelper/`. Klipper's Python is a glibc program, so the library builds with `-C target-feature=-crt-static` in a target directory of its own, and the build fails when it needs a shared library, exports anything but `vo_bulk_` and `vo_sweep_` functions, or leaves a symbol outside `LIBRARY_UNDEFINED` to the process that loads it.
+- The same script builds `crates/vo-klippy`, the library Valve Oil's Klipper loads with cffi, which the installer puts in the tree's `klippy/chelper/`. Klipper's Python is a glibc program, so the library builds with `-C target-feature=-crt-static` in a target directory of its own, and the build fails when it needs a shared library, exports anything but `vo_bulk_`, `vo_sweep_`, and `vo_aht20_` functions, or leaves a symbol outside `LIBRARY_UNDEFINED` to the process that loads it.
 - `python3 scripts/rust_licenses.py` rewrites the crates' notices in `THIRD_PARTY_NOTICES.md` and `LICENSES/vo-services-crates.txt` after a dependency change.
 - `python3 scripts/check_vo_services.py` is the `rust` check in `scripts/check_changed.py`: the above, plus the interface tests against a host build, spread over one worker per CPU, and the Klipper tests that cross-check a host build of `vo_klippy` against Klipper's Python (they need cffi, from `installer/tests/requirements.txt`). It needs no Docker.
 - The build container has a musl C toolchain and CMake, so a crate that builds C, such as libjpeg-turbo for `turbojpeg`, needs nothing more. A CMake build follows its crate's `opt-level`, so `Cargo.toml` gives `turbojpeg-sys` level 3 instead of the program's `s`, which would build libjpeg-turbo as `MinSizeRel`. `scripts/rust_licenses.py` takes a bundled C library's license files from `BUNDLED_LICENSES`.
@@ -32,7 +32,7 @@ There is no async runtime. Each service is a few threads with blocking I/O, as t
 - `Printer()`: a temporary root with fake `ip`, `systemctl`, `systemd-run`, `busctl`, `sudo`, `chpasswd`, `nice`, and `ionice` first on `PATH` and at their printer paths. `printer.calls("systemctl")` lists their calls; `printer.fake_state("ip")` and `set_fake_state` read and set what they hold (routes, unit states, `refuse`, `busctl` answers). `printer.write("/etc/hosts", text)` and `printer.path(...)` work in printer paths. `printer.set_ipv4("wlan0", "127.0.0.1")` gives an interface an address (None takes it away). `printer.add_fake("tailscale", path)` puts another fake from `fakes.py` (`addons.sh`, `tailscale`, `zerotier-one`) at a printer path, and `printer.extra_env` adds to the services' environment. `Printer(time_scale=0.05)` makes every wait a service makes of its own that much shorter (`VO_SERVICES_TEST_TIME_SCALE`), so a test of a 40 s wait takes 2 s.
 - `port(7133)`: this test process's port standing for a fixed one (`FIXED_PORTS`: Moonraker's, the services', OctoEverywhere's plugin's, the camera's). The program listens and connects there instead (`VO_SERVICES_TEST_PORTS`), so the `rust` check runs tests in many processes at once. Address a service at `port(...)`, never at its fixed port.
 - `FakeMoonraker(printer, objects=..., routes=..., methods=..., http=True)`: Moonraker's HTTP API on 127.0.0.1:`port(7125)` and its socket under the root. A method's answer is a value, or a function of the params that returns one or raises `RpcFailure(code, message)`; a route's is a value, a (status, value) pair, or a function of the request's body returning one. `requests` records every call, and `calls` each socket call with its time. For an agent on the socket: `notify(method, params)`, `status_update(changes)`, `request(method)` for its answer and the bytes it sent, `disconnect()`, `called(method)`, and `wait_for(method, count)`.
-- `agent_printer.AgentCase`: a printer for vo-qidi-agent with QIDI's manifest, the CPU serial number, and Moonraker's answers kept in attributes a test changes (`klippy_state`, `status`, `config`, `timelapse`).
+- `agent_printer.AgentCase`: a printer for vo-qidi-agent with QIDI's manifest, the CPU serial number, and Moonraker's answers kept in attributes a test changes (`klippy_state`, `status`, `config`).
 - `addons_printer.AddonsCase`: a printer for vo-addons with the bundle's `addons.sh`, and `StandIn(routes, tls=True)`, an HTTP or HTTPS server that stands in for OctoEverywhere or a Spoolman. `trust_stand_ins()` puts its test CA in the printer's trust store, and `start(resolve={"octoeverywhere.com:443": "127.0.0.1:<port>"})` leads the service's name lookups to it (`VO_SERVICES_TEST_RESOLVE`).
 - `status_printer.StatusCase`: a printer for vo-status with the bundle's `bootstrap.py`, `wifi_scan.py`, `wifi_join.py`, and `wifi_power.py` as fakes (`set_fake_state("bootstrap", {"hold": True})` holds an update, check, or uninstall), `install_diagnostics()` for the repository's Diagnostics checker, the boot's ID and uptime, and the zone files. `FakeKlipper(path, status, state)` is Klipper's API socket, and `FakeMoonraker.drop` makes Moonraker close connections without answering, for the socket fallback.
 - `WebSocketClient`: a browser's WebSocket client for a service's route; a subclass sets its `port`. `message()`, `json()`, `send(opcode, payload)`, and `closed()`.
@@ -89,7 +89,8 @@ A print changes Moonraker's database about once a second, so each of the service
 
 - The services that keep the items store them, and decide when to take a change. `peers` reads a kind's changes over the four calls in `peers/owner.rs` and gives them to the same service on the other printer. Temperature presets are kept in Moonraker's database, so `peers/presets.rs` answers for them itself, and `peers/stats.rs` does for print statistics, which it makes from Moonraker's history. A new kind goes into `Kind` with an owner.
 - Who is there and what is new goes round by gossip (`peers/gossip.rs`) with the `foca` crate, which keeps no time and sends nothing itself. The list of paired printers is `peers/group.rs`', and `foca` has no say in it.
-- A printer reads changes from at most three others, so what it asks for in a minute doesn't grow with the group. The tests in `peers/sim.rs` run 16 services in one process on a clock of their own and check that. They print their seed when they fail.
+- A printer reads changes from at most three others, so what it asks for in a minute doesn't grow with the group while nothing shared changes. Each spool charge goes through every printer, which with half of them charged every 30 s takes about 65 requests a minute from each in a group of 16 and 35 in one of 5. The tests in `peers/sim.rs` run 16 services in one process on a clock of their own and check both. They print their seed when they fail.
+- News of a change names its kind, and vo-peers then asks the services about that kind alone. It asks about every kind once a minute, which finds what no news told of.
 - Nothing is sealed twice with one key and nonce. Each body has a key of its own (`peers/seal.rs`), so a `printers.json` put back from a backup is safe too.
 
 ### The motion analyses
@@ -104,6 +105,8 @@ A print changes Moonraker's database about once a second, so each of the service
 | Vibrations | 4.05 s | 1.50 s | 40 MB |
 | Axes map | 0.36 s | 0.27 s | 14 MB |
 
+`shaketune resonances` does the shaper search of Klipper's own `SHAPER_CALIBRATE` with the same code, and `pressure-curve` works out a filament's pressure curve (`vo-services/src/pressure_curve.rs`). Neither has been timed on a printer.
+
 ### What an answer costs
 
 One request a second to each service on the Smart 5 (2026-12-21, 1104 MHz, `performance` governor), in the service alone. Moonraker spends about 5 ms on each request it is asked in turn.
@@ -115,8 +118,10 @@ One request a second to each service on the Smart 5 (2026-12-21, 1104 MHz, `perf
 | `/api/clock` | 2.5 ms |
 | `/api/diagnostics` | 2.3 ms |
 | `/api/addons` without an add-on | 3.1 ms |
-| `/api/library`, 160 kB | 112 ms |
-| `/api/qidi.json`, 213 kB | 57 ms |
+| `/api/library`, 160 kB | 112 ms while it still parsed every entry |
+| `/api/qidi.json`, 213 kB | 57 ms when it is built |
+
+`/api/library` passes the entries on as they are stored, and `/api/qidi.json` is the VO screen's copy's file unless that was written for something else. Neither has been measured since.
 
 A thread costs about 0.35 ms to start and end there, so `vo_http` keeps one waiting, `command::run` starts none, and `vo_moonraker` takes the loopback's address without ureq's lookup thread.
 
@@ -125,6 +130,8 @@ A thread costs about 0.35 ms to start and end there, so `vo_http` keeps one wait
 ### `vo_common`
 
 - `paths::host("/etc/hosts") -> PathBuf`: a printer path, moved under the test root in the interface tests. Use it for every absolute path a service reads, writes, or runs.
+- `lock(&mutex)`: a mutex's guard, even after a thread panicked with it.
+- `clock::unix() -> f64`: the seconds since 1970.
 - `clock::seconds(40.0) -> Duration`: a wait the service makes of its own, its intervals, retries, and settling times. The interface tests scale it. Don't use it for how long to wait for an answer.
 - `net::ipv4_address("wlan0") -> io::Result<Ipv4Addr>`: an interface's address from `SIOCGIFADDR`, answered from `/sys/class/net/<interface>.ioctl-00008915` under the test root in the interface tests.
 - `net::local("127.0.0.1:7133")`: a fixed local address or URL, its port moved by `VO_SERVICES_TEST_PORTS` in the interface tests. Wrap every fixed local port a service listens on or connects to.
@@ -133,27 +140,30 @@ A thread costs about 0.35 ms to start and end there, so `vo_http` keeps one wait
 - `listen::tcp(address) -> io::Result<TcpListener>`: the listening socket systemd passed a socket-activated service (`LISTEN_PID`, `LISTEN_FDS`), else `address` bound here, as in the interface tests.
 - `signals::Stop::install()`: catches SIGTERM and SIGINT. `stop.wait(duration)` sleeps until the timeout or a stop and returns whether a stop came; `stop.requested()`.
 - `notify::ready()`: sends `READY=1` for a `Type=notify` unit; does nothing outside one.
-- `command::run(program, args, timeout) -> io::Result<Output>`: runs to completion with output captured, killed after the timeout. `command::run_in(program, args, cwd, input, timeout)` also takes a folder and standard input, as `subprocess.run(..., cwd=..., input=...)`. `Output { status, stdout, stderr, timed_out }`. `command::run_merged` puts the error output among the rest in `stdout`, as `stderr=STDOUT` did.
+- `command::run(program, args, timeout) -> io::Result<Output>`: runs to completion with output captured, killed after the timeout. `command::run_in(program, args, cwd, input, timeout)` also takes a folder and standard input, as `subprocess.run(..., cwd=..., input=...)`. `Output { status, stdout, stderr, timed_out }`. `command::spawn_in_session(&mut command)` starts one in a session of its own, so it outlives the service's stop. `command::run_merged` puts the error output among the rest in `stdout`, as `stderr=STDOUT` did.
 - `root::AsRoot::new().cwd(dir).env(name, value).command(&argv)`: the `systemd-run --quiet --wait --pipe --collect --property=KillMode=process` command line, options in the order added. `root::refused(output)` tells a polkit refusal.
-- `files::replace(path, bytes, mode)`: replaces a file so a power cut keeps the old one or the new one whole. It writes `.<name>.<pid>.tmp` beside it, flushes it, renames it into place, and flushes the folder, as `installer/runtime/fs_atomic.py` does. `files::remove(path)` removes a file and flushes its folder, and `files::sync_folder(path)` flushes the folder a file is in. Use them for every file a service replaces or removes that something reads after a restart.
-- `jobs::JobFiles::new("/home/qidi/.cache/valve-oil/<service>")`: `job.json`, `job.log`, and `job.rc`. `read()`, `write(&value)` (through `files::replace`), `exit_status()`, `log_tail(n)`, and `start(&argv, cwd, rc_env, &env)`, which runs the command from a new session through `/bin/sh -c '"$@"; echo $? > "$<rc_env>"'` with its output in `job.log`. Also `alive(pid)`, `boot_id()`, `now_utc()`, `read_json(path, limit)`, `write_json`, `tail` (lines broken as Python's `splitlines` breaks them).
-- `pyjson::dumps(&value)` and `dumps_compact`: JSON as Python's `json.dumps` writes it (key order kept, non-ASCII escaped, Python's separators and float forms), so answers and files keep their bytes. `dumps_compact_sorted_unicode` is `separators=(",", ":"), ensure_ascii=False, sort_keys=True`, and `dumps_indented(value, indent, sort_keys)` is `json.dumps(value, indent=..., sort_keys=...)`. `serde_json` is built with `preserve_order`; remove a key with `shift_remove` to keep the others' order.
+- `files::replace(path, bytes, mode)`: replaces a file so a power cut keeps the old one or the new one whole. It writes `.<name>.<pid>.tmp` beside it, flushes it, renames it into place, and flushes the folder, as `installer/runtime/fs_atomic.py` does. `files::remove(path)` removes a file and flushes its folder, and `files::sync_folder(path)` flushes the folder a file is in. Use them for every file a service replaces or removes that something reads after a restart. `files::swap` is `replace` without the folder's flush, for a file whose old version after a power cut does no harm. `files::free_space(path)` is a file system's free and total bytes.
+- `jobs::JobFiles::new("/home/qidi/.cache/valve-oil/<service>")`: `job.json`, `job.log`, and `job.rc`. `read()`, `write(&value)` (through `files::replace`), `exit_status()`, `log_tail(n)`, and `start(&argv, cwd, rc_env, &env)`, which runs the command from a new session through `/bin/sh -c '"$@"; echo $? > "$<rc_env>"'` with its output in `job.log`. Also `alive(pid)`, `boot_id()`, `now_utc()`, `utc(seconds)`, `parse_utc(text)`, `read_json(path, limit)`, `write_json`, `tail` (lines broken as Python's `splitlines` breaks them).
+- `random::random::<16>()`: random bytes from the kernel. `random::uuid4_hex()`, `uuid4`, `uuid_text`, and `uuid_bytes` make and read UUIDs, and `random::hex` and `unhex` any bytes.
+- `pyjson::dumps(&value)` and `dumps_compact`: JSON as Python's `json.dumps` writes it (key order kept, non-ASCII escaped, Python's separators and float forms), so answers and files keep their bytes. `dumps_compact_sorted_unicode` is `separators=(",", ":"), ensure_ascii=False, sort_keys=True`, and `dumps_indented(value, indent, sort_keys)` is `json.dumps(value, indent=..., sort_keys=...)`. `serde_json` is built with `preserve_order`; remove a key with `shift_remove` to keep the others' order. `pyjson::text`, `truthy`, and `percent_f` are a JSON value as Python's `str()`, `bool()`, and `%f` give it.
 - `pytext::strip`, `is_space`, `splitlines`, and `parse_int`: text as Python's `str.strip()`, `str.isspace()`, `str.splitlines()`, and `int()` read it.
 
 ### `vo_http`
 
-- `Server::bind("127.0.0.1:7133")`, then `serve_replies(|request| -> Reply)` or `serve(|request| ...)` to answer or `request.upgrade(...)` yourself. Each request has a thread to itself while it lasts, and one idle thread is kept for the next.
+- `Server::bind("127.0.0.1:7133")`, then `serve_replies(|request| -> Reply)` or `serve(|request| ...)` to answer or `request.upgrade(...)` yourself. Each request has a thread to itself while it lasts, and one idle thread is kept for the next. Both return only when the listener failed, with why, and the service then ends with an error so systemd starts it again.
 - `Request`: `method()`, `path()`, `query()`, `header(name)`, `body(limit)`.
 - `Reply::json(status, &value)` (with `Cache-Control: no-store`; every reply of known length sends `Content-Length`, never chunked), `Reply::error(status, message)` for `{"error": message}`, `Reply::bytes`, `Reply::stream`, `Reply::empty`, `.header(name, value)`.
 - `ActionCheck { service: "status", max_body, refuse_transfer_encoding, bad_length_status }.check(&mut request)`: the POST check the Python services made, in their order, returning the JSON object or an `HttpError { status, message }`.
 - `request.websocket()`: a GET handshake from the same origin answered `101` and its `websocket::Connection` returned, or the request refused with 400 (403 for another origin) and None. The connection is a `TcpStream` of the socket, so one thread reads it while another writes a `try_clone` and timeouts work.
-- `websocket`: RFC 6455 for the services that serve one, `read_message`, `frame`, `accept_key`, `is_handshake`, and `same_origin`. The remote screen reads its own request heads with `Connection::read_head` and `parse_head`.
+- `websocket::Hub::new(most, ping)`: pages that hear of changes. `send(|| text)` tells each of them and makes the text only when there is one, and `serve(connection, first, joined)` holds a page's connection until it ends. A page that falls behind is dropped.
+- `websocket::listen(listener, |handshake| ...)`: for a service that is one WebSocket route and nothing else, as the remote screen and the SSH console are. It gives a handshake 10 s and 16384 bytes, answers 404 to another path and 400 to a malformed one, and 403 to one whose `Origin` is another site's. Then `handshake.refuse()` answers 503, and `accept()` gives the `Connection`. A `websocket::Peer` writes to it from any thread.
+- `websocket::frame`, `Connection::read_message(limit)`, and `same_origin(origin, host)`: RFC 6455's pieces for the rest.
 
 ### `vo_moonraker`
 
 - `rpc::Connection::connect(path, handler)`: a JSON-RPC connection with a reader thread. `call(method, params, timeout)`, `call_then(method, params, then)` for a caller that doesn't wait (`then` gets the result on the reader thread), `notify(method, params)`, `wait_closed()`, `close()`. A `Handler` answers Moonraker's requests (`request`, each on its own thread) and takes its notifications (`notification`). `NoHandler` makes calls only.
-- `rpc::request_once(path, method, params, timeout)`: one question on a socket, as vo-status asks Klipper's.
-- `http::Client::new(vo_moonraker::URL)`: `get_json(path, timeout)` and `post_json(path, body, timeout)`; a status outside 2xx is `Error::Status`, no answer `Error::Transport`, and an answer that isn't JSON `Error::Invalid`, as Python's `HTTPError`, `OSError`, and `ValueError` were told apart.
+- `rpc::KlipperLink::new(path, timeout)`: Klipper's API socket. `request(method, params)` asks over one connection, made again when Klipper closed it. `vo_moonraker::klipper_start()` tells one start of Klipper from another.
+- `http::moonraker()`: a client of the printer's Moonraker, `http::Client::new(url)` of another. `get_json(path, timeout)` and `post_json(path, body, timeout)`; a status outside 2xx is `Error::Status`, no answer `Error::Transport`, and an answer that isn't JSON `Error::Invalid`, as Python's `HTTPError`, `OSError`, and `ValueError` were told apart.
 
 HTTPS to anything else goes through `ureq` with `rustls` and ring, trusting the printer's `/etc/ssl/certs/ca-certificates.crt` (`vo-services/src/addons/web.rs`).
 

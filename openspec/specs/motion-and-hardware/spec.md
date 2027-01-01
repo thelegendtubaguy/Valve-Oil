@@ -136,7 +136,7 @@ The X/Y step-loss monitor SHALL be on unless its saved variable turns it off whi
 #### Scenario: Slip during a resonance test
 - **WHEN** the same slip occurs while `SHAPER_CALIBRATE` or `TEST_RESONANCES` runs
 - **THEN** the console also names the axis under test and says the toolhead is off position until X and Y are homed
-- **AND** when Valve Oil's resonance test runs, on either Klipper, it names the test frequencies between the motor's last read within the threshold and its first read over it, and says the test's results above the lower of those frequencies may be wrong
+- **AND** when a resonance test runs, it names the test frequencies between the motor's last read within the threshold and its first read over it, and says the test's results above the lower of those frequencies may be wrong
 - **AND** when QIDI's own resonance test runs because sweeping is off, it says the test's results may be wrong
 - **AND** the test carries on
 
@@ -154,7 +154,7 @@ The X/Y step-loss monitor SHALL be on unless its saved variable turns it off whi
 - **THEN** the monitor sends nothing to the drivers
 
 ### Requirement: Step-loss monitor on the Smart 5
-On a Smart 5 whose mainboard runs Valve Oil's firmware, the X/Y step-loss monitor SHALL take slips from the mainboard's counts. It SHALL be off until its saved variable or recovery turns it on, and while off SHALL only log what the mainboard counts.
+On a Smart 5 whose mainboard runs Valve Oil's firmware, the X/Y step-loss monitor SHALL take slips from the mainboard's counts. It SHALL be off until its saved variable or recovery turns it on, and while off SHALL only log what the mainboard counts. While off it SHALL ask the mainboard once a second, since each question holds Klipper's main loop, and once turned on it SHALL ask as often as if it had always been on.
 
 #### Scenario: A slip on the Smart 5 with the monitor off
 - **WHEN** the Smart 5's mainboard counts a slip while X and Y are homed and neither the monitor nor recovery is turned on
@@ -361,7 +361,7 @@ On printers with QIDI's closed-loop X/Y drivers, while the X/Y homing guard is o
 - **THEN** homing fails before the toolhead moves, with an error saying a motor firmware upgrade is running
 
 ### Requirement: G28 with several X/Y axes homes each
-On Valve Oil's Klipper, a CoreXY `G28` that names several axes SHALL home each of them in turn, X, then Y, then Z, as upstream Klipper does. QIDI's Z homing retries SHALL apply to Z only. QIDI's Klipper keeps its own behavior, where only the last axis given homes.
+On Valve Oil's Klipper, a CoreXY `G28` that names several axes SHALL home each of them in turn, X, then Y, then Z, as upstream Klipper does. QIDI's Z homing retries SHALL apply to Z only.
 
 #### Scenario: G28 X Y
 - **WHEN** `G28 X Y` runs on Valve Oil's Klipper on a CoreXY printer, with no homing macro splitting the axes

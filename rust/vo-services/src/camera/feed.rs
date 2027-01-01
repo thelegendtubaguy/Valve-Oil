@@ -3,8 +3,11 @@
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
+
+use vo_common::clock;
+use vo_common::lock;
 
 use super::crop::{self, Cropper};
 use super::zoom::Zoom;
@@ -15,16 +18,28 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const BETWEEN: Duration = Duration::from_millis(95);
 const MOST_BYTES: usize = 8 * 1024 * 1024;
 const BOUNDARY: &str = "boundarydonotcross";
+/// How long a timelapse waits for a frame newer than its request, before it gets the last one captured. With nobody
+/// watching the camera, its streamer took 128 to 250 ms on the Plus 5.
+const FRESH: Duration = Duration::from_millis(900);
+/// How long [`Feed::wake`] keeps the camera at its full rate, in seconds, unless a frame is taken before.
+const AWAKE: f64 = 10.0;
 
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+/// A picture, the zoom it was cropped to, and when it was asked for.
+type Kept = Option<(Instant, Zoom, Arc<Vec<u8>>)>;
+
+/// The kept picture, while it is at most [`BETWEEN`] old and shows `zoom`.
+fn recent(kept: &Kept, zoom: Zoom) -> Option<Arc<Vec<u8>>> {
+    kept.as_ref()
+        .filter(|(at, shown, _)| at.elapsed() < BETWEEN && *shown == zoom)
+        .map(|(_, _, picture)| Arc::clone(picture))
 }
 
 #[derive(Default)]
 struct State {
     watching: usize,
     reading: bool,
-    frame: Option<Arc<Vec<u8>>>,
+    /// The stream's newest frame.
+    frame: Kept,
     number: u64,
 }
 
@@ -33,7 +48,7 @@ struct State {
 #[derive(Default)]
 struct Stills {
     cropper: Cropper,
-    last: Option<(Instant, Zoom, Arc<Vec<u8>>)>,
+    last: Kept,
 }
 
 pub struct Feed {
@@ -41,6 +56,8 @@ pub struct Feed {
     news: Condvar,
     zoom: Mutex<Zoom>,
     stills: Mutex<Stills>,
+    /// Until when [`Feed::hold`] keeps the camera awake, while it does.
+    awake: Mutex<Option<Instant>>,
 }
 
 /// One who watches. The reading ends after the last.
@@ -48,15 +65,19 @@ struct Watching<'a>(&'a Feed);
 
 impl Drop for Watching<'_> {
     fn drop(&mut self) {
-        locked(&self.0.state).watching -= 1;
+        lock(&self.0.state).watching -= 1;
     }
 }
 
 fn ask(what: &str) -> io::Result<BufReader<TcpStream>> {
+    get(&format!("/?action={what}"))
+}
+
+fn get(path: &str) -> io::Result<BufReader<TcpStream>> {
     let mut stream = TcpStream::connect(&*vo_common::net::local(STREAMER))?;
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
-    stream.write_all(format!("GET /?action={what} HTTP/1.0\r\nHost: {STREAMER}\r\n\r\n").as_bytes())?;
+    stream.write_all(format!("GET {path} HTTP/1.0\r\nHost: {STREAMER}\r\n\r\n").as_bytes())?;
     let mut reader = BufReader::with_capacity(64 * 1024, stream);
     let mut status = String::new();
     line(&mut reader, &mut status)?;
@@ -74,29 +95,67 @@ fn line(reader: &mut impl BufRead, text: &mut String) -> io::Result<()> {
     }
 }
 
-/// Read headers to the empty line after them. The length they give, if any.
-fn headers(reader: &mut impl BufRead) -> io::Result<Option<usize>> {
-    let (mut text, mut length) = (String::new(), None);
+/// What a frame's headers say.
+#[derive(Default)]
+struct Headers {
+    length: Option<usize>,
+    /// When the camera captured it, by the monotonic clock, with `extra_headers`.
+    grabbed: Option<f64>,
+}
+
+/// Read headers to the empty line after them.
+fn headers(reader: &mut impl BufRead) -> io::Result<Headers> {
+    let (mut text, mut found) = (String::new(), Headers::default());
     loop {
         line(reader, &mut text)?;
         let header = text.trim();
         if header.is_empty() {
-            return Ok(length);
+            return Ok(found);
         }
         if let Some((name, value)) = header.split_once(':') {
             if name.eq_ignore_ascii_case("content-length") {
-                length = value.trim().parse().ok();
+                found.length = value.trim().parse().ok();
+            } else if name.eq_ignore_ascii_case("x-ustreamer-grab-time") {
+                found.grabbed = value.trim().parse().ok();
             }
         }
     }
 }
 
-fn picture(reader: &mut impl BufRead, bytes: &mut Vec<u8>) -> io::Result<()> {
-    let length = headers(reader)?
+/// Read a picture. When it was captured, if its headers say.
+fn picture(reader: &mut impl BufRead, bytes: &mut Vec<u8>) -> io::Result<Option<f64>> {
+    let found = headers(reader)?;
+    let length = found
+        .length
         .filter(|length| *length <= MOST_BYTES)
         .ok_or(io::ErrorKind::InvalidData)?;
     bytes.resize(length, 0);
-    reader.read_exact(bytes)
+    reader.read_exact(bytes)?;
+    Ok(found.grabbed)
+}
+
+/// The first frame captured after `asked`, by the monotonic clock. A streamer that doesn't say when it captured a frame,
+/// or says it by another clock, has none.
+fn captured_after(asked: f64) -> io::Result<Vec<u8>> {
+    let until = Instant::now() + FRESH;
+    let mut reader = get("/stream?extra_headers=1")?;
+    headers(&mut reader)?;
+    let (mut boundary, mut frame) = (String::new(), Vec::new());
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        reader.get_ref().set_read_timeout(Some(left))?;
+        while !boundary.starts_with("--") {
+            line(&mut reader, &mut boundary)?;
+        }
+        boundary.clear();
+        let grabbed = picture(&mut reader, &mut frame)?;
+        if grabbed.is_some_and(|grabbed| (asked..asked + 60.0).contains(&grabbed)) {
+            return Ok(frame);
+        }
+    }
 }
 
 /// The frame as the zoom shows it, or whole when it can't be cropped.
@@ -115,29 +174,74 @@ impl Feed {
             news: Condvar::new(),
             zoom: Mutex::new(zoom),
             stills: Mutex::default(),
+            awake: Mutex::default(),
         }
     }
 
     pub fn zoom(&self) -> Zoom {
-        *locked(&self.zoom)
+        *lock(&self.zoom)
     }
 
     pub fn set_zoom(&self, zoom: Zoom) {
-        *locked(&self.zoom) = zoom;
+        *lock(&self.zoom) = zoom;
     }
 
     /// Whether the camera gives a picture now.
     pub fn answers(&self) -> io::Result<()> {
-        picture(&mut ask("snapshot")?, &mut Vec::new())
+        picture(&mut ask("snapshot")?, &mut Vec::new()).map(|_| ())
+    }
+
+    /// A picture captured after this was asked for, or the last one when none comes in time. Asking wakes the camera, and
+    /// having it lets the camera go back to about a frame a second.
+    pub fn fresh(&self) -> io::Result<Arc<Vec<u8>>> {
+        let taken = captured_after(clock::monotonic());
+        if let Some(until) = lock(&self.awake).as_mut() {
+            *until = Instant::now();
+        }
+        match taken {
+            Ok(frame) => {
+                let mut stills = lock(&self.stills);
+                Ok(Arc::new(cropped(&mut stills.cropper, self.zoom(), &frame)))
+            }
+            Err(error) => {
+                println!("no new frame for the timelapse, so it gets the last one: {error}");
+                self.still()
+            }
+        }
+    }
+
+    /// Have the camera capture every frame from now on, so [`Feed::fresh`] soon gets one.
+    pub fn wake(self: &Arc<Self>) {
+        let mut awake = lock(&self.awake);
+        if awake.replace(Instant::now() + clock::seconds(AWAKE)).is_none() {
+            let feed = Arc::clone(self);
+            std::thread::spawn(move || feed.hold());
+        }
+    }
+
+    /// Hold a stream of frame headers alone. ustreamer captures every frame while it has a stream client.
+    fn hold(&self) {
+        let mut stream = get("/stream?zero_data=1");
+        let mut bytes = [0; 4096];
+        loop {
+            let lost = !stream
+                .as_mut()
+                .is_ok_and(|stream| matches!(stream.read(&mut bytes), Ok(count) if count > 0));
+            let mut awake = lock(&self.awake);
+            if lost || awake.is_none_or(|until| Instant::now() >= until) {
+                *awake = None;
+                return;
+            }
+        }
     }
 
     pub fn still(&self) -> io::Result<Arc<Vec<u8>>> {
-        let mut stills = locked(&self.stills);
+        let mut stills = lock(&self.stills);
         let zoom = self.zoom();
-        if let Some((at, shown, picture)) = &stills.last {
-            if at.elapsed() < BETWEEN && *shown == zoom {
-                return Ok(Arc::clone(picture));
-            }
+        // The stream has it cropped already while someone watches that.
+        let streamed = recent(&lock(&self.state).frame, zoom);
+        if let Some(picture) = streamed.or_else(|| recent(&stills.last, zoom)) {
+            return Ok(picture);
         }
         let (at, mut frame) = (Instant::now(), Vec::new());
         picture(&mut ask("snapshot")?, &mut frame)?;
@@ -150,9 +254,9 @@ impl Feed {
     /// sent yet.
     pub fn stream(self: &Arc<Self>, client: &mut dyn Write) -> io::Result<()> {
         // Dropped after `state`, whose lock it takes.
-        locked(&self.state).watching += 1;
+        lock(&self.state).watching += 1;
         let _watching = Watching(self);
-        let mut state = locked(&self.state);
+        let mut state = lock(&self.state);
         if !state.reading {
             state.reading = true;
             state.frame = None;
@@ -164,7 +268,7 @@ impl Feed {
             while state.reading && (state.frame.is_none() || seen == Some(state.number)) {
                 state = self.news.wait(state).unwrap_or_else(|poisoned| poisoned.into_inner());
             }
-            let Some(frame) = state.frame.clone().filter(|_| seen != Some(state.number)) else {
+            let Some((_, _, frame)) = state.frame.clone().filter(|_| seen != Some(state.number)) else {
                 return Err(io::ErrorKind::UnexpectedEof.into());
             };
             let first = seen.is_none();
@@ -187,7 +291,7 @@ impl Feed {
             client.write_all(&frame)?;
             write!(client, "\r\n--{BOUNDARY}\r\n")?;
             client.flush()?;
-            state = locked(&self.state);
+            state = lock(&self.state);
         }
     }
 
@@ -196,7 +300,7 @@ impl Feed {
         // Once nobody watches, follow has cleared `reading` itself, and another reading may be on already.
         if let Err(error) = self.follow() {
             println!("the camera's stream ended: {error}");
-            locked(&self.state).reading = false;
+            lock(&self.state).reading = false;
             self.news.notify_all();
         }
     }
@@ -215,15 +319,17 @@ impl Feed {
             if last.is_some_and(|last| last.elapsed() < BETWEEN) {
                 continue;
             }
-            last = Some(Instant::now());
-            let shown = Arc::new(cropped(&mut cropper, self.zoom(), &frame));
-            let mut state = locked(&self.state);
+            let at = Instant::now();
+            last = Some(at);
+            let zoom = self.zoom();
+            let shown = Arc::new(cropped(&mut cropper, zoom, &frame));
+            let mut state = lock(&self.state);
             if state.watching == 0 {
                 // Whoever comes next starts another reading, as this one is over once `reading` is cleared.
                 state.reading = false;
                 return Ok(());
             }
-            state.frame = Some(shown);
+            state.frame = Some((at, zoom, shown));
             state.number += 1;
             self.news.notify_all();
         }
