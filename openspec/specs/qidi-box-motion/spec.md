@@ -96,6 +96,7 @@ When a load's toolhead feed sensor doesn't trip, Valve Oil SHALL push the slot a
 #### Scenario: Nothing clears it
 - **WHEN** the sensor still hasn't tripped after both positions, the shake, and the last push
 - **THEN** the toolhead ends at the chute, the slot is saved failed, and the step fails with `QDE_004_006`
+- **AND** the slot's motor is off
 
 #### Scenario: The shakes
 - **WHEN** a load's recovery shakes the toolhead
@@ -104,6 +105,10 @@ When a load's toolhead feed sensor doesn't trip, Valve Oil SHALL push the slot a
 #### Scenario: The extruder doesn't grip
 - **WHEN** the sensor trips but the load cell doesn't respond, and it responds during the second check or the chute extrusions
 - **THEN** the load finishes, and the slot is saved loaded
+
+#### Scenario: The extruder never grips
+- **WHEN** the load cell doesn't respond to the chute extrusions either
+- **THEN** the slot is saved failed, its motor is off, and the step fails with `QDE_004_024`
 
 #### Scenario: Every recovery is logged
 - **WHEN** a load's recovery runs

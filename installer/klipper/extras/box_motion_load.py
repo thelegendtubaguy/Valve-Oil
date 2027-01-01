@@ -546,6 +546,7 @@ class LoadFlows:
         finally:
             self.geared_slot = None
             self.box.motion.ungear(slot)
+            self.box.motion.switch_off(slot)
         tripped = self._push(slot, "push after the shake")
         engine.run_gcode("MOVE_TO_TRASH")
         if not tripped:
@@ -675,12 +676,14 @@ class LoadFlows:
         except Exception:
             if motion.geared(slot):
                 motion.ungear(slot)
+            motion.switch_off(slot)
             raise
         finally:
             self.geared_slot = None
         if motion.geared(slot):
             motion.ungear(slot)
         if not passed:
+            motion.switch_off(slot)
             engine.save(self._name(slot), SLOT_LOAD_FAILED)
             # The operator checks that the extruder took it, then resumes.
             engine.save_load_finished()
