@@ -444,6 +444,38 @@ defs_vo_klippy = """
     int32_t vo_tag_ident(const uint8_t *uid, size_t len, uint8_t sak
         , uint8_t *out);
 
+    struct vo_box_filament {
+        uint32_t name;
+        uint32_t name_len;
+        uint32_t entry;
+        uint32_t entry_len;
+        uint32_t id;
+        uint32_t id_len;
+    };
+    struct vo_box_reading {
+        int32_t temperature;
+        int32_t target;
+        int32_t humidity;
+        uint8_t inserted[4];
+    };
+    struct vo_box_status_in {
+        const uint8_t *saved;
+        const uint8_t *library;
+        const struct vo_box_filament *index;
+        uint32_t saved_len;
+        uint32_t library_len;
+        uint32_t filaments;
+        int32_t hub;
+        int32_t toolhead;
+        struct vo_box_reading boxes[4];
+    };
+    size_t vo_box_status_bytes(void);
+    int32_t vo_box_status_init(void *state, size_t bytes);
+    int32_t vo_box_library_read(const uint8_t *text, uint32_t len
+        , struct vo_box_filament *index, uint32_t room);
+    int32_t vo_box_status_update(void *state
+        , const struct vo_box_status_in *in, uint8_t *out, uint32_t room);
+
     typedef void (*vo_trapq_append_fn)(void *tq, double print_time
         , double accel_t, double cruise_t, double decel_t
         , double start_pos_x, double start_pos_y, double start_pos_z

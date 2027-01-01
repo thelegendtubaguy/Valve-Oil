@@ -1577,12 +1577,10 @@ class FlowEngine:
                               "nothing to stop.")
 
     def take_stop_endpoint(self):
-        """QIDI's flow-stop endpoint ends Valve Oil's flow as FLOW_STOP
-        does."""
-        endpoints = getattr(self.printer.lookup_object("webhooks", None),
-                            "_endpoints", {})
-        if STOP_ENDPOINT in endpoints:
-            endpoints[STOP_ENDPOINT] = lambda web_request: self.stop()
+        """The endpoint QIDI's Moonraker stops a flow with ends Valve Oil's
+        flow as FLOW_STOP does."""
+        self.printer.lookup_object("webhooks").register_endpoint(
+            STOP_ENDPOINT, lambda web_request: self.stop())
 
     # ------------------------------------------------------------ running
     def _run(self, flow):
@@ -1728,14 +1726,15 @@ QIDI_COMMANDS = (
     "INIT_SYNC_BUFFER_STATE", "TOOL_CHANGE_START", "TOOL_CHANGE_END",
     "CLEAR_TOOLCHANGE_STATE",
 )
-# QIDI's own command that slicer G-code still sends during a print.
+# Another command of QIDI's that slicer G-code sends during a print, which runs
+# QIDI's macros.
 GUARDED_QIDI_COMMANDS = ("EXTRUSION_AND_FLUSH",)
 # QIDI's own console commands that raise an unexpected error without a value
 # they need, or on USB Boxes. Each fails instead of shutting Klipper down, with
 # a print or without. test_qidi_commands.py sends every command QIDI registers.
 FAILING_QIDI_COMMANDS = (
     "GET_BUFFER_HALL", "MCB_AUTO_START", "MCB_CONFIG", "START_HALL_LOG",
-    "TEST_0810", "TEST_HALL", "UPDATE_FILAMENT_INFORMATION",
+    "TEST_0810", "TEST_HALL",
 )
 # The print file's commands whose unexpected error pauses the print, since any
 # other failed command of the file ends it.

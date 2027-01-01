@@ -249,15 +249,10 @@ class LoadFlows:
         """The top of FILAMENT_ID's nozzle range, °C, from the filament
         library, or from QIDI's list while the library can't be read; None
         for an ID it lacks."""
-        library = self.printer.lookup_object("vo_filament_library", None)
         try:
-            if library is not None and library.entries() is not None:
-                entry = (library.by_id(filament_id) or {}).get("entry")
-            else:
-                database = getattr(self.printer.lookup_object(
-                    "multi_color_controller", None), "fila_json", None)
-                entry = database.get_filament_info_by_id(filament_id) \
-                    if database is not None else None
+            entry = self.printer.lookup_object(
+                "multi_color_controller").fila_json.get_filament_info_by_id(
+                    filament_id)
             return int(float(entry["nozzle_temperature"][1])) \
                 if entry else None
         except Exception:

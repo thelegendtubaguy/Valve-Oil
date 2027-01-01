@@ -84,6 +84,17 @@ class Status:
         return self.status
 
 
+class BoxStatus:
+    """Klipper's Box status, which has each slot's filament."""
+
+    def __init__(self, spools):
+        self.slot_spools, self.reads = spools, 0
+
+    def spools(self, eventtime=None):
+        self.reads += 1
+        return self.slot_spools
+
+
 class Printer:
     """An idle printer whose Boxes hold `filaments`, a (type, name, vendor, color) for each slot, with every inlet
     filled, and with a print queued for each slot in `queued`."""
@@ -95,13 +106,11 @@ class Printer:
         for slot, (kind, name, vendor, color) in enumerate(filaments):
             self.variables.update({f"filament_slot{slot}": name, f"vendor_slot{slot}": vendor,
                                    f"color_slot{slot}": color})
-        infos = [{"index": slot % 4, "filament_type": kind, "filament_str": name, "vendor_str": vendor,
-                  "color_rgb_str": color} for slot, (kind, name, vendor, color) in enumerate(filaments)]
-        self.box = Status({"boxes": [{"filament_info": infos[i:i + 4]} for i in range(0, len(infos), 4)]})
+        self.box = BoxStatus({slot: {"filament_type": kind, "filament_str": name, "vendor_str": vendor, "color_rgb_str": color}
+                              for slot, (kind, name, vendor, color) in enumerate(filaments)})
         self.objects = {
             "save_variables": types.SimpleNamespace(allVariables=self.variables),
-            "box_extras": self.box,
-            "multi_color_controller": types.SimpleNamespace(extre=Status({"filament_info": None})),
+            "multi_color_controller": self.box,
             "webhooks": types.SimpleNamespace(register_endpoint=lambda *args: None),
             "gcode": types.SimpleNamespace(register_command=lambda *args, **kwargs: None)}
         for slot in range(len(filaments)):

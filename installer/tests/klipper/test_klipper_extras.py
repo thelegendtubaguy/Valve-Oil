@@ -68,25 +68,16 @@ class MacroStatusTest(unittest.TestCase):
                 self.assertIs(status["vendor_flow"], "T_MANAGER" in commands)
 
     def test_loaded_slot_matches_multi_color_controller(self) -> None:
-        box_extras = _Status()
-        save_variables = _Status(allVariables={"last_load_slot": "slot5"})
-        usb = _Status({"box": {"loaded_slot": "slot5"}}, _initialized=True,
-                      box_adapter=_Status(box1base=box_extras))
-        objects = {"box_extras": box_extras, "save_variables": save_variables, "multi_color_controller": usb}
-        self.assertEqual(self.status(objects)["loaded_slot"], "slot5")
-        self.assertEqual(usb.calls, 0)
-
-        save_variables.allVariables = {}
-        self.assertEqual(self.status(objects)["loaded_slot"], "slot16")
-
-        rs485 = _Status({"box": {"loaded_slot": "slot9"}}, _initialized=True, box_adapter=_Status())
-        self.assertEqual(self.status({"multi_color_controller": rs485})["loaded_slot"], "slot9")
+        controller = _Status({"box": {"loaded_slot": "slot9"}})
+        self.assertEqual(self.status({"multi_color_controller": controller})["loaded_slot"], "slot9")
+        # Before the controller has a status.
+        self.assertEqual(self.status({"multi_color_controller": _Status({"box": {}})})["loaded_slot"], "")
         self.assertEqual(self.status({})["loaded_slot"], "")
         self.assertEqual(self.status({})["max_accel"], 20000.)
 
-    def test_in_klippers_status_pass_qidis_controller_isnt_read_again(self) -> None:
-        """Its status takes milliseconds of Klipper's main loop. On a printer with no USB Box two answers come from it,
-        and the pass that asks for them every second reads it for the interfaces anyway."""
+    def test_in_klippers_status_pass_another_objects_status_isnt_read_again(self) -> None:
+        """Two answers come from the controller's status, and the pass that asks for them every second reads it for the
+        interfaces anyway."""
         answers = {"box_count": 1, "box": {"loaded_slot": "slot9"}}
         controller = _Status(answers)
         objects = {"multi_color_controller": controller}
@@ -278,46 +269,20 @@ class PrinterWarningsTest(unittest.TestCase):
         # Guards the Plus 5 case of 2026-11-25: Polymaker ASA saved as QFL23, which QIDI's list lacks, so QIDI's
         # print-start flush on 01.01.02.02 / 01.01.07.02 purged it at 240 C.
         calibrated = {"loaded": True, "unshaped_axes": "", "saved": True}
-        known = {"index": 1, "filament_id": "QFB01", "filament_type": "ASA", "max_temp": 280}
-        unknown = {"index": 0, "filament_id": "QFL23", "filament_str": "Unknown", "filament_type": "",
-                   "min_temp": 0, "max_temp": 0}
-        empty = {"index": 3, "filament_id": "", "filament_type": "", "max_temp": 0}
-        boxes = [{"filament_info": [unknown, known, dict(unknown, index=2), empty]}, {"filament_info": [known]}]
-        extras = _Status({"boxes": boxes})
-        external = _Status({"extra": {"filament_info": dict(unknown, filament_id="QFX99")}})
-        warning, = self.warnings(calibrated, extra={"box_extras": extras, "multi_color_controller": external})
+        known = {"filament_id": "QFB01", "filament_type": "ASA", "max_temp": 280}
+        unknown = {"filament_id": "QFL23", "filament_str": "Unknown", "filament_type": "", "min_temp": 0, "max_temp": 0}
+        empty = {"filament_id": "", "filament_type": "", "max_temp": 0}
+
+        def controller(spools):
+            return {"multi_color_controller": types.SimpleNamespace(spools=lambda eventtime: spools)}
+        spools = {0: unknown, 1: known, 2: unknown, 3: empty, 4: known, 16: dict(unknown, filament_id="QFX99")}
+        warning, = self.warnings(calibrated, extra=controller(spools))
         self.assertEqual(warning["id"], "unknown_filament")
         self.assertIn("slot 1A, slot 1C and the external spool", warning["title"])
         self.assertIn("QFL23, QFX99", warning["message"])
-        # Resolved slots, and firmware that publishes no resolved filament, raise nothing.
-        resolved = _Status({"boxes": [{"filament_info": [known]}]})
-        self.assertEqual(self.warnings(calibrated, extra={"box_extras": resolved}), [])
-        self.assertEqual(self.warnings(calibrated, extra={"box_extras": _Status({"boxes": [{}]})}), [])
-
-    def test_the_box_status_is_the_one_klippers_status_pass_reads(self) -> None:
-        """QIDI's Box status takes milliseconds of Klipper's main loop, and the pass that asks for the warnings reads
-        it anyway."""
-        unknown = {"index": 0, "filament_id": "QFL23", "filament_type": "", "max_temp": 0}
-
-        def boxes_not_asked(eventtime):
-            raise AssertionError("QIDI's Box status was read again")
-        extras = types.SimpleNamespace(get_status=boxes_not_asked)
-        reads = {"box_extras": {"boxes": [{"filament_info": [unknown]}]}}
-        webhooks = types.SimpleNamespace(status_pass=(1., reads.__getitem__))
-        with mock.patch.dict(sys.modules, {"webhooks": webhooks}):
-            warning, = self.warnings({"loaded": True, "unshaped_axes": "", "saved": True}, extra={"box_extras": extras})
-        self.assertIn("slot 1A", warning["title"])
-
-    def test_the_external_spool_is_read_from_qidis_external_adapter(self) -> None:
-        # The controller's extra is its external spool adapter's status, a small part of the controller's, whose
-        # whole status takes about 2 ms on the Max 4.
-        calibrated = {"loaded": True, "unshaped_axes": "", "saved": True}
-        unknown = {"filament_id": "QFX99", "filament_type": "", "max_temp": 0}
-        adapter = _Status({"identity": "external", "filament_info": unknown})
-        controller = _Status({"extra": {"filament_info": unknown}}, extre=adapter)
-        warning, = self.warnings(calibrated, extra={"multi_color_controller": controller})
-        self.assertIn("the external spool", warning["title"])
-        self.assertEqual((adapter.calls, controller.calls), (1, 0))
+        # Known filaments, and a controller without a status yet, raise nothing.
+        self.assertEqual(self.warnings(calibrated, extra=controller({0: known, 16: {}})), [])
+        self.assertEqual(self.warnings(calibrated, extra=controller({})), [])
 
     def test_unsupported_thr_and_mainboard_reports_carry_their_issue_links(self) -> None:
         calibrated = {"loaded": True, "unshaped_axes": "", "saved": True}

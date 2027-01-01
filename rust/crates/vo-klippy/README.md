@@ -3,8 +3,8 @@
 `vo_klippy.so` is a library Valve Oil's Klipper loads with cffi. It decodes the accelerometer's `sensor_bulk_data`
 messages, which Python did at about 0.2 of a core on a Max 4 streaming the LIS2DW at 1600 Hz. It also plans the
 resonance test's moves, which took Klippy's one core through the toolhead's lookahead on a Max 4 until the boards ran
-out of steps. It reads each QIDI Box's temperature and humidity sensor, and the spool tags at its readers, in place of
-QIDI's compiled `aht20_f.so` and `box_rfid.so`.
+out of steps. It reads each QIDI Box's temperature and humidity sensor and the spool tags at its readers, and makes the
+Box's status, in place of QIDI's compiled `aht20_f.so`, `box_rfid.so`, and `multi_color_controller.so`.
 
 Klipper's serial thread hands each matching message block to `vo_bulk_ring_sink`, which keeps its sequence and data in
 a ring in memory Klippy allocates (`vo_bulk_ring_bytes`, `vo_bulk_ring_init`). The message never reaches Python. Once
@@ -120,6 +120,44 @@ A failed measurement has no temperature, and the heater is off until the next re
 again after 10, 10, 20, 40, and 80 ms, and the measurement fails 160 ms after the last. After one with no reply, a late
 reply isn't taken for the next measurement's. The commands, their timing, and the conversion are what QIDI's module
 was seen doing. `installer/tests/klipper/test_aht20_f_native.py` compares the two and lists each difference with why.
+
+## QIDI Box status
+
+The `vo_box_` functions (`src/box_status.rs`) make the status clients read as `multi_color_controller`. Klippy's module
+(`klippy/extras/multi_color_controller.py`) gives them the saved variables and the filament library as JSON, and the
+Box's sensors as numbers, when one of those changed.
+
+```c
+struct vo_box_filament { uint32_t name, name_len, entry, entry_len, id, id_len; };
+struct vo_box_reading {
+    int32_t temperature, target;    /* hundredths of a degree */
+    int32_t humidity;
+    uint8_t inserted[4];            /* filament at each slot's inlet */
+};
+struct vo_box_status_in {
+    const uint8_t *saved;           /* the saved variables, a JSON object */
+    const uint8_t *library;         /* the filament library, QIDI's JSON */
+    const struct vo_box_filament *index;
+    uint32_t saved_len, library_len, filaments;
+    int32_t hub, toolhead;
+    struct vo_box_reading boxes[4];
+};
+size_t vo_box_status_bytes(void);
+int32_t vo_box_status_init(void *state, size_t bytes);
+int32_t vo_box_library_read(const uint8_t *text, uint32_t len, struct vo_box_filament *index, uint32_t room);
+int32_t vo_box_status_update(void *state, const struct vo_box_status_in *in, uint8_t *out, uint32_t room);
+```
+
+- `vo_box_library_read` finds each filament's name, entry, and ID in the library's text, once for each text. A slot's
+  filament is then looked up by its ID without reading the rest.
+- `vo_box_status_update` writes the fields that changed since the last call as one JSON object, which Klippy merges into
+  the status it has. It keeps a hash of each field for that, 3.8 KB. It returns 0 when none changed and -2 when `out` is
+  too small, after which the state has to be set up again.
+- `src/box_status/json.rs` reads JSON in place and copies a string as it was written, escapes included. It allocates
+  nothing and has no number formatting of `core`'s, which would add about 40 KB.
+
+`installer/tests/gcode_flow/test_box_status.py` compares the status and the commands with QIDI's module on one simulated
+printer and lists each difference with why.
 
 ## Tests
 

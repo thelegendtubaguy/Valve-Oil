@@ -12,6 +12,7 @@ from installer.runtime.locking import acquire
 from installer.tests.gcode_flow import checks, slicer
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
+from installer.tests.gcode_flow.qidi_status import PrinterWithQidiStatus
 
 HOUR = 3600.
 # Box 2 heats with no time.
@@ -19,9 +20,9 @@ PLAIN_HEAT = "SET_HEATER_TEMPERATURE HEATER=heater_box2 TARGET=45"
 
 
 class BoxHeatTests(checks.FlowTestCase):
-    def printer(self, printer_id):
+    def printer(self, printer_id, kind=FlowPrinter):
         box = BoxSetup(boxes=2, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", current_tool=0)
-        printer = FlowPrinter(printer_id, box=box)
+        printer = kind(printer_id, box=box)
         printer.set_filament_detected(True)
         printer.gcode.register_command("_TEST_CANCEL",
                                        lambda gcmd: printer.gcode.run_script_from_command("CANCEL_PRINT"))
@@ -113,11 +114,11 @@ class BoxHeatTests(checks.FlowTestCase):
         for printer_id in FIRMWARE:
             for takeover in (True, False):
                 with self.subTest(printer=printer_id, takeover=takeover):
-                    printer = self.printer(printer_id)
+                    printer = self.printer(printer_id, PrinterWithQidiStatus)
                     if not takeover:
                         for name in ("BOX_START_DRYING", "BOX_STOP_DRYING"):
                             printer.gcode.register_command(name, None)
-                            printer.gcode.register_command(name, getattr(printer.vendor.controller, "cmd_" + name))
+                            printer.gcode.register_command(name, printer.qidi.commands[name])
                     printer.run("BOX_START_DRYING BOX=1 TEMP=50 TIME=1")
                     drying = printer.status("box_extras")["boxes"][0]["dry_state"]
                     printer.reactor.advance(printer.reactor.monotonic() + 2 * HOUR)

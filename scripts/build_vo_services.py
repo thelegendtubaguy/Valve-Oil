@@ -52,7 +52,7 @@ LIBRARY = "vo_klippy.so"
 KEEP = 10
 LIBRARY_PACKAGE = "vo-klippy"
 # The library's functions Klipper calls through cffi, and the only symbols it may export.
-LIBRARY_EXPORT_PREFIXES = ("vo_bulk_", "vo_sweep_", "vo_aht20_", "vo_tag_")
+LIBRARY_EXPORT_PREFIXES = ("vo_bulk_", "vo_sweep_", "vo_aht20_", "vo_tag_", "vo_box_")
 # What the library may leave to the process that loads it: the memory functions LLVM calls for copies, fills and
 # comparisons, strlen, which core reads a C string's length with, and getauxval, which compiler-builtins' atomics read
 # the CPU's features with, all of them glibc's in Klipper's Python; and the weak hooks in gcc's crtbeginS.o, which stay

@@ -5,7 +5,8 @@
 //! what `FixedFreqReader.pull_samples` and `LIS2DW._convert_samples` did (Klipper 0.14) and gives the same doubles.
 //!
 //! The `vo_sweep_` functions (`sweep.rs`) plan the resonance test's moves and append them to the toolhead's trapq. The
-//! `vo_aht20_` functions (`aht20.rs`) read a QIDI Box's temperature and humidity sensor.
+//! `vo_aht20_` functions (`aht20.rs`) read a QIDI Box's temperature and humidity sensor, and the `vo_box_` functions
+//! (`box_status.rs`) make the Box's status and look its filaments up.
 //!
 //! The library uses `core` alone, so it calls nothing from the C library of the process that loads it. Its release
 //! build is `no_std`. Builds that unwind (the workspace's checks) link `std` but use none of it, since a `no_std`
@@ -14,6 +15,7 @@
 #![cfg_attr(all(not(test), panic = "abort"), no_std)]
 
 pub mod aht20;
+pub mod box_status;
 mod round;
 pub mod sweep;
 pub mod tag;

@@ -33,6 +33,8 @@ import time
 START_COMMANDS = {"BOX_START_DRYING": ("TIME", None),
                   "ENABLE_BOX_DRY": ("END_TIME", 8)}
 STOP_COMMANDS = ("BOX_STOP_DRYING", "DISABLE_BOX_DRY")
+# The ones only this module has.
+OWN_COMMANDS = ("BOX_START_DRYING", "BOX_STOP_DRYING")
 KEEP_COMMANDS = ("PRINT_END", "DISABLE_BOX_HEATER", "_KM_IDLE_TIMEOUT")
 CHECK_TIME = 1.
 
@@ -87,8 +89,10 @@ class BoxHeat:
                      len(self.heaters), ", ".join(taken) or "no commands")
 
     def _take(self, name, handler, desc):
-        """Registers a handler in place of QIDI's, which is never called."""
-        if self.gcode.register_command(name, None) is None:
+        """Registers a handler, in place of QIDI's for a command that older
+        firmware has. QIDI's is never called."""
+        if (self.gcode.register_command(name, None) is None
+                and name not in OWN_COMMANDS):
             return False
         self.gcode.register_command(name, handler, desc=desc)
         return True

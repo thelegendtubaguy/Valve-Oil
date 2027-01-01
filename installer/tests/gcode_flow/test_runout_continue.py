@@ -41,7 +41,7 @@ def library(printer, **own):
     name=(ID, type)."""
     path = printer.root / "valve_oil" / "filaments.db"
     path.parent.mkdir(exist_ok=True)
-    qidi = printer.lookup_object("multi_color_controller").fila_json.material_data
+    qidi = printer.lookup_object("multi_color_controller").fila_json.entries()
     with closing(sqlite3.connect(str(path))) as database:
         database.executescript((REPO_ROOT / "installer/filaments/schema.sql").read_text(encoding="utf-8"))
         for position, (name, entry) in enumerate(qidi.items()):
@@ -204,28 +204,6 @@ class RunoutContinueTests(checks.FlowTestCase):
         self.assertEqual(printer.variables()["value_t0"], "slot1")
         self.assertEqual(printer.status("extruder")["target"], PRINT_TEMPERATURE)
 
-    def test_filaments_qidi_resolves_on_newer_firmware(self):
-        """01.01.07.01 on publishes each slot's filament in box_extras and the external spool's in
-        multi_color_controller, with saved IDs such as QFA94 that QIDI's list file doesn't hold."""
-        printer, _ = self.runout("max4", variables={"filament_slot0": "QFA94", "filament_slot1": "QFA95"})
-        infos = [{"index": 0, "filament_type": "PLA-CF", "filament_str": "PLA-CF", "vendor_str": "QIDI",
-                  "color_rgb_str": ["060606"]},
-                 {"index": 1, "filament_type": "PLA", "filament_str": "PLA Basic", "vendor_str": "QIDI",
-                  "color_rgb_str": ["FAFAFA"]},
-                 {"index": 2, "filament_type": "PETG", "filament_str": "PETG Basic", "vendor_str": "QIDI",
-                  "color_rgb_str": ["060606"]}]
-        extras = printer.lookup_object("box_extras")
-        status = extras.get_status
-
-        def resolved(eventtime=None):
-            current = dict(status(eventtime))
-            current["boxes"] = [{**current["boxes"][0], "filament_info": infos}]
-            return current
-
-        with patch.object(extras, "get_status", resolved):
-            runout = printer.status("vo_box_runout_continue")
-        self.assertEqual((runout["family"], runout["choices"]), ("PLA", [1, 16]))
-
     def test_slot_types_come_from_the_filament_library(self):
         """A slot holding the operator's own filament had no type, so every loaded slot was offered after its
         runout, PETG for PLA included. Each slot's type comes from the filament library, for the ID QIDI saved."""
@@ -289,23 +267,9 @@ class RunoutContinueTests(checks.FlowTestCase):
         status = printer.status("vo_box_runout_continue")
         self.assertEqual((status["family"], status["choices"]), ("", [0, 1, 2]))
 
-    def test_an_external_runout_takes_the_filament_qidi_resolved_for_the_external_spool(self):
-        """01.01.07.01 on publishes the external spool's filament as multi_color_controller's extra, which is its
-        external spool adapter's status. The adapter's own is read, not the controller's whole status."""
-        printer = self.external_runout("max4", variables=filaments(slot1=(PETG_BASIC, WHITE)))
-        controller = printer.lookup_object("multi_color_controller")
-        info = {"filament_type": "PETG", "filament_str": "PETG Basic", "vendor_str": "QIDI",
-                "color_rgb_str": ["FAFAFA"]}
-        with patch.object(controller.extre, "get_status",
-                          return_value={"identity": "external", "filament_info": info}), \
-                patch.object(controller, "get_status", wraps=controller.get_status) as whole:
-            status = printer.status("vo_box_runout_continue")
-        self.assertEqual((status["family"], status["choices"]), ("PETG", [1]))
-        self.assertEqual(whole.call_count, 0)
-        # Firmware whose controller has no external spool adapter, the Max 4's 01.01.06, reads the controller's.
-        del controller.extre
-        with patch.object(controller, "get_status", wraps=lambda eventtime=None: {"extra": {"filament_info": info}}):
-            status = printer.status("vo_box_runout_continue")
+    def test_an_external_runout_goes_by_the_external_spools_filament(self):
+        printer = self.external_runout("max4", variables=filaments(slot1=(PETG_BASIC, WHITE), slot16=(PETG_BASIC, WHITE)))
+        status = printer.status("vo_box_runout_continue")
         self.assertEqual((status["family"], status["choices"]), ("PETG", [1]))
 
     def test_an_external_runout_without_a_box_leaves_the_runout_screen_to_the_pause_card(self):
@@ -894,73 +858,18 @@ class RunoutAutoContinueTests(checks.FlowTestCase):
         slots = filaments(slot0=(PLA_MATTE, BLACK), slot1=(PLA_SILK, WHITE), slot2=(PLA_BASIC, WHITE))
         printer = FlowPrinter("max4", box=box(), variables=slots)
         runout = printer.lookup_object("vo_box_runout_continue")
-        extras = printer.lookup_object("box_extras")
-        box_status = extras.get_status
-        temperatures = iter(range(25, 100))
-
-        def wobbling(eventtime=None):
-            # QIDI's Box status holds each Box's temperature, which changes every second.
-            status = box_status(eventtime)
-            for box in status["boxes"]:
-                box["aht20_temp"] = next(temperatures) / 1000. + 30.
-            return status
-
         controller = printer.lookup_object("multi_color_controller")
-        with patch.object(runout, "_backup_candidates", wraps=getattr(runout, "_backup_candidates")) as work, \
-                patch.object(extras, "get_status", wobbling), \
-                patch.object(controller, "get_status", wraps=controller.get_status) as whole:
-            for _ in range(3):
+        with patch.object(runout, "_backup_candidates", wraps=getattr(runout, "_backup_candidates")) as work:
+            for temperature in range(3):
+                # A Box's temperature gives the Box a new status every few seconds.
+                controller.status = {**controller.status, "box": {**controller.status["box"], "box0_aht20_temp": temperature}}
                 self.assertEqual(printer.status("vo_box_runout_continue")["backup_candidates"]["0"], [1, 2])
             self.assertEqual(work.call_count, 0)
-            # The external spool's filament comes from QIDI's external spool adapter, without the controller's
-            # whole status, which takes about 2 ms on the Max 4.
-            self.assertEqual(whole.call_count, 0)
             printer.vendor.inlets.discard("slot1")
             self.assertEqual(printer.status("vo_box_runout_continue")["backup_candidates"]["0"], [2])
             printer.command("SAVE_VARIABLE VARIABLE=filament_slot2 VALUE='\"QFG00\"'")
             self.assertEqual(printer.status("vo_box_runout_continue")["backup_candidates"]["0"], [])
             self.assertEqual(work.call_count, 2)
-
-    def test_in_the_status_pass_the_box_status_is_read_once_with_the_pass(self):
-        """Klipper's subscription pass reads QIDI's Box status, which takes milliseconds, and the runout status
-        reads the same one in the pass rather than asking QIDI again."""
-        slots = filaments(slot0=(PLA_MATTE, BLACK), slot1=(PLA_SILK, WHITE), slot2=(PLA_BASIC, WHITE))
-        printer = FlowPrinter("max4", box=box(), variables=slots)
-        runout = printer.lookup_object("vo_box_runout_continue")
-        names = ("multi_color_controller", "box_extras")
-        reads = {name: patch.object(printer.lookup_object(name), "get_status",
-                                    wraps=printer.lookup_object(name).get_status) for name in names}
-        counts = {name: reads[name].start() for name in names}
-        for name in names:
-            self.addCleanup(reads[name].stop)
-
-        def status_pass():
-            """A pass as webhooks runs it: each object's status read once, the runout status first."""
-            now = printer.reactor.monotonic()
-            query = {}
-
-            def read(name):
-                if name not in query:
-                    query[name] = printer.lookup_object(name).get_status(now)
-                return query[name]
-            with patch.dict(sys.modules, {"webhooks": types.SimpleNamespace(status_pass=(now, read))}):
-                status = read("vo_box_runout_continue")
-                for name in names:
-                    read(name)
-            return status
-
-        self.assertEqual(status_pass()["backup_candidates"]["0"], [1, 2])
-        printer.vendor.inlets.discard("slot1")
-        # The candidates are worked out again, from the same reads.
-        self.assertEqual(status_pass()["backup_candidates"]["0"], [2])
-        # QIDI's controller reads the Box's status for its own.
-        self.assertEqual({name: count.call_count for name, count in counts.items()},
-                         {"multi_color_controller": 2, "box_extras": 4})
-        # Outside the pass, and at another time than the pass's, it reads the status itself.
-        self.assertEqual(printer.status("vo_box_runout_continue")["backup_candidates"]["0"], [2])
-        with patch.dict(sys.modules, {"webhooks": types.SimpleNamespace(status_pass=(-1., None))}):
-            self.assertEqual(printer.status("vo_box_runout_continue")["backup_candidates"]["0"], [2])
-        self.assertEqual(counts["box_extras"].call_count, 6)
 
     def test_the_runout_setting_applies_when_the_toolhead_sees_the_runout(self):
         """Same type and color skips 1B's white PLA for 1C's black, and Pause leaves the pick to the operator."""
