@@ -3,7 +3,9 @@
 `vo_klippy.so` is a library Valve Oil's Klipper loads with cffi. It decodes the accelerometer's `sensor_bulk_data`
 messages, which Python did at about 0.2 of a core on a Max 4 streaming the LIS2DW at 1600 Hz. It also plans the
 resonance test's moves, which took Klippy's one core through the toolhead's lookahead on a Max 4 until the boards ran
-out of steps. It reads each QIDI Box's temperature and humidity sensor in place of QIDI's compiled `aht20_f.so`.
+out of steps. It reads each QIDI Box's temperature and humidity sensor in place of QIDI's compiled `aht20_f.so`, runs
+the Max 4's X and Y motor drivers in place of `closed_loop.so` and `cl_interface.so`, and the Smart 5's motors in place
+of `cuc.so`.
 
 Klipper's serial thread hands each matching message block to `vo_bulk_ring_sink`, which keeps its sequence and data in
 a ring in memory Klippy allocates (`vo_bulk_ring_bytes`, `vo_bulk_ring_init`). The message never reaches Python. Once
@@ -119,6 +121,37 @@ A failed measurement has no temperature, and the heater is off until the next re
 again after 10, 10, 20, 40, and 80 ms, and the measurement fails 160 ms after the last. After one with no reply, a late
 reply isn't taken for the next measurement's. The commands, their timing, and the conversion are what QIDI's module
 was seen doing. `installer/tests/klipper/test_aht20_f_native.py` compares the two and lists each difference with why.
+
+## Motor driver bus
+
+The `vo_mbus_` functions (`src/motor_bus.rs`) are the Max 4's bus to its X and Y motor drivers, which share one pair of
+wires behind the mainboard. `klippy/extras/cl_interface.py` hands `vo_mbus_add` each request and `vo_mbus_hear` each
+frame the mainboard passes on. `vo_mbus_next` says what to send, which request nothing answered, and when to ask again.
+
+- One request is out at a time. It ends with its reply, or 0.5 s later.
+- A reply counts when its start, length and sum are right and it is from the asked address for the asked function. A
+  damaged one goes nowhere and leaves the request 0.1 s, as it may be noise before the real one. Any other whole one is
+  passed on and ends nothing.
+- A request that would start a driver's loader, erase its settings, or start its factory test is refused. Nothing in
+  Valve Oil's Klipper writes driver firmware.
+- After `vo_mbus_stop`, which a Klipper shutdown calls, nothing goes out.
+
+## Motor drivers
+
+The `vo_cld_` functions (`src/closed_loop.rs`) are what `[closed_loop x]` and `[closed_loop y]` do: setting a driver up
+as Klipper starts, checking it before each home, the poll, the faults that stop Klipper, the console commands, and every
+text about them. Each is a job. `vo_cld_begin` starts one in memory Klippy owns. `vo_cld_step` runs it to the next
+thing only Klippy can do, which is to send a request and wait for its reply, to pause, or to show a text, and
+`klippy/extras/closed_loop.py` does that and calls again. In Rust a job is a plain `async` function, whose state the
+compiler keeps, so there is no state machine written out by hand. Nothing allocates or blocks.
+
+## Smart 5 motors
+
+The Smart 5's mainboard drives the X, Y and Z motors itself and stops an axis when its motor stalls. The `vo_cuc_`
+functions (`src/stall.rs`) check every number it's told, since it has no highest current and shuts down over values it
+can't use. They also check what it says of a touch before `klippy/extras/cuc.py` hands `homing.py` the time of the
+stall. The mainboard must have stopped watching, the time must be within the touch, and two touches in a row that end as
+they begin fail the home.
 
 ## Tests
 

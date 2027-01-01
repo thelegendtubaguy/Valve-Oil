@@ -454,7 +454,7 @@ async function initKlippy() {
     const sub: Record<string, string[] | null> = {}
     for (const o of objects) if (FIELDS[o]) sub[o] = FIELDS[o]
     else if (o === 'box_extras' && objects.includes('multi_color_controller')) sub[o] = BOX_EXTRAS_FIELDS
-    // stored_faults is for System → Diagnostics. closed_loop's upgrade_status changes all through a firmware update.
+    // stored_faults is for System → Diagnostics.
     else if (isDriverTemp(o)) sub[o] = o.startsWith('closed_loop ') ? ['temperature', 'stored_faults'] : ['temperature']
     else if (wanted(o)) sub[o] = null
     partial = new Set(Object.keys(sub).filter((o) => sub[o] != null))
