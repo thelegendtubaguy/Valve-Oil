@@ -21,6 +21,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = REPO_ROOT / "rust"
+BUILDS = Path(os.environ.get("CARGO_TARGET_DIR") or WORKSPACE / "target").resolve() / "debug"
 INTERFACE_TESTS = REPO_ROOT / "installer/tests/interface"
 PROGRAM_ENV = "VO_SERVICES_BIN"
 LIBRARY_ENV = "VO_KLIPPY_LIB"
@@ -61,7 +62,7 @@ def library_tests(cargo: list[str], failed: list[str]) -> None:
         failed.append("library build")
         return
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
-    env = dict(os.environ, **{LIBRARY_ENV: str(WORKSPACE / f"target/debug/libvo_klippy{suffix}")})
+    env = dict(os.environ, **{LIBRARY_ENV: str(BUILDS / f"libvo_klippy{suffix}")})
     if not step("library tests", [sys.executable, "-m", "unittest", *LIBRARY_TESTS], env=env):
         failed.append("library tests")
 
@@ -83,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
         if not step(name, command, cwd=WORKSPACE):
             failed.append(name)
     if "host build" not in failed:
-        if not interface_tests(WORKSPACE / "target/debug/vo-services", args.jobs):
+        if not interface_tests(BUILDS / "vo-services", args.jobs):
             failed.append("interface tests")
     try:
         import cffi  # noqa: F401

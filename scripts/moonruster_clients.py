@@ -227,7 +227,13 @@ class WebSocket:
         return answer.get("result", answer.get("error"))
 
     def events(self, name: str) -> list:
-        return [message["params"] for message in self.told if message["method"] == name]
+        """What the server told of this, once it has told nothing for a second, as it may answer a request first."""
+        def told() -> list:
+            return [message["params"] for message in self.told if message["method"] == name]
+        with self.ready:
+            while self.ready.wait_for(lambda before=len(told()): len(told()) > before, 1):
+                pass
+            return told()
 
 
 def sliced() -> bytes:
