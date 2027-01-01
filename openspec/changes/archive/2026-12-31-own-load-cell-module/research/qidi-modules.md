@@ -1,6 +1,6 @@
 # What QIDI's load cell modules do
 
-`air.so` (`6d7af36d…`), `cs1237.so` (`7beb5641…`) and `hx711.so` (`8109cbbf…`) are the same files on every firmware Valve Oil supports. They were run with `installer/tests/load_cell/`, which has Klippy, `homing.py`, `probe.py` and `bed_mesh.py` for real, Valve Oil's toolhead image `open-valve-oil.7` on its emulated chip, and models of the mainboard, the bed and the load cell. Every scenario's commands, times, heights, console and log are in `installer/tests/load_cell/recording.json`.
+`air.so` (`6d7af36d…`), `cs1237.so` (`7beb5641…`) and `hx711.so` (`8109cbbf…`) are the same files on every firmware Valve Oil supports. They were run with `installer/tests/load_cell/`, which has Klippy, `homing.py`, `probe.py` and `bed_mesh.py` for real, Valve Oil's toolhead image (`open-valve-oil.7`, then `.8`, which does the same but takes its readings at other moments) on its emulated chip, and models of the mainboard, the bed and the load cell. Every scenario's commands, times, heights, console and log are in `installer/tests/load_cell/recording.json`.
 
 **[run]** is what a run showed. **[inferred]** is worked out from runs and Klipper's or the board's source. The mainboard and the load cell's stiffness are models, so times that depend on them are the model's.
 
