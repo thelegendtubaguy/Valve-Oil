@@ -327,6 +327,10 @@ The Max 4's X and Y motor drivers each remember faults they've had, also through
 
 An unload pulled the filament back and the toolhead filament sensor still detected it. If Diagnostics also shows a [slot step clock](#box-slot-step-clock) or a [cancelled part](#box-unload-stopped-inside-a-cancelled-part), that's the cause. Otherwise see [Filament caught at the toolhead](qidi-box.md#filament-caught-at-the-toolhead).
 
+### Prints run dry but loads work
+
+The Box's buffer may not be asking for filament. See [When the Box isn't feeding filament](qidi-box.md#when-the-box-isnt-feeding-filament).
+
 ### QIDI error codes
 
 Diagnostics lists every error code a Box load, unload, or feed reported, `Code:QDE_004_005; Message:1B has no filament at its inlet. Insert filament, then retry.` for example, with the lines before it. The Box's codes:

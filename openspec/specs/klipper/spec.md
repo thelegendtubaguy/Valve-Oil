@@ -658,7 +658,7 @@ A Valve Oil timer, delayed command, or event handler that moves, heats, sets a f
 
 #### Scenario: Background work comes due during a print
 - **WHEN** a background action comes due while a print is running, paused, or ending, or during a Box flow
-- **THEN** it doesn't start, pause, resume, or end the print, or move what the print or flow is using, except the step-loss monitor's stops, the pause timeout's cancel, the Box feed's pause for a tangled spool, the continue from another slot after a tangle where the operator set it to, and `box_spool_roll` turning empty slots on their own queue
+- **THEN** it doesn't start, pause, resume, or end the print, or move what the print or flow is using, except the step-loss monitor's stops, the pause timeout's cancel, the Box feed's pause for a tangled spool or a buffer that never asks, the continue from another slot after a tangle where the operator set it to, and `box_spool_roll` turning empty slots on their own queue
 
 #### Scenario: Between prints and after a restart
 - **WHEN** a background action comes due after a print ends with the part on the bed, or after Klipper restarts with a print paused

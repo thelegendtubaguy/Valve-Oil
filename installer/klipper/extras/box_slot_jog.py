@@ -97,7 +97,8 @@ class BoxSlotJog:
         blocker = self.blocker()
         if blocker is not None:
             raise gcmd.error("Box slot not moved: %s" % blocker)
-        self.move(slot, distance, speed)
+        moved, _ = self.move(slot, distance, speed)
+        self.printer.lookup_object("vo_box_motion").feed.jog(slot, moved)
         gcmd.respond_info("Box slot %s moved %.1f mm %s"
                           % (slot_label(slot), abs(distance),
                              "toward the toolhead" if distance > 0

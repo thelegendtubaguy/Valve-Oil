@@ -83,6 +83,10 @@
       "body": "{{step}}. Fix it on the Box card, then resume.",
       "raw": "Step {{step}}"
     },
+    "box_buffer": {
+      "title": "The Box isn't feeding filament",
+      "body": "Its buffer hasn't asked for filament, so the nozzle has likely run dry. The buffer is the spring-loaded part after the Box's hub, where the slots' tubes join. Tight filament pulls it to the end of its travel, and the Box should push more there. If it's at that end now, its switch or wiring has failed, so cancel and print from the external spool until it's fixed. If it's stuck anywhere else, free it, check that the tubes are pushed all the way in, and resume."
+    },
     "step_loss": {
       "title": "A motor slipped",
       "body": "The toolhead may be off position. Resume homes X and Y first."

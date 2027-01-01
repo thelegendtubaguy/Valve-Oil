@@ -64,6 +64,20 @@
 #   full, a print starts or resumes, a load, or VO_BOX_FEED_RETRY. With no
 #   print running and filament at the inlet, vo_box_motion's feed_stopped
 #   names the slot meanwhile, for Valve Oil UI and the VO screen.
+# - A buffer switch stuck on full never asks, so the Box never pushes and the
+#   print runs dry with no error (issue #1090). QIDI's Q2 geared the slot to
+#   the extruder, which hid such a switch. So _check measures how far the
+#   extruder has pulled while printing since the buffer last asked or filled,
+#   the feed was last armed, or a flow or Box move last ran, and past
+#   SILENT_LENGTH it pauses the print. vo_load_alert reports the pause as
+#   `box_buffer`, and the UIs say how to check the buffer. A working buffer
+#   asked within 28 mm of a load's end and 22 mm of filling (flow records,
+#   Max 4 and Plus 5, 2026-12-31). A push longer than the default and a jog
+#   toward the toolhead overfill it, so they add what they push. The pull is
+#   the motor's own position, since the queued one runs seconds ahead. The
+#   feed stays armed, so the Box pushes as soon as the switch asks, also while
+#   paused. A resume measures again. With the slot's inlet clear, the extruder pulls the tail freely and
+#   nothing is measured.
 # - The Box only pushes, so a retract by hand (VO_RETRACT LENGTH= SPEED=, the
 #   UIs' Retract) turns the loaded slot's and the extruder's motors together,
 #   as an unload does. The slot pulls back as far and as fast, and the buffer
@@ -119,6 +133,19 @@ EMPTY_BOX_CFG = ("If you edited box.cfg, delete everything in it and restart"
 CHECK_TIME = 1.
 # Feeds in a row ending with the buffer still asking before a Box can't feed.
 WRAP_PUSHES = 8
+# How far the extruder pulls without the buffer asking before its switch
+# counts as stuck on full, mm, with the default push of SILENT_PUSH mm.
+SILENT_LENGTH = 50.
+SILENT_PUSH = 18
+SILENT_MESSAGE = (
+    "The Box isn't feeding %s. Its buffer hasn't asked for filament while the "
+    "extruder pulled %d mm, so the nozzle has likely run dry. The buffer is "
+    "the spring-loaded part after the Box's hub, where the slots' tubes join. "
+    "Tight filament pulls it to the end of its travel, and the Box should push "
+    "more there. If it's at that end now, its switch or wiring has failed, so "
+    "cancel and print from the external spool until it's fixed. If it's stuck "
+    "anywhere else, free it, check that the tubes are pushed all the way in, "
+    "and resume.")
 WRAP_CODE = "QDE_004_013"
 WRAP_MESSAGE = "Detected wrapping filament,please check the filament."
 # QIDI's main statuses set as a pause, print end, or cancel starts.
@@ -166,6 +193,14 @@ class BoxFeed:
         self.gave_up = None
         # That slot while the operator has to be told, or None.
         self.stuck = None
+        # The extruder's position when the buffer last asked or the feed or a
+        # flow last changed, or None to measure from the next check.
+        self.pulled_from = None
+        # How far jogs have pushed the loaded slot since the buffer last asked.
+        self.jogged = 0.
+        # The slot a print is pausing or paused for because the buffer never
+        # asked, or None. vo_load_alert reads it.
+        self.silent = None
         # Whether a pause, print end, or cancel has started.
         self.stopping = False
         self.pushes = 0
@@ -322,7 +357,10 @@ class BoxFeed:
     # ---------------------------------------------------------- the buffer
     def _buffer(self, eventtime, state):
         self.wants = int(int(state) == self.polarity)
-        if not self.wants:
+        self.pulled_from = None
+        if self.wants:
+            self.jogged = 0.
+        else:
             self.gave_up = self.stuck = None
         if self.armed is not None:
             try:
@@ -439,6 +477,55 @@ class BoxFeed:
                 runout.spool_tangled(slot)
             self._pause(label)
 
+    # ------------------------------------------------- a buffer stuck on full
+    def _check_silent(self, slot, eventtime):
+        """Pause a print whose extruder has pulled more than the buffer and
+        the tube hold while the buffer never asked. SLOT is the one loaded."""
+        if self.silent is not None:
+            return
+        if self.owner.engine.flow is not None:
+            self.jogged = 0.
+        if slot is None or self.armed is None or self.armed[1] != slot \
+                or self.wants or self.stopping or not self._free(slot) \
+                or print_state(self.printer) != "printing":
+            self.pulled_from = None
+            return
+        extruder = self.printer.lookup_object("extruder")
+        position = extruder.find_past_position(
+            self.printer.lookup_object("mcu").estimated_print_time(eventtime))
+        if self.pulled_from is None:
+            self.pulled_from = position
+            return
+        pulled = position - self.pulled_from
+        if pulled <= SILENT_LENGTH + self.jogged \
+                + max(0., self.armed_with[2] - SILENT_PUSH):
+            return
+        runout = self.printer.lookup_object("vo_box_runout_continue", None)
+        if runout is not None and runout.inlet_filament(slot) is False:
+            self.pulled_from = None
+            return
+        self.silent = slot
+        # vo-actor: a print that runs dry because the buffer never asked; the
+        # pause waits for the G-code lock and for the print to still run.
+        self.reactor.register_async_callback(
+            lambda eventtime: self._pause_silent(slot, pulled))
+
+    def jog(self, slot, moved):
+        """SLOT was jogged MOVED mm, negative back toward the spool."""
+        if slot == self.loaded_slot():
+            self.jogged = max(0., self.jogged + moved)
+
+    def _pause_silent(self, slot, pulled):
+        label = slot_label(slot)
+        line = SILENT_MESSAGE % (label, pulled)
+        logging.info("vo_box_motion: %s", line)
+        self.gcode.respond_raw("!! " + line)
+        self._pause(label)
+        # A print that ended first, or a pause that failed, leaves it printing
+        # or over. A timelapse's pause may have cleared it meanwhile.
+        self.pulled_from = None
+        self.silent = slot if print_state(self.printer) == "paused" else None
+
     def _pause(self, label):
         # The print stops at its next line.
         try:
@@ -451,6 +538,8 @@ class BoxFeed:
     # ------------------------------------------------------ print state
     def _print_changed(self, old, new):
         self.stopping = False
+        if new != "paused":
+            self.silent = self.pulled_from = None
         if new == "printing":
             self.gave_up = self.stuck = None
 
@@ -463,6 +552,7 @@ class BoxFeed:
             return self.reactor.NEVER
         try:
             slot = self.loaded_slot()
+            self._check_silent(slot, eventtime)
             if slot != self.stuck:
                 self.stuck = None
             if slot is None:
@@ -623,6 +713,7 @@ class BoxFeed:
         # Before the start, whose rejection may come while it's sent.
         self.armed, device.bound, self.pushes = (device, slot), slot, 0
         self.armed_with, self.rejected = push, 0
+        self.pulled_from = None
         self.gave_up = self.stuck = None
         device.stopped = None
         self._start_pushes(device, slot)
