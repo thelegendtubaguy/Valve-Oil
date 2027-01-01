@@ -11,14 +11,7 @@ const SETUP: Setup = Setup {
     oid: 0,
     trsync_oid: 1,
     threshold: 80,
-    begin: 40,
-    read_config: 41,
-    zero: 42,
-    kept_zero: 43,
-    read: 44,
-    rest: 45,
-    arm: 46,
-    home_state: 100,
+    commands: [40, 41, 42, 43, 44, 45, 46, 100],
     prefix_lens: [2, 2, 2, 2, 2, 3],
 };
 
@@ -56,16 +49,18 @@ impl Cell {
         unsafe { vo_lc_next(self.pointer(), run) }
     }
 
+    /// What a touch from `start` that ended with `run` and `reason` came to.
     fn touch(&mut self, run: &Run, reason: u32, start: u64, now: u64) -> (i32, u64) {
+        assert_eq!(self.run(Op::Arm, start, |_| None).code, 0);
         let mut trigger = 0;
         // SAFETY: the state is set up, and the pointers are valid.
-        let result = unsafe { vo_lc_touch(self.pointer(), run, reason, start, now, &mut trigger) };
+        let result = unsafe { vo_lc_touch(self.pointer(), run, reason, now, &mut trigger) };
         (result, trigger)
     }
 
     /// Runs an operation, giving each query the reply `answer` has for that try of it. What it sent and waited, its
     /// code, and the run.
-    fn run(&mut self, op: Op, clock: u32, mut answer: impl FnMut(u32) -> Option<(Reply, Vec<u8>)>) -> Outcome {
+    fn run(&mut self, op: Op, clock: u64, mut answer: impl FnMut(u32) -> Option<(Reply, Vec<u8>)>) -> Outcome {
         let mut run = started(op, clock);
         let (mut sent, mut pauses, mut tries) = (Vec::new(), Vec::new(), 0);
         for _ in 0..40 {
@@ -102,7 +97,7 @@ struct Outcome {
     pauses: Vec<f64>,
 }
 
-fn started(op: Op, clock: u32) -> Run {
+fn started(op: Op, clock: u64) -> Run {
     Run {
         op: op as i32,
         clock,
@@ -113,6 +108,7 @@ fn started(op: Op, clock: u32) -> Run {
         value: 0,
         homing: 0,
         trigger_clock: 0,
+        text: [0; 80],
         place: 0,
         asked: 0,
     }
@@ -136,6 +132,21 @@ fn message(code: i32) -> &'static str {
     unsafe { CStr::from_ptr(vo_lc_message(code)) }.to_str().unwrap()
 }
 
+fn text(run: &Run) -> &str {
+    CStr::from_bytes_until_nul(&run.text).unwrap().to_str().unwrap()
+}
+
+fn configured(_: u32) -> Option<(Reply, Vec<u8>)> {
+    Some((Reply::Configured, ints(&[0x3c])))
+}
+
+/// A cell whose chip has taken its configuration.
+fn ready() -> Cell {
+    let mut cell = Cell::new();
+    assert_eq!(cell.run(Op::Begin, 0, configured).code, 0);
+    cell
+}
+
 #[test]
 fn a_touch_sends_what_the_board_expects() {
     let mut cell = Cell::new();
@@ -151,7 +162,8 @@ fn a_touch_sends_what_the_board_expects() {
         0xffff_ffdf,
         u32::MAX,
     ] {
-        let armed = cell.run(Op::Arm, clock, |_| None);
+        // The board takes the lowest 32 bits of its clock
+        let armed = cell.run(Op::Arm, 7 << 32 | u64::from(clock), |_| None);
         assert_eq!(armed.code, 0);
         assert_eq!(
             armed.sent,
@@ -168,52 +180,126 @@ fn a_touch_sends_what_the_board_expects() {
 }
 
 #[test]
-fn each_query_returns_its_reply() {
-    let mut cell = Cell::new();
-    for (op, reply, sent) in [
-        (Op::Zero, Reply::Zero, ints(&[42, 0])),
-        (Op::KeptZero, Reply::KeptZero, ints(&[43, 0])),
-        (Op::Read, Reply::Reading, ints(&[44, 0, 0, 0])),
+fn each_query_returns_its_reply_and_says_it() {
+    let mut cell = ready();
+    for (counts, millivolts) in [
+        (0, "0.000000"),
+        (1, "0.000002"),
+        (-939_030, "-2.186350"),
+        (0x7f_fffe, "19.531248"),
     ] {
-        for counts in [0, 1, -1, -939_030, 0x7f_fffe, -0x7f_ffff] {
-            let outcome = cell.run(op, 0, |_| Some((reply, reading(counts))));
-            assert_eq!((outcome.code, outcome.run.value), (0, counts), "{op:?}");
-            assert_eq!(outcome.sent, [sent.as_slice()]);
-            assert!(outcome.pauses.is_empty());
-        }
+        let read = cell.run(Op::Read, 0, |_| Some((Reply::Reading, reading(counts))));
+        assert_eq!((read.code, read.run.value), (0, counts));
+        assert_eq!(text(&read.run), format!("Load cell: {counts} counts, {millivolts} mV"));
+        assert_eq!(read.sent, [ints(&[44, 0, 0, 0])]);
+        assert!(read.pauses.is_empty());
     }
-    let begun = cell.run(Op::Begin, 0, |_| Some((Reply::Configured, ints(&[0x3c]))));
+    let zero = cell.run(Op::HomeZero, 0, |_| Some((Reply::Zero, reading(-939_030))));
     assert_eq!(
-        (begun.code, begun.run.value, begun.sent),
-        (0, 0x3c, vec![ints(&[40, 0, 0x3c])])
+        (zero.code, zero.run.value, text(&zero.run)),
+        (0, -939_030, "WEIGHT:CS1237 ZERO:-2.186")
     );
+    assert_eq!(zero.sent, [ints(&[42, 0])]);
+    // The second query asks for the zero the board kept
+    let shown = cell.run(Op::ShowZero, 0, |tries| {
+        Some(match tries {
+            1 => (Reply::Zero, reading(5)),
+            _ => (Reply::KeptZero, reading(-939_030)),
+        })
+    });
+    assert_eq!(text(&shown.run), "Load cell zero: -939030 counts, -2.186350 mV");
+    assert_eq!(shown.sent, [ints(&[42, 0]), ints(&[43, 0])]);
+    let begun = cell.run(Op::Begin, 0, configured);
+    assert_eq!((begun.code, text(&begun.run)), (0, "Load cell configured: 0x3c"));
+    assert_eq!(begun.sent, [ints(&[40, 0, 0x3c])]);
     let config = cell.run(Op::ReadConfig, 0, |_| Some((Reply::Config, ints(&[0x0c]))));
     assert_eq!(
-        (config.code, config.run.value, config.sent),
-        (0, 0x0c, vec![ints(&[41, 0])])
+        text(&config.run),
+        "Load cell configuration: 0x0c, and it should be 0x3c"
     );
+    assert_eq!((config.code, config.sent), (0, vec![ints(&[41, 0])]));
+}
+
+#[test]
+fn a_zero_configures_the_chip_first_until_it_has_taken_it() {
+    let mut cell = Cell::new();
+    let both = |tries| {
+        Some(match tries {
+            1 => (Reply::Configured, ints(&[0x3c])),
+            _ => (Reply::Zero, reading(3)),
+        })
+    };
+    let refused = cell.run(Op::HomeZero, 0, |_| Some((Reply::Configured, ints(&[0x0c]))));
+    assert_eq!((refused.code, refused.sent.len()), (VO_LC_ERR_CONFIG, 1));
+    let zero = cell.run(Op::HomeZero, 0, both);
+    assert_eq!((zero.code, zero.run.value), (0, 3));
+    assert_eq!(zero.sent, [ints(&[40, 0, 0x3c]), ints(&[42, 0])]);
+    assert_eq!(
+        cell.run(Op::HomeZero, 0, |_| Some((Reply::Zero, reading(3))))
+            .sent
+            .len(),
+        1
+    );
+    // One that failed since has to be made up for
+    assert_eq!(cell.run(Op::Begin, 0, |_| None).code, Reply::Configured.lost());
+    assert_eq!(cell.run(Op::HomeZero, 0, both).sent.len(), 2);
 }
 
 #[test]
 fn a_query_is_asked_again_and_then_given_up() {
-    let mut cell = Cell::new();
-    let second = cell.run(Op::Zero, 0, |tries| (tries == 2).then(|| (Reply::Zero, reading(7))));
+    let mut cell = ready();
+    let second = cell.run(Op::HomeZero, 0, |tries| (tries == 2).then(|| (Reply::Zero, reading(7))));
     assert_eq!((second.code, second.run.value, second.sent.len()), (0, 7, 2));
     assert_eq!(second.pauses, [0.010]);
 
     for (op, name) in [
-        (Op::Begin, "query_cs1237_begin_read"),
+        (Op::HomeZero, "query_cs1237_zero_read"),
+        (Op::ShowZero, "query_cs1237_zero_read"),
         (Op::ReadConfig, "query_cs1237_zero_config_read"),
-        (Op::Zero, "query_cs1237_zero_read"),
-        (Op::KeptZero, "query_cs1237_zero_read_o"),
         (Op::Read, "query_cs1237_data"),
         (Op::Disarm, "cs1237_home_state"),
+        (Op::Begin, "query_cs1237_begin_read"),
     ] {
         let lost = cell.run(op, 0, |_| None);
         assert_eq!(message(lost.code), format!("Unable to obtain '{name}' response"));
         assert_eq!(lost.pauses, [0.010, 0.020, 0.040, 0.080, 0.160]);
         assert_eq!(lost.sent.len(), 6 + usize::from(op == Op::Disarm));
     }
+    let kept = cell.run(Op::ShowZero, 0, |tries| (tries == 1).then(|| (Reply::Zero, reading(7))));
+    assert_eq!(
+        message(kept.code),
+        "Unable to obtain 'query_cs1237_zero_read_o' response"
+    );
+}
+
+#[test]
+fn the_dictionary_and_console_have_an_end() {
+    let list = |at: extern "C" fn(u32) -> *const c_char| {
+        (0..20u32)
+            .map(|place| at(place))
+            .take_while(|format| !format.is_null())
+            .count()
+    };
+    assert_eq!(
+        (list(vo_lc_command), list(vo_lc_reply)),
+        (SETUP.commands.len(), REPLIES)
+    );
+    let mut command = Console {
+        name: core::ptr::null(),
+        help: core::ptr::null(),
+        op: 0,
+    };
+    let mut names = Vec::new();
+    // SAFETY: the struct is valid, and the library's texts are static and end in a zero.
+    unsafe {
+        while vo_lc_console(names.len() as u32, &mut command) != 0 {
+            assert!(Op::from_code(command.op).is_some() && !CStr::from_ptr(command.help).is_empty());
+            names.push(CStr::from_ptr(command.name).to_str().unwrap());
+        }
+        assert_eq!(vo_lc_console(0, null_mut()), 0);
+    }
+    assert_eq!(names.len(), 5);
+    assert!(names.contains(&"WEIGHTING_DEBUG_QUERY"));
 }
 
 #[test]
@@ -229,18 +315,18 @@ fn a_reply_that_comes_late_is_taken_at_the_next_try() {
 
 #[test]
 fn an_earlier_reply_is_not_this_query_s() {
-    let mut cell = Cell::new();
+    let mut cell = ready();
     cell.hear(Reply::Zero, &reading(1234));
-    let lost = cell.run(Op::Zero, 0, |_| None);
+    let lost = cell.run(Op::HomeZero, 0, |_| None);
     assert_eq!(lost.code, Reply::Zero.lost());
     // One query's reply doesn't answer another
-    let other = cell.run(Op::Zero, 0, |_| Some((Reply::Reading, reading(1))));
+    let other = cell.run(Op::HomeZero, 0, |_| Some((Reply::Reading, reading(1))));
     assert_eq!(other.code, Reply::Zero.lost());
 }
 
 #[test]
 fn a_broken_reply_counts_as_lost() {
-    let mut cell = Cell::new();
+    let mut cell = ready();
     for broken in [
         vec![],
         vec![0],
@@ -249,7 +335,7 @@ fn a_broken_reply_counts_as_lost() {
         vec![4, 1, 2, 3, 0, 0],
         vec![5, 1, 2, 3, 0, 0],
     ] {
-        let lost = cell.run(Op::Zero, 0, |_| Some((Reply::Zero, broken.clone())));
+        let lost = cell.run(Op::HomeZero, 0, |_| Some((Reply::Zero, broken.clone())));
         assert_eq!(lost.code, Reply::Zero.lost(), "{broken:?}");
     }
     for broken in [vec![], vec![0], vec![0, 0x80], vec![0, 1, 2]] {
@@ -263,8 +349,9 @@ fn a_configuration_or_zero_that_measures_nothing_is_refused() {
     let mut cell = Cell::new();
     let wrong = cell.run(Op::Begin, 0, |_| Some((Reply::Configured, ints(&[0x0c]))));
     assert_eq!(wrong.code, VO_LC_ERR_CONFIG);
+    assert_eq!(cell.run(Op::Begin, 0, configured).code, 0);
     for limit in [0x7f_ffff, -0x80_0000] {
-        let refused = cell.run(Op::Zero, 0, |_| Some((Reply::Zero, reading(limit))));
+        let refused = cell.run(Op::HomeZero, 0, |_| Some((Reply::Zero, reading(limit))));
         assert_eq!(refused.code, VO_LC_ERR_LIMIT);
         // A reading there is still a reading
         let read = cell.run(Op::Read, 0, |_| Some((Reply::Reading, reading(limit))));
@@ -339,11 +426,12 @@ fn a_threshold_is_whole_microvolts_the_board_can_use() {
         (0.001, 1),
         (20.0, 20_000),
     ] {
-        assert_eq!(vo_lc_threshold(delta_v), microvolts);
+        assert_eq!(vo_lc_config(delta_v, 1), microvolts);
     }
     for delta_v in [0.0, -0.1, 0.0004, 0.000999, 20.1, 25.0, f64::NAN, f64::INFINITY] {
-        assert_eq!(vo_lc_threshold(delta_v), VO_LC_ERR_THRESHOLD);
+        assert_eq!(vo_lc_config(delta_v, 1), VO_LC_ERR_THRESHOLD);
     }
+    assert_eq!(vo_lc_config(0.08, 0), VO_LC_ERR_PINS);
 }
 
 #[test]
@@ -366,8 +454,8 @@ fn a_bad_call_is_an_error() {
         assert_eq!(vo_lc_next(null_mut(), &mut run), VO_LC_ERR_CALL);
         assert_eq!(vo_lc_next(state, null_mut()), VO_LC_ERR_CALL);
         assert_eq!(vo_lc_next(state.wrapping_byte_add(4), &mut run), VO_LC_ERR_CALL);
-        assert_eq!(vo_lc_touch(null_mut(), &run, 1, 0, 0, &mut trigger), VO_LC_ERR_CALL);
-        assert_eq!(vo_lc_touch(state, &run, 1, 0, 0, null_mut()), VO_LC_ERR_CALL);
+        assert_eq!(vo_lc_touch(null_mut(), &run, 1, 0, &mut trigger), VO_LC_ERR_CALL);
+        assert_eq!(vo_lc_touch(state, &run, 1, 0, null_mut()), VO_LC_ERR_CALL);
         assert!(vo_lc_mailbox(state, REPLIES as u32).is_null());
         assert!(vo_lc_mailbox(null_mut(), 0).is_null());
         vo_lc_sink(null_mut(), 0.0, block.as_ptr(), 5);
@@ -410,6 +498,13 @@ fn a_bad_call_is_an_error() {
             (Setup { threshold: 0, ..SETUP }, VO_LC_ERR_THRESHOLD),
             (
                 Setup {
+                    prefix_lens: [2, 2, 2, 0, 2, 3],
+                    ..SETUP
+                },
+                VO_LC_ERR_SINKS,
+            ),
+            (
+                Setup {
                     threshold: 20_001,
                     ..SETUP
                 },
@@ -419,7 +514,7 @@ fn a_bad_call_is_an_error() {
             assert_eq!(vo_lc_init(blank.as_mut_ptr().cast(), bytes, &setup), code);
         }
     }
-    for code in [0, -7, -99, -106, i32::MIN, i32::MAX] {
+    for code in [0, -10, -99, -106, i32::MIN, i32::MAX] {
         assert_eq!(message(code), "Internal error in the load cell's library");
     }
 }

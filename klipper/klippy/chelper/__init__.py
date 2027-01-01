@@ -369,19 +369,12 @@ defs_vo_klippy = """
         uint32_t oid;
         uint32_t trsync_oid;
         uint32_t threshold;
-        int32_t begin;
-        int32_t read_config;
-        int32_t zero;
-        int32_t kept_zero;
-        int32_t read;
-        int32_t rest;
-        int32_t arm;
-        int32_t home_state;
+        int32_t commands[8];
         uint32_t prefix_lens[6];
     };
     struct vo_lc_run {
         int32_t op;
-        uint32_t clock;
+        uint64_t clock;
         int32_t action;
         uint32_t len;
         uint8_t data[64];
@@ -389,11 +382,20 @@ defs_vo_klippy = """
         int32_t value;
         uint32_t homing;
         uint32_t trigger_clock;
+        char text[80];
         uint32_t place;
         uint32_t asked;
     };
-    int32_t vo_lc_threshold(double delta_v);
+    struct vo_lc_console {
+        const char *name;
+        const char *help;
+        int32_t op;
+    };
+    int32_t vo_lc_config(double delta_v, int32_t one_board);
     double vo_lc_millivolts(int32_t counts);
+    const char *vo_lc_command(uint32_t place);
+    const char *vo_lc_reply(uint32_t place);
+    int32_t vo_lc_console(uint32_t place, struct vo_lc_console *command);
     size_t vo_lc_bytes(void);
     int32_t vo_lc_init(void *state, size_t bytes
         , const struct vo_lc_setup *setup);
@@ -402,7 +404,7 @@ defs_vo_klippy = """
         , int32_t len);
     int32_t vo_lc_next(void *state, struct vo_lc_run *run);
     int32_t vo_lc_touch(void *state, const struct vo_lc_run *run
-        , uint32_t reason, uint64_t start, uint64_t now, uint64_t *trigger);
+        , uint32_t reason, uint64_t now, uint64_t *trigger);
     const char *vo_lc_message(int32_t code);
 
     struct vo_zh_check {

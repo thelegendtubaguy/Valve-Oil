@@ -23,7 +23,8 @@ SYMBOLS = ("vo_bulk_ring_bytes", "vo_bulk_ring_init", "vo_bulk_ring_sink",
            "vo_aht20_step",
            "vo_sweep_bytes", "vo_sweep_init", "vo_sweep_append",
            "vo_sweep_stop", "vo_sweep_generate",
-           "vo_lc_threshold", "vo_lc_millivolts", "vo_lc_bytes",
+           "vo_lc_config", "vo_lc_command", "vo_lc_reply",
+           "vo_lc_console", "vo_lc_millivolts", "vo_lc_bytes",
            "vo_lc_init", "vo_lc_mailbox", "vo_lc_sink", "vo_lc_next",
            "vo_lc_touch", "vo_lc_message", "vo_zh_next")
 

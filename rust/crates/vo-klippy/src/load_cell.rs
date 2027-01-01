@@ -1,9 +1,9 @@
 //! The toolhead load cell, which is the probe and Z's endstop.
 //!
 //! The board takes the readings, holds the zero, and stops Z itself (`firmware/thr-open/qidi_thr.c`). These functions
-//! are Klippy's side of it: the commands' bytes and the replies' checks, how often a query is asked again, and what a
-//! touch that ended came to. `extras/probe_air.py` sends what they say, waits where they say, and raises what they
-//! refuse.
+//! are Klippy's side of it: the commands and the replies' checks, how often a query is asked again, whether the load
+//! cell is configured, what a touch that ended came to, and what the log, the console and the errors say.
+//! `extras/probe_air.py` sends what they say, waits where they say, and raises what they refuse.
 //!
 //! Replies are read on Klipper's serial thread, by `vo_lc_sink`, into one mailbox each. A reply that isn't exactly
 //! what the board's dictionary says it is never reaches its mailbox, so it counts as lost, and the query is asked
@@ -12,8 +12,9 @@
 //! Every answer here is a value or an error. None of them guesses.
 
 use core::ffi::{c_char, c_void, CStr};
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
+use crate::text::Text;
 use crate::{block_body, parse_vlq};
 
 /// "VOLC", which `vo_lc_init` writes and every other call checks.
@@ -57,8 +58,26 @@ pub const VO_LC_ERR_TRIGGER: i32 = -4;
 pub const VO_LC_ERR_CONFIG: i32 = -5;
 /// The load cell reads the end of its range, so it can't be zeroed.
 pub const VO_LC_ERR_LIMIT: i32 = -6;
+/// The load cell's pins are on two boards.
+pub const VO_LC_ERR_PINS: i32 = -7;
+/// A reply that isn't in the board's dictionary or can't be taken on the serial thread.
+pub const VO_LC_ERR_SINKS: i32 = -8;
+/// What goes before the error of a configuration that failed as Klipper started.
+pub const VO_LC_NOT_READY: i32 = -9;
 /// No reply to a query. The code less this is the reply's place in `Reply`.
 pub const VO_LC_ERR_REPLY: i32 = -100;
+
+/// The commands as the board's dictionary has them, in the order of `Setup::commands`.
+const COMMANDS: [&CStr; 8] = [
+    c"query_cs1237_begin oid=%c config=%u",
+    c"query_cs1237_config_r oid=%c",
+    c"query_cs1237_zero oid=%c",
+    c"query_cs1237_zero_read_only oid=%c",
+    c"query_cs1237_read oid=%c reg=%u read_len=%u",
+    c"query_cs1237 oid=%c rest_ticks=%u",
+    c"cs1237_setup_home oid=%c clock=%u threshold=%u trsync_oid=%c trigger_reason=%c error_reason=%c filter=%u",
+    c"query_cs1237_home_state oid=%c",
+];
 
 /// The board's replies, in the order of `Setup::prefix_lens`.
 #[repr(u32)]
@@ -86,6 +105,18 @@ impl Reply {
 
     fn at(index: u32) -> Option<Self> {
         Self::ALL.get(usize::try_from(index).ok()?).copied()
+    }
+
+    /// The reply as the board's dictionary has it.
+    const fn format(self) -> &'static CStr {
+        match self {
+            Self::Configured => c"query_cs1237_begin_read oid=%c config=%u",
+            Self::Config => c"query_cs1237_zero_config_read oid=%c config=%u",
+            Self::Zero => c"query_cs1237_zero_read oid=%c data=%*s",
+            Self::KeptZero => c"query_cs1237_zero_read_o oid=%c data=%*s",
+            Self::Reading => c"query_cs1237_data oid=%c data=%*s",
+            Self::HomeState => c"cs1237_home_state oid=%c homing=%c trigger_clock=%u",
+        }
     }
 
     const fn lost(self) -> i32 {
@@ -133,26 +164,24 @@ pub struct Setup {
     pub frequency: f64,
     pub oid: u32,
     pub trsync_oid: u32,
-    /// Microvolts from the zero that count as contact, from `vo_lc_threshold`.
+    /// Microvolts from the zero that count as contact, from `vo_lc_config`.
     pub threshold: u32,
-    /// The commands' ids in the board's dictionary, in the order of `struct vo_lc_setup`.
-    pub begin: i32,
-    pub read_config: i32,
-    pub zero: i32,
-    pub kept_zero: i32,
-    pub read: i32,
-    pub rest: i32,
-    pub arm: i32,
-    pub home_state: i32,
-    /// How many bytes of a block's message are the reply's id and oid, in the order of `Reply`.
+    /// The ids the board's dictionary gives `vo_lc_command`'s commands.
+    pub commands: [i32; 8],
+    /// How many bytes of a block's message are the id and oid of each of `vo_lc_reply`'s, or 0 for one the board or
+    /// the serial port can't give.
     pub prefix_lens: [u32; REPLIES],
 }
 
-/// What `vo_lc_init` sets up in Klippy's memory. The mailboxes are the only part that changes.
+/// What `vo_lc_init` sets up in Klippy's memory.
 #[repr(C)]
 struct State {
     magic: u32,
     setup: Setup,
+    /// 1 once the chip has taken its configuration. Klippy's thread alone uses it and `start`.
+    configured: AtomicU32,
+    /// The board's clock the last touch started at.
+    start: AtomicU64,
     boxes: [Mailbox; REPLIES],
 }
 
@@ -162,11 +191,9 @@ struct State {
 enum Op {
     /// Configure the chip and check that it took it.
     Begin = 1,
-    ReadConfig,
-    /// Take a new zero, which touches measure from. An error when the chip reads the end of its range.
-    Zero,
-    /// The zero the board holds.
-    KeptZero,
+    /// Take a new zero, which touches measure from, and configure the chip first if it isn't. An error when the chip
+    /// reads the end of its range.
+    HomeZero,
     Read,
     /// Have the board watch for contact from `clock` on.
     Arm,
@@ -174,19 +201,22 @@ enum Op {
     Disarm,
     /// Stop the readings a touch needed.
     Rest,
+    /// Take a new zero and ask the board for the one it holds.
+    ShowZero,
+    ReadConfig,
 }
 
 impl Op {
     fn from_code(code: i32) -> Option<Self> {
         [
             Self::Begin,
-            Self::ReadConfig,
-            Self::Zero,
-            Self::KeptZero,
+            Self::HomeZero,
             Self::Read,
             Self::Arm,
             Self::Disarm,
             Self::Rest,
+            Self::ShowZero,
+            Self::ReadConfig,
         ]
         .into_iter()
         .find(|&op| op as i32 == code)
@@ -196,15 +226,75 @@ impl Op {
     fn commands(self) -> &'static [(Command, Option<Reply>)] {
         match self {
             Self::Begin => &[(Command::Begin, Some(Reply::Configured))],
-            Self::ReadConfig => &[(Command::ReadConfig, Some(Reply::Config))],
-            Self::Zero => &[(Command::Zero, Some(Reply::Zero))],
-            Self::KeptZero => &[(Command::KeptZero, Some(Reply::KeptZero))],
+            Self::HomeZero => &[
+                (Command::Begin, Some(Reply::Configured)),
+                (Command::Zero, Some(Reply::Zero)),
+            ],
             Self::Read => &[(Command::Read, Some(Reply::Reading))],
             Self::Arm => &[(Command::Poll, None), (Command::Arm, None)],
             Self::Disarm => &[(Command::Disarm, None), (Command::HomeState, Some(Reply::HomeState))],
             Self::Rest => &[(Command::Rest, None)],
+            Self::ShowZero => &[
+                (Command::Zero, Some(Reply::Zero)),
+                (Command::KeptZero, Some(Reply::KeptZero)),
+            ],
+            Self::ReadConfig => &[(Command::ReadConfig, Some(Reply::Config))],
         }
     }
+
+    /// What the log or the console says of its result.
+    fn say(self, value: i32, text: Text) {
+        let reading = |text: Text| {
+            text.int(value)
+                .str(" counts, ")
+                .fixed(vo_lc_millivolts(value), 6)
+                .str(" mV");
+        };
+        match self {
+            Self::Begin => {
+                text.str("Load cell configured: ").hex(value as u32);
+            }
+            Self::ReadConfig => {
+                text.str("Load cell configuration: ")
+                    .hex(value as u32)
+                    .str(", and it should be ")
+                    .hex(CONFIG);
+            }
+            // As QIDI's module logs it
+            Self::HomeZero => {
+                text.str("WEIGHT:CS1237 ZERO:").fixed(vo_lc_millivolts(value), 3);
+            }
+            Self::Read => reading(text.str("Load cell: ")),
+            Self::ShowZero => reading(text.str("Load cell zero: ")),
+            Self::Arm | Self::Disarm | Self::Rest => {}
+        }
+    }
+}
+
+/// QIDI's diagnostic commands, each with what it does.
+const CONSOLE: [(&CStr, &CStr, Op); 5] = [
+    (c"WEIGHTING_DEBUG_QUERY", c"Read the toolhead's load cell", Op::Read),
+    (
+        c"WEIGHTING_DEBUG_ZERO_DATA",
+        c"Zero the toolhead's load cell",
+        Op::ShowZero,
+    ),
+    (c"WEIGHTING_TEST", c"Zero the toolhead's load cell", Op::ShowZero),
+    (c"CS_WEIGHT_BEGIN", c"Configure the load cell chip", Op::Begin),
+    (
+        c"CS_WEIGHT_READ_CONFIG",
+        c"Read the load cell chip's configuration",
+        Op::ReadConfig,
+    ),
+];
+
+/// `struct vo_lc_console`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Console {
+    pub name: *const c_char,
+    pub help: *const c_char,
+    pub op: i32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,7 +324,7 @@ const PAUSE: i32 = 3;
 pub struct Run {
     pub op: i32,
     /// For `Op::Arm`, the board's clock the touch starts at.
-    pub clock: u32,
+    pub clock: u64,
     pub action: i32,
     /// The command to send, for `SEND` and `SEND_AND_WAIT`.
     pub len: u32,
@@ -246,6 +336,8 @@ pub struct Run {
     /// The board's account of a touch, for `vo_lc_touch`.
     pub homing: u32,
     pub trigger_clock: u32,
+    /// What to log or tell the operator, for `DONE`.
+    pub text: [u8; 80],
     /// This library's own.
     pub place: u32,
     pub asked: u32,
@@ -325,22 +417,22 @@ impl State {
     fn encode(&self, command: Command, run: &mut Run) {
         let setup = &self.setup;
         let oid = setup.oid;
-        let start = run.clock;
+        let start = run.clock as u32;
         let mut out = Encoder {
             data: &mut run.data,
             len: 0,
         };
-        let id = |id: i32| id as u32;
+        let [begin, read_config, zero, kept_zero, read, rest, arm, home_state] = setup.commands.map(|id| id as u32);
         match command {
-            Command::Begin => out.ints(&[id(setup.begin), oid, CONFIG]),
-            Command::ReadConfig => out.ints(&[id(setup.read_config), oid]),
-            Command::Zero => out.ints(&[id(setup.zero), oid]),
-            Command::KeptZero => out.ints(&[id(setup.kept_zero), oid]),
-            Command::Read => out.ints(&[id(setup.read), oid, 0, 0]),
-            Command::Poll => out.ints(&[id(setup.rest), oid, (setup.frequency * REST_TIME) as u32]),
-            Command::Rest => out.ints(&[id(setup.rest), oid, 0]),
+            Command::Begin => out.ints(&[begin, oid, CONFIG]),
+            Command::ReadConfig => out.ints(&[read_config, oid]),
+            Command::Zero => out.ints(&[zero, oid]),
+            Command::KeptZero => out.ints(&[kept_zero, oid]),
+            Command::Read => out.ints(&[read, oid, 0, 0]),
+            Command::Poll => out.ints(&[rest, oid, (setup.frequency * REST_TIME) as u32]),
+            Command::Rest => out.ints(&[rest, oid, 0]),
             Command::Arm => out.ints(&[
-                id(setup.arm),
+                arm,
                 oid,
                 start,
                 setup.threshold,
@@ -349,8 +441,8 @@ impl State {
                 REASON_SENSOR,
                 FILTER,
             ]),
-            Command::Disarm => out.ints(&[id(setup.arm), oid, 0, 0, 0, 0, 0, 0]),
-            Command::HomeState => out.ints(&[id(setup.home_state), oid]),
+            Command::Disarm => out.ints(&[arm, oid, 0, 0, 0, 0, 0, 0]),
+            Command::HomeState => out.ints(&[home_state, oid]),
         }
         run.len = out.len.min(MAX_COMMAND) as u32;
     }
@@ -358,6 +450,14 @@ impl State {
     /// The next thing to do. `asked` counts how often the query at `place` was sent, and `action` still holds what was
     /// done last.
     fn next(&self, op: Op, run: &mut Run) -> Result<(), i32> {
+        if run.place == 0 && run.asked == 0 {
+            match op {
+                Op::HomeZero if self.configured.load(Ordering::Relaxed) != 0 => run.place = 1,
+                Op::Begin => self.configured.store(0, Ordering::Relaxed),
+                Op::Arm => self.start.store(run.clock, Ordering::Relaxed),
+                _ => {}
+            }
+        }
         while let Some(&(command, reply)) = op.commands().get(run.place as usize) {
             let Some(reply) = reply else {
                 self.encode(command, run);
@@ -370,7 +470,7 @@ impl State {
                 self.mailbox(reply).store(0, Ordering::Release);
             } else if run.action != PAUSE {
                 if let Some(value) = self.take(reply) {
-                    Self::answered(op, reply, value, run)?;
+                    self.answered(reply, value, run)?;
                     run.place += 1;
                     run.asked = 0;
                     continue;
@@ -389,15 +489,22 @@ impl State {
             return Ok(());
         }
         run.action = DONE;
+        op.say(run.value, Text::new(&mut run.text));
         Ok(())
     }
 
-    fn answered(op: Op, reply: Reply, value: u64, run: &mut Run) -> Result<(), i32> {
+    fn answered(&self, reply: Reply, value: u64, run: &mut Run) -> Result<(), i32> {
         run.value = value as u32 as i32;
-        match (op, reply) {
-            (Op::Begin, _) if value != u64::from(CONFIG) => return Err(VO_LC_ERR_CONFIG),
-            (Op::Zero, _) if run.value >= FULL_SCALE || run.value < -FULL_SCALE => return Err(VO_LC_ERR_LIMIT),
-            (_, Reply::HomeState) => {
+        match reply {
+            Reply::Configured => {
+                let taken = value == u64::from(CONFIG);
+                self.configured.store(u32::from(taken), Ordering::Relaxed);
+                if !taken {
+                    return Err(VO_LC_ERR_CONFIG);
+                }
+            }
+            Reply::Zero if run.value >= FULL_SCALE || run.value < -FULL_SCALE => return Err(VO_LC_ERR_LIMIT),
+            Reply::HomeState => {
                 run.homing = (value >> 32) as u32;
                 run.trigger_clock = value as u32;
             }
@@ -407,7 +514,7 @@ impl State {
     }
 
     /// The board's 64-bit clock at the trigger of a touch that ended with `reason`, or None when it ended without one.
-    fn touch(&self, run: &Run, reason: u32, start: u64, now: u64) -> Result<Option<u64>, i32> {
+    fn touch(&self, run: &Run, reason: u32, now: u64) -> Result<Option<u64>, i32> {
         match reason {
             REASON_HIT => {}
             REASON_HOST | REASON_PAST_END => return Ok(None),
@@ -423,22 +530,61 @@ impl State {
         let ago = (latest as u32).wrapping_sub(run.trigger_clock);
         latest
             .checked_sub(u64::from(ago))
-            .filter(|&clock| clock >= start)
+            .filter(|&clock| clock >= self.start.load(Ordering::Relaxed))
             .map(Some)
             .ok_or(VO_LC_ERR_TRIGGER)
     }
 }
 
-/// Microvolts for the board from `delta_v` in millivolts, `[probe_air]`'s setting, or `VO_LC_ERR_THRESHOLD` for one
-/// the board can't tell contact with. QIDI's module drops the fraction, so 0.0799 is 79 microvolts.
+/// Checks `[probe_air]`. `delta_v` is its setting, in millivolts, and `one_board` whether both pins are on one board.
+/// Returns the threshold for the board in microvolts, `VO_LC_ERR_THRESHOLD` for one it can't tell contact with, or
+/// `VO_LC_ERR_PINS`. QIDI's module drops the fraction, so 0.0799 is 79 microvolts.
 #[unsafe(no_mangle)]
-pub extern "C" fn vo_lc_threshold(delta_v: f64) -> i32 {
+pub extern "C" fn vo_lc_config(delta_v: f64, one_board: i32) -> i32 {
     let microvolts = delta_v * 1000.0;
-    if THRESHOLD_RANGE.contains(&microvolts) {
+    if one_board == 0 {
+        VO_LC_ERR_PINS
+    } else if THRESHOLD_RANGE.contains(&microvolts) {
         microvolts as i32
     } else {
         VO_LC_ERR_THRESHOLD
     }
+}
+
+/// The format of the command at this place of `vo_lc_setup.commands`, or null past the last.
+#[unsafe(no_mangle)]
+pub extern "C" fn vo_lc_command(place: u32) -> *const c_char {
+    COMMANDS
+        .get(place as usize)
+        .map_or(core::ptr::null(), |format| format.as_ptr())
+}
+
+/// The format of the reply at this place of `vo_lc_setup.prefix_lens`, or null past the last.
+#[unsafe(no_mangle)]
+pub extern "C" fn vo_lc_reply(place: u32) -> *const c_char {
+    Reply::at(place).map_or(core::ptr::null(), |reply| reply.format().as_ptr())
+}
+
+/// Puts the console command at this place into `command`, and returns 1, or 0 past the last.
+///
+/// # Safety
+/// `command` is null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vo_lc_console(place: u32, command: *mut Console) -> i32 {
+    let Some(&(name, help, op)) = CONSOLE.get(place as usize) else {
+        return 0;
+    };
+    if command.is_null() || !command.is_aligned() {
+        return 0;
+    }
+    let found = Console {
+        name: name.as_ptr(),
+        help: help.as_ptr(),
+        op: op as i32,
+    };
+    // SAFETY: checked non-null and aligned, and the caller gives a valid struct.
+    unsafe { command.write(found) };
+    1
 }
 
 /// Millivolts at the load cell for a reading.
@@ -453,7 +599,7 @@ pub extern "C" fn vo_lc_bytes() -> usize {
     size_of::<State>()
 }
 
-/// Sets up `state` with empty mailboxes. Returns 0, or `VO_LC_ERR_CALL` or `VO_LC_ERR_THRESHOLD`.
+/// Sets up `state` with empty mailboxes. Returns 0, or `VO_LC_ERR_CALL`, `VO_LC_ERR_THRESHOLD` or `VO_LC_ERR_SINKS`.
 ///
 /// # Safety
 /// `state` is null or points to `bytes` writable bytes nothing else uses during the call. `setup` is null or valid.
@@ -472,6 +618,9 @@ pub unsafe extern "C" fn vo_lc_init(state: *mut c_void, bytes: usize, setup: *co
     if !THRESHOLD_RANGE.contains(&f64::from(setup.threshold)) {
         return VO_LC_ERR_THRESHOLD;
     }
+    if setup.prefix_lens.contains(&0) {
+        return VO_LC_ERR_SINKS;
+    }
     let mut reply = 0;
     let boxes = setup.prefix_lens.map(|prefix_len| {
         reply += 1;
@@ -484,6 +633,8 @@ pub unsafe extern "C" fn vo_lc_init(state: *mut c_void, bytes: usize, setup: *co
     let value = State {
         magic: MAGIC,
         setup,
+        configured: AtomicU32::new(0),
+        start: AtomicU64::new(0),
         boxes,
     };
     // SAFETY: the caller gives `bytes` bytes, enough and aligned as checked.
@@ -554,10 +705,10 @@ pub unsafe extern "C" fn vo_lc_next(state: *mut c_void, run: *mut Run) -> i32 {
     }
 }
 
-/// What a touch came to. `run` is its finished disarm, `reason` what Klipper's trigger synchronisation ended with,
-/// `start` the board's clock the touch started at, and `now` Klippy's estimate of it. Returns 1 with the clock of the
-/// contact in `trigger`, 0 for a touch that ended without contact, or a negative code. A contact counts only when the
-/// board also says it stopped watching, at a clock between `start` and now.
+/// What the touch `Op::Arm` started last came to. `run` is its finished disarm, `reason` what Klipper's trigger
+/// synchronisation ended with, and `now` Klippy's estimate of the board's clock. Returns 1 with the clock of the contact
+/// in `trigger`, 0 for a touch that ended without contact, or a negative code. A contact counts only when the board also
+/// says it stopped watching, at a clock between the touch's start and now.
 ///
 /// # Safety
 /// `state` is null or set up by `vo_lc_init`. `run` and `trigger` are null or valid.
@@ -566,7 +717,6 @@ pub unsafe extern "C" fn vo_lc_touch(
     state: *mut c_void,
     run: *const Run,
     reason: u32,
-    start: u64,
     now: u64,
     trigger: *mut u64,
 ) -> i32 {
@@ -578,7 +728,7 @@ pub unsafe extern "C" fn vo_lc_touch(
         return VO_LC_ERR_CALL;
     }
     // SAFETY: checked non-null and aligned, and the caller gives a valid struct.
-    match state.touch(unsafe { &*run }, reason, start, now) {
+    match state.touch(unsafe { &*run }, reason, now) {
         Ok(Some(clock)) => {
             // SAFETY: as above.
             unsafe { trigger.write(clock) };
@@ -593,7 +743,10 @@ pub unsafe extern "C" fn vo_lc_touch(
 #[unsafe(no_mangle)]
 pub extern "C" fn vo_lc_message(code: i32) -> *const c_char {
     let message: &'static CStr = match code {
-        VO_LC_ERR_THRESHOLD => c"must be from 0.001 to 20 mV",
+        VO_LC_ERR_THRESHOLD => c"Option 'delta_v' in section 'probe_air' must be from 0.001 to 20 mV",
+        VO_LC_ERR_PINS => c"[probe_air] dout_pin and sclk_pin have to be on one board",
+        VO_LC_ERR_SINKS => c"Klipper can't take the toolhead load cell's replies",
+        VO_LC_NOT_READY => c"The toolhead's load cell can't be set up, so Z can't home or probe: ",
         VO_LC_ERR_SENSOR => c"WEIGHT sensor error",
         VO_LC_ERR_TRIGGER => c"The toolhead board's trigger time doesn't fit the move",
         VO_LC_ERR_CONFIG => c"The load cell didn't take its settings",

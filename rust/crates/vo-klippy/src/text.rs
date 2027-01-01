@@ -30,17 +30,17 @@ impl<'a> Text<'a> {
         self
     }
 
-    fn digits(&mut self, value: u64, at_least: u32) {
+    fn digits(&mut self, value: u64, base: u64, at_least: u32) {
         let mut place = 1;
         let mut count = 1;
-        while count < at_least || value / place >= 10 {
-            place *= 10;
+        while count < at_least || value / place >= base {
+            place *= base;
             count += 1;
         }
         while place > 0 {
-            let digit = (value / place % 10) as u8;
-            self.byte(b'0' + digit);
-            place /= 10;
+            let digit = (value / place % base) as u8;
+            self.byte(if digit < 10 { b'0' + digit } else { b'a' + digit - 10 });
+            place /= base;
         }
     }
 
@@ -48,7 +48,14 @@ impl<'a> Text<'a> {
         if value < 0 {
             self.byte(b'-');
         }
-        self.digits(u64::from(value.unsigned_abs()), 1);
+        self.digits(u64::from(value.unsigned_abs()), 10, 1);
+        self
+    }
+
+    /// `0x3c`, as Python's `0x%02x`.
+    pub(crate) fn hex(mut self, value: u32) -> Self {
+        self = self.str("0x");
+        self.digits(u64::from(value), 16, 2);
         self
     }
 
@@ -59,10 +66,10 @@ impl<'a> Text<'a> {
         if value < 0.0 {
             self.byte(b'-');
         }
-        self.digits(scaled / scale, 1);
+        self.digits(scaled / scale, 10, 1);
         if scale > 1 {
             self.byte(b'.');
-            self.digits(scaled % scale, decimals.min(9));
+            self.digits(scaled % scale, 10, decimals.min(9));
         }
         self
     }
@@ -90,6 +97,9 @@ mod tests {
                 assert_eq!(written(40, |text| text.fixed(number, decimals)), expected);
             }
             value += 997;
+        }
+        for value in [0, 9, 0x3c, 0x1ff, u32::MAX] {
+            assert_eq!(written(40, |text| text.hex(value)), format!("0x{value:02x}"));
         }
         assert_eq!(written(40, |text| text.int(i32::MIN)), "-2147483648");
         assert_eq!(written(40, |text| text.fixed(f64::NAN, 3)), "0.000");

@@ -125,32 +125,37 @@ was seen doing. `installer/tests/klipper/test_aht20_f_native.py` compares the tw
 
 The `vo_lc_` functions (`src/load_cell.rs`) are Klippy's side of the toolhead's load cell, which is the probe and Z's
 endstop. The board zeroes it, watches it and stops Z. These functions make its commands, check its replies, ask again
-when one is lost, and decide what a touch came to. `klippy/extras/probe_air.py` does what they say.
+when one is lost, know whether it's configured, decide what a touch came to, and have every text.
+`klippy/extras/probe_air.py` does what they say and has the calls into Klipper.
 
 ```c
 struct vo_lc_setup {       /* the board's clock rate, oids, threshold in uV, and message ids */
     double frequency; uint32_t oid, trsync_oid, threshold;
-    int32_t begin, read_config, zero, kept_zero, read, rest, arm, home_state;
-    uint32_t prefix_lens[6];
+    int32_t commands[8];   /* the ids of vo_lc_command()'s */
+    uint32_t prefix_lens[6]; /* the id and oid bytes of vo_lc_reply()'s */
 };
 struct vo_lc_run {         /* one operation in progress */
-    int32_t op; uint32_t clock;
+    int32_t op; uint64_t clock;
     int32_t action;        /* 0 done, 1 send, 2 send and wait for the acknowledgement, 3 wait */
     uint32_t len; uint8_t data[64];
     double pause;
     int32_t value;         /* counts, or a configuration */
     uint32_t homing, trigger_clock;
+    char text[80];         /* for the log or the console */
     uint32_t place, asked; /* the library's own */
 };
-int32_t vo_lc_threshold(double delta_v);
+struct vo_lc_console { const char *name, *help; int32_t op; };
+int32_t vo_lc_config(double delta_v, int32_t one_board);
 double vo_lc_millivolts(int32_t counts);
+const char *vo_lc_command(uint32_t place);
+const char *vo_lc_reply(uint32_t place);
+int32_t vo_lc_console(uint32_t place, struct vo_lc_console *command);
 size_t vo_lc_bytes(void);
 int32_t vo_lc_init(void *state, size_t bytes, const struct vo_lc_setup *setup);
 void *vo_lc_mailbox(void *state, uint32_t place);
 void vo_lc_sink(void *mailbox, double eventtime, uint8_t *data, int32_t len);
 int32_t vo_lc_next(void *state, struct vo_lc_run *run);
-int32_t vo_lc_touch(void *state, const struct vo_lc_run *run, uint32_t reason, uint64_t start, uint64_t now,
-                    uint64_t *trigger);
+int32_t vo_lc_touch(void *state, const struct vo_lc_run *run, uint32_t reason, uint64_t now, uint64_t *trigger);
 const char *vo_lc_message(int32_t code);
 ```
 
