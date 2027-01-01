@@ -56,7 +56,7 @@ From the repository root on the printer, create a new backup directory:
 
 Snapshot reads the bootloader and complete 35,056-byte application through the installed Klipper transport, several words at a time. When the bootloader or application it reads isn't one Valve Oil admits, it reads the THR again one word at a time and reports what that read found, which takes up to about a minute and a half more. It does not reset or write the MCU. Copy the directory to a separate computer before proceeding. The stock recovery directory must contain:
 
-- `bootloader.bin`: 32,768 bytes, SHA-256 `46358f306156edbdee1822dcca17206f78241b01a7e96587215860c4b0d34fc6`, `31f8344db7b091df5429960bc9cd06065e2188c3b8092e43fb65eb3f2833723c`, or `0302f39c204e13a63fdc5c917085afee1f1b5354467c23f8ae2b9eca0dade3f0` (Max 4 and Plus 5; one Q2 measured had `31f8344d…`), or `a21a3019004a4a3e50ec2e07882b8b39b7ff028161e692e83191144c14da7342` (Smart 5).
+- `bootloader.bin`: 32,768 bytes, SHA-256 `46358f306156edbdee1822dcca17206f78241b01a7e96587215860c4b0d34fc6`, `31f8344db7b091df5429960bc9cd06065e2188c3b8092e43fb65eb3f2833723c`, or `0302f39c204e13a63fdc5c917085afee1f1b5354467c23f8ae2b9eca0dade3f0` (Max 4 and Plus 5; some Q2s have `31f8344d…`), or `a21a3019004a4a3e50ec2e07882b8b39b7ff028161e692e83191144c14da7342` (Smart 5 and some Q2s).
 - `application.bin`: stock THR SHA-256 `1d34b4b0142f2a2047f08c2fae59d827bcee0adbd1563b4bd1de311dff8b2d62` (`02.02.01.08`, 35,056 bytes) or `4bcc5dea3fec9d114dc444c0b9b24933eca901adf0051932a9c5b6afca144b54` (Smart 5 `02.02.01.09`, 35,072 bytes).
 - `snapshot.json`: the captured hashes.
 
