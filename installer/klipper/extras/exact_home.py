@@ -33,9 +33,6 @@ class ExactHome:
         self.shift = shift
         # Why the motors can't be read, once it's logged
         self.reason = None
-        printer.lookup_object("gcode").register_command(
-            "_VO_EXACT_HOME", self.cmd_EXACT_HOME,
-            desc="Puts X and Y right after a home by where their motors stand")
 
     def cmd_EXACT_HOME(self, gcmd):
         if not {"x", "y"} <= self.shift.homed:

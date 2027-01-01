@@ -239,6 +239,9 @@ class HomingGuard:
         self.home_shift = HomeShift(self.printer)
         self.homed_axes = HomedAxes(self.printer)
         self.exact_home = ExactHome(self.printer, self.home_shift)
+        self.printer.lookup_object("gcode").register_command(
+            "_VO_EXACT_HOME", self.exact_home.cmd_EXACT_HOME,
+            desc="Puts X and Y right after a home by where their motors stand")
 
     def _ready(self):
         cl = self.printer.lookup_object("cl_interface", None)

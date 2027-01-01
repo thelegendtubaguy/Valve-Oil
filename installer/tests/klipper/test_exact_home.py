@@ -95,14 +95,13 @@ class Shift:
 class Printer:
     def __init__(self, places=(.13, -.31), signs=(1, -1)):
         self.toolhead = Toolhead()
-        self.saves, self.commands = [], {}
+        self.saves = []
         self.variables = types.SimpleNamespace(allVariables={}, cmd_SAVE_VARIABLE=self._save)
         self.phase = types.SimpleNamespace(available=True, reason=None, motors=[
             types.SimpleNamespace(name=name, source=Motor(name, self.toolhead, place, sign))
             for name, place, sign in zip(exact_home.MOTORS, places, signs)])
         self.objects = {"toolhead": self.toolhead, "save_variables": self.variables, "vo_phase_correction": self.phase,
                         "gcode": types.SimpleNamespace(
-                            register_command=lambda name, handler, desc: self.commands.update({name: handler}),
                             create_gcode_command=lambda name, line, params: params)}
         self.shift = Shift()
         self.start()
@@ -124,7 +123,7 @@ class Printer:
         for motor in self.toolhead.motors.values():
             motor.turn()
         self.toolhead.position[:2] = [18., 16.]
-        self.commands["_VO_EXACT_HOME"](None)
+        self.module.cmd_EXACT_HOME(None)
         return [ours - real for ours, real in zip(self.toolhead.position, self.toolhead.real)]
 
 
