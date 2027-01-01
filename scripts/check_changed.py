@@ -58,6 +58,8 @@ CHECKS = (
           paths=("CHANGELOG.md", "scripts/check_changelog.py")),
     Check("core-tests", (PY, "scripts/run_installer_core_tests.py"),
           paths=("installer/", "klipper/", "chelper/", "config/", "orcaslicer_gcode/", "qidistudio_gcode/",
+                 # vo_klippy.so, which Klipper has in the tests on the printers' Python
+                 "rust/crates/vo-klippy/", "scripts/build_vo_services.py",
                  "openspec/contracts/", "scripts/box_trace/", "scripts/xy_lag_trace/", "scripts/check_gcode_paths.py",
                  "scripts/run_installer_core_tests.py", "scripts/printer_python.py",
                  # The safety check itself (scripts/check_safety.py) is the maintainer's to run by hand, never here; its
