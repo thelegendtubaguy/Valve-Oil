@@ -125,6 +125,7 @@ class Driver:
         self.steps = lambda: 0
         self.seed, self.encoder = (37, 51234) if axis == "x" else (90, -8607)
         self.flicker = 0              # encoder reads that come back a count off
+        self.lost = 0                 # cycles the motor slipped, which the position error keeps
         self.off_grid = 0             # counts added to the position error, which put the angle between steps
         self.error = None             # a position error to give instead
 
@@ -286,6 +287,7 @@ class Driver:
             error = self.error
             if error is None:
                 error = int(round(self.angle() + 3.125 * (self.encoder - 2 * self.steps()))) + self.off_grid
+                error += 1024 * self.lost
             return error.to_bytes(4, "big", signed=True)
         if func == 0:
             # Reads of a setting. No reply to 83 and 84 gets to Klipper.

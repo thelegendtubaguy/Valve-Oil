@@ -23,6 +23,7 @@ class Motor:
         self.steps = 0
         self.stepper = self
         self.fails = None
+        self.cycles = 1
         toolhead.motors[name] = self
 
     def get_name(self):
@@ -51,6 +52,9 @@ class Motor:
         if self.fails:
             raise self.fails
         return self.steps, self.sign * self.steps * 8 % 1024
+
+    def read_place(self):
+        return self.steps, self.sign * self.steps * 8 % (1024 * self.cycles)
 
 
 class Toolhead:
@@ -156,6 +160,16 @@ class ExactHomeTests(unittest.TestCase):
                 self.assertEqual(printer.toolhead.waited, 65)
                 self.assertEqual(len(printer.shift.off), 61)
                 self.assertRegex(printer.shift.lines[-1], r"^X and Y put right by [+-]0\.0\d\d and [+-]0\.0\d\d mm")
+
+    def test_homes_far_apart_end_on_one_spot_with_an_encoder(self):
+        """The Max 4's homes were up to 0.43 mm apart in Y, more than half a cycle."""
+        printer = Printer(signs=(1, 1))
+        for motor in printer.toolhead.motors.values():
+            motor.cycles = 50
+        spots = [printer.home([self.random.uniform(-.2, .2), self.random.uniform(-.4, .4)]) for _ in range(60)]
+        self.assertEqual(printer.toolhead.sets, 56)
+        for axis in zip(*spots[4:]):
+            self.assertLess(max(axis) - min(axis), 1.5 * STEP)
 
     def test_the_first_homes_stay_as_they_are(self):
         printer = Printer()

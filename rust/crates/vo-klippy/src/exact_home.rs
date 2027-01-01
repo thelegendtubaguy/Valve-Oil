@@ -5,6 +5,10 @@
 //! belt. So Klipper's position for a motor less the motor's place in its cycle comes out the same after every home that
 //! was right, and differs by what another was off.
 //!
+//! The Max 4's drivers let a motor slip against the frame, and its homes differ by half a cycle and more. Its encoders
+//! know a motor's place in the whole turn, 39 mm of belt, which Klippy gives as the cycle there. Nothing that far off is
+//! a home, so what counts as near is never more than the `_MOST` of each limit.
+//!
 //! What it comes out as is a printer's own. The first homes teach it, as the middle of theirs. A home further off than
 //! `CLEAR` of a cycle could be off the other way round, so it's left as it is. When the homes of weeks have moved away
 //! from what was learned, as after the belts were tightened, it's learned again from them.
@@ -16,11 +20,15 @@ const LEARN: usize = 5;
 pub const KEPT: usize = 20;
 /// In cycles. A home may be this far off to be put right.
 const CLEAR: f64 = 0.3;
+/// In mm of belt, as the other `_MOST`.
+const CLEAR_MOST: f64 = 1.5;
 /// How far from their middle the homes it's learned from may be.
 const ALIKE: f64 = 0.25;
+const ALIKE_MOST: f64 = 0.8;
 /// How far the middle of the kept homes may move from what was learned. Learning again moves where X and Y are 0, so the
 /// first homes having been a little to one side isn't a reason to.
 const MOVED: f64 = 0.2;
+const MOVED_MOST: f64 = 0.4;
 
 /// `vo_exact_home.action`. Learning still, and the home is left as it is.
 const LEARNING: i32 = 0;
@@ -33,7 +41,7 @@ const UNCLEAR: i32 = 2;
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ExactHome {
-    /// Each motor's electrical cycle, in mm of its belt.
+    /// What each motor's place is known over, in mm of its belt. Its electrical cycle, or its turn with an encoder.
     pub cycle: [f64; MOTORS],
     /// After this home, Klipper's position for each motor less the motor's place in its cycle, mm.
     pub at: [f64; MOTORS],
@@ -52,6 +60,10 @@ pub struct ExactHome {
 fn within(value: f64, cycle: f64) -> f64 {
     let turns = value / cycle;
     value - (turns + if turns < 0.0 { -0.5 } else { 0.5 }) as i64 as f64 * cycle
+}
+
+fn limit(part: f64, cycle: f64, most: f64) -> f64 {
+    (part * cycle).min(most)
 }
 
 fn size(value: f64) -> f64 {
@@ -80,7 +92,7 @@ impl ExactHome {
             let values = || homes().filter_map(|home| home.get(motor).copied());
             let away = |from: f64| values().map(move |value| within(value - from, cycle));
             // From the home most others are near to, since one far away would be counted from the wrong side
-            let near = |from: f64| away(from).filter(|away| size(*away) <= ALIKE * cycle);
+            let near = |from: f64| away(from).filter(|away| size(*away) <= limit(ALIKE, cycle, ALIKE_MOST));
             let mut best = (0, *middle);
             for value in values() {
                 let count = near(value).count();
@@ -125,7 +137,7 @@ impl ExactHome {
         let mut clear = true;
         for (((off, at), learned), cycle) in self.off.iter_mut().zip(self.at).zip(self.learned).zip(self.cycle) {
             *off = within(at - learned, cycle);
-            clear &= size(*off) <= CLEAR * cycle;
+            clear &= size(*off) <= limit(CLEAR, cycle, CLEAR_MOST);
         }
         self.action = if clear { RIGHT } else { UNCLEAR };
         self.look_again();
@@ -141,7 +153,9 @@ impl ExactHome {
                 .iter()
                 .zip(self.learned)
                 .zip(self.cycle)
-                .any(|((middle, learned), cycle)| size(within(middle - learned, cycle)) > MOVED * cycle);
+                .any(|((middle, learned), cycle)| {
+                    size(within(middle - learned, cycle)) > limit(MOVED, cycle, MOVED_MOST)
+                });
             if moved {
                 self.learned = middle;
             }

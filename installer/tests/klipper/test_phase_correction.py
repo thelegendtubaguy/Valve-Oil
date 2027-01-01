@@ -1391,6 +1391,20 @@ class ClosedLoopTest(unittest.TestCase):
                                     "stepper_x's closed-loop driver didn't answer FA 01 39"):
             src.read()
 
+    def test_the_encoder_has_where_a_motor_that_slipped_stands(self) -> None:
+        """The position error grows by 1024 for each cycle a motor loses to the frame as it homes."""
+        printer = Printer(closed_loop=True)
+        driver, src = printer.cl_drivers["stepper_x"], source(printer)
+        before = src.read_place()
+        self.assertEqual(before[1] % 1024, driver.angle())
+        for driver.lost in (1, 3, -2):
+            self.assertEqual(src.read_place(), before)
+        driver.encoder += 7 * 16384
+        self.assertEqual(src.read_place(), before)
+        # A cycle further on is another place, and the same angle
+        driver.encoder -= 1024 * 16 // 50
+        self.assertNotEqual(src.read_place()[1] // 1024, before[1] // 1024)
+
     def test_max4_drivers_are_checked(self) -> None:
         printer = Printer(closed_loop=True)
         status = printer.status()

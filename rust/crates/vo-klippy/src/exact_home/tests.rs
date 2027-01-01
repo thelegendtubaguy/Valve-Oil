@@ -77,6 +77,33 @@ fn homes_that_differ_teach_nothing_until_most_agree() {
 }
 
 #[test]
+fn an_encoder_puts_homes_a_cycle_apart_on_one_spot() {
+    let mut rng = Rng(11);
+    for _ in 0..200 {
+        let place = [19.0 * rng.within(1.0), 19.0 * rng.within(1.0)];
+        let mut state = new();
+        state.cycle = [39.0; 2];
+        let mut spots: Vec<[f64; 2]> = Vec::new();
+        for n in 0..60 {
+            // A Max 4's homes were up to 0.45 mm apart on each motor, in 6 homes
+            let off = [0.4 * rng.within(1.0), 0.4 * rng.within(1.0)];
+            let action = home(&mut state, place, off, 0.0);
+            assert_eq!(action, if n < 4 { LEARNING } else { RIGHT });
+            if n >= 4 {
+                spots.push([off[0] - state.off[0], off[1] - state.off[1]]);
+            }
+        }
+        for spot in &spots {
+            for motor in 0..2 {
+                assert!(size(spot[motor] - spots[0][motor]) < 1e-9, "{spots:?}");
+            }
+        }
+        // Against something on the way
+        assert_eq!(home(&mut state, place, [1.9, 0.0], 0.0), UNCLEAR);
+    }
+}
+
+#[test]
 fn one_odd_home_moves_nothing_and_new_belts_do() {
     let mut state = new();
     for _ in 0..30 {

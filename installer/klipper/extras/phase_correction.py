@@ -112,6 +112,8 @@ CL_WORK_MODE = 1
 CL_STEP_FILTER = 0
 CL_FILTER_HZ = (1500, 250, 50, 25)
 CL_PHASES = 128
+# The electrical cycles of a turn, 51200 counts
+CL_TURN = 50
 # The 0x47 settings dump's length, start byte to sum.
 CL_SETTINGS_LENGTH = 38
 # Replies come about 60 ms after a request, behind cl_interface's queue of one
@@ -222,6 +224,8 @@ class TmcAngle:
     """A motor's electrical angle from its Trinamic driver's microstep
     counter."""
     closed_loop = False
+    # The electrical cycles the motor's place is known over
+    cycles = 1
 
     def __init__(self, stepper, tmc, driver):
         self.stepper = stepper
@@ -291,6 +295,7 @@ class ClosedLoopAngle:
     times its step count mod 128. The position error is 51200 counts a turn,
     the encoder 16384, and the encoder runs against the steps."""
     closed_loop = True
+    cycles = CL_TURN
 
     def __init__(self, printer, stepper, axis, cl, closed):
         self.printer = printer
@@ -469,10 +474,19 @@ class ClosedLoopAngle:
                 int.from_bytes(err[3:7], "big", signed=True))
 
     def read(self):
-        """(mcu_position, angle in counts of 1024) at standstill. A pair of
-        encoder and position-error reads counts when its two encoder reads
-        are equal and its angle is on a step; the angle two pairs agree on
-        is taken. Raises DriverError when none do."""
+        """(mcu_position, angle in counts of 1024) at standstill. Raises
+        DriverError when it can't be read."""
+        mcu_pos, place = self.read_place()
+        logging.info("vo_phase_correction: %s's closed-loop angle %d at %d",
+                     self.name(), place % 1024, mcu_pos)
+        return mcu_pos, place % 1024
+
+    def read_place(self):
+        """(mcu_position, counts of the whole turn the coils hold the motor
+        at) at standstill. A pair of encoder and position-error reads counts
+        when its two encoder reads are equal and its angle is on a step; the
+        place two pairs agree on is taken. Raises DriverError when none
+        do."""
         seen = {}
         problem = "its reads didn't agree"
         for _ in range(CL_READ_PAIRS):
@@ -481,16 +495,17 @@ class ClosedLoopAngle:
             if enc != enc2 or mcu_pos != mcu_pos2:
                 problem = "its encoder moved between reads"
                 continue
-            theta = (err - 3.125 * enc) % 1024.
+            # The position error keeps every cycle the motor lost, such as
+            # to the frame as it homed. The encoder has where it is.
+            lag = (err + 512) % 1024 - 512
+            theta = (lag - 3.125 * enc) % (1024. * CL_TURN)
             step = int(round(theta / 8.)) * 8
             if abs(theta - step) > CL_GRID_SLACK:
                 problem = "its angle %.2f fell between steps" % (theta,)
                 continue
-            read = (mcu_pos, step % 1024)
+            read = (mcu_pos, step % (1024 * CL_TURN))
             seen[read] = seen.get(read, 0) + 1
             if seen[read] >= 2:
-                logging.info("vo_phase_correction: %s's closed-loop angle %d"
-                             " at %d", self.name(), read[1], read[0])
                 return read
             problem = "its reads didn't agree"
         raise DriverError(problem)
@@ -500,6 +515,7 @@ class CucAngle:
     """A motor's electrical angle from the Smart 5's mainboard, which drives
     the coils itself from its step count."""
     closed_loop = False
+    cycles = 1
 
     def __init__(self, stepper):
         self.stepper = stepper
