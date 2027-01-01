@@ -319,6 +319,131 @@ defs_vo_klippy = """
     int32_t vo_aht20_step(void *state, double now, double report_wait
         , int32_t off, struct vo_aht20_out *out);
 
+    typedef void (*vo_tag_send_fn)(void *sq, void *cq, const uint8_t *msg
+        , int32_t len, uint64_t min_clock, uint64_t req_clock
+        , uint64_t notify_id);
+    struct vo_tag_prefix {
+        uint32_t len;
+        uint8_t bytes[8];
+    };
+    struct vo_tag_link {
+        void *serialqueue;
+        void *command_queue;
+        vo_tag_send_fn send;
+        struct vo_tag_prefix commands[3];
+        struct vo_tag_prefix replies[3];
+    };
+    struct vo_tag_out {
+        int32_t doing;
+        double wait;
+        int32_t what;
+        int32_t block;
+        int32_t second;
+        uint8_t key[6];
+    };
+    struct vo_tag_decoded {
+        char brand[96];
+        char material[96];
+        char kind[96];
+        char alias[96];
+        char code[96];
+        uint32_t codes[3];
+        uint32_t color_count;
+        uint8_t colors[15];
+    };
+    struct vo_tag {
+        int32_t status;
+        int32_t kind;
+        int32_t layout;
+        int32_t page;
+        int32_t blank;
+        int32_t has_block;
+        int32_t held;
+        uint32_t held_len;
+        uint32_t id;
+        uint32_t uid_len;
+        uint8_t sak;
+        uint8_t uid[10];
+        uint8_t ident[20];
+        uint8_t block[16];
+        char name[96];
+        struct vo_tag_decoded decoded;
+    };
+    struct vo_tag_check {
+        int32_t writable;
+        int32_t no_room;
+        const char *reason;
+        int32_t number;
+        int32_t chip;
+        int32_t written;
+        int32_t verified;
+        int32_t lost;
+    };
+    struct vo_tag_report {
+        uint64_t blocks;
+        uint8_t keys[16];
+        uint32_t version_len;
+        uint8_t version[16];
+    };
+    struct vo_tag_slot {
+        int32_t end;
+        int32_t confirmed;
+        int32_t blank;
+        uint32_t blank_id;
+        int32_t stayed;
+        uint32_t looks;
+        uint8_t block[16];
+    };
+    struct vo_tag_ack {
+        uint8_t answered;
+        uint8_t error;
+        uint16_t bits;
+        uint8_t data[4];
+    };
+    struct vo_tag_found {
+        struct vo_tag tag;
+        struct vo_tag_check check;
+        struct vo_tag_decoded now;
+        struct vo_tag_report report;
+        struct vo_tag_slot slot;
+        uint8_t memory[1024];
+        uint32_t ack_count;
+        struct vo_tag_ack acks[224];
+    };
+    struct vo_tag_filament {
+        char id[6];
+        uint16_t color_count;
+        uint8_t colors[12];
+    };
+    size_t vo_tag_bytes(void);
+    size_t vo_tag_found_bytes(void);
+    int32_t vo_tag_init(void *state, size_t bytes
+        , const struct vo_tag_link *link);
+    void *vo_tag_sink_of(void *state, int32_t which);
+    void vo_tag_sink(void *sink, double eventtime, uint8_t *data
+        , int32_t len);
+    int32_t vo_tag_start(void *state, int32_t what, const uint8_t *ident
+        , int32_t openspool, const uint8_t *data, size_t len);
+    int32_t vo_tag_step(void *state, double now, struct vo_tag_out *out);
+    int32_t vo_tag_answer(void *state, double now, int32_t status
+        , int32_t logged_in, const uint8_t *data, size_t len);
+    void vo_tag_stop(void *state);
+    void vo_tag_spool_turns(void *state, const double *legs, size_t count);
+    void vo_tag_spool_stopped(void *state);
+    int32_t vo_tag_write_next(void *state, uint32_t id
+        , const uint8_t *area);
+    const struct vo_tag_found *vo_tag_found(const void *state);
+    int32_t vo_tag_area(const char *id, const char *name
+        , const uint8_t *colors, uint32_t count, uint8_t *out);
+    int32_t vo_tag_openspool(const char *name, const char *vendor
+        , const char *kind, const char *low, const char *high
+        , const uint8_t *colors, uint32_t count, uint8_t *out
+        , size_t capacity);
+    int32_t vo_tag_filament(const uint8_t *block
+        , struct vo_tag_filament *out);
+    int32_t vo_tag_ident(const uint8_t *uid, size_t len, uint8_t sak
+        , uint8_t *out);
+
     typedef void (*vo_trapq_append_fn)(void *tq, double print_time
         , double accel_t, double cruise_t, double decel_t
         , double start_pos_x, double start_pos_y, double start_pos_z

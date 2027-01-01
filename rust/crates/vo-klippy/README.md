@@ -3,7 +3,8 @@
 `vo_klippy.so` is a library Valve Oil's Klipper loads with cffi. It decodes the accelerometer's `sensor_bulk_data`
 messages, which Python did at about 0.2 of a core on a Max 4 streaming the LIS2DW at 1600 Hz. It also plans the
 resonance test's moves, which took Klippy's one core through the toolhead's lookahead on a Max 4 until the boards ran
-out of steps. It reads each QIDI Box's temperature and humidity sensor in place of QIDI's compiled `aht20_f.so`.
+out of steps. It reads each QIDI Box's temperature and humidity sensor, and the spool tags at its readers, in place of
+QIDI's compiled `aht20_f.so` and `box_rfid.so`.
 
 Klipper's serial thread hands each matching message block to `vo_bulk_ring_sink`, which keeps its sequence and data in
 a ring in memory Klippy allocates (`vo_bulk_ring_bytes`, `vo_bulk_ring_init`). The message never reaches Python. Once
@@ -125,3 +126,48 @@ was seen doing. `installer/tests/klipper/test_aht20_f_native.py` compares the tw
 `cargo test -p vo-klippy` in `rust/` runs its tests, which feed it blocks encoded as Klipper encodes them and compare
 its output with Python's semantics and with results taken from CPython. The sweep's tests replay
 `SweepingVibrationsTestGenerator`'s sequences against `run_test`'s loop written out plainly.
+
+## Spool tags
+
+The `vo_tag_` functions (`src/tag.rs`, `src/tag/`) read and write the RFID tags on filament spools, at a QIDI Box's
+readers for `klippy/extras/box_rfid.py` and at a USB reader for `installer/klipper/extras/usb_tag_reader.py`.
+
+- `card.rs` walks one tag as an `async fn` whose every `await` is one exchange with the reader. It selects the tag, opens
+  it with the keys it may have, reads its data, and checks, writes and reads back.
+- `slot.rs` reads the tag of a slot whose spool turns. It looks every 0.3 s for up to 30 s, takes a block two looks agree
+  on, tells the slot's tag from the one in the slot beside it, and writes a blank tag the operator answered for.
+- `layout.rs` has each maker's layout, with `json.rs` for OpenSpool's and `crypto.rs` for the keys and Creality's record.
+- `link.rs` runs a walk and has the C interface. The future lives in memory Klippy allocates and is polled by hand, with
+  no executor and no waker.
+
+```c
+size_t vo_tag_bytes(void);
+size_t vo_tag_found_bytes(void);
+int32_t vo_tag_init(void *state, size_t bytes, const struct vo_tag_link *link);
+void *vo_tag_sink_of(void *state, int32_t which);
+void vo_tag_sink(void *sink, double eventtime, uint8_t *data, int32_t len);
+int32_t vo_tag_start(void *state, int32_t what, const uint8_t *ident, int32_t openspool, const uint8_t *data, size_t len);
+int32_t vo_tag_step(void *state, double now, struct vo_tag_out *out);
+int32_t vo_tag_answer(void *state, double now, int32_t status, int32_t logged_in, const uint8_t *data, size_t len);
+void vo_tag_stop(void *state);
+void vo_tag_spool_turns(void *state, const double *legs, size_t count);
+void vo_tag_spool_stopped(void *state);
+int32_t vo_tag_write_next(void *state, uint32_t id, const uint8_t *area);
+const struct vo_tag_found *vo_tag_found(const void *state);
+```
+
+At a Box's reader, `vo_tag_sink` runs on the serial thread. It takes a reply, goes on with the walk, and sends the next
+command with chelper's `serialqueue_send`, which any thread may call. Klippy's main thread starts a walk, ends its waits,
+gives up on a reply that hasn't come after 0.4 s, and answers what only Python knows, which is the filament a tag names
+in the filament library. The two threads share a lock that neither waits for, since they may share a core. A reply that
+arrives while the main thread has it stays in a mailbox of one, and whoever lets go of the lock looks there again. A walk
+asks for one reply at a time, so one place is enough, and a reply nothing asked for is dropped.
+
+A walk for a reader without a link gives its exchanges to the caller, which makes them and answers.
+
+`vo_tag_area`, `vo_tag_openspool`, `vo_tag_filament` and `vo_tag_ident` turn a filament into a tag's data and back, and
+another reader's UID into what a Box's reader selects.
+
+What QIDI's module does was recorded on a simulated Box. `installer/tests/klipper/test_box_rfid_native.py` compares the
+two and lists each difference with why, and `installer/tests/klipper/test_box_rfid.py` reads and writes a tag of every
+layout.

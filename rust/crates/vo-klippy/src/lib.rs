@@ -16,6 +16,7 @@
 pub mod aht20;
 mod round;
 pub mod sweep;
+pub mod tag;
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -554,7 +555,8 @@ fn pack_live(rows: &[[f64; 4]], out: &mut [u8]) {
 #[cfg(all(not(test), panic = "abort"))]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
-    // Nothing here can panic, and with no C library there is no abort to call.
+    // Nothing here can panic, and with no C library there is no abort to call. The only panic the compiler leaves is
+    // an `async fn`'s for being polled after its end, and `tag::link` drops a walk that ends.
     loop {
         core::hint::spin_loop();
     }

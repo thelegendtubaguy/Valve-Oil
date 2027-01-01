@@ -2,8 +2,9 @@
 # busiest paths, such as decoding accelerometer data off the serial thread
 # and making and planning the resonance test's moves.
 # Klippy runs without it, on the Python paths, as QIDI's own Klipper does. A
-# QIDI Box's temperature sensor (extras/aht20_f.py) has no Python path, so the
-# Box doesn't heat then.
+# QIDI Box's temperature sensor (extras/aht20_f.py) and tag readers
+# (extras/box_rfid.py) have no Python path, so the Box doesn't heat and reads
+# no tags then.
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import array, logging, os
@@ -18,6 +19,12 @@ SYMBOLS = ("vo_bulk_ring_bytes", "vo_bulk_ring_init", "vo_bulk_ring_sink",
            "vo_bulk_ring_dropped", "vo_bulk_decode", "vo_bulk_pack_live",
            "vo_aht20_bytes", "vo_aht20_init", "vo_aht20_sink",
            "vo_aht20_step",
+           "vo_tag_bytes", "vo_tag_found_bytes", "vo_tag_init",
+           "vo_tag_sink_of", "vo_tag_sink", "vo_tag_start", "vo_tag_step",
+           "vo_tag_answer", "vo_tag_stop", "vo_tag_spool_turns",
+           "vo_tag_spool_stopped", "vo_tag_write_next",
+           "vo_tag_found", "vo_tag_area", "vo_tag_openspool",
+           "vo_tag_filament", "vo_tag_ident",
            "vo_sweep_bytes", "vo_sweep_init", "vo_sweep_append",
            "vo_sweep_stop", "vo_sweep_generate")
 
