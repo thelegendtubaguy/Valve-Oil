@@ -10,6 +10,7 @@ import unittest
 
 from installer.runtime.locking import acquire
 from installer.tests.gcode_flow import checks, slicer
+from installer.tests.gcode_flow.box_modules_runs import stock_printer
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
 
@@ -44,13 +45,11 @@ class BoxHeatTests(checks.FlowTestCase):
         return printer.status("vo_box_heat")["end_times"]
 
     def assert_timed_heat_kept(self, printer, end):
-        """Box 1 still heats at 50 °C on its timer, Box 2's plain heat is off (on, on the Q2), and QIDI's drying
-        never ran."""
+        """Box 1 still heats at 50 °C on its timer, and Box 2's plain heat is off (on, on the Q2)."""
         # QIDI's Q2 print end turns off only the Boxes a print heated, so Box 2's plain heat stays on there.
         plain = 45. if printer.printer_id == "q2" else 0.
         self.assertEqual((self.target(printer, 1), self.target(printer, 2)), (50., plain))
         self.assertEqual(self.end_times(printer), [end, None])
-        self.assertEqual(printer.vendor.ran("BOX_START_DRYING", "BOX_STOP_DRYING"), [])
 
     def test_the_installer_lock_still_refuses_a_drying_start_and_valve_oil_runs_it_otherwise(self):
         """vo_print_guard wraps whatever handles the drying commands at klippy:ready, so it has to come after
@@ -65,7 +64,6 @@ class BoxHeatTests(checks.FlowTestCase):
                 printer.run("BOX_START_DRYING BOX=1 TEMP=50 TIME=8")
                 self.assertEqual(self.target(printer, 1), 50.)
                 self.assertIsNotNone(self.end_times(printer)[0])
-                self.assertEqual(printer.vendor.ran("BOX_START_DRYING", "BOX_STOP_DRYING"), [])
 
     def test_a_print_starts_and_ends_while_a_box_heats_on_a_timer(self):
         """The print runs whole, and its end leaves Box 1's timed heat alone and turns Box 2's plain heat off, except
@@ -108,29 +106,26 @@ class BoxHeatTests(checks.FlowTestCase):
                 self.assert_timed_heat_kept(printer, end)
 
     def test_only_qidis_own_drying_turns_the_slots(self):
-        """QIDI's drying timer turns each of the Box's slots every 5 minutes once vo_box_heat no longer takes the
-        drying commands, and never while it does."""
+        """On an uninstalled printer QIDI's drying timer turns each of the Box's slots every 5 minutes."""
         for printer_id in FIRMWARE:
-            for takeover in (True, False):
-                with self.subTest(printer=printer_id, takeover=takeover):
-                    printer = self.printer(printer_id)
-                    if not takeover:
-                        for name in ("BOX_START_DRYING", "BOX_STOP_DRYING"):
-                            printer.gcode.register_command(name, None)
-                            printer.gcode.register_command(name, getattr(printer.vendor.controller, "cmd_" + name))
-                    printer.run("BOX_START_DRYING BOX=1 TEMP=50 TIME=1")
-                    drying = printer.status("box_extras")["boxes"][0]["dry_state"]
-                    printer.reactor.advance(printer.reactor.monotonic() + 2 * HOUR)
-                    checks.assert_no_errors(self, printer)
-                    turns = [(slot, distance) for slot, started, distance in printer.vendor.qidi_moves]
-                    if takeover:
-                        self.assertEqual((drying, turns, printer.vendor.ran("BOX_START_DRYING", "BOX_STOP_DRYING")), (0, [], []))
-                    else:
-                        # A turn every 5 minutes until the hour has run, then the heater goes off.
-                        slots = [("slot%d" % number, -50) for number in range(4)]
-                        self.assertEqual((drying, turns), (1, slots * 11))
-                        self.assertEqual(printer.status("box_extras")["boxes"][0]["dry_state"], 0)
-                    self.assertEqual(self.target(printer, 1), 0.)
+            with self.subTest(printer=printer_id):
+                printer = self.printer(printer_id)
+                printer.run("BOX_START_DRYING BOX=1 TEMP=50 TIME=1")
+                printer.reactor.advance(printer.reactor.monotonic() + 2 * HOUR)
+                checks.assert_no_errors(self, printer)
+                self.assertEqual(self.target(printer, 1), 0.)
+                # Valve Oil's turns only the spools beside the feeder (vo_box_spool_roll).
+                self.assertEqual(len(printer.vendor.hardware.steppers["slot0"].moves), 0)
+
+                printer = stock_printer(printer_id, printer.box_setup)
+                printer.run("BOX_START_DRYING BOX=1 TEMP=50 TIME=1")
+                self.assertEqual(printer.status("box_extras")["boxes"][0]["dry_state"], 1)
+                printer.reactor.advance(printer.reactor.monotonic() + 2 * HOUR)
+                # A turn every 5 minutes until the hour has run, then the heater goes off.
+                self.assertEqual([(slot, distance) for slot, _started, distance in printer.vendor.qidi_moves],
+                                 [("slot%d" % number, -50) for number in range(4)] * 11)
+                self.assertEqual(printer.status("box_extras")["boxes"][0]["dry_state"], 0)
+                self.assertEqual(self.target(printer, 1), 0.)
 
     def test_the_idle_timeout_leaves_a_box_heating_on_its_timer(self):
         """Klipper's 12-hour idle timeout runs _KM_IDLE_TIMEOUT, whose TURN_OFF_HEATERS turns every heater off."""

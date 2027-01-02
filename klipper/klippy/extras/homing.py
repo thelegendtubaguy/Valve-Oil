@@ -10,10 +10,12 @@ ENDSTOP_SAMPLE_TIME = .000015
 ENDSTOP_SAMPLE_COUNT = 4
 # Valve Oil: how far past the end of the axis an X/Y homing touch may drive.
 VO_TOUCH_MARGIN = 6.
-# Valve Oil: QIDI's Z homing touches the bed twice and tries again for as long
-# as the two touches disagree, so a bed sensor that never settles kept Z
-# probing forever. It now stops after this many disagreeing pairs.
-VO_Z_CHECKS = 10
+# Valve Oil: how far past the last touch, in mm, one ends when something soft
+# in the way pushed the toolhead back after it, and how many of those in a row
+# end the home. At the frame it is under 1, and after a stall seen in the
+# middle of the bed it is the rest of the axis.
+VO_PUSHED_BACK = (2., 15.)
+VO_PUSHES = 3
 
 # Return a completion that completes when all completions in a list complete
 def multi_complete(printer, completions):
@@ -321,36 +323,12 @@ class Homing:
         startpos = [rp - ad * retract_r
                         for rp, ad in zip(retractpos, axes_d)]
         self.toolhead.set_position(startpos)
-        hmove = HomingMove(self.printer, endstops)
-        probexy = self.toolhead.get_position()[:2]
-        retry_count = 0
-        #进入probe探点模式
-        while 1:
-            epos = hmove.homing_move(homepos, hi.second_homing_speed, True)
-            self.toolhead.manual_move(probexy + [epos[2] + 1.5], hi.second_homing_speed)
-            epos1 = hmove.homing_move(homepos, hi.second_homing_speed, True)
-            self.toolhead.manual_move(probexy + [epos[2] + 1.5], hi.second_homing_speed)
-            z_diff = abs(epos[2] - epos1[2])
-            # 讲道理这里需要重新设置一下坐标，这样甚至可以不需要再来一次homing second, 避免
-            # 第二次出现意外导致回零不正常，但是需要做一下验证！！！！，暂时保留！
-            logging.info("WEIGHT: second homing epos:%s, %s, %.3f", epos, epos1, z_diff)
-            if z_diff < 0.03:
-                break
-            retry_count = retry_count + 1
-            if retry_count >= VO_Z_CHECKS:
-                raise self.printer.command_error(
-                    "Z homing stopped because the nozzle's two checking touches"
-                    " on the bed disagreed by more than 0.03 mm %d times in a"
-                    " row, the last by %.3f mm. Check that the nozzle and the"
-                    " bed are clean and that nothing is on the bed, then home"
-                    " again." % (retry_count, z_diff))
-            if retry_count > 2:
-                logging.info("WEIGHT:run home_second_genera retry!")
-                # 重新做一次清零
-                for mcu_endstop1, name in endstops:
-                    mcu_endstop1.home_zero() 
-        #正常走回零确定坐标
-        hmove.homing_move(homepos, hi.second_homing_speed)
+        # Valve Oil: QIDI made two touches it compared and a last one it didn't,
+        # which set Z 0. All three have to agree now.
+        import vo_z_home
+        vo_z_home.home_z(self.printer, self.toolhead,
+                         HomingMove(self.printer, endstops), homepos,
+                         hi.second_homing_speed)
 
     # Valve Oil: a touch that fails leaves both drivers on their homing
     # current and the homing driver's stall detection armed until the next
@@ -495,6 +473,23 @@ class Homing:
             for driver in drivers:
                 driver.homes -= 1
 
+    # Valve Oil: how many touches in a row something pushed the toolhead back
+    # after, with the last one, which went `distance` from a back-off of
+    # `retract_dist`. Too many end the home. QIDI's homing goes on up to
+    # homing_retries times, and takes the place for the end of the axis when
+    # two touches happen to agree.
+    def _vo_pushed_back(self, pushes, distance, retract_dist, rail):
+        least, most = VO_PUSHED_BACK
+        if not least < abs(distance) - abs(retract_dist) < most:
+            return 0
+        pushes += 1
+        if pushes >= VO_PUSHES:
+            raise self.printer.command_error(
+                "Error during homing %s: something in the toolhead's way keeps"
+                " pushing it back, so homing stopped. Clear its way, then home"
+                " again." % (rail.get_name(),))
+        return pushes
+
     # 闭环电机-XY二次回零/回零校准
     def _vo_xy_home(self, rails, forcepos, movepos, hi, endstops, mcu_endstop):
         # logging.info("Test: custom_second_home: V2.1.4")
@@ -543,7 +538,8 @@ class Homing:
         touch_startpos[axis] = homepos[axis] - home_dir * min(
             full_d, position_max - position_min + VO_TOUCH_MARGIN)
 
-        retry_count = 0
+        retry_count = short_touches = pushes = 0
+        backed_off = False
         while True:
             retry_count += 1
             self.toolhead.set_position(touch_startpos)
@@ -573,8 +569,13 @@ class Homing:
             for mcu_endstop1, _ in endstops:
                 mcu_endstop1.home_zero()
 
-            # 抬起
             retract_dist = lift_dir * hi.retract_dist
+            if backed_off:
+                pushes = self._vo_pushed_back(
+                    pushes, touch_startpos[axis] - epos[axis], retract_dist,
+                    rails[0])
+
+            # 抬起
             lift = self._fill_coord(homepos_axis)
             lift[axis] += retract_dist
             self.toolhead.manual_move(lift, hi.retract_speed)
@@ -608,15 +609,34 @@ class Homing:
             second_homing_dist = touch_startpos[axis] - epos1[axis]
             axis_diff = abs(retract_dist - second_homing_dist)
             logging.info("SECOND_HOME[%d]: axis=%d retract_dist=%.4f second_homing_dist=%.4f diff=%.4f", retry_count, axis, retract_dist, second_homing_dist, axis_diff)
+            pushes = self._vo_pushed_back(
+                pushes, second_homing_dist, retract_dist, rails[0])
             if axis_diff <= hi.tolerance:
                 logging.info(f"SECOND_HOME[{retry_count}]: axis_diff[{axis_diff}] < second_homing_tolerance[{hi.tolerance}], success")
                 break
 
+            # Valve Oil: a touch that ended less than halfway back to where
+            # the last one did ended in the middle of the bed. Backing off
+            # after each of these pushed the toolhead into the other end of
+            # the axis, up to homing_retries times.
+            stopped_short = abs(second_homing_dist) < abs(retract_dist) / 2.
+            if stopped_short:
+                short_touches += 1
+                if short_touches >= 2:
+                    raise self.printer.command_error(
+                        "Error during homing %s: the motor looked stalled"
+                        " twice before the toolhead was back at the end of"
+                        " the axis, so homing stopped. Check that the"
+                        " toolhead moves freely and that nothing is in its"
+                        " way." % (rails[0].get_name(),))
+
             # 再次抬起
-            lift = self._fill_coord(homepos_axis)
-            lift[axis] += retract_dist
-            self.toolhead.manual_move(lift, hi.retract_speed)
-            self.gcode.run_script_from_command("M400")
+            backed_off = not stopped_short
+            if backed_off:
+                lift = self._fill_coord(homepos_axis)
+                lift[axis] += retract_dist
+                self.toolhead.manual_move(lift, hi.retract_speed)
+                self.gcode.run_script_from_command("M400")
 
             for mcu_endstop1, _ in endstops:
                 mcu_endstop1.home_zero()

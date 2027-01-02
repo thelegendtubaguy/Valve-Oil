@@ -27,13 +27,11 @@ class StartupTests(checks.FlowTestCase):
                     printer.reactor.advance(printer.reactor.monotonic() + 10.)
                     self.assertFalse(printer.is_shutdown(), printer.shutdown_message)
                     self.assertEqual(printer.responses.errors, [])
-                    self.assertEqual(printer.vendor.ran("INIT_RFID_READ"), [])
                     self.assertEqual([command.name for command in printer.trace].count("INIT_RFID_READ"), 1)
 
     def test_a_saved_slot_that_isnt_loaded_is_cleared_at_every_klipper_start_on_every_printer(self):
         """Saved slot_sync names the loaded slot. QIDI's INIT_GLOBALS checks it on the Max 4, Plus 5, and Smart 5, and the
-        Q2 has no such macro: its box_extras checked only the toolhead, through the slot_sync Valve Oil cuts. The Q2's
-        compiled module reports a saved value that isn't a slot, once, as the next start finds it cleared."""
+        Q2 has no such macro: its box_extras checked only the toolhead, through the slot_sync it followed."""
         loaded = dict(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", current_tool=0)
         cases = {
             "loaded": (loaded, True, "slot0", "slot0"),
@@ -49,11 +47,7 @@ class StartupTests(checks.FlowTestCase):
                                           variables={"slot_sync": saved})
                     self.assertEqual(printer.variables()["slot_sync"], expected)
                     self.assertFalse(printer.is_shutdown(), printer.shutdown_message)
-                    reported = printer.responses.errors
-                    if (printer_id, name) == ("q2", "not a slot"):
-                        self.assertTrue(reported and all("QDE_004_010" in line for line in reported), reported)
-                    else:
-                        self.assertEqual(reported, [])
+                    self.assertEqual(printer.responses.errors, [])
 
     def test_the_start_up_tag_read_runs_once_after_the_other_start_up_scripts_on_every_printer(self):
         """The read holds Klipper's G-code queue. QIDI's Q2 start-up macro sent it 0.2 s after Klipper was ready, ahead of

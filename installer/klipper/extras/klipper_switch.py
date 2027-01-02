@@ -3,9 +3,9 @@
 # Valve Oil's Klipper is upstream Klipper v0.14 with QIDI's changes,
 # installed beside QIDI's ~/klipper at ~/vo-klipper. The launcher in front of
 # klipper.service starts it at every Klipper start and records the start in
-# .vo_klipper_status.json, with a problem when its files, the firmware, or
-# QIDI's compiled modules no longer match what was installed, which
-# printer_warnings.py turns into a printer warning.
+# .vo_klipper_status.json, with a problem when its files or the firmware no
+# longer match what was installed, or a compiled module was added to QIDI's
+# Klipper, which printer_warnings.py turns into a printer warning.
 #
 #   VO_KLIPPER   says Klipper's version and any problem
 #

@@ -62,6 +62,7 @@ from types import SimpleNamespace
 
 from installer.tests.gcode_flow import hardware
 from installer.tests.gcode_flow.hardware import NEVER, HarnessGap
+from installer.tests.klipper import box_reader
 from installer.tests.klipper_fakes import FEED_RESTORE, _FeedDevice
 
 # Every slot motor (config/box.cfg [box_config]): rotation_distance 13.6, 16 microsteps, 200 full steps a turn.
@@ -543,10 +544,6 @@ BUFFER_HOLDS = 20.
 FEED_COMMANDS = ("mcb_config", "mcb_config_stepper", "mcb_query", "mcb_auto_start", "mcb_auto_abort", "set_limit_a")
 
 
-# The Box MCU's card reader commands, QIDI's and the Valve Oil Box firmware's.
-CARD_READER_COMMANDS = ("fm17550_read_card", "fm17550_read_card_cb", "fm17550_select", "fm17550_transceive")
-
-
 class Pin:
     """An output, PWM, or ADC pin Klipper set up on a board, which keeps what it was last set to."""
 
@@ -603,7 +600,7 @@ class Board:
         return self._next_oid - 1
 
     def alloc_command_queue(self):
-        return object()
+        return 1
 
     def register_config_callback(self, callback):
         self._config_callbacks.append(callback)
@@ -669,9 +666,9 @@ class Board:
 
 
 class BoxMcu(Board):
-    """One USB Box's MCU: its sensors' endstops, its card reader, and its auto-feed, which runs QIDI's and Valve Oil's
-    commands as on the Valve Oil Box firmware (klipper_fakes' model of the Box's feed device). The Box answers with
-    MCB_STATE when a feed starts, MCB_DONE (with limit_state, the buffer signal it ended on) when one ends, and
+    """One USB Box's MCU: its sensors' endstops, its tag readers on its serial link, and its auto-feed, which runs
+    QIDI's and Valve Oil's commands as on the Valve Oil Box firmware (klipper_fakes' model of the Box's feed device). The
+    Box answers with MCB_STATE when a feed starts, MCB_DONE (with limit_state, the buffer signal it ended on) when one ends, and
     MCB_ABORT when an aborted one has stopped, to whatever register_response registered for them.
 
     pins has the changes auto-feed itself makes to each slot's enable pin, as _EnableLine.events: on when a feed starts,
@@ -681,6 +678,10 @@ class BoxMcu(Board):
     def __init__(self, box, name, version=VALVE_OIL_FIRMWARE):
         super().__init__(box.printer, name, version)
         self.box = box
+        # The link carries only the readers' messages.
+        self._serial = box_reader.Link(self.reactor, "valve-oil" in version)
+        self._serial.readers = SimpleNamespace(get=lambda oid: box.card_reader)
+        self.printer.step_generation.serial.attach(self._serial)
         self.feed = None
         self.pins: dict[str, list] = {}
         self._armed_slot = None
@@ -699,16 +700,21 @@ class BoxMcu(Board):
         return Pin(self, pin_params, None if driven is None else lambda value, when: self.box.reactor.register_callback(
             lambda eventtime: driven.drive(value, eventtime), when))
 
+    # Klipper's own query commands, which QIDI's tag reader reads with, on the readers' link
+    def get_mcu(self):
+        return self
+
+    def get_serial(self):
+        return self._serial
+
+    def lookup_query_command(self, msgformat, respformat, oid=None, cq=None, is_async=False):
+        if msgformat.startswith("fm17550"):
+            return box_reader.box_sensor.mcu.CommandQueryWrapper(self, msgformat, respformat, oid, cq, is_async)
+        return super().lookup_query_command(msgformat, respformat, oid, cq, is_async)
+
     # The Box
     def receive(self, name, params):
         super().receive(name, params)
-        if name in CARD_READER_COMMANDS:
-            reader = self.box.card_reader
-            if reader is not None and name in ("fm17550_select", "fm17550_transceive"):
-                answer = reader.select if name == "fm17550_select" else reader.transceive
-                return dict(answer((params["oid"], params.get("data"))), oid=params["oid"])
-            # No tag at the reader.
-            return {"oid": params.get("oid", 0), "status": 0, "data": b""}
         if name not in FEED_COMMANDS:
             raise HarnessGap("the Box MCU's %s isn't modelled" % (name,))
         if name in ("mcb_config", "mcb_query"):
@@ -833,40 +839,33 @@ class Feeds:
         self.offsets[slot] = 0.
 
 
-class LoadCell:
+class LoadCell(hardware.LoadCellEndstop):
     """[probe_air]'s load cell. It responds while the extruder pushes filament whose tip is respond_after mm or more past
-    the toolhead sensor, by default at the nozzle, or never with respond_after None. read_mv() is its reading:
-    the unloaded reading of hardware.Probe's WEIGHTING_DEBUG_QUERY, plus response_mv while it responds. The size or
-    sign of a real response isn't recorded.
+    the toolhead sensor, by default at the nozzle, or never with respond_after None. A response adds response_mv
+    to the unloaded reading. The size or sign of a real response isn't recorded.
 
-    It is also the probe's CS1237 sensor helper (probe.mcu_probe._sensor_helper) as QIDI's get_probe_mv reads it:
-    query_cs1237_end_cmd.send([oid, 0, 0]), the command `query_cs1237_read oid=%c reg=%u read_len=%u` in cs1237.so,
-    answers {"data": ...}, the reading's signed 24-bit count, little-endian, in the
-    first three of four bytes, at 2.5 / 128 / (2^23 - 1) V a count (harness, 2026-12-22, box_extras.so on the Max 4
-    build). queries counts the reads."""
-
-    MV_PER_COUNT = 2.5 / 128 / ((1 << 23) - 1) * 1000
+    On an uninstalled printer QIDI's own Box modules read it. Their get_probe_mv sends query_cs1237_end_cmd [oid, 0, 0]
+    and reads {"data": ...}, the reading's signed 24-bit count, little-endian, in the first three of four bytes, at
+    2.5 / 128 / (2^23 - 1) V a count (harness, 2026-12-22, box_extras.so on the Max 4 build). queries counts the
+    reads."""
 
     def __init__(self, box):
         self.box = box
         self.respond_after = Path().nozzle - Path().toolhead
         # QIDI's check drops a reading 1 mV or more off its baseline.
         self.response_mv = .5
-        self.oid = 0
-        self.query_cs1237_end_cmd = self
+        self._sensor_helper = self.query_cs1237_end_cmd = self
         self.queries = 0
 
     def send(self, data=(), minclock=0, reqclock=0):
         # Klipper raises IndexError for a command with a parameter missing (msgproto.py MessageFormat.encode).
         if list(data) != [self.oid, 0, 0]:
             raise HarnessGap("query_cs1237_end_cmd sent %r, not [oid, reg 0, read_len 0]" % (data,))
-        self.queries += 1
-        counts = int(round(self.read_mv() / self.MV_PER_COUNT))
-        return {"oid": self.oid, "data": (counts % (1 << 24)).to_bytes(3, "little") + bytes(1)}
+        return {"oid": self.oid, "data": (self.read_counts() % (1 << 24)).to_bytes(4, "little")}
 
     @property
     def baseline_mv(self):
-        return hardware.Probe.UNLOADED_COUNTS * 2.5 / 128 / ((1 << 23) - 1) * 1000
+        return self.UNLOADED_COUNTS * self.MV_PER_COUNT
 
     def responding(self, eventtime=None):
         box = self.box
@@ -876,8 +875,13 @@ class LoadCell:
         return any(f.tip >= box.path(slot).toolhead + self.respond_after for slot, f in box.filaments.items()) \
             or box.external is not None and box.external >= self.respond_after
 
-    def read_mv(self, eventtime=None):
+    def reading(self, eventtime=None):
+        """What it reads, mV."""
         return self.baseline_mv + (self.response_mv if self.responding(eventtime) else 0.)
+
+    def read_counts(self):
+        self.queries += 1
+        return int(round(self.reading() / self.MV_PER_COUNT))
 
 
 class Inlets(MutableSet):
@@ -928,8 +932,7 @@ class BoxHardware:
     - The buffer switch asks for filament each BUFFER_HOLDS mm the extruder pulls of a slot's filament, until the Box
       has pushed, as a working one does. set_buffer(asking=True) has it ask, and set_buffer(asking=False) stop
       asking, and it then only does as told, as it does once buffer_by_hand is set.
-    - card_reader = Reader(...) (installer/tests/klipper/test_box_rfid.py) answers every reader's select and transceive
-      from a tag model. Without one no tag is at any reader.
+    - card_reader = Reader(...) (installer/tests/klipper/box_reader.py) is every reader. The one here at first has no tag.
     - load_cell.respond_after sets how far past the toolhead sensor the load cell responds, or None for never.
     - place_external(tip) puts the external spool's filament tip TIP mm past the toolhead sensor, or takes it away with
       None. The extruder moves it while the toolhead sensor sees it, from 0 mm on. Slots'
@@ -951,7 +954,7 @@ class BoxHardware:
         self.filaments: dict[str, Filament] = {}
         self.external = None
         self.external_in_hub = False
-        self.card_reader = None
+        self.card_reader = box_reader.Reader()
         # Whether a spool that ran out left its tail in the toolhead, past the sensor.
         self.tail = False
         self.extruder = None
@@ -1021,8 +1024,7 @@ class BoxHardware:
     def _connect(self):
         probe = self.printer.lookup_object("probe_air", None)
         if probe is not None:
-            probe.load_cell = self.load_cell
-            probe.mcu_probe = type("McuProbe", (), {"_sensor_helper": self.load_cell})()
+            probe.mcu_probe = self.load_cell
         if self.mcus:
             extruder = self.printer.lookup_object("extruder")
             self.extruder = ExtruderMotor(self, extruder)
@@ -1551,3 +1553,87 @@ class BoxHardware:
             reactor.register_callback(lambda eventtime: vendor.press_hub(), when)
         else:
             reactor.register_callback(lambda eventtime: self.printer.report_filament_detected(state), when)
+
+
+class Rs485Box:
+    """QIDI's RS-485 Box on its USB adapter, as pyserial's Serial opens it for Klipper. No such Box has been seen
+    on a printer. The frames, command numbers, and answers are what box485_multicolor.so sends and accepts (harness,
+    2026-12-31; openspec/observations/qidi-box/rs485-stack.md): a Box answers discovery with its chip ID and the address
+    it is given, and acknowledges the rest. Its status and temperatures aren't simulated, so QIDI's software takes
+    it for offline now and then. With answers=False the adapter is some other device's, which stays silent. KIND is what
+    the device says it is, a buffer or a rack rather than a Box."""
+
+    PORT = "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"
+    CHIP_ID = bytes(range(0xB0, 0xBC))
+    GET_UUID, UUID_ACK, SET_ADDRESS, ADDRESS_ACK, ACK = 1, 2, 3, 4, 16
+    MULTICOLOR, BUFFER, RACK = 1, 2, 3
+
+    def __init__(self, *, answers=True, kind=MULTICOLOR):
+        self.answers = answers
+        self.kind = kind
+        self.plugged = True
+        # Each port the software tried to open, and the frames it sent.
+        self.opened: list[str] = []
+        self.sent: list[bytes] = []
+        self.incoming = bytearray()
+
+    def open(self, port=None, *args, **kwargs):
+        """pyserial's Serial(port, baud, ...)."""
+        import serial
+
+        self.opened.append(port)
+        if port != self.PORT or not self.plugged:
+            raise serial.SerialException("could not open port %s" % (port,))
+        return self
+
+    @staticmethod
+    def frame(address, command, payload=b""):
+        """AA 55, address, command, payload length, payload, and a CRC-16/ARC of it all, big-endian."""
+        body = b"\xaa\x55" + bytes([address, command, len(payload)]) + payload
+        crc = 0
+        for byte in body:
+            crc ^= byte
+            for _ in range(8):
+                crc = (crc >> 1) ^ 0xA001 if crc & 1 else crc >> 1
+        return body + crc.to_bytes(2, "big")
+
+    def _connected(self):
+        import serial
+
+        if not self.plugged:
+            raise serial.SerialException("device disconnected")
+
+    @property
+    def in_waiting(self):
+        self._connected()
+        return len(self.incoming)
+
+    def read(self, size=1):
+        self._connected()
+        data = bytes(self.incoming[:size])
+        del self.incoming[:size]
+        return data
+
+    def write(self, data):
+        self._connected()
+        address, command, payload = data[2], data[3], bytes(data[5:-2])
+        self.sent.append(bytes(data))
+        if self.answers and command == self.GET_UUID:
+            self.incoming += self.frame(0, self.UUID_ACK, self.CHIP_ID + bytes([self.kind]))
+        elif self.answers and command == self.SET_ADDRESS:
+            self.incoming += self.frame(payload[-1], self.ADDRESS_ACK, payload)
+        elif self.answers and address:
+            self.incoming += self.frame(address, self.ACK, bytes([command, 0]))
+        return len(data)
+
+    def reset_input_buffer(self):
+        self.incoming.clear()
+
+    def reset_output_buffer(self):
+        pass
+
+    def flush(self):
+        pass
+
+    def close(self):
+        pass

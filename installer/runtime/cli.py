@@ -848,6 +848,13 @@ def _install_held(args, hold, *, paths, manifest, reporter, env, input_stream, i
     firmware = None
     # Before a board is read or a QIDI firmware update starts: Valve Oil runs only the VO screen on the touchscreen.
     vo_screen_service.ensure_supported_panel(touchscreen.system_root(env))
+    if not args.dry_run and not in_firmware_update:
+        ask = None
+        if front_end is not None:
+            ask = front_end.confirm_without_rs485_box
+        elif input_stream is not None:
+            ask = partial(install_flow.confirm_without_rs485_box, reporter=reporter, input_stream=input_stream)
+        install_flow.refuse_rs485_box_on_new_install(paths, manifest, reporter=reporter, confirm=ask)
     # Every board is read before anything changes; a new install with a board this release doesn't admit stops
     # here, or asks when only USB Boxes are in the way.
     if front_end is not None and not args.dry_run:

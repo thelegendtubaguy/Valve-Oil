@@ -592,9 +592,11 @@ class TrapqMove:
 class StepGeneration:
     """Klipper's C helper (chelper's ffi) and v0.14's motion_queuing for motion queues a Valve Oil module appends
     to: each queue keeps its moves. Steps are taken as generated up to the reactor's clock, and by a drip that ends
-    early up to `sent`, DRIP_TIME past it: a motor no endstop stops runs those on."""
+    early up to `sent`, DRIP_TIME past it: a motor no endstop stops runs those on. `serial` has the rest of chelper, which
+    works with the Boxes' serial links (box_reader.SerialFfi)."""
 
     DRIP_TIME = .1
+    serial = None
 
     def __init__(self, reactor):
         self.reactor = reactor
@@ -603,6 +605,11 @@ class StepGeneration:
         self.trapq_append_calls = 0
         # Called with the queue and the start of each move queued, whose first step Klipper switches its motors on for.
         self.on_move = lambda trapq, start: None
+
+    def __getattr__(self, name):
+        if self.serial is None:
+            raise AttributeError(name)
+        return getattr(self.serial, name)
 
     # chelper's ffi
     def gc(self, obj, free):
@@ -1816,8 +1823,7 @@ class ClosedLoop:
             if command not in gcode.ready_gcode_handlers:
                 gcode.register_command(command, lambda gcmd: None)
         self.status = {"stepper_version": "03.01.10.13", "stepper_hd_version": "9.1", "version_ok": True,
-                       "stepper_state": "idle",
-                       "upgrade_status": {"is_upgrading": False, "percentage": 0., "status": ""}}
+                       "stepper_state": "idle"}
 
     def get_status(self, eventtime=None):
         return dict(self.status)
@@ -1837,10 +1843,9 @@ class StepperDriver:
 
 
 class BoardControl:
-    """The Smart 5's cuc.so for one motor: SET_CUC_CURRENT and its other settings commands, which move nothing
-    (qidi-platform.md, Smart 5 Klipper and stock configuration)."""
+    """The Smart 5's cuc.py for one motor: its commands, which move nothing. installer/tests/motors/ runs the module."""
 
-    COMMANDS = ("SET_CUC_CURRENT", "CUC_READ", "CUC_LOG", "CUC_SET_THRESH", "CUC_TEST_EN", "CUC_TEST_CLOSE")
+    COMMANDS = ("SET_CUC_CURRENT", "CUC_READ")
 
     def __init__(self, printer):
         gcode = printer.lookup_object("gcode")
@@ -1849,9 +1854,30 @@ class BoardControl:
                 gcode.register_command(command, lambda gcmd: None)
 
 
+class LoadCellEndstop:
+    """probe_air.py's LoadCellEndstop, as code that reads the load cell sees it. The board has no record_cs1237, so
+    the flows measure no pressure advance."""
+
+    # The raw reading with nothing touching the nozzle, counts: a Max 4 01.01.07.01's sat near it
+    # (observations/qidi-platform.md, cs1237).
+    UNLOADED_COUNTS = -939000
+    MV_PER_COUNT = 2.5 / 128 / ((1 << 23) - 1) * 1000
+    oid = 0
+
+    def get_mcu(self):
+        return types.SimpleNamespace(try_lookup_command=lambda command: None)
+
+    def read_counts(self):
+        return self.UNLOADED_COUNTS
+
+    def read_mv(self):
+        return self.read_counts() * self.MV_PER_COUNT
+
+
 class Probe:
-    """The load-cell probe (QIDI's probe_air): PROBE and its relatives touch the bed at Z 0 where the toolhead is, or
-    at the height a test's `surface` gives for that X and Y."""
+    """The load-cell probe (probe_air.py): PROBE and its relatives touch the bed at Z 0 where the toolhead is, or at
+    the height a test's `surface` gives for that X and Y. What the real one does with its board is in
+    installer/tests/load_cell/."""
 
     def __init__(self, printer, config):
         self.printer = printer
@@ -1859,28 +1885,11 @@ class Probe:
         self.surface = lambda x, y: 0.
         self.lift_speed = config.getfloat("lift_speed", config.getfloat("speed", 5.))
         self.last_z_result = 0.
-        # The load cell's reading as filament is pushed into the nozzle: box_hardware.LoadCell, set at klippy:connect.
-        self.load_cell = None
+        # box_hardware.LoadCell takes its place at klippy:connect, for the filament pushed into the nozzle
+        self.mcu_probe = LoadCellEndstop()
         self.gcode = gcode = printer.lookup_object("gcode")
         for command in ("PROBE", "PROBE_ACCURACY", "QUERY_PROBE", "PROBE_CALIBRATE"):
             gcode.register_command(command, self.cmd_PROBE)
-        gcode.register_command("WEIGHTING_DEBUG_QUERY", self.cmd_WEIGHTING_DEBUG_QUERY)
-
-    # The load cell's raw reading with nothing touching the nozzle, counts: a Max 4 01.01.07.01's sat near it
-    # (observations/qidi-platform.md, cs1237).
-    UNLOADED_COUNTS = -939000
-
-    def cmd_WEIGHTING_DEBUG_QUERY(self, gcmd):
-        """cs1237.so's WEIGHTING_DEBUG_QUERY, which [probe_air]'s c_sensor loads: it reads the CS1237 once and reports
-        one respond_info line, `传感器数据(-): <unsigned> / <signed> / <mV>(mV)`, or `(+)` for a reading that isn't
-        negative, and moves and heats nothing (cs1237.so 7beb5641..., the same on the Max 4, Plus 5 and Smart 5, and
-        6463ca7e... in QIDI's Q2 source github.com/QIDITECH/QIDI_Q2 3f6bcc8, static-recovered; one line per query,
-        runtime-confirmed on a Max 4 01.01.07.01). The unsigned count is the 24-bit reading, and the millivolts are
-        as installer/tests/klipper/test_probe_signal_test.py's vendor_line has them, which gives the Max 4's
-        `16091627 / -685589 / -1.596261(mV)`."""
-        signed = self.UNLOADED_COUNTS
-        self.gcode.respond_info("传感器数据(%s): %d / %d / %.6f(mV)" % (
-            "-" if signed < 0 else "+", signed % (1 << 24), signed, signed * 2.5 / 128 / ((1 << 23) - 1) * 1000))
 
     def cmd_PROBE(self, gcmd):
         toolhead = self.printer.lookup_object("toolhead")

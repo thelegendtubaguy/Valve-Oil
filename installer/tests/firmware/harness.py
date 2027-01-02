@@ -162,17 +162,19 @@ def earlier_thr_image(stock, spec, index=0):
     return stock[:offset] + bytes([stock[offset] ^ 0xFF]) + stock[offset + 1:]
 
 
-# What the Smart 5 mainboard's 02.01.01.110-valve-oil.1 changed in place in QIDI's image: offset, and bytes.
+# What the Smart 5 mainboard's 02.01.01.110-valve-oil.1 changed in place in QIDI's image, as offset and bytes, and what
+# valve-oil.2 changed besides.
 SMART5_VALVE_OIL_1 = ((0x23E0, 4), (0x23E8, 4), (0x7C54, 4), (0xE300, 4), (0xE30E, 4), (0xE31A, 1), (0xE334, 4))
+SMART5_EARLIER = (SMART5_VALVE_OIL_1, (*SMART5_VALVE_OIL_1, (0xCE2E, 8), (0xCE88, 4)))
 
 
-def earlier_mainboard_image(stock, size):
-    """The Smart 5 mainboard's 02.01.01.110-valve-oil.1, `size` bytes: QIDI's image with those bytes changed, and more
+def earlier_mainboard_image(stock, entry, index):
+    """The Smart 5 mainboard's earlier build `index` in the manifest: QIDI's image with its bytes changed, and more
     behind its end."""
     image = bytearray(stock)
-    for offset, length in SMART5_VALVE_OIL_1:
+    for offset, length in SMART5_EARLIER[index]:
         image[offset:offset + length] = bytes(value ^ 0xFF for value in stock[offset:offset + length])
-    return bytes(image) + b"\x11" * (size - len(stock))
+    return bytes(image) + bytes([0x11 + index]) * (entry["size"] - len(stock))
 
 
 def synthetic_thr_manifest(name):
@@ -237,7 +239,7 @@ def synthetic_manifest(name):
     spec["patched_sha256"] = hashlib.sha256(patched).hexdigest()
     if spec.get("superseded"):
         spec["superseded"] = [{**entry, "sha256": hashlib.sha256(
-            earlier_mainboard_image(stock, entry["size"]) if "size" in entry else superseded_image(stock, index)
+            earlier_mainboard_image(stock, entry, index) if "size" in entry else superseded_image(stock, index)
         ).hexdigest()} for index, entry in enumerate(spec["superseded"])]
     if spec.get("predecessors"):
         earlier = predecessor_image(stock)

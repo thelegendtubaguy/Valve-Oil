@@ -434,15 +434,8 @@ class SystemRockchipRootSyncSpec:
 
 @dataclass(frozen=True)
 class SystemKlipperTreeSpec:
-    # QIDI's compiled Klipper modules Valve Oil's Klipper was checked with, by firmware key: paths under klippy/, each
-    # with its size and sha256. Valve Oil's Klipper is installed only on these firmware.
-    qidi_modules: tuple[tuple[str, tuple[tuple[str, ImagePin], ...]], ...] = ()
-
-    def modules_for(self, firmware: str) -> dict[str, ImagePin] | None:
-        for key, modules in self.qidi_modules:
-            if key == firmware:
-                return dict(modules)
-        return None
+    # The firmware keys Valve Oil's Klipper is installed on.
+    firmware: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -164,7 +164,8 @@
         "SET_HOMING_STATE STEPPER=x VALUE=2",
         "SET_HOMING_MODE STEPPER=y VALUE=2",
         "SET_HOMING_MODE STEPPER=x VALUE=2",
-        "_VO_RESTORE_INPUT_SHAPER"
+        "_VO_RESTORE_INPUT_SHAPER",
+        "_VO_EXACT_HOME"
       ],
       "must_not_include": [
         "G28",

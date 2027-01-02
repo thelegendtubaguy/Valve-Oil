@@ -237,8 +237,19 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/valve-oil/qidi-modules
-          key: qidi-modules-${{ hashFiles('installer/package.yaml', 'installer/tests/fixtures/qidi_box/q2.json', 'installer/tests/gcode_flow/qidi_modules.py') }}
+          key: qidi-modules-${{ hashFiles('installer/tests/gcode_flow/qidi_modules.py') }}
           restore-keys: qidi-modules-
+      # vo_klippy.so, which Klipper has in these tests, built on its own in seconds when its source changed.
+      - if: steps.plan.outputs.run == 'true'
+        name: Name vo_klippy.so's build
+        id: library
+        run: echo "key=$(python3 scripts/build_vo_services.py --library --key)" >> "$GITHUB_OUTPUT"
+      - if: steps.plan.outputs.run == 'true'
+        name: Restore vo_klippy.so
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/valve-oil/vo-klippy-builds/${{ steps.library.outputs.key }}
+          key: vo-klippy-${{ steps.library.outputs.key }}
       - if: steps.plan.outputs.run == 'true'
         name: Run the fake printer's tests
         run: >-

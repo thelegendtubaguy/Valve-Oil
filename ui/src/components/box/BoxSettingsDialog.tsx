@@ -1,9 +1,7 @@
 // QIDI's Box settings, saved variables its Box modules read, set to 1 or 0 as QIDI's Fluidd did, and the printer's own
-// load and unload motion. Detection on insertion goes through QIDI's own command where the printer has it, so RS-485
-// Boxes get it too (boxCommands.setting). Use QIDI Box, whether prints use the Box, is switched on the Box card itself
-// (BoxDeck).
+// load and unload motion. Use QIDI Box, whether prints use the Box, is switched on the Box card itself (BoxDeck).
 import { Dialog, Toggle } from '../ui'
-import { boxCommands, type BoxSetting, type BoxState } from '../../state/box'
+import { boxCommands, type BoxSetting } from '../../state/box'
 import { usePrinter, useKlippyReady } from '../../state/printer'
 import { BoxMotion } from './BoxMotion'
 import { CutterBlade } from './CutterBlade'
@@ -15,7 +13,7 @@ import { record } from '../../lib/json'
 const SETTINGS: BoxSetting[] = ['auto_read_rfid', 'auto_init_detect']
 const row = (key: BoxSetting, value: boolean) => ({ key, title: t(`box.settings.${key}` as MessageKey), help: t(`box.settings.${key}_help` as MessageKey), value })
 
-export function BoxSettingsDialog({ box, open, onClose }: { box: BoxState; open: boolean; onClose: () => void }) {
+export function BoxSettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const variables = usePrinter((s) => record(s.status.save_variables?.variables))
   const ready = useKlippyReady()
   const hasMotion = usePrinter((s) => s.status.vo_box_motion != null)
@@ -29,7 +27,7 @@ export function BoxSettingsDialog({ box, open, onClose }: { box: BoxState; open:
               <div className="font-semibold">{r.title}</div>
               <div className="text-[12.5px] text-ink-3">{r.help}</div>
             </div>
-            <Toggle checked={r.value} label={r.title} disabled={!ready} onChange={(v) => send(boxCommands.setting(r.key, v, box))} />
+            <Toggle checked={r.value} label={r.title} disabled={!ready} onChange={(v) => send(boxCommands.setting(r.key, v))} />
           </label>
         ))}
       </div>

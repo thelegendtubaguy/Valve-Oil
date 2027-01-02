@@ -9,7 +9,7 @@ import json
 import unittest
 
 from installer.tests.gcode_flow.printer import FIRMWARE
-from installer.tests.gcode_flow.qidi_modules import builds, folder
+from installer.tests.gcode_flow.qidi_modules import REPLACED, folder
 from installer.tests.helpers import REPO_ROOT
 from installer.tests.klipper import box_sensor
 
@@ -29,11 +29,11 @@ class RecordingTests(unittest.TestCase):
 
     def test_qidis_module_does_what_was_recorded_on_every_printer(self):
         extras = box_sensor.load_extras()
-        for path in sorted({builds(firmware)[MODULE]: folder() / firmware / MODULE
+        for path in sorted({REPLACED[firmware][MODULE]: folder() / firmware / MODULE
                             for firmware in FIRMWARE.values()}.values()):
             with self.subTest(path=path), box_sensor.quiet():
                 self.assertIn(hashlib.sha256(path.read_bytes()).hexdigest(), {
-                    builds(firmware)[MODULE] for firmware in FIRMWARE.values()})
+                    REPLACED[firmware][MODULE] for firmware in FIRMWARE.values()})
                 module = box_sensor.load_compiled(path)
                 seen = {
                     "conversions": [[*raw, *box_sensor.convert(box_sensor.Box(extras, module).run(2.), *raw)]

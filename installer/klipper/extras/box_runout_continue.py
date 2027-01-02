@@ -629,21 +629,14 @@ class BoxRunoutContinue:
             stamp = (info.st_mtime_ns, info.st_size)
         except (OSError, TypeError):
             stamp = None
-        boxes, external = self.resolved(eventtime)
-        if isinstance(boxes, list):
-            boxes = [box.get("filament_info") if hasattr(box, "get") else None
-                     for box in boxes]
-        # Text, since QIDI's status may change in place. QIDI's Box status
-        # also holds each Box's temperature, which changes every second, so
-        # the key takes only the slots' filaments from it.
         key = (tuple(self.inlet_filament(n) for n in slots),
                tuple(self.loadable(n) for n in slots),
                tuple(spare.get("moving", ())), tuple(spare.get("queued", ())),
                tuple(repr(variables.get(name % (n,))) for n in slots
                      for name in ("filament_slot%d", "vendor_slot%d",
                                   "color_slot%d")),
-               tuple(sorted(self.tangled())), stamp, repr(boxes),
-               repr(external))
+               tuple(sorted(self.tangled())), stamp,
+               self.resolved(eventtime))
         if key != self.candidates_key:
             self.candidates_key = key
             self.candidates = self._backup_candidates(eventtime)
@@ -833,26 +826,15 @@ class BoxRunoutContinue:
         return self.list_sections
 
     def resolved(self, eventtime):
-        """QIDI's resolved filaments, 01.01.07.01 on: (the Boxes', the
-        external spool's), read once for every slot."""
-        # The controller's extra is its external spool adapter's status. The
-        # adapter's own is a small part of the controller's, which Klipper
-        # asks for several times a second here.
-        adapter = getattr(self.printer.lookup_object(
-            "multi_color_controller", None), "extre", None)
-        if callable(getattr(adapter, "get_status", None)):
-            extra = adapter.get_status(eventtime)
-        else:
-            extra = status_of(self.printer, "multi_color_controller",
-                              eventtime).get(
-                "extra")
-        return (status_of(self.printer, "box_extras", eventtime).get("boxes"),
-                extra.get("filament_info") if hasattr(extra, "get") else None)
+        """What the Box status has for each slot's filament, by slot number,
+        read once for every slot."""
+        controller = self.printer.lookup_object("multi_color_controller", None)
+        return {} if controller is None else controller.spools(eventtime)
 
     def filament(self, number, eventtime, resolved=None):
         """(type, filament, vendor, color) of a slot's filament, each "" when
-        unknown: the filament library's entry for the ID QIDI saved, else
-        QIDI's own. The color is always QIDI's, with commas between a
+        unknown: the filament library's entry for the saved ID, else the Box
+        status's. The color is always the status's, with commas between a
         spool's several."""
         qidi = self._qidi_filament(number, eventtime, resolved)
         library = self.printer.lookup_object("vo_filament_library", None)
@@ -870,21 +852,7 @@ class BoxRunoutContinue:
         """(type, filament, vendor, color) QIDI has for a slot: the resolved
         filament of 01.01.07.01 on, else the IDs saved by earlier firmware
         through QIDI's filament list."""
-        boxes, external = resolved or self.resolved(eventtime)
-        info = None
-        if number == EXTERNAL_SLOT:
-            info = external
-        else:
-            box = number // 4
-            infos = boxes[box].get("filament_info") \
-                if isinstance(boxes, list) and box < len(boxes) \
-                and hasattr(boxes[box], "get") else None
-            if isinstance(infos, list):
-                index = number % 4
-                found = [i for i in infos if hasattr(i, "get")
-                         and i.get("index") == index]
-                info = found[0] if found else (
-                    infos[index] if index < len(infos) else None)
+        info = (resolved or self.resolved(eventtime)).get(number)
         # QIDI types an external spool's filament it doesn't know "Unknown".
         if hasattr(info, "get") and _text(
                 info.get("filament_type")) not in ("", "Unknown"):

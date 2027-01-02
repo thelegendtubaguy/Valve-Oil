@@ -57,13 +57,6 @@ class Sdcard:
         return self.active
 
 
-class BoxStepper:
-    def __init__(self, reactor):
-        self.next_cmd_time = 0.
-        mcu = types.SimpleNamespace(estimated_print_time=lambda eventtime: eventtime)
-        self.stepper = types.SimpleNamespace(get_mcu=lambda: mcu)
-
-
 class Printer:
     def __init__(self):
         self.reactor = Reactor()
@@ -77,7 +70,6 @@ class Printer:
         self.box_motion = Status(task={"flow_id": None}, busy=False, tool_change=False)
         self.spool_roll = Status(rolling=None)
         self.spare_slots = Status(moving=[])
-        self.box_stepper = BoxStepper(self.reactor)
         self.gcode = Gcode(self)
         self.variables = {}
         self.objects = {
@@ -104,9 +96,6 @@ class Printer:
 
     def lookup_object(self, name, default=None):
         return self.objects.get(name, default)
-
-    def lookup_objects(self, module=None):
-        return [("box_stepper slot0", self.box_stepper)] if module == "box_stepper" else []
 
     def register_event_handler(self, event, handler):
         self.handlers[event] = handler
@@ -200,8 +189,6 @@ class MotorsOffTest(unittest.TestCase):
                              lambda p: p.spool_roll.status.update(rolling=None)),
             "a spare slot grab or eject": (lambda p: p.spare_slots.status.update(moving=[2]),
                                            lambda p: p.spare_slots.status.update(moving=[])),
-            "a Box slot move": (lambda p: setattr(p.box_stepper, "next_cmd_time", 1e9),
-                                lambda p: setattr(p.box_stepper, "next_cmd_time", 0.)),
         }
         for name, (start, stop) in cases.items():
             printer = Printer()

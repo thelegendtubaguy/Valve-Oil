@@ -367,7 +367,7 @@
       "journal_moonraker": "El registro del servicio de Moonraker",
       "journal_vo_status": "El servicio de estado de Valve Oil: actualizaciones, Wi-Fi, diagnóstico",
       "journal_vo_screen": "La VO screen, la app de la pantalla táctil",
-      "journal_vo_box_monitor": "Vigila el enlace RS-485 de la Box",
+      "journal_vo_box_monitor": "Vigila la conexión y desconexión de los Box USB",
       "journal_vo_qidi_agent": "El sustituto de Valve Oil para el agente de nube de QIDI",
       "status_services": "Si Klipper y Moonraker están en marcha",
       "failed": "Servicios que fallaron",

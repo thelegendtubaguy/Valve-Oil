@@ -708,9 +708,9 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
             with self.subTest(section=section):
                 text = (config / "vo-macros/filament.cfg").read_text(encoding="utf-8")
                 self.assertNotIn("_CG28", klipper_cfg.resolve_unique_section(text, section).text)
-        self.assertLessEqual({"box_rfid.cfg", "box485_monitor.cfg", "macro_status.cfg", "spool_library.cfg",
+        self.assertLessEqual({"box_rfid.cfg", "macro_status.cfg", "spool_library.cfg",
                               "klipper_fixes.cfg", "klipper_health.cfg",
-                              "box_watch.cfg", "box_filament_guard.cfg", "box_motion.cfg", "box_heater_refresh.cfg",
+                              "box_watch.cfg", "box_motion.cfg", "box_heater_refresh.cfg",
                               "save_variables_fast.cfg", "box_link_monitor.cfg", "box_mcu_temperature.cfg",
                               "box_circulation.cfg", "box_humidity.cfg", "box_runout_continue.cfg",
                               "fan_frequency.cfg",
@@ -1431,23 +1431,15 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertEqual(option("enable_box"), "0")
         self.assertEqual(option("value_t1"), "'slot2'")
 
-    def test_flow_controller_box_detection_does_not_require_box_extras(self):
+    def test_box_support_turns_on_only_for_a_usb_box(self):
+        """An RS-485 Box isn't in box.cfg, and Valve Oil doesn't use one, so a new install leaves Box support off."""
         printer_root, paths, _ = self._fixture("01.01.07.01")
-        (printer_root / "config/box.cfg").write_text("# [include box1.cfg]\n", encoding="utf-8")
         saved_variables_path = printer_root / "config/saved_variables.cfg"
         saved_variables_path.write_text("[Variables]\nbox_count = 1\nenable_box = 0\n", encoding="utf-8")
-        flow = {"T_MANAGER": {}}
-        cases = (
-            ("rs485_box", {"gcode": {"commands": flow}, "multi_color_controller": {"box_count": 0}, "box485": {"box_count": 1}}, True),
-            ("usb_box", {"gcode": {"commands": flow}, "multi_color_controller": {"box_count": 2}, "box485": {"box_count": 0}}, True),
-            ("no_box", {"gcode": {"commands": flow}, "multi_color_controller": {"box_count": 0}, "box485": {"box_count": 0}}, False),
-            ("legacy_without_flow", {"gcode": {"commands": {}}, "multi_color_controller": {"box_count": 2}}, False),
-        )
-        for name, box_status, available in cases:
-            with self.subTest(name=name):
-                urlopen = moonraker_urlopen(saved_variables_path=saved_variables_path, box_status=box_status)
-                opportunity = detect_box_enablement_opportunity(paths, urlopen=urlopen)
-                self.assertEqual(opportunity is not None, available)
+        urlopen = moonraker_urlopen(saved_variables_path=saved_variables_path)
+        self.assertIsNotNone(detect_box_enablement_opportunity(paths, urlopen=urlopen))
+        (printer_root / "config/box.cfg").write_text("# [include box1.cfg]\n", encoding="utf-8")
+        self.assertIsNone(detect_box_enablement_opportunity(paths, urlopen=urlopen))
 
     def test_missing_mapping_recheck_preserves_new_nonempty_choice(self):
         printer_root, paths, _ = self._fixture("01.01.06.03")

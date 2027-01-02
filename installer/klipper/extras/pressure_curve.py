@@ -477,15 +477,12 @@ class PressureCurve:
         return getattr(self._stepper(), "curve", None)
 
     def _ready(self):
-        # QIDI's compiled module set the load cell up, so its ID comes from
-        # the commands its board was configured with.
-        for _, mcu in self.printer.lookup_objects("mcu"):
-            helper = getattr(mcu, "_config_helper", None)
-            for command in getattr(helper, "_config_cmds", ()):
-                match = re.match(r"config_cs1237 oid=(\d+) ", command)
-                record = match and mcu.try_lookup_command(RECORD_COMMAND)
-                if record:
-                    self.load_cell = (mcu, int(match.group(1)), record)
+        probe = self.printer.lookup_object("probe_air", None)
+        if probe is not None:
+            mcu, oid = probe.mcu_probe.get_mcu(), probe.mcu_probe.oid
+            record = mcu.try_lookup_command(RECORD_COMMAND)
+            if record:
+                self.load_cell = (mcu, oid, record)
         self.reactor.register_timer(self._watch,
                                     self.reactor.monotonic() + FOLLOW_TIME)
 

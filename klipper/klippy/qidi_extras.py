@@ -5,8 +5,7 @@
 # Third-party modules (Shake&Tune, TMC autotune, led_effect and others) install themselves into QIDI's
 # ~/klipper/klippy/extras, by link or by copy. Valve Oil's Klipper loads a section's module from there when its own
 # tree has none of that name, so a printer.cfg that QIDI's Klipper loads keeps loading after switching Klippers or
-# updating Valve Oil. The tree's own modules always come first. QIDI's compiled modules are never loaded from there:
-# the installer copies the ones the tree was checked with into it.
+# updating Valve Oil. The tree's own modules always come first. Compiled modules are never loaded from there.
 import importlib.util, logging, os, sys
 
 QIDI_EXTRAS = '/home/qidi/klipper/klippy/extras'

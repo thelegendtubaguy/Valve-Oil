@@ -812,19 +812,18 @@ class MacroContractTests(unittest.TestCase):
                 text = "\n".join(path.read_text(encoding="utf-8") for path in installed_macro_files(printer))
                 self.assertEqual(text.count("G28.6245197 Z"), 1)
 
-    def test_nothing_installed_depends_on_qidis_compiled_cleanup_or_smart_pins(self):
-        # QIDI 01.01.07.01 flows no longer call the compiled chute cleanup commands, and firmware 01.01.06.05
-        # replaced the smart_output_pin sections, so neither may be relied on or redefined.
+    def test_nothing_installed_calls_qidis_chute_cleanup_or_needs_smart_pins(self):
+        # Valve Oil has the chute cleanup commands only for QIDI's stock G-code, and firmware 01.01.06.05 replaced the
+        # smart_output_pin sections.
         for printer in NEWEST_STOCK:
             packs = (f"orcaslicer_gcode/{printer}", f"qidistudio_gcode/{printer}")
             files = (*installed_macro_files(printer),
                      *(path for pack in packs for path in sorted((REPO_ROOT / pack).glob("*.gcode"))))
             for path in files:
                 text = path.read_text(encoding="utf-8")
-                for forbidden in ("CLEAR_FLUSH", "CLEAR_OOZE", "[smart_output_pin polar_cooler]",
-                                  "[smart_output_pin beeper]"):
-                    with self.subTest(printer=printer, file=path.name, forbidden=forbidden):
-                        self.assertNotIn(forbidden, text)
+                with self.subTest(printer=printer, file=path.name):
+                    self.assertNotRegex(text, r"(?m)^\s*CLEAR_(FLUSH|OOZE)\b")
+                    self.assertNotRegex(text, r"\[smart_output_pin (polar_cooler|beeper)\]")
 
     def assert_ordered(self, text: str, *needles: str):
         position = -1

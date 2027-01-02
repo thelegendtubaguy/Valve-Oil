@@ -1,5 +1,6 @@
-"""The closed-loop driver stand-in (closed_loop_drivers.py) does what the drivers and QIDI's bus module do, and every
-frame in the recording of QIDI's module (closed_loop_frames.json) is whole."""
+"""The simulated closed-loop drivers (closed_loop_drivers.py) do what the drivers were seen to, Valve Oil's bus module
+(cl_interface.py) sends, waits and passes on as it has to, and every frame in the recording of QIDI's module
+(closed_loop_frames.json) is whole. motors/test_motors.py compares the bus module with QIDI's."""
 from __future__ import annotations
 
 import json
@@ -7,6 +8,7 @@ import re
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from installer.tests.klipper import closed_loop_drivers as stand_in
 from installer.tests.klipper.closed_loop_drivers import Bus, Driver, Printer, frame
@@ -245,7 +247,8 @@ class BusTest(unittest.TestCase):
     def printer(self):
         printer = Printer()
         self.events = []
-        for axis in "xy":
+        for axis, addr in stand_in.ADDRS.items():
+            printer.bus.register_driver(printer.bus_config, addr, axis)
             printer.register_event_handler("cl:" + axis, lambda data, axis=axis: self.events.append(
                 (round(printer.reactor.now - 1000., 2), axis, data.hex(" "))))
         return printer
@@ -254,42 +257,66 @@ class BusTest(unittest.TestCase):
         for body in bodies:
             printer.bus.send_command(addr, frame(addr, *body))
 
+    def answers(self, printer, *bodies, addr=1):
+        """What each request's completion gets, once all have ended."""
+        completions = [printer.bus.request(frame(addr, *body)) for body in bodies]
+        printer.run(.5 * len(bodies) + .1)
+        self.assertTrue(all(completion.test() for completion in completions))
+        return [printer.call(completion.wait) for completion in completions]
+
     def test_one_request_at_a_time(self) -> None:
         printer = self.printer()
         printer.drivers["x"].drop = [0x40]
-        # Whatever the timeout given, one without an answer holds the next for half a second.
-        printer.bus.send_command(1, frame(1, 0x40), timeout=5.)
-        self.send(printer, (0x37,))
-        self.assertEqual((len(printer.bus.send_queue), printer.bus.awaiting_response), (1, True))
-        printer.run(1.)
+        self.assertEqual(self.answers(printer, (0x40,), (0x37,)), [None, bytes.fromhex("fb 01 37 01 34")])
         self.assertEqual([round(when - 1000., 1) for when, _ in printer.bus.sent], [0., .5])
         self.assertEqual([event[1:] for event in self.events], [("x", "fb 01 37 01 34")])
-        self.assertFalse(printer.bus.awaiting_response)
-        # One that expects no response doesn't hold it.
+        # One that expects no response doesn't hold the next.
         printer.bus.send_command(1, frame(1, 0x41), expects_response=False)
         self.send(printer, (0x37,), addr=3)
         self.assertEqual(printer.bus.functions(), [0x40, 0x37, 0x41, 0x37])
 
-    def test_any_frame_from_the_driver_asked_frees_the_bus(self) -> None:
+    def test_only_a_requests_own_answer_ends_it_and_a_damaged_one_soon_does(self) -> None:
         printer = self.printer()
         printer.drivers["x"].silent = True
         self.send(printer, (0x37,), (0x40,))
-        printer.call(printer.bus.arrive, frame(3, 0x37, 1, start=0xfb))
-        self.assertEqual(len(printer.bus.send_queue), 1)
+        for other in (frame(3, 0x37, 1, start=0xfb), frame(1, 0x39, 0, 0, 0, 5, start=0xfb), frame(7, 0x37, 1, start=0xfb)):
+            printer.call(printer.bus.arrive, other)
+        self.assertEqual(printer.bus.functions(), [0x37])
         printer.call(printer.bus.arrive, bytes((0xfb, 1, 0x35)))
-        self.assertEqual(len(printer.bus.send_queue), 0)
-        self.assertEqual([event[1] for event in self.events], ["y", "x"])
-        with self.assertRaises(IndexError):
-            printer.call(printer.bus.arrive, b"\xfb")
+        printer.run(.09)
+        self.assertEqual(printer.bus.functions(), [0x37])
+        printer.run(.02)
+        self.assertEqual(printer.bus.functions(), [0x37, 0x40])
+        # The damaged one and the stranger's reach nobody
+        self.assertEqual([event[1:] for event in self.events], [("y", "fb 03 37 01 36"), ("x", "fb 01 39 00 00 00 05 3a")])
 
-    def test_late_and_altered_replies(self) -> None:
+    def test_no_frame_from_the_bus_stops_klipper(self) -> None:
+        printer = self.printer().start()
+        whole = frame(1, 0x37, 6, start=0xfb)
+        damaged = [whole[:length] for length in range(len(whole))]
+        damaged += [bytes([*whole[:at], whole[at] ^ 1, *whole[at + 1:]]) for at in range(len(whole))]
+        printer.drivers["x"].silent = True
+        for data in damaged:
+            self.send(printer, (0x37,))
+            printer.call(printer.bus.arrive, data)
+            printer.run(.6)
+        self.assertEqual((self.events, printer.state), ([], "ready"))
+
+    def test_a_listener_that_fails_doesnt_stop_klipper_or_the_bus(self) -> None:
+        printer = self.printer().start()
+
+        def fail(data):
+            raise IndexError("listener")
+        printer.register_event_handler("cl:x", fail)
+        self.assertEqual([answer[2] for answer in self.answers(printer, (0x37,), (0x40,))], [0x37, 0x40])
+        self.assertEqual(printer.state, "ready")
+
+    def test_late_replies(self) -> None:
         printer = self.printer()
-        driver = printer.drivers["x"]
-        driver.delays = {0x37: 1.2}
-        driver.alter = lambda request, reply: reply[:-1] + bytes((reply[-1] ^ 1,))
-        self.send(printer, (0x37,))
-        printer.run(2.)
-        self.assertEqual(self.events, [(1.2, "x", "fb 01 37 01 35")])
+        printer.drivers["x"].delays = {0x37: 1.2}
+        self.assertEqual(self.answers(printer, (0x37,)), [None])
+        printer.run(1.)
+        self.assertEqual(self.events, [(1.2, "x", "fb 01 37 01 34")])
 
     def test_reply_times_follow_the_mainboard(self) -> None:
         for qidi, setting in ((False, .01), (True, .06)):
@@ -301,22 +328,47 @@ class BusTest(unittest.TestCase):
             printer.run(1.)
             self.assertEqual([event[0] for event in self.events], [.01, 1. + setting])
 
-    def test_requests_nobody_is_known_to_answer_are_kept(self) -> None:
+    def test_what_isnt_sent(self) -> None:
         printer = self.printer()
         self.send(printer, (0x60,))
-        printer.bus.send_command(1, b"\xfa\x01\x37\x00")
         printer.run(1.)
-        self.assertEqual(printer.bus.unknown, [frame(1, 0x60), b"\xfa\x01\x37\x00"])
+        # A driver's loader is never started, and only whole requests go out
+        for data in (frame(1, 0x50, 1), frame(0, 0x50, 1), frame(1, 0xa6, 1), b"\xfa\x01\x37\x00", b"\xfa\x01", b""):
+            with self.assertLogs(level="WARNING"):
+                self.assertFalse(printer.bus.send_command(1, data))
+            self.assertIsNone(printer.call(printer.bus.request(frame(1, 0x50, 1)).wait))
+        self.assertEqual([data for _, data in printer.bus.sent], [frame(1, 0x60)])
+        self.assertEqual(printer.bus.unknown, [frame(1, 0x60)])
         self.assertEqual(self.events, [])
+
+    def test_without_the_library_nothing_is_sent_and_klipper_starts(self) -> None:
+        module = stand_in.bus_module()
+        with mock.patch.object(module.vo_klippy, "get_lib", lambda: None), self.assertLogs(level="ERROR"):
+            printer = self.printer().start()
+        self.assertIsNone(printer.call(printer.bus.request(frame(1, 0x37)).wait))
+        self.assertEqual((printer.state, printer.bus.sent), ("ready", []))
 
     def test_nothing_passes_after_a_shutdown(self) -> None:
         printer = self.printer().start()
         printer.drivers["y"].enable(True)
+        waiting = printer.bus.request(frame(1, 0x37))
         printer.call(printer.invoke_shutdown, "stop")
+        self.assertIsNone(printer.call(waiting.wait))
         self.send(printer, (0x37,))
         printer.run(1.)
         self.assertEqual((self.events, printer.shutdowns), ([], ["stop"]))
         self.assertFalse(printer.drivers["y"].enabled)
+
+    def test_the_position_error_is_reset_once_the_toolhead_is_still(self) -> None:
+        # The motors have no current for a moment.
+        printer = self.printer().start()
+        still = printer.reactor.now + 2.
+        printer.objects["toolhead"] = types.SimpleNamespace(wait_moves=lambda: printer.reactor.pause(still))
+        printer.gcode("RESET_MOTOR_POSITION_ERROR").run(1.)
+        [(when, data)] = printer.bus.sent
+        self.assertEqual(data.hex(" "), "fa 00 57 01 52")
+        self.assertGreaterEqual(when, still)
+        self.assertEqual(printer.state, "ready")
 
     def test_waits_in_a_connect_handler_and_ends_them_at_a_restart(self) -> None:
         printer = self.printer()
@@ -358,106 +410,15 @@ class BusTest(unittest.TestCase):
         self.assertEqual((printer.state, str(printer.connect_error)), ("error", "no"))
 
 
-class UpgradeTest(unittest.TestCase):
-    """The updater's calls, in the order and at the times the recording has them."""
-
-    def printer(self, *outcomes, complete=True):
-        printer = Printer()
-        bus, helper = printer.bus, printer.bus.upgrade_helper
-        helper.outcomes = list(outcomes)
-        for axis, driver in printer.drivers.items():
-            bus.register_closedloop_addr(driver.addr, axis)
-            bus.register_closedloop_name(driver.addr, axis)
-            helper.register_gcode(printer.gcode_dispatch, axis)
-
-        def received(data):
-            if data[2] == 0x37 and helper.get_upgrade_status(1)["status"] == "await_motor_status" and complete:
-                helper.complete_upgrade(1)
-        printer.register_event_handler("cl:x", received)
-        return printer.start()
-
-    def test_a_transfer(self) -> None:
-        printer = self.printer()
-        bus, helper = printer.bus, printer.bus.upgrade_helper
-        printer.drivers["x"].version = stand_in.VERSION_13
-        started = printer.reactor.now
-        printer.gcode("UPGRADE_MOTOR STEPPER=x FILE=/tmp/fw.bin")
-        self.assertAlmostEqual(printer.reactor.now - started, 4.2, places=1)
-        self.assertEqual((bus.get_status(), bus.is_upgrading(1), bus.is_upgrading(3)),
-                         ({"upgrading_addrs": [1]}, True, False))
-        # Neither driver gets anything meanwhile, and the bus keeps what was sent into it.
-        self.assertTrue(printer.drivers["y"].silenced)
-        bus.send_command(3, frame(3, 0x37))
-        self.assertEqual(bus.sent_into_upgrade, [frame(3, 0x37)])
-        printer.run(10.)
-        status = helper.get_upgrade_status(1)
-        self.assertEqual((status["is_upgrading"], status["status"]), (True, "in_progress"))
-        self.assertTrue(0 < status["percentage"] < 98)
-        printer.run(12.)
-        self.assertEqual(helper.get_upgrade_status(1),
-                         {"is_upgrading": True, "percentage": 99., "status": "await_motor_status"})
-        printer.run(12.)
-        self.assertEqual(helper.get_upgrade_status(1), {"is_upgrading": False, "percentage": 100., "status": "success"})
-        self.assertFalse(bus.is_any_upgrading())
-        self.assertFalse(printer.drivers["y"].silenced)
-        self.assertEqual(printer.drivers["x"].version, stand_in.VERSION_15)
-        recorded = [entry[1] for entry in FRAMES["upgrade"]["success"]["frames"]
-                    if isinstance(entry, list) and entry[1].startswith("fa")]
-        sent = [data.hex(" ") for _, data in bus.sent if data != frame(3, 0x37)]
-        self.assertEqual(sent, recorded[:len(sent)])
-        self.assertEqual(len(sent), 6)
-
-    def test_transfers_that_fail(self) -> None:
-        for outcome, seconds, percentage in (("loader silent", 21., 0.), ("never returns", 82., 99.)):
-            with self.subTest(outcome):
-                printer = self.printer(outcome)
-                printer.gcode("UPGRADE_MOTOR STEPPER=x FILE=/tmp/fw.bin")
-                printer.run(seconds)
-                self.assertEqual(printer.bus.upgrade_helper.get_upgrade_status(1),
-                                 {"is_upgrading": False, "percentage": percentage, "status": "timeout"})
-                self.assertFalse(printer.bus.is_any_upgrading())
-                self.assertIsNone(printer.drivers["x"].receive(frame(1, 0x37)))
-
-    def test_an_update_nobody_completes_times_out(self) -> None:
-        printer = self.printer(complete=False)
-        printer.gcode("UPGRADE_MOTOR STEPPER=x FILE=/tmp/fw.bin")
-        printer.run(82.)
-        self.assertEqual(printer.bus.upgrade_helper.get_upgrade_status(1)["status"], "timeout")
-        with self.assertRaises(KeyError):
-            printer.bus.upgrade_helper.complete_upgrade(1)
-
-    def test_which_command_a_driver_takes(self) -> None:
-        for hardware, command, taken in ((None, "UPGRADE_MOTOR", True), (None, "UPGRADE_MOTOR_V13", False),
-                                         (0x91, "UPGRADE_MOTOR", True), (0x13, "UPGRADE_MOTOR", False)):
-            with self.subTest(hardware=hardware, command=command):
-                printer = self.printer()
-                if hardware is not None:
-                    printer.bus.register_device_property(1, "hd_version", hardware)
-                    printer.bus.register_device_property(1, "version_ok", True)
-                printer.gcode(command + " STEPPER=x FILE=/tmp/fw.bin")
-                self.assertEqual(printer.bus.is_upgrading(1), taken)
-
-    def test_version_gate(self) -> None:
-        bus = Printer().bus
-        for hardware, commands in FRAMES["version_gate"].items():
-            if hardware != "None":
-                bus.register_device_property(1, "hd_version", int(hardware, 16))
-                bus.register_device_property(1, "version_ok", True)
-            else:
-                bus.device_properties.clear()
-            for command, prefix in (("UPGRADE_MOTOR", 16), ("UPGRADE_MOTOR_V13", 19)):
-                with self.subTest(hardware=hardware, command=command):
-                    self.assertEqual(bus.check_version_match(1, prefix), commands[command])
-
-
 class GuardTest(unittest.TestCase):
-    """The real homing guard arms the stand-in's drivers, on either reactor."""
+    """The homing guard arms the simulated drivers, and the bus runs on either reactor."""
 
     ARM = "SET_HOMING_STATE STEPPER=x VALUE=1\nSET_HOMING_STATE STEPPER=y VALUE=1\nSET_HOMING_MODE STEPPER=x VALUE=1"
 
     def printer(self):
         printer = Printer()
         for axis, driver in printer.drivers.items():
+            printer.bus.register_driver(printer.bus_config, driver.addr, axis)
             for command, func in (("SET_HOMING_STATE", 0x55), ("SET_HOMING_MODE", 0x56)):
                 printer.gcode_dispatch.register_mux_command(
                     command, "STEPPER", axis, lambda gcmd, addr=driver.addr, func=func: printer.bus.send_command(
@@ -465,7 +426,7 @@ class GuardTest(unittest.TestCase):
             printer.bus.register_device_property(driver.addr, "version", "03.01.10.15")
         printer.objects["toolhead"] = types.SimpleNamespace(
             get_kinematics=lambda: types.SimpleNamespace(get_steppers=lambda: []))
-        printer.guard = printer.load(load_extra("homing_guard", "vo_homing_guard"), "vo_homing_guard")
+        printer.guard = printer.load(load_extra("homing_guard"), "vo_homing_guard")
         return printer.start()
 
     def test_arming(self) -> None:
@@ -483,8 +444,12 @@ class GuardTest(unittest.TestCase):
     def test_the_bus_on_the_shared_reactor_stand_in(self) -> None:
         reactor, events = Reactor(), []
         printer = types.SimpleNamespace(send_event=lambda name, data: events.append((name, data)),
-                                        is_shutdown=lambda: False)
+                                        is_shutdown=lambda: False, get_reactor=lambda: reactor,
+                                        register_event_handler=lambda event, handler: None,
+                                        lookup_object=lambda name: types.SimpleNamespace(
+                                            register_command=lambda *args, **kwargs: None))
         bus = Bus(printer, reactor, {"x": Driver("x")})
+        bus.register_driver(printer.bus_config, 1, "x")
         bus.send_command(1, frame(1, 0x47))
         reactor.completion().wait(reactor.now + .05)
         self.assertEqual(events, [])

@@ -5,20 +5,19 @@
 # vo_box_motion, which imports it, and reaches everything through the
 # BoxMotion object it is given.
 #
-# The inlet and hub sensors (design D2). QIDI's inlet callback
-# (box_stepper's runout_button_callback) and hub callback (box_extras'
-# b_button_callback) are cut, and these handlers run instead:
+# The inlet and hub sensors (design D2):
 # - An inlet change saves slot<N> 3 with filament and 0 clear, as QIDI's
-#   callback did, in any print state (design D9). An inlet that clears while
+#   callback did, in any print state (design D9), and so does a slot whose
+#   filament went while Klipper was off. An inlet that clears while
 #   vo_box_spare_slots ejects the slot is that eject's, and one that clears
 #   on the slot a print is printing from goes to the print part
-#   (vo_box_motion_print's on_inlet_runout). No runout is counted.
+#   (vo_box_motion_print's on_inlet_runout).
 # - Filament put in a slot grabs 50 mm at once, through vo_box_spare_slots,
 #   which runs the timed grabs and ejects one at a time while printing and
 #   together, a moment apart, between prints and while a print is paused. A
 #   grab waits while a Box flow or tool change runs.
 # - The hub sensor while printing goes to the print part (on_hub), which
-#   holds the runout watch QIDI's callback armed.
+#   holds the runout watch.
 #
 # The run to the hub. Between prints, with tag reads on insertion on
 # (auto_read_rfid 1) and the hub clear, each slot inserted between prints
@@ -40,7 +39,7 @@
 # vo_box_hub_slot names the slot while its filament is at the hub.
 #
 # Tag reads. A read runs the slot to the hub and parks it with its reader
-# (QIDI's box_rfid card_reader_<n>, which vo_box_rfid decodes for) polling,
+# (Klipper's box_rfid card_reader_<n>, which vo_box_rfid listens to) polling,
 # so the spool turns past it and vo_box_rfid can tell its tag from the other
 # slot's on the reader, and waits for the read to end, about 30 s for a
 # spool without a tag, as QIDI's slot read did. A run that reads a tag goes at
@@ -96,7 +95,7 @@ HUB_MISSED = ("QDE_004_001", "Slot loading failure, please check the "
               "trigger, please reload %s.")
 LEFT_INLET = ("%s's filament left its inlet while its tag was read, so it's "
               "out of the feeder. Push it back into the inlet.")
-# QIDI's tag read polls every 0.3 s for up to 30 s.
+# A slot's tag read looks every 0.3 s for up to 30 s.
 READ_WAIT, READ_POLL = 32., .3
 # The fastest a run that reads a tag turns the spool, mm/s: 18 mm between two
 # polls. A tag passes the reader in 10 to 30 mm of a turn, and at 150 mm/s the
@@ -132,8 +131,6 @@ class InsertMotion:
     # QIDI's commands this part runs instead of QIDI's (design D1), taken at
     # klippy:ready.
     COMMANDS = ("RELOAD_ALL", "READ_RFID", "INIT_RFID_READ", "INIT_BOX_STATE")
-    # QIDI's triggers this part handles (design D2), as (trigger, method).
-    CUTS = (("inlet", "on_inlet"), ("hub", "on_hub"))
 
     def __init__(self, box):
         self.box = box
@@ -151,8 +148,8 @@ class InsertMotion:
         for name in self.COMMANDS:
             box.takeover.command(name, getattr(self, "cmd_" + name),
                                  getattr(self, "cmd_%s_help" % (name,)))
-        for trigger, method in self.CUTS:
-            box.takeover.cut(trigger, getattr(self, method))
+        box.motion.hardware.on("inlet", self.on_inlet)
+        box.motion.hardware.on("hub", self.on_hub)
         self.gcode.register_command("_VO_BOX_HUB_RUN", self.cmd_HUB_RUN,
                                     desc=self.cmd_HUB_RUN_help)
         self.gcode.register_command("_VO_BOX_START_UP", self.cmd_START_UP,
@@ -205,6 +202,17 @@ class InsertMotion:
                                                      self.reactor.NOW)
         else:
             self.reactor.update_timer(self.timer, self.reactor.NOW)
+
+    def save_emptied(self):
+        """At klippy:ready, save 0 for each slot whose filament went while
+        Klipper was off. Its inlet may have told that before anyone heard."""
+        for slot in self._slots():
+            if self._inlet(slot) is False:
+                try:
+                    self._save_slot(slot, EMPTY)
+                except Exception:
+                    logging.exception("vo_box_motion: saving %s's inlet "
+                                      "failed", self.engine.slot_label(slot))
 
     def _ready(self):
         # vo-actor: Klipper start, once, through _VO_BOX_START_UP; saves

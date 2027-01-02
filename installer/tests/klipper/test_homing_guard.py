@@ -12,7 +12,7 @@ from installer.tests.helpers import REPO_ROOT, temp_path
 from installer.tests.klipper_fakes import NEVER, CommandError, Reactor, load_extra, load_source
 
 
-homing_guard = load_extra("homing_guard", "vo_homing_guard")
+homing_guard = load_extra("homing_guard")
 HOMING = "klipper/klippy/extras/homing.py"
 
 ADDRS = {"x": 1, "y": 3}
@@ -29,13 +29,9 @@ class ClInterface:
     def __init__(self):
         self.name2addr = dict(ADDRS)
         self.sent = []
-        self.upgrading = False
 
     def send_command(self, addr, msg, expects_response=True, timeout=0.5):
         self.sent.append(bytes(msg))
-
-    def is_any_upgrading(self):
-        return self.upgrading
 
 
 class TriggerCommand:
@@ -295,39 +291,6 @@ class HomingGuardTest(unittest.TestCase):
         self.assertFalse(retry)
         self.assertIn("stopped answering", message)
 
-    def test_no_questions_while_a_motor_firmware_upgrade_runs(self) -> None:
-        # QIDI's UPGRADE_MOTOR returns before the transfer ends, and a
-        # question sent into the transfer can corrupt it.
-        printer = GuardPrinter()
-        printer.cl.upgrading = True
-        endstop = printer.begin("x")
-        self.assertFalse(printer.read("y", 50 * CYCLE))
-        printer.end()
-        self.assertEqual(printer.cl.sent, [])
-        self.assertIsNone(printer.guard.take_stop())
-
-        # An upgrade that starts during a touch: no more questions, and the
-        # driver going quiet doesn't stop the move.
-        printer.cl.upgrading = False
-        endstop = printer.begin("x")
-        self.assertTrue(printer.read("y", 0))
-        printer.cl.upgrading = True
-        self.assertFalse(printer.read("y", 50 * CYCLE))
-        for _ in range(4):
-            printer.silence()
-        printer.end()
-        self.assertEqual(len(printer.cl.sent), 1)
-        self.assertEqual(endstop.trsync._trsync_trigger_cmd.sent, [])
-        self.assertIsNone(printer.guard.take_stop())
-
-        # Once the upgrade is over, touches are watched again.
-        printer.cl.upgrading = False
-        endstop = printer.begin("x")
-        self.assertTrue(printer.read("y", 0))
-        self.assertTrue(printer.read("y", 9 * CYCLE))
-        self.assertEqual(endstop.trsync._trsync_trigger_cmd.sent,
-                         [[7, Trsync.REASON_HOST_REQUEST]])
-
     def test_box_slot_home_leaves_the_touch_and_its_stop(self) -> None:
         # A QIDI Box slot homes on Klipper's homing events, also during a
         # print and during an X or Y touch.
@@ -550,16 +513,6 @@ class ArmTest(unittest.TestCase):
                 self.assertLogs(level="WARNING"):
             printer.guard.arm("x", run)
 
-    def test_no_homing_while_a_motor_firmware_upgrade_runs(self):
-        printer = GuardPrinter()
-        Drivers(printer)
-        printer.cl.upgrading = True
-        run = x_arm_script(printer)
-        with self.assertRaisesRegex(CommandError, "firmware upgrade is"
-                                    " running, so homing X stopped"):
-            printer.guard.arm("x", run)
-        self.assertEqual(run.count, 0)
-
     def test_guard_off_or_no_closed_loop_just_arms(self):
         for printer in (GuardPrinter(variables={"vo_homing_guard": 0}),
                         GuardPrinter(closed_loop=False)):
@@ -762,6 +715,31 @@ class GuardedHomingTest(unittest.TestCase):
         # for the check to send it round again.
         printer = home([25, 369, 20, 20])
         self.assertEqual(len(printer.touches), 4)
+
+    def test_touches_that_keep_ending_in_the_middle_of_the_bed_stop_homing(self) -> None:
+        # Each retry backed off once more, so the toolhead ended against the other end of the axis.
+        with self.assertRaisesRegex(CommandError, "stalled twice before the toolhead was back at the end of the axis"):
+            home([5, 5] * 20)
+        self.assertEqual(len(HomingMove.touches), 4)
+        self.assertEqual(len(HomingMove.printer.toolhead.moves), 2)
+        # One that reaches the end in between is homed on.
+        self.assertEqual(len(home([5, 5, 200, 20]).touches), 4)
+        # One that ends a little short at the end is backed off from and homed again, as before.
+        self.assertEqual(len(home([200, 15] * 4 + [200, 20]).touches), 10)
+
+    def test_something_soft_in_the_way_stops_homing(self) -> None:
+        # A folded towel in front of a Max 4's Y. It pushed the toolhead back after each of nine touches, 45 mm before the
+        # end, and homing went on until it fell away.
+        towel = [156.15, 26.31, 26.19, 22.21, 27.45, 29.15, 25.93, 22.59, 19.90, 72.08, 20.51, 20.62]
+        with self.assertRaisesRegex(CommandError, "Error during homing stepper_y: something in the toolhead's way keeps "
+                                                  "pushing it back, so homing stopped"):
+            home(towel, axis="y")
+        self.assertEqual(len(HomingMove.touches), 4)
+        # Two touches that agree after one that was pushed back are still the end of the axis.
+        self.assertEqual(len(home([156, 26, 26, 20.5]).touches), 4)
+        # A stall seen twice in the middle of the bed is followed by the rest of the axis, and the motors slip up to a cycle
+        # at the frame.
+        self.assertEqual(len(home([25, 369, 20.8, 20.8]).touches), 4)
 
     def test_stopped_touch_backs_off_and_homes_again(self) -> None:
         printer = home(["guard", 20, 20])
@@ -1447,7 +1425,8 @@ class UnhomeTest(unittest.TestCase):
             register_command=lambda name, handler, desc=None: commands.__setitem__(name, handler))
         toolhead = types.SimpleNamespace(get_kinematics=lambda: kin)
         objects = {"gcode": gcode, "toolhead": toolhead}
-        printer = types.SimpleNamespace(lookup_object=lambda name, default=None: objects[name])
+        printer = types.SimpleNamespace(lookup_object=lambda name, default=None: objects[name],
+                                        register_event_handler=lambda event, handler: None)
         homing_guard.HomedAxes(printer)
         commands["_VO_UNHOME"](ShiftGcmd(AXES=axes))
 
@@ -1459,108 +1438,3 @@ class UnhomeTest(unittest.TestCase):
     def test_other_axes_are_refused(self):
         with self.assertRaises(CommandError):
             self.unhome(types.SimpleNamespace(), "E")
-
-
-# ------------------------------------------------------- Z second home
-# QIDI's Z homing touches the bed twice and compares the touches. That loop, in
-# Valve Oil's Klipper and in its Smart 5 tree, stops after VO_Z_CHECKS pairs
-# that disagree.
-Z_SOURCES = (HOMING, "klipper/printers/smart5/klippy/extras/homing.py")
-
-
-class ZToolhead:
-    def __init__(self):
-        self.position = [150., 150., 10., 0.]
-
-    def get_position(self):
-        return list(self.position)
-
-    def set_position(self, newpos, homing_axes=()):
-        self.position = list(newpos)
-
-    def move(self, newpos, speed):
-        self.position = list(newpos)
-
-    manual_move = move
-
-    def dwell(self, delay):
-        pass
-
-
-class ZProbe:
-    """Each probing touch ends at the next Z in `touches`; the last homing
-    move, which sets Z, isn't a probing touch."""
-
-    def __init__(self, printer, endstops, toolhead=None):
-        self.printer = printer
-
-    def homing_move(self, movepos, speed, probe_pos=False):
-        printer = self.printer
-        if not probe_pos:
-            printer.homed = True
-            return list(movepos)
-        printer.probes += 1
-        epos = list(printer.toolhead.position)
-        epos[2] = printer.touches.pop(0)
-        return epos
-
-
-class ZEndstop:
-    def __init__(self):
-        self.zeroed = 0
-
-    def home_zero(self):
-        self.zeroed += 1
-
-
-def home_z(source, touches):
-    module = load_source("vo_test_homing_z", REPO_ROOT / source)
-    module.HomingMove = ZProbe
-    toolhead = ZToolhead()
-    printer = types.SimpleNamespace(
-        command_error=CommandError, toolhead=toolhead, touches=list(touches),
-        probes=0, homed=False,
-        lookup_object=lambda name, default=None: {"toolhead": toolhead}.get(
-            name, types.SimpleNamespace()))
-    homing = module.Homing(printer)
-    hi = types.SimpleNamespace(retract_dist=10., retract_speed=10.,
-                               second_homing_speed=5.)
-    endstop = ZEndstop()
-    error = None
-    try:
-        homing.home_second_genera([None], [None, None, -10., None],
-                                  [None, None, 0., None], hi,
-                                  [(endstop, "z")], endstop)
-    except CommandError as e:
-        error = str(e)
-    return printer, endstop, error, module
-
-
-class ZSecondHomeTest(unittest.TestCase):
-    def test_touches_that_agree_home_z(self) -> None:
-        for source in Z_SOURCES:
-            with self.subTest(source=source):
-                printer, endstop, error, _ = home_z(source, [0.10, 0.12])
-                self.assertIsNone(error)
-                self.assertEqual((printer.probes, printer.homed), (2, True))
-                self.assertEqual(endstop.zeroed, 0)
-
-    def test_touches_that_agree_after_qidis_rezero_home_z(self) -> None:
-        # QIDI re-zeroes the sensor from the third pair that disagrees on.
-        for source in Z_SOURCES:
-            with self.subTest(source=source):
-                touches = [0., .2] * 4 + [.1, .1]
-                printer, endstop, error, _ = home_z(source, touches)
-                self.assertIsNone(error)
-                self.assertEqual((printer.probes, printer.homed), (10, True))
-                self.assertEqual(endstop.zeroed, 2)
-
-    def test_touches_that_never_agree_stop_homing(self) -> None:
-        for source in Z_SOURCES:
-            with self.subTest(source=source):
-                printer, endstop, error, module = home_z(source, [0., .2] * 50)
-                self.assertEqual(module.VO_Z_CHECKS, 10)
-                self.assertEqual(printer.probes, 20)
-                self.assertFalse(printer.homed)
-                self.assertIn("disagreed by more than 0.03 mm 10 times in a"
-                              " row, the last by 0.200 mm", error)

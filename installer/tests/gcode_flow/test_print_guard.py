@@ -15,6 +15,13 @@ from installer.tests.helpers import MOONRAKER_QUERY_URL, moonraker_urlopen
 from installer.tests.klipper_fakes import load_extra
 
 
+def tangle(printer):
+    """The Box's eighth push in a row that leaves the buffer asking."""
+    feed = printer.lookup_object("vo_box_motion").feed
+    for _ in range(8):
+        feed._happened("pushed", box=0, asks=True)
+
+
 class PrintGuardTests(checks.FlowTestCase):
     def printer(self, printer_id="max4"):
         return FlowPrinter(printer_id, box=BoxSetup())
@@ -335,8 +342,7 @@ class LostPositionTests(checks.FlowTestCase):
             for script in (None, "CANCEL_PRINT", "PAUSE"):
                 with self.subTest(printer=printer_id, script=script):
                     printer = self.printer(printer_id)
-                    feed = printer.lookup_object("vo_box_motion").feed
-                    self.race(printer, script, feed._cant_feed)
+                    self.race(printer, script, lambda: tangle(printer))
                     self.assertIn("QDE_004_013", "\n".join(printer.responses.lines))
                     if script == "PAUSE":
                         self.assertTrue(printer.status("pause_resume")["is_paused"])
@@ -380,7 +386,7 @@ class LostPositionTests(checks.FlowTestCase):
             self.assertEqual(monitor.recoveries, 1)
 
         waiting = {
-            "tangle": lambda printer: printer.lookup_object("vo_box_motion").feed._cant_feed(),
+            "tangle": tangle,
             "runout": lambda printer: printer.set_filament_detected(False),
             "operator": lambda printer: operator(printer, "PAUSE"),
             "slip": lambda printer: printer.lookup_object("vo_step_loss_monitor")._pause(),

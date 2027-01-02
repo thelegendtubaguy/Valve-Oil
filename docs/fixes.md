@@ -136,6 +136,10 @@ To turn the guard off, run `SAVE_VARIABLE VARIABLE=vo_homing_guard VALUE=0`. Whe
 
 After each X or Y home, on every supported printer, `klippy.log` says how far the toolhead was from where Klipper had it, such as `Y home found the toolhead at Y=402.610 where Klipper had Y=403.000, -0.390 mm off`. A large difference points at a slip or skipped steps since the last home. When the motors were off since then, as after a print, the line says so, since the toolhead could have been moved by hand. `printer_data/logs/vo_homes.log` keeps these lines for the last few hundred homes, with where both motors stood before and after each one, and marks each print start and each resume of an interrupted print. The [support bundle](troubleshooting.md#reporting-a-problem) includes it. A power cut or a Klipper restart ends the comparison with earlier homes. On the Plus 5, Smart 5, and Q2 the log can still show part of a shift between homes on either side of a power cut or a firmware restart, but not one of about 0.4 mm in both X and Y, about 0.8 mm in one of them, or a multiple of these. On the Max 4 it can't show any.
 
+Homing notices the frame up to 0.1 mm early or late. The motors can only stand every 0.78 mm of belt, so after each home Klipper compares where they stand with where they stood after the printer's first five homes, and corrects X and Y by the difference. Nothing moves. The log then has a line such as `X and Y put right by -0.031 and -0.013 mm`. A home more than about 0.2 mm off stays as it is, since it could be off either way.
+
+On the Max 4 the motors also slip against the frame, and its homes end up to about 1 mm apart in Y. Its motors have encoders, so Klipper can put right a home there that's off by more than 1 mm. The encoders start counting anew when the printer is switched on, so for the first few homes after that, Y can end up 0.8 mm from where it was before. The homes within a print still agree.
+
 ## Unknown Box filaments shutting Klipper down
 
 Loading a slot whose saved filament isn't in QIDI's list no longer shuts Klipper down. See [QIDI Box](qidi-box.md#filaments-missing-from-qidis-list).

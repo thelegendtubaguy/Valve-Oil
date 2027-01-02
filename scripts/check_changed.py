@@ -60,6 +60,10 @@ CHECKS = (
           paths=("installer/", "klipper/", "chelper/", "config/", "orcaslicer_gcode/", "qidistudio_gcode/",
                  "openspec/contracts/", "scripts/box_trace/", "scripts/xy_lag_trace/", "scripts/check_gcode_paths.py",
                  "scripts/run_installer_core_tests.py", "scripts/printer_python.py",
+                 # vo_klippy.so, which Klipper has in the tests on the printers' Python
+                 "rust/crates/vo-klippy/", "scripts/build_vo_services.py",
+                 # The toolhead board's firmware, which the load cell's tests run in an emulator
+                 "firmware/thr-open/", "scripts/check_open_thr_firmware.py",
                  # The safety check itself (scripts/check_safety.py) is the maintainer's to run by hand, never here; its
                  # unit tests (installer/tests/safety/) run with the core tests.
                  "scripts/check_safety.py",
@@ -113,7 +117,21 @@ CHECKS = (
                  "klipper/klippy/extras/aht20_f.py", "klipper/klippy/extras/heaters.py",
                  "klipper/klippy/extras/verify_heater.py", "installer/klipper/extras/box_heater_refresh.py",
                  "installer/tests/klipper/box_sensor.py", "installer/tests/klipper/aht20_f_recording.json",
+                 "klipper/klippy/extras/box_rfid.py", "installer/klipper/extras/box_rfid.py",
+                 "klipper/klippy/extras/box_autofeed.py", "installer/klipper/extras/box_motion_feed.py",
+                 "installer/klipper/extras/usb_tag_reader.py", "installer/tests/klipper/box_reader*.py",
+                 "installer/tests/klipper/box_rfid_recording.json", "installer/tests/klipper/test_box_rfid.py",
+                 "installer/tests/klipper/test_box_motion_feed.py",
+                 "installer/tests/klipper/test_usb_tag_reader.py", "installer/filaments/library.json",
                  "installer/tests/klipper/test_*_native.py",
+                 # The Max 4's motor drivers
+                 "klipper/klippy/extras/cl_interface.py", "klipper/klippy/extras/closed_loop.py",
+                 "klipper/klippy/extras/homing.py", "installer/klipper/extras/homing_guard.py",
+                 "installer/klipper/extras/phase_correction.py", "installer/klipper/extras/closed_loop_watch.py",
+                 "installer/klipper/extras/step_loss_monitor.py", "installer/tests/klipper/test_step_loss_monitor.py",
+                 "installer/tests/klipper/closed_loop_*", "installer/tests/klipper/test_closed_loop*.py",
+                 "installer/tests/klipper/test_homing_guard.py", "installer/tests/klipper/test_phase_correction.py",
+                 "klipper/klippy/vo_z_home.py", "klipper/printers/smart5/klippy/extras/homing.py",
                  "LICENSES/vo-services-crates.txt",
                  # Built into the VO screen.
                  "scripts/fonts/Montserrat-VF.ttf", "scripts/fonts/NotoSansSC-VF.ttf", "scripts/fonts/MPLUS1-VF.ttf", "ui/public/favicon.svg",

@@ -8,3 +8,5 @@ pyserial==3.4
 # QIDI's box_protocol and box_extras import these. The printers' versions of them aren't recorded.
 crcmod==1.7
 pyudev==0.24.3
+# The load cell tests run the toolhead board's firmware in it, the version firmware/check-requirements.txt has.
+unicorn==2.1.4

@@ -5,29 +5,26 @@
 #
 # Primitives (design D3):
 # - A slot move of a fixed length runs on Valve Oil's own trapq, with the
-#   slot motor borrowed from QIDI's Box code and handed back afterwards, as
-#   vo_box_slot_jog does.
+#   slot motor borrowed for it and handed back afterwards, as vo_box_slot_jog
+#   does.
 # - A move that ends on a sensor (the hub, the toolhead feed sensor, or the
 #   slot's inlet) is a Klipper homing move (homing.HomingMove) on the same
-#   trapq, with the Box MCU's own MCU_endstop. QIDI's box_stepper keeps each
-#   slot's endstops as BoxEndstop objects, b_endstop (hub), e_endstop
-#   (toolhead), and r_endstop (inlet), whose get_endstops() gives Klipper's
-#   (MCU_endstop, name) pairs; every slot motor of the Box is on the hub and
-#   toolhead endstops, and each on its own inlet (harness, 2026-12-21, Max 4
-#   and Q2 builds). Every Box sensor reads 0 with filament, so a home toward a sensor
+#   trapq, with the Box MCU's own MCU_endstop. Every slot motor of the Box is
+#   on the hub's and the toolhead's endstops, and each on its own inlet's.
+#   Every Box sensor reads 0 with filament, so a home toward a sensor
 #   detecting filament waits for Klipper's untriggered state and a home until
 #   it clears waits for the triggered state, as QIDI's own homes do.
 # - The hub and toolhead endstops aren't wired to their sensors. The host
-#   drives their pins (PA9 and PA10 on the last Box): two box_extras timers,
-#   which QIDI's flows start before a home and stop after it, read the sensor
-#   every 10 ms and write a change to its pin. A home without its timer runs
-#   its full length, or stops at once, on whatever the pin was left at. Each
-#   inlet endstop reads its own sensor (harness and a Plus 5, 2026-12-22).
+#   drives their pins (PA9 and PA10 on the last Box), and Klipper's box_extras
+#   copies each sensor to its pin while a home on it runs. Without that a home
+#   runs its full length, or stops at once, on whatever the pin was left at.
+#   Each inlet endstop reads its own sensor (harness and a Plus 5,
+#   2026-12-22).
 # - An unload's pull out of the toolhead (SlotRail.pull) borrows the
 #   extruder's own motor too, on the same trapq, so both motors pull at one
 #   rate. The host stops sending steps once the toolhead sensor clears; no
 #   endstop is armed, so the steps already sent, about 0.1 s, still run.
-# - Gearing ties the slot motor to the extruder through QIDI's
+# - Gearing ties the slot motor to the extruder through its
 #   extruder_stepper, after the slot's step clock is reset. The Box's feed is
 #   stopped and the slot's step clock put back to Klipper's, as a homing
 #   move's end does (openspec/specs/qidi-box-filament).
@@ -50,6 +47,7 @@ import math
 import re
 
 import chelper
+import vo_klippy
 from . import force_move, homing
 from .vo_box_flow_record import Recorder
 from .vo_box_motion_feed import BoxFeed
@@ -139,13 +137,10 @@ PULL_MOST = 120
 USE_GLOBAL = "global"
 USE_DEFAULT = "default"
 
-# Box sensors a home can end on, and QIDI's box_stepper attribute for each.
+# Box sensors a home can end on, and the buffer's switch.
 HUB, TOOLHEAD, INLET = "hub", "toolhead", "inlet"
-SENSOR_ENDSTOPS = {HUB: "b_endstop", TOOLHEAD: "e_endstop", INLET: "r_endstop"}
-# The box_extras timer that copies each sensor to the pin its homes stop on.
-SENSOR_RELAYS = {HUB: "b_endstop_timer", TOOLHEAD: "e_endstop_timer"}
-# How long a relay runs before a home on it starts, for its first write, s.
-RELAY_LEAD = 0.05
+BUFFER = "buffer"
+BOX_MCU = re.compile(r"^mcu_box(\d+)$")
 # Klipper's `triggered` for a home toward a sensor detecting filament, and for
 # one back until it clears. Every Box sensor reads 0 with filament.
 TOWARD_FILAMENT, UNTIL_CLEAR = False, True
@@ -168,6 +163,9 @@ RELEASE_MARGIN = 0.25
 # long after its full length the sensor may still say so, s.
 PULL_POLL = 0.010
 PULL_SETTLE = 0.100
+
+
+MISSING = object()
 
 
 def _whole(value):
@@ -357,64 +355,36 @@ class MotionSettings:
         return status
 
 
-# ------------------------------------------------------------ QIDI's builds
-def prepare_qidi_code(config):
-    """Ready the Q2's and Q2C's builds of QIDI's Box modules for the box.cfg
-    every printer has, which Klipper loads after vo-macros/. The other
-    printers' builds need none of this and are left alone.
-
-    - box_extras requires buffer_pin, and registers the buffer switch with
-      Klipper's buttons. It gets box_autofeed's limit_pin, the same switch,
-      and its button isn't registered: a pin can be set up only once, and
-      box_autofeed reads it, as on the other printers.
-    - box_stepper has no get_stepper_enable_pin, without which box_autofeed
-      sets up no feed device for its Box (harness, 2026-12-23, the Q2
-      01.01.03.04's builds)."""
-    if not config.has_section("box_extras") \
-            or not config.has_section("box_autofeed"):
-        return
-    from . import box_extras, box_stepper
-    fileconfig = config.getsection("box_extras").fileconfig
-    if hasattr(box_extras.BoxExtras, "buffer_button_callback"):
-        # Someone may have added the pin by hand.
-        if not fileconfig.has_option("box_extras", "buffer_pin"):
-            fileconfig.set("box_extras", "buffer_pin",
-                           fileconfig.get("box_autofeed", "limit_pin"))
-        buttons = config.get_printer().load_object(config, "buttons")
-        register_buttons = buttons.register_buttons
-
-        def register(pins, callback):
-            if getattr(callback, "__name__", "") != "buffer_button_callback":
-                register_buttons(pins, callback)
-        buttons.register_buttons = register
-    stepper_class = box_stepper.BoxExtruderStepper
-    if not hasattr(stepper_class, "get_stepper_enable_pin"):
-        def get_stepper_enable_pin(stepper):
-            slot = int(stepper.stepper_name[len("slot"):])
-            return fileconfig.get("box_config box%d" % (slot // 4,),
-                                  "enable_pin_%d" % (slot % 4,))
-        stepper_class.get_stepper_enable_pin = get_stepper_enable_pin
-
-
 # ---------------------------------------------------------------- hardware
 class BoxHardware:
-    """QIDI's Box objects as hardware: each slot's box_stepper, with its
-    Klipper MCU_stepper, extruder_stepper, and endstops."""
+    """Klipper's Box objects (box_config.py, box_extras.py, and
+    box_autofeed.py): each slot with its motor and inlet, the hub's and the
+    toolhead's endstops, and the sensors' changes."""
 
     def __init__(self, printer):
         self.printer = printer
         self.slots = {}
+        # Called once the printer is ready with each change of a sensor,
+        # 0 with filament: INLET's with (slot, eventtime, state), HUB's and
+        # BUFFER's with (eventtime, state).
+        self.handlers = {INLET: [], HUB: [], BUFFER: []}
+
+    def on(self, sensor, handler):
+        """Call HANDLER for SENSOR's changes, after those given before."""
+        self.handlers[sensor].append(handler)
 
     def find(self):
-        slots = {}
-        for name, obj in self.printer.lookup_objects("box_stepper"):
-            slot = name.split()[-1]
-            stepper = getattr(obj, "stepper", None)
-            if slot.startswith("slot") and slot[4:].isdigit() \
-                    and hasattr(stepper, "set_stepper_kinematics"):
-                slots[int(slot[4:])] = obj
-        self.slots = slots
-        return slots
+        self.slots = {slot.number: slot for _name, slot
+                      in self.printer.lookup_objects("box_stepper")}
+        for slot in self.slots.values():
+            slot.inlet_changed = self.handlers[INLET]
+        for name, attribute, sensor in (
+                ("box_extras", "hub_changed", HUB),
+                ("box_autofeed", "buffer_changed", BUFFER)):
+            obj = self.printer.lookup_object(name, None)
+            if obj is not None:
+                setattr(obj, attribute, self.handlers[sensor])
+        return self.slots
 
     def box_stepper(self, slot):
         obj = self.slots.get(slot)
@@ -426,49 +396,27 @@ class BoxHardware:
     def stepper(self, slot):
         return self.box_stepper(slot).stepper
 
+    def box_number(self, box):
+        """BOX's number on the screen, or 0 for one that isn't a USB Box or
+        isn't there."""
+        slot = self.slots.get(box * 4)
+        match = BOX_MCU.match(slot.stepper.get_mcu().get_name()) \
+            if slot is not None else None
+        return int(match.group(1)) if match else 0
+
     def endstops(self, slot, sensor):
         """Klipper's [(MCU_endstop, name)] for SENSOR of SLOT, which stops
         that slot's motor."""
-        box_endstop = getattr(self.box_stepper(slot),
-                              SENSOR_ENDSTOPS[sensor], None)
-        get = getattr(box_endstop, "get_endstops", None)
-        endstops = list(get()) if callable(get) else []
-        stepper = self.stepper(slot)
-        if not endstops or not all(
-                stepper in mcu_endstop.get_steppers()
-                for mcu_endstop, _name in endstops):
-            raise self.printer.command_error(
-                "QIDI Box slot %s has no %s sensor that stops its motor"
-                % (slot_label(slot), sensor))
-        return endstops
+        return self.box_stepper(slot).endstops(sensor)
 
     @contextlib.contextmanager
     def relayed(self, slot, sensor):
         """Copy SENSOR's reading to the pin its homes stop on, meanwhile."""
-        if sensor not in SENSOR_RELAYS:
+        if sensor == INLET:
             yield
             return
-        timer = getattr(self.printer.lookup_object("box_extras", None),
-                        SENSOR_RELAYS[sensor], None)
-        if timer is None:
-            raise self.printer.command_error(
-                "QIDI Box slot %s can't stop at the %s sensor: QIDI's Box "
-                "code has no %s" % (slot_label(slot), sensor,
-                                    SENSOR_RELAYS[sensor]))
-        reactor = self.printer.get_reactor()
-        reactor.update_timer(timer, reactor.NOW)
-        try:
-            reactor.pause(reactor.monotonic() + RELAY_LEAD)
+        with self.printer.lookup_object("box_extras").relayed(sensor):
             yield
-        finally:
-            reactor.update_timer(timer, reactor.NEVER)
-
-    def feed_slot(self, slot):
-        """Whether QIDI's Box auto-feed is set up on SLOT."""
-        autofeed = self.printer.lookup_object("box_autofeed", None)
-        name = "slot%d" % (slot,)
-        return name in (getattr(autofeed, "bind_stepper", None),
-                        getattr(autofeed, "active_slot", None))
 
 
 # ------------------------------------------------------------------- queue
@@ -567,7 +515,7 @@ class PullResult:
 
 
 class SlotRail:
-    """One slot motor borrowed from QIDI's Box code onto Valve Oil's trapq:
+    """One slot motor borrowed onto Valve Oil's trapq:
     fixed moves, homes, and a pull with the extruder's motor. It is also the
     toolhead Klipper's HomingMove drives for a home, as Klipper's
     manual_stepper is."""
@@ -622,9 +570,8 @@ class SlotRail:
             and self.stepper.get_trapq() == self.motion.trapq
 
     def release(self, keep_on=False):
-        """Hand the motor back to QIDI's Box code, switched off again if it
-        was off and not KEEP_ON. False if QIDI's code took it first, which
-        leaves it with QIDI's code."""
+        """Hand the motor back, switched off again if it was off and not
+        KEEP_ON. False if something else took it first, which keeps it."""
         held, self.held = self.held, None
         if held is None:
             return True
@@ -649,7 +596,7 @@ class SlotRail:
     def _check_owned(self):
         if not self.owns():
             raise self.printer.command_error(
-                "QIDI's Box code took slot %s's motor during the move. Run "
+                "Something else took slot %s's motor during the move. Run "
                 "FIRMWARE_RESTART before using the Box."
                 % (slot_label(self.slot),))
 
@@ -913,7 +860,7 @@ class SlotMotion:
     def borrow(self, slot, keep_on=False):
         """Take SLOT's motor for a run of moves, waiting for the queue:
         yields its SlotRail. A feed set up on the slot is stopped and its
-        step clock reset first. The motor goes back to QIDI's Box code
+        step clock reset first. The motor goes back to no queue
         afterwards, switched off again if it was off and not KEEP_ON."""
         self.hardware.box_stepper(slot)
         with self.queue.turn(slot):
@@ -933,13 +880,13 @@ class SlotMotion:
                 yield rail
             except Exception:
                 if not rail.release(keep_on):
-                    logging.warning("vo_box_motion: QIDI's Box code took %s's"
-                                    " motor during the move",
+                    logging.warning("vo_box_motion: something else took %s's "
+                                    "motor during the move",
                                     slot_label(slot))
                 raise
             if not rail.release(keep_on):
                 raise self.printer.command_error(
-                    "QIDI's Box code took slot %s's motor during the move. "
+                    "Something else took slot %s's motor during the move. "
                     "Run FIRMWARE_RESTART before using the Box."
                     % (slot_label(slot),))
 
@@ -1030,14 +977,11 @@ class SlotMover:
         """The soonest a move of OBJ's motor may start."""
         toolhead = self.printer.lookup_object("toolhead")
         est = obj.stepper.get_mcu().estimated_print_time(eventtime)
-        vendor_time = getattr(obj, "next_cmd_time", 0.)
-        if not isinstance(vendor_time, (int, float)):
-            vendor_time = 0.
         # No step of any motor has been generated past these times, so a move
         # that starts after them can't land among steps already sent.
         start = max(toolhead.print_time, toolhead.min_restart_time,
-                    toolhead.last_flush_time + STEPCOMPRESS_FLUSH_TIME,
-                    vendor_time) + TIMED_MARGIN
+                    toolhead.last_flush_time + STEPCOMPRESS_FLUSH_TIME) \
+            + TIMED_MARGIN
         start = max(start, est + TIMED_LEAD)
         return max(start, self.motion_queuing.calc_step_gen_restart(est))
 
@@ -1123,15 +1067,9 @@ class SlotMover:
         owns_tq = stepper.get_trapq() == self.trapq
         owns_sk = stepper.get_stepper_kinematics() == self.sk
         if owns_sk and not owns_tq:
-            # QIDI's Box code took the motor on its own queue, which it drives
-            # through whatever kinematics the motor has. Give its own back once
-            # its moves have run.
-            vendor_time = getattr(held["obj"], "next_cmd_time", 0.)
-            if isinstance(vendor_time, (int, float)) \
-                    and est < vendor_time + RELEASE_MARGIN:
-                return False
-            logging.info("vo_box: QIDI's Box code moved %s while Valve Oil "
-                         "had its motor", slot_label(held["slot"]))
+            # As SYNC_EXTRUDER_MOTION by hand does.
+            logging.info("vo_box: something else took %s's motor while Valve "
+                         "Oil had it", slot_label(held["slot"]))
         if owns_tq:
             stepper.set_trapq(None)
         if owns_sk:
@@ -1202,9 +1140,6 @@ TOOL_CHANGE_FLOW = 13
 # before the external spool's.
 PURGE_FLOW, PURGE_LOAD_FLOW, PURGE_EXTERNAL_FLOW = 14, 15, 16
 PRINTING = ("printing", "paused")
-# How long a failed load or unload may leave the nozzle hot with no print, and
-# how soon to look again when a command runs at the end of that, s.
-HEAT_LEFT, HEAT_LEFT_AGAIN = 300., 10.
 
 
 def flow_for(action, slot, toolhead, hub, loaded):
@@ -1288,11 +1223,12 @@ class FlowEngine:
     to go on. A step that returns False, or raises, pauses the flow on that
     step with the hotend target as it is; FLOW_RETRY runs the step again and
     FLOW_STOP ends the flow. With no print, heat the flow left on goes off
-    after HEAT_LEFT. A flow runs inside the G-code command that
-    started it, so its steps run G-code with run_script_from_command; a timer
-    that needs one sends its command with gcode.run_script. Klipper shutting
-    down or restarting drops the flow, so it never resumes after a restart,
-    and the saved slot state is what its last finished step saved."""
+    when vo_klippy.so says (box_heat_left.rs). A flow runs inside the G-code
+    command that started it, so its steps run G-code with
+    run_script_from_command; a timer that needs one sends its command with
+    gcode.run_script. Klipper shutting down or restarting drops the flow, so
+    it never resumes after a restart, and the saved slot state is what its
+    last finished step saved."""
 
     # For the parts, which import nothing from this module.
     EXTERNAL_SLOT, LOAD, UNLOAD, EJECT = EXTERNAL_SLOT, LOAD, UNLOAD, EJECT
@@ -1324,9 +1260,11 @@ class FlowEngine:
         # that was when a flow last set it. Any set since makes the heat
         # someone else's.
         self.nozzle_sets, self.flow_sets = 0, None
-        # vo-actor: HEAT_LEFT seconds after a failed load or unload; turns the
-        # nozzle off if the heat is still the flow's, with no print, flow, or
-        # command running.
+        # How long the heat a failed flow left on lasts, s.
+        self.heat_time = 0.
+        # vo-actor: 5 minutes after a failed load or unload; turns the nozzle
+        # off if the heat is still the flow's, with no print, flow, or command
+        # running.
         self.heat_timer = self.reactor.register_timer(self._check_heat_left)
         self.printer.register_event_handler("klippy:shutdown", self._shutdown)
         self.printer.register_event_handler(
@@ -1612,12 +1550,10 @@ class FlowEngine:
                               "nothing to stop.")
 
     def take_stop_endpoint(self):
-        """QIDI's flow-stop endpoint ends Valve Oil's flow as FLOW_STOP
-        does."""
-        endpoints = getattr(self.printer.lookup_object("webhooks", None),
-                            "_endpoints", {})
-        if STOP_ENDPOINT in endpoints:
-            endpoints[STOP_ENDPOINT] = lambda web_request: self.stop()
+        """The endpoint QIDI's Moonraker stops a flow with ends Valve Oil's
+        flow as FLOW_STOP does."""
+        self.printer.lookup_object("webhooks").register_endpoint(
+            STOP_ENDPOINT, lambda web_request: self.stop())
 
     # ------------------------------------------- a failed flow's heat
     def count_nozzle_sets(self):
@@ -1638,35 +1574,40 @@ class FlowEngine:
         self.flow_sets = self.nozzle_sets
 
     def load_failed(self):
-        """A load or unload failed. Heat a flow left on goes off HEAT_LEFT
-        from now."""
-        if self._is_heat_left():
+        """A load or unload failed. Heat a flow left on goes off later."""
+        wait = self._heat_left(True)
+        if wait > 0.:
+            self.heat_time = wait
             self.reactor.update_timer(
-                self.heat_timer, self.reactor.monotonic() + HEAT_LEFT)
+                self.heat_timer, self.reactor.monotonic() + wait)
 
-    def _is_heat_left(self):
-        """Whether the nozzle heats only because a flow left it on, with no
-        print and no flow that runs or waits for filament."""
+    def _heat_left(self, has_failed):
+        """How many seconds from now to look at the heat a flow left on, 0 to
+        turn it off, or less to leave it."""
+        loaded = vo_klippy.get_lib()
+        if loaded is None:
+            return -1.
         flow = self.flow
-        return self.flow_sets == self.nozzle_sets \
-            and self.hotend_target() > 0. \
-            and (flow is None or flow.paused and not flow.waiting) \
-            and not print_active(self.printer) and not self.print_paused()
+        return loaded[1].vo_box_heat_left(
+            has_failed,
+            -1 if self.flow_sets is None else self.nozzle_sets - self.flow_sets,
+            self.hotend_target(), flow is not None and not flow.paused,
+            flow is not None and flow.waiting,
+            print_active(self.printer) or self.print_paused(),
+            not has_failed and self.gcode.get_mutex().test())
 
     def _check_heat_left(self, eventtime):
-        if self.printer.is_shutdown() or not self._is_heat_left():
-            return self.reactor.NEVER
-        if self.gcode.get_mutex().test():
-            # A command runs, which may be using the heat or about to set it.
-            return eventtime + HEAT_LEFT_AGAIN
+        wait = -1. if self.printer.is_shutdown() else self._heat_left(False)
+        if wait:
+            return self.reactor.NEVER if wait < 0. else eventtime + wait
         # Not set_temperature(), which reaches into the toolhead's queue.
         self.printer.lookup_object("extruder").get_heater().set_temp(0.)
         logging.info("vo_box_motion: nozzle off %.0f s after a failed flow",
-                     HEAT_LEFT)
+                     self.heat_time)
         self.gcode.respond_info(
             "The nozzle turned off, %d minutes after a filament load or "
             "unload failed. Retry heats it again when it needs to."
-            % (HEAT_LEFT // 60,))
+            % (self.heat_time // 60,))
         return self.reactor.NEVER
 
     # ------------------------------------------------------------ running
@@ -1709,9 +1650,9 @@ class FlowEngine:
                         "Valve Oil has no %s step" % (step,))
                 feed = self.box.feed
                 if step == "BOX_CUT" and feed is not None \
-                        and feed.armed is not None:
+                        and feed.armed_slot is not None:
                     # Nothing pushes the filament being cut.
-                    feed.stop(feed.armed[1])
+                    feed.stop(feed.armed_slot)
                 done = method(flow)
             except Exception as e:
                 self.cool_stopped()
@@ -1824,40 +1765,18 @@ QIDI_COMMANDS = (
     "INIT_SYNC_BUFFER_STATE", "TOOL_CHANGE_START", "TOOL_CHANGE_END",
     "CLEAR_TOOLCHANGE_STATE",
 )
-# QIDI's own command that slicer G-code still sends during a print.
+# Another command of QIDI's that slicer G-code sends during a print, which runs
+# QIDI's macros.
 GUARDED_QIDI_COMMANDS = ("EXTRUSION_AND_FLUSH",)
-# QIDI's own console commands that raise an unexpected error without a value
-# they need, or on USB Boxes. Each fails instead of shutting Klipper down, with
-# a print or without. test_qidi_commands.py sends every command QIDI registers.
-FAILING_QIDI_COMMANDS = (
-    "GET_BUFFER_HALL", "MCB_AUTO_START", "MCB_CONFIG", "START_HALL_LOG",
-    "TEST_0810", "TEST_HALL", "UPDATE_FILAMENT_INFORMATION",
-)
 # The print file's commands whose unexpected error pauses the print, since any
 # other failed command of the file ends it.
 PAUSE_ON_ERROR = ("BOX_PRINT_START", "T_MANAGER")
-# Design D2: QIDI's own triggers, cut at the source.
-# - INLET: each slot's inlet sensor (box_stepper's runout_button_callback);
-#   handlers take (slot, eventtime, state).
-# - HUB: the hub sensor (box_extras' b_button_callback); handlers take
-#   (eventtime, state).
-# - BUFFER: the buffer switch (box_autofeed's limit_a_event); handlers take
-#   (eventtime, state).
-# - AUTO_FEED: box_autofeed's auto_start and auto_abort, which only log once
-#   cut.
-# - SLOT_SYNC: each box_stepper's slot_sync, which only logs once cut.
-# A sensor's state is Klipper's button state, 0 with filament.
-INLET, HUB_SENSOR, BUFFER, AUTO_FEED, SLOT_SYNC = (
-    "inlet", "hub", "buffer", "auto_feed", "slot_sync")
-TRIGGERS = (INLET, HUB_SENSOR, BUFFER, AUTO_FEED, SLOT_SYNC)
-MISSING = object()
 
 
 class Takeover:
-    """Designs D1 and D2 at klippy:ready: Valve Oil's handlers take QIDI's
-    Box commands and triggers. A part of vo_box_motion gives a command's
-    handler with command() and a trigger's with cut(), once its own works,
-    and only those are taken, so QIDI's code runs the rest until then.
+    """Design D1 at klippy:ready: the Box commands under QIDI's names. A part
+    of vo_box_motion gives a command's handler with command(). The stock
+    configs have some of them as macros, which Valve Oil's replace.
 
     Klipper shuts down, and the print is lost, on any error but its own
     command error. During a print, and for any resume, the commands end such
@@ -1865,70 +1784,38 @@ class Takeover:
     nozzle off, so the operator can try again or cancel, and a running print's
     load pauses it (issue #903)."""
 
-    def __init__(self, box):
+    def __init__(self, box, config):
         self.box = box
         self.printer = box.printer
         self.gcode = box.gcode
         self.commands = {}
-        self.cuts = {}
-        # Each trigger cut -> where: slots, or the object's name.
-        self.cut_at = {}
+        # The config's own macros, and the ones that rename a command of this
+        # name, which then has to be there as Klipper connects.
+        macros = {section.get_name().split()[1].upper(): section
+                  for section in config.get_prefix_sections("gcode_macro ")}
+        self.macros = {name for name, section in macros.items()
+                       if section.get("rename_existing", None,
+                                      note_valid=False) is None}
 
     def command(self, name, handler, desc=None):
         """Run HANDLER(gcmd) for QIDI's command NAME."""
         if name not in QIDI_COMMANDS:
             raise ValueError("%s is not a QIDI Box command" % (name,))
         self.commands[name] = (handler, desc)
-
-    def cut(self, trigger, handler=None):
-        """Cut QIDI's TRIGGER and run HANDLER for it instead, after any
-        handler given before; AUTO_FEED and SLOT_SYNC take none."""
-        if trigger not in TRIGGERS:
-            raise ValueError("unknown QIDI Box trigger %r" % (trigger,))
-        handlers = self.cuts.setdefault(trigger, [])
-        if handler is not None:
-            handlers.append(handler)
+        if name not in self.macros:
+            self.gcode.register_command(name, handler, desc=desc)
 
     def take_over(self):
         for name, (handler, desc) in sorted(self.commands.items()):
             self.gcode.register_command(name, None)
             self.gcode.register_command(name, self._guarded(name, handler),
                                         desc=desc)
-        for names, guard in ((GUARDED_QIDI_COMMANDS, self._guarded),
-                             (FAILING_QIDI_COMMANDS, self._failing)):
-            for name in names:
-                original = self.gcode.register_command(name, None)
-                if original is not None:
-                    self.gcode.register_command(
-                        name, guard(name, original),
-                        desc=self.gcode.gcode_help.get(name))
-        for trigger in TRIGGERS:
-            if trigger in self.cuts:
-                self.cut_at[trigger] = getattr(self, "_cut_" + trigger)(
-                    self.cuts[trigger])
-        logging.info("vo_box_motion: took %s from QIDI; cut %s",
-                     ", ".join(sorted(self.commands)) or "no commands",
-                     ", ".join("%s (%s)" % (trigger, where)
-                               for trigger, where in sorted(
-                                   self.cut_at.items())) or "no triggers")
-
-    # ------------------------------------------------------------- triggers
-    def _failing(self, name, handler):
-        """HANDLER of command NAME, whose unexpected errors end as a failed
-        command."""
-        def failing(gcmd):
-            try:
-                return handler(gcmd)
-            except self.printer.command_error:
-                raise
-            except Exception as e:
-                if self.printer.is_shutdown():
-                    raise
-                logging.exception("vo_box_motion: QIDI's %s raised an error",
-                                  name)
-                raise gcmd.error("%s failed on an error in QIDI's Box code: "
-                                 "%s." % (name, str(e).rstrip(".")))
-        return failing
+        for name in GUARDED_QIDI_COMMANDS:
+            original = self.gcode.register_command(name, None)
+            if original is not None:
+                self.gcode.register_command(
+                    name, self._guarded(name, original),
+                    desc=self.gcode.gcode_help.get(name))
 
     def _guarded(self, name, handler):
         """HANDLER of command NAME, whose unexpected errors during a print end
@@ -1966,112 +1853,6 @@ class Takeover:
             engine._heater_off()
         raise gcmd.error(cause)
 
-    def _swap_button(self, original, callback, holders=()):
-        """Put CALLBACK where Klipper's buttons, or HOLDERS that keep their
-        callbacks as Klipper's buttons do, call ORIGINAL; how many found."""
-        found = 0
-        buttons = self.printer.lookup_object("buttons", None)
-        for mcu_buttons in list(getattr(buttons, "mcu_buttons", {}).values()) \
-                + list(holders):
-            callbacks = getattr(mcu_buttons, "callbacks", None)
-            if not isinstance(callbacks, list):
-                continue
-            for index, entry in enumerate(callbacks):
-                if len(entry) == 3 and entry[2] == original:
-                    callbacks[index] = (entry[0], entry[1], callback)
-                    found += 1
-        return found
-
-    def _cut_inlet(self, handlers):
-        cut = []
-        for name, obj in sorted(self.printer.lookup_objects("box_stepper")):
-            slot = slot_number(name.split()[-1])
-            original = getattr(obj, "runout_button_callback", None)
-            if slot is None or original is None:
-                continue
-
-            def inlet(eventtime, state, slot=slot, obj=obj):
-                # What QIDI's callback kept: the inlet's state, which its
-                # status publishes as runout_button.
-                _keep(obj, "r_endstop_state", state)
-                for handler in handlers:
-                    handler(slot, eventtime, state)
-            if self._swap_button(original, inlet):
-                cut.append(slot_label(slot))
-        return ", ".join(cut) or "none found"
-
-    def _cut_hub(self, handlers):
-        extras = self.printer.lookup_object("box_extras", None)
-        original = getattr(extras, "b_button_callback", None)
-        if original is None:
-            return "none found"
-
-        def hub(eventtime, state):
-            _keep(extras, "b_endstop_state", state)
-            for handler in handlers:
-                handler(eventtime, state)
-        return "box_extras" if self._swap_button(original, hub) \
-            else "none found"
-
-    def _cut_buffer(self, handlers):
-        found = []
-        autofeed = self.printer.lookup_object("box_autofeed", None)
-        original = getattr(autofeed, "limit_a_event", None)
-        if original is not None:
-            def buffer(eventtime, state):
-                _keep(autofeed, "limit_a_state", state)
-                for handler in handlers:
-                    handler(eventtime, state)
-            # box_autofeed reads the switch through its own button on the Box
-            # MCU, irq_btn, whose callbacks it keeps as Klipper's buttons do
-            # (harness, 2026-12-21, the Max 4, Plus 5, and Smart 5 builds).
-            if self._swap_button(original, buffer,
-                                 (getattr(autofeed, "irq_btn", None),)):
-                found.append("box_autofeed")
-        # A Q2 box.cfg in QIDI's layout, until the Box monitor writes it
-        # again, has box_extras read the switch instead, with buffer_pin
-        # (harness, 2026-12-21, the Q2's build).
-        extras = self.printer.lookup_object("box_extras", None)
-        original = getattr(extras, "buffer_button_callback", None)
-
-        def extras_buffer(eventtime, state):
-            for handler in handlers:
-                handler(eventtime, state)
-        if original is not None and self._swap_button(original,
-                                                      extras_buffer):
-            found.append("box_extras")
-        return ", ".join(found) or "none found"
-
-    def _cut_auto_feed(self, handlers):
-        autofeed = self.printer.lookup_object("box_autofeed", None)
-        if autofeed is None:
-            return "none found"
-        for name in ("auto_start", "auto_abort"):
-            setattr(autofeed, name, _logged("box_autofeed." + name))
-        return "box_autofeed"
-
-    def _cut_slot_sync(self, handlers):
-        cut = []
-        for name, obj in sorted(self.printer.lookup_objects("box_stepper")):
-            if callable(getattr(obj, "slot_sync", None)):
-                obj.slot_sync = _logged("%s.slot_sync" % (name,))
-                cut.append(name.split()[-1])
-        return ", ".join(cut) or "none found"
-
-
-def _keep(obj, name, state):
-    try:
-        setattr(obj, name, state)
-    except (AttributeError, TypeError):
-        logging.exception("vo_box_motion: keeping %s failed", name)
-
-
-def _logged(name):
-    def cut(*args, **kwargs):
-        logging.info("vo_box_motion: QIDI's %s not run (args %r %r)", name,
-                     args, kwargs)
-    return cut
-
 
 # ------------------------------------------------------------------ module
 IDLE_TASK = {
@@ -2100,13 +1881,12 @@ class BoxMotion:
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object("gcode")
-        prepare_qidi_code(config)
         self.settings = MotionSettings(*profile_lengths(config))
         motion_queuing = self.printer.load_object(config, "motion_queuing")
         self.motion = SlotMotion(self.printer, motion_queuing)
-        # The flows (designs D1, D2, and D4), and the parts that run their
+        # The flows (designs D1 and D4), and the parts that run their
         # steps and commands.
-        self.takeover = Takeover(self)
+        self.takeover = Takeover(self, config)
         self.engine = FlowEngine(self)
         # The loaded slot's feed, below; the recorder asks for it.
         self.feed = None
@@ -2116,8 +1896,8 @@ class BoxMotion:
         self.prints = PrintFlows(self)
         self._reported = set()
         self._status_cache = None
-        # vo-actor: Klipper start; takes QIDI's commands, triggers, and
-        # flow-stop endpoint, and moves nothing. The endpoint then ends a
+        # vo-actor: Klipper start; takes QIDI's commands and flow-stop
+        # endpoint, and moves nothing. The endpoint then ends a
         # flow for the operator, with the hotend off only outside a print.
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.gcode.register_command("VO_BOX_MOTION", self.cmd_VO_BOX_MOTION,
@@ -2130,6 +1910,7 @@ class BoxMotion:
         slots = self.motion.hardware.find()
         self.takeover.take_over()
         self.engine.take_stop_endpoint()
+        self.inserts.save_emptied()
         self.engine.count_nozzle_sets()
         self.resume = self.gcode.register_command("RESUME", None)
         if self.resume is not None:

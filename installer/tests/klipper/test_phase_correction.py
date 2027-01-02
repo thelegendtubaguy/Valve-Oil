@@ -601,6 +601,7 @@ class Printer:
             for stepper in (self.x, self.y):
                 axis = stepper.name[-1]
                 driver = self.cl_drivers[stepper.name] = drivers[axis]
+                self.cl.register_driver(self.bus_config, driver.addr, axis)
                 driver.steps = stepper.get_mcu_position
                 self.objects["closed_loop " + axis] = ClosedLoop(self.cl, driver)
                 self.enable_lines[stepper.name].driver = driver
@@ -1377,18 +1378,35 @@ class ClosedLoopTest(unittest.TestCase):
         sent = len(printer.cl.sent)
         self.assertEqual(src.read(), (mcu_pos, driver.angle()))
         self.assertEqual(len(printer.cl_frames(sent)), 12)
+        # As one did in every pair of five.
+        driver.flicker = 20
+        self.assertEqual(src.read(), (mcu_pos, driver.angle()))
         # An angle between the steps the driver can take is never taken.
         driver.off_grid = 4
         sent = len(printer.cl.sent)
         with self.assertRaisesRegex(phase_correction.DriverError, "fell between steps"):
             src.read()
-        self.assertEqual(len(printer.cl_frames(sent)), 20)
+        self.assertEqual(len(printer.cl_frames(sent)), 80)
         driver.off_grid = 0
         # No reply fails the read rather than guessing.
         driver.unanswered = {0x39}
         with self.assertRaisesRegex(phase_correction.DriverError,
                                     "stepper_x's closed-loop driver didn't answer FA 01 39"):
             src.read()
+
+    def test_the_encoder_has_where_a_motor_that_slipped_stands(self) -> None:
+        """The position error grows by 1024 for each cycle a motor loses to the frame as it homes."""
+        printer = Printer(closed_loop=True)
+        driver, src = printer.cl_drivers["stepper_x"], source(printer)
+        before = src.read_place()
+        self.assertEqual(before[1] % 1024, driver.angle())
+        for driver.lost in (1, 3, -2):
+            self.assertEqual(src.read_place(), before)
+        driver.encoder += 7 * 16384
+        self.assertEqual(src.read_place(), before)
+        # A cycle further on is another place, and the same angle
+        driver.encoder -= 1024 * 16 // 50
+        self.assertNotEqual(src.read_place()[1] // 1024, before[1] // 1024)
 
     def test_max4_drivers_are_checked(self) -> None:
         printer = Printer(closed_loop=True)

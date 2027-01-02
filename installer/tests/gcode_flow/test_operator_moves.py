@@ -367,17 +367,18 @@ class OperatorMoveTests(checks.FlowTestCase):
                                      [move.end[:3] for move in alone.toolhead.moves])
 
     def test_the_probe_test_reads_the_load_cell_and_moves_nothing(self):
-        """VO_TEST_PROBE reads QIDI's WEIGHTING_DEBUG_QUERY 36 times on an idle, cold printer, keeps the readings out
-        of the console, and neither moves nor heats. With nobody pressing the nozzle it can't tell."""
+        """VO_TEST_PROBE reads the load cell 36 times on an idle, cold printer, and neither moves nor heats. With
+        nobody pressing the nozzle it can't tell."""
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 printer = FlowPrinter(printer_id, box=BoxSetup())
                 printer.idle()
                 printer.responses.lines.clear()
+                queries = printer.vendor.hardware.load_cell.queries
                 printer.operator("VO_TEST_PROBE CONFIRM=1")
                 checks.assert_no_errors(self, printer)
                 self.assertEqual(printer.toolhead.moves, [])
-                self.assertFalse([line for line in printer.responses.lines if "传感器数据" in line])
+                self.assertEqual(printer.vendor.hardware.load_cell.queries - queries, 36)
                 self.assertEqual(printer.status("vo_probe_test")["result"], "INCONCLUSIVE")
                 self.assertIn("No pressure change clearly above baseline noise was detected.",
                               "\n".join(printer.responses.lines))

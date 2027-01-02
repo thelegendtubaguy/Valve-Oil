@@ -8,7 +8,7 @@ flow, the external spool, and the Box configuration Valve Oil writes.
 ## Requirements
 
 ### Requirement: Non-owning QIDI Box reconciliation
-The installer SHALL keep an available QIDI Box usable without claiming ownership of vendor saved variables or silently replacing existing non-empty tool mappings. Box availability SHALL be recognized for every supported firmware's Box transport, including the legacy USB Box configuration and the RS-485 Box stack.
+The installer SHALL keep an available QIDI Box usable without claiming ownership of vendor saved variables or silently replacing existing non-empty tool mappings. Only a USB Box in `box.cfg` SHALL count as an available Box.
 
 #### Scenario: Optional Box state is reconciled conservatively
 - **WHEN** the Box stack is available
@@ -16,10 +16,10 @@ The installer SHALL keep an available QIDI Box usable without claiming ownership
 - **AND** missing active mappings are created as identity mappings
 - **AND** existing non-empty mappings are left as they are, and no run asks about them
 
-#### Scenario: Box availability is transport-independent
-- **WHEN** a QIDI Box is attached through either the legacy USB configuration or the RS-485 Box stack
+#### Scenario: Only a USB Box is available
+- **WHEN** `box.cfg` sets up a USB Box
 - **THEN** Box enablement and tool-mapping reconciliation treat the Box as available
-- **AND** a printer with no attached Box is not treated as Box-capable solely because firmware always loads Box controller objects
+- **AND** a printer with no USB Box is not treated as Box-capable because QIDI's software loads its Box controller or counts an RS-485 Box
 
 #### Scenario: Automatic reconciliation preserves vendor state
 - **WHEN** noninteractive install or update observes Box topology while the printer is idle
@@ -30,12 +30,12 @@ The installer SHALL keep an available QIDI Box usable without claiming ownership
 - **AND** saved-variable changes are excluded from installer ownership and uninstall
 
 ### Requirement: Filament and QIDI Box state lifecycle
-Valve Oil's macros SHALL keep external-spool runout policy independent from Box runout handling, retain filament only when the saved preference equals `1` and physical Box state is provable, and normalize tool mappings only at safe lifecycle boundaries. Box-dependent behavior SHALL use one transport-independent Box-availability definition.
+Valve Oil's macros SHALL keep external-spool runout policy independent from Box runout handling, retain filament only when the saved preference equals `1` and physical Box state is provable, and normalize tool mappings only at safe lifecycle boundaries. Box-dependent behavior SHALL use one definition of an available Box, a USB Box in `box.cfg`.
 
-#### Scenario: Box availability is transport-independent
-- **WHEN** a QIDI Box is attached through either the legacy USB configuration or the RS-485 Box stack
+#### Scenario: Only a USB Box takes the Box branches
+- **WHEN** `box.cfg` sets up a USB Box
 - **THEN** Valve Oil start, retention, unload, cleanup, runout, and resume paths take their Box branches
-- **AND** with no attached Box they take their non-Box branches even though firmware always loads Box controller objects
+- **AND** with no USB Box they take their non-Box branches, although QIDI's software always loads its Box controller and may count an RS-485 Box
 
 #### Scenario: External runout pause is independently switchable
 - **WHEN** automatic external-spool pause is disabled
@@ -117,7 +117,7 @@ Valve Oil's macros SHALL keep external-spool runout policy independent from Box 
 - **AND** any client that sets whether to use the Box in the meantime keeps its choice
 
 ### Requirement: Unknown QIDI Box filament IDs do not shut Klipper down
-Valve Oil's Box flows SHALL heat for a load, unload, or swap at the higher of the two filaments' temperatures, as QIDI's flows did, using QIDI PLA Basic (`QFA00`) temperatures for a saved filament ID missing from the filament library, and SHALL refuse an external-spool filament update whose filament and vendor the library does not know, as the vendor does for a Box slot.
+Valve Oil's Box flows SHALL heat for a load, unload, or swap at the higher of the two filaments' temperatures, as QIDI's flows did, using QIDI PLA Basic (`QFA00`) temperatures for a saved filament ID missing from the filament library, and SHALL refuse a slot's or the external spool's filament update (`UPDATE_FILAMENT_INFORMATION`) whose filament and vendor the library does not know.
 
 #### Scenario: A saved filament ID the database doesn't know
 - **WHEN** a Box flow compares the temperatures of a saved filament ID that is missing from the filament library, such as `filament_slot16 = 'None'`
@@ -128,18 +128,95 @@ Valve Oil's Box flows SHALL heat for a load, unload, or swap at the higher of th
 - **WHEN** both compared filament IDs are in the filament library
 - **THEN** the flow heats to the higher of their temperatures
 
-#### Scenario: An unknown external-spool filament is refused
-- **WHEN** the external spool's filament is set to a filament and vendor missing from the filament library
+#### Scenario: An unknown filament is refused
+- **WHEN** a client such as QIDI Studio sets a Box slot or the external spool to a filament and vendor missing from the filament library
 - **THEN** neither its filament nor its color is saved
-- **AND** the console says the external spool filament was not changed and names the filament
+- **AND** the console says the filament was not changed and names the slot and the filament
 
-#### Scenario: Known external-spool filaments and Box slots are unchanged
-- **WHEN** the external spool's filament is set to a known filament, or a Box slot's filament is set
-- **THEN** the vendor update runs unchanged
+#### Scenario: A known filament is saved
+- **WHEN** a client sets a Box slot or the external spool to a filament in the library and a color
+- **THEN** both are saved and every client shows them
 
-#### Scenario: Unrecognized controllers are unchanged
-- **WHEN** QIDI's Box controller lacks the traced external spool adapter
-- **THEN** the external spool's filament update is QIDI's, unchanged
+#### Scenario: An update that can't be read
+- **WHEN** an update leaves out a value, names a slot no Box has, or has a color that isn't hexadecimal digits
+- **THEN** the command fails, nothing is saved, and Klipper keeps running
+
+### Requirement: Box status for clients
+Valve Oil's Klipper SHALL publish the Box's status as `multi_color_controller` with the names, types, and units QIDI's module gives with a USB Box, which Valve Oil UI, the VO screen, Fluidd, QIDI Studio, and other clients read, on every printer and with no Box too. It SHALL make the status from the saved variables, the filament library, and the Box's sensors. Nothing saved, and no failure to make the status, SHALL stop a print or shut Klipper down.
+
+#### Scenario: A slot's filament
+- **WHEN** a slot's saved filament is in the filament library
+- **THEN** the status has its name without the vendor, its vendor, type, colors, and nozzle and Box temperatures
+- **AND** a saved filament the library doesn't know shows as `Unknown` with its ID
+
+#### Scenario: A saved value that isn't what its name says
+- **WHEN** a slot's saved filament or color is unset or isn't text, or the saved Box count isn't a number
+- **THEN** the slot shows QIDI PLA Basic, the color shows as `#FAFAFA`, and the count is 0
+
+#### Scenario: No Box
+- **WHEN** no Box is connected
+- **THEN** the status has every field, with each Box offline and its slots as if nothing was saved for them, and the external spool as it was saved
+
+#### Scenario: Slots that hold the same filament
+- **WHEN** two or more slots have filament at their inlets, and the same filament and colors
+- **THEN** the status lists them together as slots a runout can continue from
+
+#### Scenario: Nothing the status shows has changed
+- **WHEN** Klipper's status pass reads the status again, and no saved value, library entry, or sensor it shows has changed, with each Box's temperature within 0.1 °C of the one shown
+- **THEN** the pass has nothing of it to compare or send
+
+#### Scenario: The status can't be made
+- **WHEN** making the status fails
+- **THEN** clients keep the last one, `klippy.log` has the error once, and a print goes on
+- **AND** when it can't be made since Klipper started, clients see no Box and the console says why
+
+### Requirement: QIDI's Box commands without QIDI's modules
+Valve Oil's Klipper SHALL run the commands that slicers, QIDI Studio, Fluidd, and QIDI's stock G-code and macros send and QIDI's Box modules had: `BOX_TEMP_SET`, `DISABLE_BOX_HEATER`, `EXTRUSION_AND_FLUSH`, `SET_BOX_TEMP_CONTROL`, `SET_ENABLE_RFID_READ`, `SET_ENABLE_INIT_READ_RFID`, `SET_ENABLE_AUTO_RELOAD`, `UPDATE_FILAMENT_INFORMATION`, `CLEAR_OOZE`, and `CLEAR_FLUSH`, with the flow, tag, and drying commands that other requirements cover. Each SHALL do what QIDI's did.
+
+#### Scenario: A print sliced in QIDI Studio heats its Boxes
+- **WHEN** a print's G-code has `BOX_TEMP_SET VT0=45` with Use QIDI Box on, and `DISABLE_BOX_HEATER` at its end
+- **THEN** the Box that holds tool 0's slot heats to 45 °C or to the lowest Box temperature of the filaments in it, and turns off at the end
+- **AND** it doesn't heat when one of those filaments stands no heat, such as PLA
+- **AND** a tool with no slot, or a temperature that isn't a whole number, only says so on the console, and the print goes on
+
+#### Scenario: A print that went on from the external spool fails
+- **WHEN** a print's `BOX_TEMP_SET` heated a Box, the print went on from the external spool, which turns Use QIDI Box off, and it ends with an error
+- **THEN** the Box turns off, where QIDI's module left it on
+
+#### Scenario: A flush before a print
+- **WHEN** QIDI's stock start G-code sends `EXTRUSION_AND_FLUSH` with the hotend's temperature
+- **THEN** the nozzle flushes at the higher of that and the top of the last loaded filament's nozzle range
+
+#### Scenario: The nozzle wipe of QIDI's stock G-code
+- **WHEN** QIDI's stock G-code or macros send `CLEAR_OOZE` or `CLEAR_FLUSH` with a USB Box connected
+- **THEN** the toolhead makes the wipe's moves, and without a USB Box it makes none, as on stock
+
+#### Scenario: A command in a print without a value it needs
+- **WHEN** a print file sends one of the settings, Box temperature, or flush commands without its value
+- **THEN** the console says what it needs, and the print goes on
+
+#### Scenario: QIDI's commands that nothing sends
+- **WHEN** the console gets `DIS_STEP`, `SLOT_PROMPT_MOVE`, `INIT_MAPPING_VALUE`, `CLEAR_RUNOUT_NUM`, `RFID_READ_BOX1`, `RUN_STEPPER`, `MCB_CONFIG`, `MCB_QUERY`, `MCB_AUTO_START`, `MCB_AUTO_ABORT`, `SET_LIMIT_A`, `INIT_BUFFER_STATE`, or `SET_INIT_ROTATION_DISTANCE`, which no stock macro, slicer, or client sends
+- **THEN** it says the command is unknown, and nothing moves
+
+### Requirement: The Box's slots, sensors, and lights
+Valve Oil's Klipper SHALL set up each USB Box from the `[box_config]`, `[box_extras]`, and `[box_autofeed]` sections QIDI writes, in every form QIDI writes them, with QIDI's object and sensor names, and SHALL drive the same pins. No setting in them SHALL let a Box heat above 65 °C. A slot's lights SHALL show its saved state as QIDI's did.
+
+#### Scenario: One to four Boxes
+- **WHEN** Klipper starts with one to four USB Boxes connected, on any printer
+- **THEN** `box_stepper slot<n>` gives each slot's inlet sensor and `box_extras` the hub sensor and each slot's filament, as QIDI's modules did
+
+#### Scenario: A slot's lights
+- **WHEN** a slot is empty, ready, moving or loaded, failed, or ran out
+- **THEN** its white light blinks, is steady, or breathes, or its red light is steady or breathes, in that order
+
+#### Scenario: A Box without the feed
+- **WHEN** a connected Box's firmware has no feed, or `box.cfg` sets none up
+- **THEN** Klipper starts, and that Box's slots don't load
+
+#### Scenario: Klipper stops
+- **WHEN** Klipper shuts down or restarts, or a Box's connection is lost, at any point of a Box move
+- **THEN** no slot's motor stays on or geared to the extruder, and no Box feeds a slot
 
 ### Requirement: Filament cut with the nozzle cold
 Valve Oil's configuration SHALL provide a console command that cuts the filament at the toolhead with Valve Oil's cutter sequence at any nozzle temperature, without changing the heater, and SHALL refuse it while a print is running or paused or a Box flow is running or paused. While the cut runs, Klipper's cold-extrusion check SHALL let extruder retracts through and SHALL still refuse extrusion below `min_extrude_temp`; outside the cut the check SHALL be unchanged.

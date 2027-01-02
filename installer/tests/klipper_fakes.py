@@ -6,8 +6,10 @@ from __future__ import annotations
 import contextlib
 import importlib.abc
 import importlib.util
+import os
 import sys
 import types
+import unittest
 
 from installer.tests.helpers import REPO_ROOT, load_source
 
@@ -45,7 +47,24 @@ def load_extra(name: str, module_name: str | None = None, *, stand_ins: dict | N
     if (module_name or "").startswith("extras.") and "extras" not in {*stand_ins, *sys.modules}:
         stand_ins["extras"] = types.ModuleType("extras")
         stand_ins["extras"].__path__ = []
+    if name == "box_motion_feed":
+        package = (module_name or "vo_extras.").rpartition(".")[0]
+        stand_ins.setdefault(f"{package}.box_autofeed", load_box_autofeed())
+    elif name == "box_motion":
+        stand_ins.setdefault("vo_klippy", load_box_autofeed().vo_klippy)
     return load_source(module_name or f"vo_extras.vo_{name}", EXTRAS_ROOT / f"{name}.py", stand_ins=stand_ins)
+
+
+needs_library = unittest.skipUnless(os.environ.get("VO_KLIPPY_LIB"),
+                                    "needs VO_KLIPPY_LIB naming a host build of vo_klippy and cffi")
+
+
+def load_box_autofeed():
+    """Valve Oil's Klipper tree's extras/box_autofeed.py, with the library VO_KLIPPY_LIB names, or as on a Klipper
+    without vo_klippy.so."""
+    vo_klippy = load_vo_klippy("vo_test_box_autofeed_vo_klippy") if os.environ.get("VO_KLIPPY_LIB") \
+        else vo_klippy_without_library("vo_test_box_autofeed_vo_klippy")
+    return load_source("vo_test_box_autofeed", KLIPPY / "extras/box_autofeed.py", stand_ins={"vo_klippy": vo_klippy})
 
 
 def load_heaters(package: str):

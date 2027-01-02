@@ -447,6 +447,7 @@ pub fn bundle(status: &Value, browser: &Browser) -> io::Result<File> {
     let mut details = vec![printer_details(status, firmware_manifest().as_ref())];
     details.extend(driver_fault_lines(status));
     details.extend(toolhead_supply_line());
+    details.extend(super::rs485::line());
     archive.add_bytes("printer-details.txt", (details.join("\n") + "\n").as_bytes())?;
     archive.add_bytes(
         "valve-oil-status.json",

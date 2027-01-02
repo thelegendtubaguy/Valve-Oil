@@ -368,7 +368,7 @@ Ordered invariants:
 - `{% if retry_unloaded %}`
 - `{% if not ask_source and not ask_slots and not retry_unloaded %}`
 - `{% if no_box %}`
-- `M118 No QIDI Box is attached, so Use QIDI Box is now off and T{tool} prints from the external spool`
+- `M118 No USB QIDI Box is attached, so Use QIDI Box is now off and T{tool} prints from the external spool`
 - `_VO_SAVE_VARIABLE_BASE VARIABLE=enable_box VALUE=0`
 - `_VO_SAVE_VARIABLE_BASE VARIABLE=vo_box_off_for_external_tool VALUE=0`
 - `{% elif use_external %}`
@@ -915,7 +915,7 @@ Forbidden patterns:
 
 Condition: `nozzle at the rear wiper after a Valve Oil wipe`
 
-Source: `installer/klipper/printers/max4/nozzle_motion.cfg:73-81`
+Source: `installer/klipper/printers/max4/nozzle_motion.cfg:73-85`
 
 Direct visible macro calls in branch slice:
 

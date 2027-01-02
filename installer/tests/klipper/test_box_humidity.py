@@ -90,7 +90,7 @@ class Config:
 
 def info(index, kind, name="Generic Filament"):
     vendor, _, filament = name.partition(" ")
-    return {"index": index, "filament_id": "QFX%02d" % index, "filament_str": filament, "vendor_str": vendor,
+    return {"filament_id": "QFX%02d" % index, "filament_str": filament, "vendor_str": vendor,
             "filament_type": kind, "box_max_temp": 45}
 
 
@@ -103,10 +103,10 @@ class Box:
                  library=None):
         self.gcode = GCode()
         self.variables = {"box_count": 2, **(variables or {})}
-        boxes = [{"dry_state": 0}, {"dry_state": 0}]
+        spools = {}
         if filament_info:
-            boxes[0]["filament_info"] = [info(i, kind, "Generic " + kind) for i, kind in enumerate(types_box1)]
-            boxes[1]["filament_info"] = [info(i, "PLA", "QIDI PLA Basic") for i in range(4)]
+            spools = {i: info(i, kind, "Generic " + kind) for i, kind in enumerate(types_box1)}
+            spools.update({i: info(i, "PLA", "QIDI PLA Basic") for i in range(4, 8)})
         self.sensors = [Status({"humidity": humidity[0], "temperature": 31.24}),
                         Status({"humidity": humidity[1], "temperature": 29.0})]
         self.print_stats = PrintStats(print_state)
@@ -114,7 +114,8 @@ class Box:
             "gcode": self.gcode,
             "save_variables": types.SimpleNamespace(allVariables=self.variables),
             "print_stats": self.print_stats,
-            "box_extras": Status({"boxes": boxes}),
+            "box_extras": Status({}),
+            "multi_color_controller": types.SimpleNamespace(spools=lambda eventtime: spools),
             "vo_box_heat": Status({"end_times": [1796890000 if on else None for on in drying]}),
             "aht20_f heater_box1": self.sensors[0],
             "aht20_f heater_box2": self.sensors[1],
