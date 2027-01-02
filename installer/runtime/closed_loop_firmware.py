@@ -15,9 +15,9 @@ when this run recorded it as admitted); and nothing stops other traffic on the b
 Moonraker and the touchscreen and talks to Klipper only through its API socket, and `M84` turns the motors off.
 `UPGRADE_MOTOR_V13`, for the other driver family, is never sent.
 
-A transfer run to its end was checked on a Max 4 (both drivers, about 51 s each). What a power cut partway through
-one does to a driver could not be established: the loader the update never overwrites keeps a flag in flash and clears
-it once a transfer completes, which points to a retry being possible, but that is inference.
+A transfer run to its end was checked on a Max 4 (both drivers, about 51 s each). After a power
+cut partway through one, the driver's loader, which the update never overwrites, waits for an image at each power-on,
+since it clears its flag only once it has written a whole one (openspec/observations/qidi-platform.md).
 """
 from __future__ import annotations
 

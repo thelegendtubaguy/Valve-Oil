@@ -3,8 +3,7 @@
 The drivers are `klipper/closed_loop_drivers.py`'s, which answer as their firmware was seen to. The mainboard passes
 what `cl_send` gives it to the bus, and a reply on as `cl_idx_rx`, within about 7 ms when it knows the reply's length and
 after 50 ms of quiet when it doesn't (openspec/observations/qidi-platform.md, measured on a printer). In upgrade mode it
-passes bytes both ways one by one. A driver's loader then takes an image as YMODEM. Nobody has its code, so this one takes what
-QIDI's module sends a real one.
+passes bytes both ways one by one. A driver's loader then takes an image as YMODEM.
 """
 from __future__ import annotations
 

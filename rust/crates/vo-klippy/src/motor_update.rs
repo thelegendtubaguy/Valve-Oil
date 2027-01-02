@@ -2,7 +2,7 @@
 //!
 //! The driver's loader, which an update never writes, takes the image over the bus as YMODEM. The mainboard only passes
 //! the bytes on meanwhile. What goes out, and when, is what QIDI's upgrade_motor.so sends (the motor tests run both on
-//! the same simulated driver), since nobody has the loader's code to tell what else it would take:
+//! the same simulated driver), and what the loader takes:
 //!
 //! - Both drivers are told to be quiet, in the two forms their firmwares know, and this one to start its loader.
 //! - Three seconds later the mainboard goes to 115200 baud and passes bytes on.
@@ -11,6 +11,10 @@
 //!   ACK. One that isn't is sent again after 5 s, three times.
 //! - Ten seconds after the last one the driver is asked for its status every 3 s, for up to a minute. Any answer means
 //!   its firmware runs. Which one is for Klippy to read.
+//!
+//! A driver whose power is cut before the last packet starts its loader again and waits for a whole file, so a transfer
+//! can always be run again (openspec/observations/qidi-platform.md). The loader refuses a packet it has already, so one
+//! whose ACK got lost ends the transfer, and the next one works.
 //!
 //! Klippy does what `vo_mup_next` says, hands over what the mainboard heard, and keeps everyone else off the bus until
 //! it is over. Whatever happens, the mainboard is then back to normal and the drivers may speak again.
