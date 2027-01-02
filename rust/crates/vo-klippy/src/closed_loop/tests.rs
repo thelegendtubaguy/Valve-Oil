@@ -274,3 +274,51 @@ fn every_command_has_its_texts_and_ends_at_the_last() {
         assert!(vo_cld_command_value(count, 0, ptr::null_mut()).is_null());
     }
 }
+
+#[test]
+fn only_valve_oils_firmware_gets_the_homing_end_limit() {
+    for (revision, limits) in [(0, 0), (1, 1)] {
+        let mut memory = Memory::new();
+        assert_eq!(memory.begin(VO_CLD_SET_UP, 0, 0.0, 0.0), 0);
+        // As the driver comes, with another limit
+        let mut held = [0u8; 34];
+        for (at, value) in [(2, 5), (3, 0xdc), (4, 32), (30, 2), (31, 0xbc), (32, 1), (33, 0x90)] {
+            held[at] = value;
+        }
+        let (mut sent, mut answer, mut now) = (Vec::new(), Vec::new(), 0.0);
+        loop {
+            let kind = memory.step(now, &answer);
+            answer.clear();
+            now += 0.02;
+            match kind {
+                VO_CLD_DONE => break,
+                VO_CLD_ASK | VO_CLD_SEND => {
+                    let frame = memory.action.data[..memory.action.len as usize].to_vec();
+                    let (function, data) = (frame[2], &frame[3..frame.len() - 1]);
+                    let said = match function {
+                        0x37 => vec![1],
+                        0x40 => vec![0x91, 10, revision, 15],
+                        0x47 => held.to_vec(),
+                        _ => vec![1],
+                    };
+                    if function == 0x89 {
+                        held[32..].copy_from_slice(data);
+                        sent.push(data.to_vec());
+                    }
+                    answer = reply(function, &said);
+                    memory.hear(&answer);
+                }
+                VO_CLD_PAUSE => now = memory.action.until,
+                _ => assert!(
+                    !text(&memory.action).contains("didn't take"),
+                    "{}",
+                    text(&memory.action)
+                ),
+            }
+        }
+        assert_eq!(sent, vec![vec![0, 180]; limits], "revision {revision}");
+        // SAFETY: set up.
+        let driver = unsafe { driver(memory.driver.as_mut_ptr().cast()) }.expect("a driver");
+        assert_eq!(driver.status().ours, i32::from(revision), "revision {revision}");
+    }
+}

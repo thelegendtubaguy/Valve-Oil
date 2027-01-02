@@ -55,6 +55,8 @@ const FAULT_READS: u32 = 3;
 /// On this firmware a driver keeps its motor off after an overcurrent until it reboots, though it reads idle once the
 /// motor is disabled. Its main loop has stopped, so it's told apart by a detector that never starts.
 const HOLDS_OFF_FIRMWARE: Version = Version(10, 15);
+/// The version Valve Oil's own firmware gives, as it is QIDI's with changes.
+const OUR_FIRMWARE: Version = Version(10, 15);
 /// On these a run current sent without QIDI's zero after it is stored.
 const STORING_FIRMWARE: [Version; 2] = [Version(10, 13), Version(10, 15)];
 const DETECTOR_TIME: f64 = 0.6;
@@ -141,10 +143,11 @@ enum Setting {
     TriggerCurrent,
     TriggerTime,
     TriggerSpeed,
+    LagLimit,
 }
 use Setting::*;
 
-const SETTING_COUNT: usize = 8;
+const SETTING_COUNT: usize = 9;
 /// The settings in the order QIDI's module sends them, and each one's function.
 const SETTINGS: [(Setting, u8); 5] = [
     (Trigger, HOMING_TRIGGER),
@@ -161,6 +164,10 @@ const SETTINGS_1_3: [(Setting, u8); 5] = [
     (Microstep, 0xa0),
 ];
 const SETTINGS_REPLY: usize = 38;
+/// Only Valve Oil's firmware for these drivers takes it (firmware/max4-driver): how far behind its steps, in 1024ths of a
+/// step cycle, the homing motor ends a touch. In free travel it gets to 143 at 100 mm/s, and a motor slips from 256 on.
+const LAG_LIMIT: (Setting, u8) = (LagLimit, 0x89);
+const LAG_LIMIT_COUNTS: u32 = 180;
 
 impl Setting {
     /// Where the reply to READ_SETTINGS has it: its first byte, and how many.
@@ -170,6 +177,7 @@ impl Setting {
             Microstep => Some((7, 1)),
             TlrError => Some((11, 1)),
             HomeCurrent => Some((33, 2)),
+            LagLimit => Some((35, 2)),
             _ => None,
         }
     }
@@ -184,6 +192,7 @@ impl Setting {
             TriggerCurrent => "homing current limit",
             TriggerTime => "homing time",
             TriggerSpeed => "homing speed",
+            LagLimit => "homing end limit",
         }
     }
 }
@@ -520,6 +529,8 @@ pub struct Status {
     pub temperature: i32,
     /// Whether the driver has said which faults it stored, whose names `faults` has between commas.
     pub has_faults: i32,
+    /// Whether the firmware is Valve Oil's.
+    pub ours: i32,
     pub faults: [u8; 96],
 }
 
@@ -609,6 +620,8 @@ struct Driver {
     code: Cell<Option<u8>>,
     version: Cell<Option<Version>>,
     hardware: Cell<Option<u8>>,
+    /// Whether the firmware is Valve Oil's.
+    ours: Cell<bool>,
     temperature: Cell<Option<i32>>,
     stored_faults: Cell<Option<[u8; 5]>>,
     missed: Cell<u32>,
@@ -675,6 +688,7 @@ impl Driver {
             Some(Data::of(&two(config.trigger_current))),
             sent(config.trigger_time, Data::of(&two(config.trigger_time))),
             Some(Data::of(&two(config.trigger_speed))),
+            Some(Data::of(&two(LAG_LIMIT_COUNTS))),
         ];
         Driver {
             magic: MAGIC,
@@ -691,6 +705,7 @@ impl Driver {
             code: Cell::new(None),
             version: Cell::new(None),
             hardware: Cell::new(None),
+            ours: Cell::new(false),
             temperature: Cell::new(None),
             stored_faults: Cell::new(None),
             missed: Cell::new(0),
@@ -872,6 +887,7 @@ impl Driver {
         let table = if self.is_1_3() { SETTINGS_1_3 } else { SETTINGS };
         table
             .into_iter()
+            .chain(self.ours.get().then_some(LAG_LIMIT))
             .filter_map(|(setting, function)| Some((setting, function, self.wanted(setting)?)))
     }
 
@@ -1414,8 +1430,8 @@ impl Driver {
                     );
                 }
             }
-            // As QIDI's module reads it. The third byte isn't part of the version
-            (READ_VERSION, [hardware, first, _, second, _]) => {
+            // As QIDI's module reads it. The third byte isn't part of the version, and Valve Oil's firmware has it at 1
+            (READ_VERSION, [hardware, first, ours, second, _]) => {
                 let version = Version(*first, *second);
                 let hardware = if *hardware == 0 { 0x10 } else { *hardware };
                 if (self.version.get(), self.hardware.get()) != (Some(version), Some(hardware)) {
@@ -1432,6 +1448,7 @@ impl Driver {
                 }
                 self.version.set(Some(version));
                 self.hardware.set(Some(hardware));
+                self.ours.set(version == OUR_FIRMWARE && *ours != 0);
                 self.ask_version.set(false);
             }
             (READ_TEMPERATURE, [high, low, _]) => {
@@ -1486,6 +1503,7 @@ impl Driver {
             has_temperature: i32::from(self.temperature.get().is_some()),
             temperature: self.temperature.get().unwrap_or(0),
             has_faults: i32::from(self.stored_faults.get().is_some()),
+            ours: i32::from(self.ours.get()),
             faults: [0; 96],
         };
         if let Some(version) = self.version.get() {
@@ -1519,6 +1537,7 @@ impl fmt::Display for Outcome {
             TlrError,
             RunCurrent,
             Microstep,
+            LagLimit,
         ];
         let mut space = "";
         for setting in all {

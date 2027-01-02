@@ -74,6 +74,7 @@ class ClosedLoop:
             "stepper_name": self.name, "stepper_addr": self.addr,
             "stepper_state": "not ready", "stepper_version": None,
             "stepper_hd_version": None, "version_ok": False,
+            "valve_oil_firmware": False,
             "temperature": None, "stored_faults": None,
             "upgrade_status": self.cl.update.status(self.addr)}
         if self.lib is None:
@@ -104,6 +105,7 @@ class ClosedLoop:
             stepper_version=self._string(said.version) or None,
             stepper_hd_version=self._string(said.hardware) or None,
             version_ok=bool(said.answers),
+            valve_oil_firmware=bool(said.ours),
             temperature=said.temperature if said.has_temperature else None,
             stored_faults=((faults.split(",") if faults else [])
                            if said.has_faults else None))
@@ -324,8 +326,8 @@ class ClosedLoop:
                              self.options)
         self.status = dict(self.status, stepper_state="not ready",
                            stepper_version=None, stepper_hd_version=None,
-                           version_ok=False, temperature=None,
-                           stored_faults=None)
+                           version_ok=False, valve_oil_firmware=False,
+                           temperature=None, stored_faults=None)
         self.reactor.update_timer(self.poll_timer, self.reactor.NEVER)
         self._tell(SAY, "The %s %s." % (self.name.upper(), message))
         self.reactor.register_callback(self._set_up_again)

@@ -408,7 +408,8 @@ class PrintRecord(AgentCase):
         self.wait_saved(file_position="900000", gcode_position="[11.0,21.0,10.6,6.0]", current_layer="53",
                         extruder_target="250", chamber_target="0", vo_skew_factors="[]",
                         vo_line_left="[[12.0,21.0,10.6,0.1]]")
-        self.assertEqual(len(self.moonraker.called("server.database.config.update_batch")), before + 1)
+        # The call is counted after its row is saved.
+        self.assertEqual(len(self.moonraker.wait_for("server.database.config.update_batch", before + 1)), before + 1)
         self.assertEqual(self.moonraker.called("server.database.config.delete"), [])
         # From there it is recorded as any print is.
         self.settled({"vo_print_place": {"file_position": 903100}})

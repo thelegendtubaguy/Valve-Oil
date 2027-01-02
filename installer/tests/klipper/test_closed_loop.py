@@ -126,7 +126,7 @@ class LoadTest(unittest.TestCase):
         self.assertIn("fa 01 51 01 90 00 dd", sent(printer))
 
     def test_the_status_is_whole_before_klipper_connects(self) -> None:
-        recorded = dict(FRAMES["start"]["both_answer"]["status"])
+        recorded = {**FRAMES["start"]["both_answer"]["status"], "valve_oil_firmware": False}
         self.assertEqual(status(load()), {**recorded, "stepper_state": "not ready", "stepper_version": None,
                                           "stepper_hd_version": None, "version_ok": False, "temperature": None,
                                           "stored_faults": None})
@@ -399,6 +399,17 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual((result.outcome, result.flashed, api.restarts), ("flashed", ["x", "y"], 0), said)
         self.assertEqual({status(printer, axis)["stepper_version"] for axis in ADDRS}, {"03.01.10.15"})
         self.assertEqual((len(self.packets), [line for line in said if "didn't finish" in line]), (2 * 117, []))
+
+    def test_valve_oils_firmware_is_told_from_qidis_of_the_same_version(self) -> None:
+        printer = self.printer()
+        x = printer.drivers["x"]
+        boot = x.boot
+        x.boot = lambda after=0.: (setattr(x, "version", bytes((0x91, 0x0a, 0x01, 0x0f))), boot(after))
+        self.assertIs(self.status(printer)["valve_oil_firmware"], False)
+        printer.gcode(self.line()).run(70.)
+        said = self.status(printer)
+        self.assertEqual((said["stepper_version"], said["valve_oil_firmware"]), ("03.01.10.15", True))
+        self.assertIs(self.status(printer, "y")["valve_oil_firmware"], False)
 
     def test_a_driver_is_written_and_set_up_again(self) -> None:
         printer = self.printer()

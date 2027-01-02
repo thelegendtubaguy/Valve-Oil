@@ -14,6 +14,7 @@ import urllib.request
 
 from .board_firmware import board_names, klipper_versions
 from .board_images import installed_printer, load_board_manifest, managed_boards
+from .closed_loop_firmware import restore_driver_firmware
 from .box_firmware import discover_boxes, run_box_firmware, usb_path_for_serial
 from .errors import InstallerError
 from .mainboard_firmware import run_mainboard_firmware
@@ -41,6 +42,8 @@ def restore_board_firmware(*, paths, reporter, input_stream=None, environ=None, 
     managed = managed_boards(paths.bundle_root, printer)
     if not managed:
         return ()
+    restore_driver_firmware(paths=paths, reporter=reporter, printer=printer, run=run, urlopen=urlopen, sleep=sleep,
+                            clock=clock)
     boxes = discover_boxes(paths, resolve_usb=resolve_usb) if "box" in managed else []
     names = board_names(paths, printer, boxes)
     versions = klipper_versions(paths, names, urlopen, boxes)

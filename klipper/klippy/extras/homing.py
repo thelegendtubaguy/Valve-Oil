@@ -16,6 +16,9 @@ VO_TOUCH_MARGIN = 6.
 # middle of the bed it is the rest of the axis.
 VO_PUSHED_BACK = (2., 15.)
 VO_PUSHES = 3
+# Valve Oil: how far an X/Y touch backs off, in mm, before its motors get
+# their run current back.
+VO_BACK_OFF = 1.
 
 # Return a completion that completes when all completions in a list complete
 def multi_complete(printer, completions):
@@ -363,6 +366,21 @@ class Homing:
         arm("xy"[axis],
             lambda: self.gcode.run_script_from_command(script))
 
+    # Valve Oil: put the motors back in working mode after an X/Y touch. They
+    # get their run current one after the other, and against the frame the
+    # first one then pushes the other off its step cycle. So back off first,
+    # while both still have the homing current.
+    def _vo_leave_end(self, homepos_axis, axis, lift_dir, hi, recover_script):
+        away = self._fill_coord(homepos_axis)
+        away[axis] += lift_dir * min(VO_BACK_OFF, hi.retract_dist)
+        self.toolhead.manual_move(away, hi.second_homing_speed)
+        recover = lambda: self.gcode.run_script_from_command(recover_script)
+        guard = self.printer.lookup_object('vo_homing_guard', None)
+        if guard is None:
+            recover()
+        else:
+            guard.leave_homing(recover)
+
     # Valve Oil: one closed-loop X/Y touch. The driver decides when the
     # toolhead reaches the end of the axis; when it misses, vo_homing_guard
     # stops the move once the motor falls behind against the frame. The
@@ -407,7 +425,8 @@ class Homing:
                 self.gcode.respond_raw("!! %s Backing off and homing %s again."
                                        % (stop, "XY"[axis]))
             self.toolhead.set_position(homepos_axis)
-            self.gcode.run_script_from_command(recover_script)
+            self._vo_leave_end(homepos_axis, axis, lift_dir, hi,
+                               recover_script)
             for mcu_endstop1, _ in endstops:
                 mcu_endstop1.home_zero()
             lift = self._fill_coord(homepos_axis)
@@ -426,7 +445,8 @@ class Homing:
             self.printer.send_event("homing:home_rails_begin", self, rails)
             self._vo_arm(script, axis)
         self.toolhead.set_position(homepos_axis)
-        self.gcode.run_script_from_command(recover_script)
+        self._vo_leave_end(homepos_axis, axis, lift_dir, hi,
+                           recover_script)
         for mcu_endstop1, _ in endstops:
             mcu_endstop1.home_zero()
         lift = self._fill_coord(homepos_axis)
@@ -528,6 +548,16 @@ class Homing:
             axis = 2
             script = ""
 
+        # Valve Oil: QIDI's scripts give the drivers time to take each frame.
+        # Where the homing guard waits for their answers, that is 2 s a home
+        # for nothing.
+        guard = self.printer.lookup_object('vo_homing_guard', None)
+        if axis != 2 and guard is not None and guard.confirms_arm():
+            script, recover_script = [
+                "\n".join(line for line in lines.split("\n")
+                          if not line.startswith("G4 "))
+                for lines in (script, recover_script)]
+
         curpos = self.toolhead.get_position()
         homepos_axis = self._fill_coord(curpos)
         homepos_axis[axis] = homepos[axis]
@@ -570,7 +600,8 @@ class Homing:
 
             # 新增：设置为工作模式
             if (axis == 0 or axis == 1): 
-                self.gcode.run_script_from_command(recover_script)
+                self._vo_leave_end(homepos_axis, axis, lift_dir, hi,
+                                   recover_script)
 
             # 中间增加清零
             for mcu_endstop1, _ in endstops:
@@ -610,7 +641,8 @@ class Homing:
 
             # 新增：设置为工作模式
             if (axis == 0 or axis == 1): 
-                self.gcode.run_script_from_command(recover_script)
+                self._vo_leave_end(homepos_axis, axis, lift_dir, hi,
+                                   recover_script)
 
             # 偏差判断
             second_homing_dist = touch_startpos[axis] - epos1[axis]
@@ -650,10 +682,10 @@ class Homing:
             if retry_count >= hi.retries:
                 raise self.printer.command_error("SECOND_HOME: retries over limit[%d], fail" % (hi.retries))
 
-        if (axis == 0 or axis == 1): 
-            self.toolhead.set_position(homepos_axis)
+        # Valve Oil: X and Y stay where they backed off to, which is where
+        # Klipper has them.
         # 正常走回零确定坐标
-        else:
+        if axis == 2:
             hmove.homing_move(homepos_axis, hi.second_homing_speed)
 
     def home_rails(self, rails, forcepos, movepos):

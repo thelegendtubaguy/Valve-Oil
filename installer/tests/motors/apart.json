@@ -13,14 +13,14 @@
  },
  "bus_position_error_reset": {
   "seen": [
-   "steps[1].took: 0.0 -> 0.951",
-   "steps[3].took: 3.89827 -> 4.39827",
-   "steps[4].triggers[0][0]: 27.97012 -> 28.92113",
-   "steps[4].triggers[1][0]: 30.58912 -> 31.54012",
-   "steps[4].triggers[2][0]: 35.37167 -> 36.32255",
-   "steps[4].triggers[3][0]: 37.99115 -> 38.94216"
+   "steps[1].took: 0.0 -> 0.5",
+   "steps[3].took: 3.86999 -> 4.37",
+   "steps[4].triggers[0][0]: 26.70212 -> 27.20213",
+   "steps[4].triggers[1][0]: 29.00615 -> 29.50616",
+   "steps[4].triggers[2][0]: 33.51807 -> 34.01807",
+   "steps[4].triggers[3][0]: 35.8416 -> 36.3416"
   ],
-  "all": "5c60ed3f2e0c580a5e4ea9c78e4d19b9992bf5a771372fc7a24449b9d2c4cace"
+  "all": "253cec03784fd49437e13a9e5a1505be872663b6b97d6b5261554e367a7bd042"
  },
  "bus_answer_with_wrong_checksum": {
   "seen": [],
@@ -42,18 +42,17 @@
    "steps[1].status.closed_loop x.stored_faults: null -> []",
    "steps[1].status.closed_loop y.temperature: null -> 49",
    "steps[1].status.closed_loop y.stored_faults: null -> []",
-   "steps[2].took: 0.0 -> 16.72745",
+   "steps[2].took: 0.0 -> 15.76052",
    "steps[2].error: \"Unhandled exception during run\" -> null",
    "steps[2].klipper: [\"shutdown\", \"Unhandled exception during run\"] -> null",
-   "steps[2].position[0]: \"0.0\" -> \"392.0\"",
-   "steps[2].position[1]: \"0.0\" -> \"-1.0\"",
-   "steps[2].steps[0]: 0 -> 14932",
-   "steps[2].steps[1]: 0 -> 64614",
-   "steps[2].toolhead[0]: 150.0 -> 392.366719",
-   "steps[2].toolhead[1]: 150.0 -> -1.374844",
-   "steps[2].triggers: null -> [[49.14209, 1], [51.76109, 1], [56.55058, 1], [59.17007, 1]]"
+   "steps[2].position[0]: \"0.0\" -> \"391.0\"",
+   "steps[2].steps[0]: 0 -> 14935",
+   "steps[2].steps[1]: 0 -> 64283",
+   "steps[2].toolhead[0]: 150.0 -> 391.367344",
+   "steps[2].toolhead[1]: 150.0 -> -0.357188",
+   "steps[2].triggers: null -> [[48.86909, 1], [51.16511, 1], [55.68408, 1], [58.00055, 1]]"
   ],
-  "all": "09c8bd5928664888db7634971e74a0b62488a45c38cc485498024254f0b11bc8"
+  "all": "6d50ebfc74824d5606ea414219ed746ab54b99be1a92dc284f6a0f9b5841ebfa"
  },
  "bus_answer_of_no_bytes": {
   "seen": [
@@ -63,18 +62,17 @@
    "steps[1].status.closed_loop x.stored_faults: null -> []",
    "steps[1].status.closed_loop y.temperature: null -> 49",
    "steps[1].status.closed_loop y.stored_faults: null -> []",
-   "steps[2].took: 0.0 -> 16.72745",
+   "steps[2].took: 0.0 -> 15.76052",
    "steps[2].error: \"Unhandled exception during run\" -> null",
    "steps[2].klipper: [\"shutdown\", \"Unhandled exception during run\"] -> null",
-   "steps[2].position[0]: \"0.0\" -> \"392.0\"",
-   "steps[2].position[1]: \"0.0\" -> \"-1.0\"",
-   "steps[2].steps[0]: 0 -> 14932",
-   "steps[2].steps[1]: 0 -> 64614",
-   "steps[2].toolhead[0]: 150.0 -> 392.366719",
-   "steps[2].toolhead[1]: 150.0 -> -1.374844",
-   "steps[2].triggers: null -> [[49.14209, 1], [51.76109, 1], [56.55058, 1], [59.17007, 1]]"
+   "steps[2].position[0]: \"0.0\" -> \"391.0\"",
+   "steps[2].steps[0]: 0 -> 14935",
+   "steps[2].steps[1]: 0 -> 64283",
+   "steps[2].toolhead[0]: 150.0 -> 391.367344",
+   "steps[2].toolhead[1]: 150.0 -> -0.357188",
+   "steps[2].triggers: null -> [[48.86909, 1], [51.16511, 1], [55.68408, 1], [58.00055, 1]]"
   ],
-  "all": "22795ee22acc3852fe22a6abd51f340b5793b5210e524a891bb91f130ec9718c"
+  "all": "045d8bf81eadca766692026839a25f8a926dba4155b019a9d725550a952b03a8"
  },
  "bus_answer_too_long": {
   "seen": [],
@@ -106,7 +104,7 @@
  },
  "bus_answer_late": {
   "seen": [],
-  "all": "a26f4db5b5d2e245d66264bd80b6a5f905d9dd8371a7afcf42cbaecbb2410df9"
+  "all": "e4dad37b2de4c29c25f380326db44f01fbf97fc3a3de2379f2eadf7fbbcb8621"
  },
  "bus_noise_at_rest": {
   "seen": [
@@ -119,33 +117,31 @@
    "steps[6].klipper: \"shutdown\" -> \"ready\"",
    "steps[7].klipper: \"shutdown\" -> \"ready\"",
    "steps[8].klipper: \"shutdown\" -> \"ready\"",
-   "steps[9].took: 0.0 -> 16.56797",
+   "steps[9].took: 0.0 -> 15.39157",
    "steps[9].error: \"Unhandled exception during run\" -> null",
    "steps[9].klipper: [\"shutdown\", \"Unhandled exception during run\"] -> null",
-   "steps[9].position[0]: \"0.0\" -> \"392.0\"",
-   "steps[9].position[1]: \"0.0\" -> \"-1.0\"",
-   "steps[9].steps[0]: 0 -> 14934",
-   "steps[9].steps[1]: 0 -> 64608",
-   "steps[9].toolhead[0]: 150.0 -> 392.354531",
-   "steps[9].toolhead[1]: 150.0 -> -1.350469",
-   "steps[9].triggers: null -> [[15.79015, 1], [18.40256, 1], [23.19206, 1], [25.81105, 1]]"
+   "steps[9].position[0]: \"0.0\" -> \"391.0\"",
+   "steps[9].steps[0]: 0 -> 14936",
+   "steps[9].steps[1]: 0 -> 64284",
+   "steps[9].toolhead[0]: 150.0 -> 391.373438",
+   "steps[9].toolhead[1]: 150.0 -> -0.357188",
+   "steps[9].triggers: null -> [[15.41259, 1], [17.59706, 1], [22.11616, 1], [24.43207, 1]]"
   ],
-  "all": "c7caf2566b46e665259afc372b1d294f7735e5d7d40fcaeae6654ddb57b6be77"
+  "all": "3bede4fb96267838c17e287e850951b0eec2a9f98dd3cb817a422be9451344ad"
  },
  "bus_x_silent_from_the_start": {
   "seen": [
    "steps[1].took: 2.30001 -> 2.00101",
    "steps[2].took: 2.301 -> 2.00101",
-   "steps[5].took: 16.7873 -> 16.78681",
-   "steps[5].steps[0]: 14932 -> 14936",
-   "steps[5].steps[1]: 64614 -> 64610",
-   "steps[5].toolhead[1]: -1.374844 -> -1.350469",
-   "steps[5].triggers[0][0]: 88.4826 -> 87.58357",
-   "steps[5].triggers[1][0]: 91.1016 -> 90.20257",
-   "steps[5].triggers[2][0]: 95.8911 -> 94.99206",
-   "steps[5].triggers[3][0]: 98.51058 -> 97.61106"
+   "steps[5].steps[0]: 14936 -> 14937",
+   "steps[5].steps[1]: 64286 -> 64285",
+   "steps[5].toolhead[1]: -0.363281 -> -0.357188",
+   "steps[5].triggers[0][0]: 88.20962 -> 87.31059",
+   "steps[5].triggers[1][0]: 90.50564 -> 89.60661",
+   "steps[5].triggers[2][0]: 95.02461 -> 94.12561",
+   "steps[5].triggers[3][0]: 97.34113 -> 96.44205"
   ],
-  "all": "d29bb754589e19083a450d826550f03f51d5c27f52746922bb5e64d2832cebd8"
+  "all": "ef72df816314b7547e255cd5fc02ceddc68fa1e6b94e1ec33cbfab8491e736d7"
  },
  "bus_both_silent_from_the_start": {
   "seen": [
@@ -155,14 +151,17 @@
  },
  "bus_cut_while_moving": {
   "seen": [
-   "steps[6].took: 2.30001 -> 2.00101",
-   "steps[7].took: 16.63365 -> 16.63266",
-   "steps[7].triggers[0][0]: 86.2181 -> 85.91811",
-   "steps[7].triggers[1][0]: 88.8371 -> 88.53711",
-   "steps[7].triggers[2][0]: 96.21961 -> 95.91961",
-   "steps[7].triggers[3][0]: 98.8391 -> 98.5391"
+   "steps[6].took: 2.30001 -> 2.001",
+   "steps[7].took: 15.68087 -> 15.67988",
+   "steps[7].steps[0]: 14937 -> 14936",
+   "steps[7].steps[1]: 64284 -> 64283",
+   "steps[7].toolhead[0]: 391.376484 -> 391.370391",
+   "steps[7].triggers[0][0]: 84.76608 -> 84.46608",
+   "steps[7].triggers[1][0]: 87.07014 -> 86.77009",
+   "steps[7].triggers[2][0]: 94.18209 -> 93.88209",
+   "steps[7].triggers[3][0]: 96.50505 -> 96.20505"
   ],
-  "all": "5925d63432ad8560fac1a89dd9c4605e8853da8e8789a61eb0249737596b3ad3"
+  "all": "7cf716bf8bc4cf9883f10b0839cf567ff025732772abaa0bd6fd8b5405a914fe"
  },
  "bus_fault_2": {
   "seen": [],
@@ -202,79 +201,55 @@
  },
  "bus_silent_in_a_touch": {
   "seen": [
-   "steps[0].took: 6.60631 -> 6.60657",
-   "steps[0].position[0]: \"29.71421875\" -> \"29.726406250000004\"",
-   "steps[0].steps[0]: 6189 -> 6191",
-   "steps[0].steps[1]: 6189 -> 6191",
-   "steps[0].toolhead[0]: 187.714219 -> 187.726406",
-   "steps[0].triggers[0][0]: 3.04892 -> 3.04918",
-   "steps[1].took: 2.50001 -> 2.20101",
-   "steps[1].position[0]: \"29.71421875\" -> \"29.726406250000004\"",
-   "steps[1].steps[0]: 6189 -> 6191",
-   "steps[1].steps[1]: 6189 -> 6191",
-   "steps[1].toolhead[0]: 187.714219 -> 187.726406"
+   "steps[0].took: 6.34629 -> 6.34655",
+   "steps[0].position[0]: \"30.36625\" -> \"30.378437500000004\"",
+   "steps[0].steps[0]: 6296 -> 6298",
+   "steps[0].steps[1]: 6296 -> 6298",
+   "steps[0].toolhead[0]: 188.36625 -> 188.378438",
+   "steps[0].triggers[0][0]: 2.7889 -> 2.78916",
+   "steps[1].took: 2.50001 -> 2.201",
+   "steps[1].position[0]: \"30.36625\" -> \"30.378437500000004\"",
+   "steps[1].steps[0]: 6296 -> 6298",
+   "steps[1].steps[1]: 6296 -> 6298",
+   "steps[1].toolhead[0]: 188.36625 -> 188.378438"
   ],
-  "all": "7f4d00c46b475c263a052b86b2daab7f3528a3db92810227509c0d1fa3ebf79d"
+  "all": "18c0baf24eb95840983c3f0b28b58a6c1bc6a308a46ba89d370d7095b1b6ced2"
  },
  "bus_short_answer_in_a_touch": {
   "seen": [
-   "steps[0].took: 1.85433 -> 9.31845",
+   "steps[0].took: 1.58123 -> 8.92513",
    "steps[0].error: \"Homing failed due to printer shutdown\" -> null",
    "steps[0].klipper: [\"shutdown\", \"Unhandled exception during run\"] -> null",
-   "steps[0].position[0]: \"4.607968750000001\" -> \"392.0\"",
-   "steps[0].steps[0]: 2069 -> 39773",
-   "steps[0].steps[1]: 2069 -> 39773",
-   "steps[0].toolhead[0]: 162.607969 -> 392.366719",
-   "steps[0].triggers: [[2.54727, 2]] -> [[7.14211, 1], [9.76107, 1]]",
-   "steps[1].took: 0.0 -> 7.40849",
+   "steps[0].position[0]: \"4.607968750000001\" -> \"391.0\"",
+   "steps[0].steps[0]: 2069 -> 39611",
+   "steps[0].steps[1]: 2069 -> 39611",
+   "steps[0].toolhead[0]: 162.607969 -> 391.379531",
+   "steps[0].triggers: [[2.27417, 2]] -> [[6.86913, 1], [9.16515, 1]]",
+   "steps[1].took: 0.0 -> 6.83544",
    "steps[1].error: \"Unhandled exception during run\" -> null",
    "steps[1].klipper: [\"shutdown\", \"Unhandled exception during run\"] -> null",
-   "steps[1].position[0]: \"4.607968750000001\" -> \"392.0\"",
-   "steps[1].position[1]: \"0.0\" -> \"-1.0\"",
-   "steps[1].steps[0]: 2069 -> 14936",
-   "steps[1].steps[1]: 2069 -> 64610",
-   "steps[1].toolhead[0]: 162.607969 -> 392.366719",
-   "steps[1].toolhead[1]: 150.0 -> -1.350469",
-   "steps[1].triggers: null -> [[14.55056, 1], [17.16956, 1]]"
+   "steps[1].position[0]: \"4.607968750000001\" -> \"391.0\"",
+   "steps[1].steps[0]: 2069 -> 14937",
+   "steps[1].steps[1]: 2069 -> 64285",
+   "steps[1].toolhead[0]: 162.607969 -> 391.379531",
+   "steps[1].toolhead[1]: 150.0 -> -0.357188",
+   "steps[1].triggers: null -> [[13.6841, 1], [16.00059, 1]]"
   ],
-  "all": "6c49d88a07c22fff8ed0136987e0965f3709989c9a4cdb67239ec338d1b09ec1"
- },
- "bus_emergency_stop_in_a_touch": {
-  "seen": [
-   "steps[0].position[0]: \"4.711562500000001\" -> \"4.723750000000001\"",
-   "steps[0].steps[0]: 2086 -> 2088",
-   "steps[0].steps[1]: 2086 -> 2088",
-   "steps[0].toolhead[0]: 162.711563 -> 162.72375"
-  ],
-  "all": "dec5fd1e13259d85b7ba02ffb97792e85224e69cb030a6ca394ed2552d4e5844"
- },
- "bus_firmware_restart": {
-  "seen": [
-   "steps[3].took: 8.85238 -> 8.85257",
-   "steps[3].steps[0]: -1 -> 0",
-   "steps[3].steps[1]: 1 -> 2",
-   "steps[3].toolhead[0]: 392.366719 -> 392.372813",
-   "steps[3].triggers[0][0]: 25.73053 -> 25.73077",
-   "steps[3].triggers[1][0]: 28.34953 -> 28.34973",
-   "steps[3].triggers[2][0]: 30.11201 -> 30.11221",
-   "steps[3].triggers[3][0]: 32.73101 -> 32.73121"
-  ],
-  "all": "2ec17e76c8ea94f419548cdcdedd2f7f6d169a83c2940fff8a194f7cdd5d9ccd"
+  "all": "c31d11924c7e37d6b19076d8d5dcd2a6e624245d56b10c5177bf66ba294080a7"
  },
  "bus_listener_that_fails": {
   "seen": [
-   "steps[0].took: 0.0 -> 16.72709",
+   "steps[0].took: 0.0 -> 15.76055",
    "steps[0].error: \"Unhandled exception during run\" -> null",
    "steps[0].klipper: [\"shutdown\", \"Unhandled exception during run\"] -> null",
-   "steps[0].position[0]: \"0.0\" -> \"392.0\"",
-   "steps[0].position[1]: \"0.0\" -> \"-1.0\"",
-   "steps[0].steps[0]: 0 -> 14935",
-   "steps[0].steps[1]: 0 -> 64611",
-   "steps[0].toolhead[0]: 150.0 -> 392.366719",
-   "steps[0].toolhead[1]: 150.0 -> -1.356562",
-   "steps[0].triggers: null -> [[15.14255, 1], [17.76155, 1], [22.55116, 1], [25.17016, 1]]"
+   "steps[0].position[0]: \"0.0\" -> \"391.0\"",
+   "steps[0].steps[0]: 0 -> 14936",
+   "steps[0].steps[1]: 0 -> 64286",
+   "steps[0].toolhead[0]: 150.0 -> 391.379531",
+   "steps[0].toolhead[1]: 150.0 -> -0.363281",
+   "steps[0].triggers: null -> [[14.86957, 1], [17.16559, 1], [21.68456, 1], [24.00115, 1]]"
   ],
-  "all": "8742fad61dff85883639f9070d2135c10d13ee360b96a8e38f40ad5cea7bef3f"
+  "all": "66940ac67221ae7352c6b16d3997bf5d1b8e8c299cae381488b969117b6797cc"
  },
  "bus_config_no_addr": {
   "seen": [
@@ -306,40 +281,40 @@
  },
  "update_x": {
   "seen": [
-   "steps[1].took: 4.2 -> 5.10355",
+   "steps[1].took: 4.2 -> 4.65255",
    "steps[2].status.closed_loop x.temperature: null -> 49",
    "steps[2].status.closed_loop x.stored_faults: null -> []",
    "steps[3].status.closed_loop x.upgrade_status.percentage: 91.0 -> 89.0",
    "steps[3].status.closed_loop x.temperature: null -> 49",
    "steps[3].status.closed_loop x.stored_faults: null -> []"
   ],
-  "all": "ca6387424dc3d39ee3d188aefb5469bd36cb15d52bb6059ffaecefd38bb62b60"
+  "all": "98e4cf536d363800568278aa6974ddec4c5d2b98f83a523be27d1fe9ad8bebf6"
  },
  "update_y": {
   "seen": [
-   "steps[1].took: 4.2 -> 5.10355",
+   "steps[1].took: 4.2 -> 4.65255",
    "steps[2].status.closed_loop y.temperature: null -> 49",
    "steps[2].status.closed_loop y.stored_faults: null -> []",
    "steps[3].status.closed_loop y.upgrade_status.percentage: 91.0 -> 89.0",
    "steps[3].status.closed_loop y.temperature: null -> 49",
    "steps[3].status.closed_loop y.stored_faults: null -> []"
   ],
-  "all": "5ef815ee74c8583c405f5cef861d357f2f363ecff498e626bef1a8e526ab3af4"
+  "all": "879ab15e8e83b4fd151c14e7517b9fd1cc7f447645e83c95287da8c0cc559bbd"
  },
  "update_loader_that_doesnt_ask": {
   "seen": [
-   "steps[1].took: 4.2 -> 5.10355",
+   "steps[1].took: 4.2 -> 4.65255",
    "steps[2].status.closed_loop x.temperature: null -> 49",
    "steps[2].status.closed_loop x.stored_faults: null -> []",
    "steps[3].status.closed_loop x.upgrade_status.percentage: 70.0 -> 69.0",
    "steps[3].status.closed_loop x.temperature: null -> 49",
    "steps[3].status.closed_loop x.stored_faults: null -> []"
   ],
-  "all": "65c67fae7c22f26b84f1f9f7bedb13840c902485c05b268b7156ef7116d46d62"
+  "all": "a0c36c4d6581af8a6b436fe10912d68e6859a878a9903323f47ce4cfd20c5dfa"
  },
  "update_silent_loader": {
   "seen": [
-   "steps[1].took: 4.2 -> 5.10355",
+   "steps[1].took: 4.2 -> 4.65255",
    "steps[2].status.closed_loop x.temperature: null -> 49",
    "steps[2].status.closed_loop x.stored_faults: null -> []",
    "steps[3].status.closed_loop x.temperature: null -> 49",
@@ -347,11 +322,11 @@
    "steps[5].status.closed_loop x.stepper_version: \"03.01.10.15\" -> null",
    "steps[5].status.closed_loop x.stepper_hd_version: \"9.1\" -> null"
   ],
-  "all": "90915c0045c77bbc813930c8b0611c610e252b6387393f132623d1c51181c7ff"
+  "all": "3288a1d4d55562ff0e7d98a8a8452efb7ac4b78b8549a10761dfd9002a191b6f"
  },
  "update_loader_that_stops": {
   "seen": [
-   "steps[1].took: 4.2 -> 5.10355",
+   "steps[1].took: 4.2 -> 4.65255",
    "steps[2].status.closed_loop x.temperature: null -> 49",
    "steps[2].status.closed_loop x.stored_faults: null -> []",
    "steps[3].status.closed_loop x.upgrade_status.percentage: 43.0 -> 41.0",
@@ -361,33 +336,33 @@
    "steps[5].status.closed_loop x.stepper_hd_version: \"9.1\" -> null",
    "steps[5].status.closed_loop x.upgrade_status.percentage: 43.0 -> 41.0"
   ],
-  "all": "7ac234db19dd381bfbd2630b99328ea6db29fc099e4acb939c68c8021f307078"
+  "all": "da2019ed9d1ddac5f771851d8e342f2b441ed069935b543422045ff47f359017"
  },
  "update_lost_answers": {
   "seen": [
-   "steps[1].took: 4.2 -> 5.10355",
+   "steps[1].took: 4.2 -> 4.65255",
    "steps[2].status.closed_loop x.temperature: null -> 49",
    "steps[2].status.closed_loop x.stored_faults: null -> []",
    "steps[3].status.closed_loop x.upgrade_status.percentage: 21.0 -> 20.0",
    "steps[3].status.closed_loop x.temperature: null -> 49",
    "steps[3].status.closed_loop x.stored_faults: null -> []"
   ],
-  "all": "adc13507819555c97c7602e6e27296f1f14934b7912df02ad49c220f852b8c8d"
+  "all": "997473bea674cff55e1b6522da7a6a96f932459be8205e69b2da6d0f33e0100b"
  },
  "update_refused_packets": {
   "seen": [
-   "steps[1].took: 4.2 -> 5.10355",
+   "steps[1].took: 4.2 -> 4.65255",
    "steps[2].status.closed_loop x.temperature: null -> 49",
    "steps[2].status.closed_loop x.stored_faults: null -> []",
    "steps[3].status.closed_loop x.upgrade_status.percentage: 51.0 -> 50.0",
    "steps[3].status.closed_loop x.temperature: null -> 49",
    "steps[3].status.closed_loop x.stored_faults: null -> []"
   ],
-  "all": "0504e559bfef7cf01d1f293bc5132eef45f91b1f5aee25ea1478b4f39fe994ed"
+  "all": "aac7088fc369f583b6af16441eb4d32cacd76dc8eb927e3a89ba1e3d9e6dbb15"
  },
  "update_driver_that_stays_away": {
   "seen": [
-   "steps[1].took: 4.2 -> 5.10355",
+   "steps[1].took: 4.2 -> 4.65255",
    "steps[2].status.closed_loop x.temperature: null -> 49",
    "steps[2].status.closed_loop x.stored_faults: null -> []",
    "steps[3].status.closed_loop x.upgrade_status.percentage: 91.0 -> 89.0",
@@ -396,7 +371,7 @@
    "steps[5].status.closed_loop x.stepper_version: \"03.01.10.15\" -> null",
    "steps[5].status.closed_loop x.stepper_hd_version: \"9.1\" -> null"
   ],
-  "all": "4c300f26684b698f27a7d506dbf865374f0c8d3d77ca253509699adedb3f04da"
+  "all": "17174ce4c06d2457e165c18811097af32581ff243aa4301c364b7bf788773df4"
  },
  "update_refused": {
   "seen": [
@@ -413,17 +388,17 @@
    "steps[2].error: \"The X motor's driver is getting new firmware, so homing stopped before moving. Home again once the update has finished.\" -> \"A motor driver's firmware is being written. Try again once that is done.\"",
    "steps[3].error: null -> \"A motor driver's firmware is being written. Try again once that is done.\"",
    "steps[4].error: null -> \"A motor driver's firmware is being written. Try again once that is done.\"",
-   "steps[7].took: 16.78656 -> 16.72757",
-   "steps[7].steps[0]: 14934 -> 14933",
-   "steps[7].steps[1]: 64608 -> 64615",
-   "steps[7].toolhead[0]: 392.354531 -> 392.372813",
-   "steps[7].toolhead[1]: -1.350469 -> -1.374844",
-   "steps[7].triggers[0][0]: 91.40308 -> 91.3451",
-   "steps[7].triggers[1][0]: 94.02208 -> 93.96409",
-   "steps[7].triggers[2][0]: 98.81157 -> 98.75359",
-   "steps[7].triggers[3][0]: 101.43057 -> 101.37307"
+   "steps[7].took: 15.8202 -> 15.76055",
+   "steps[7].steps[0]: 14936 -> 14933",
+   "steps[7].steps[1]: 64286 -> 64285",
+   "steps[7].toolhead[0]: 391.379531 -> 391.367344",
+   "steps[7].toolhead[1]: -0.363281 -> -0.369375",
+   "steps[7].triggers[0][0]: 91.1301 -> 91.07162",
+   "steps[7].triggers[1][0]: 93.4266 -> 93.36813",
+   "steps[7].triggers[2][0]: 97.94558 -> 97.88711",
+   "steps[7].triggers[3][0]: 100.26161 -> 100.20358"
   ],
-  "all": "709c10c3536ab28ea9c69ef05725870a39b325a5c34f7af228ceb41a8e50597b"
+  "all": "f1598283f87642890bd44862ad05795a994e84fa793b21fd1566d439cafaa3bc"
  },
  "stall_home_z": {
   "seen": [
