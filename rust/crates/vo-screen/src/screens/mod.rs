@@ -5,6 +5,7 @@
 //! [`frame::content()`] with the widgets in [`crate::ui::widgets`], the [`Action`]s its controls send, and a case in
 //! [`build`]. The commands an action sends live in [`crate::app`], next to the Moonraker calls VO UI makes for them.
 
+pub mod bed_pid;
 pub mod bed_screws;
 pub mod blank_tag;
 pub mod calibration;
@@ -171,6 +172,8 @@ pub enum Action {
     BedScrews(bed_screws::Act),
     /// A touch on Settings → Calibration → Pressure advance.
     FilamentMeasure(filament_measure::Act),
+    /// A touch on Calibration's Bed PID page.
+    BedPid(bed_pid::Act),
     /// On the hotend choice, and what opens it.
     Hotend(hotend::Act),
     /// Klipper stopped's restarts.

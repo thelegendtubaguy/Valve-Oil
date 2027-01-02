@@ -11,8 +11,8 @@ from dataclasses import replace
 
 from . import earlier_names, filament_library, filaments_service
 from .addons_cli import maybe_update_installed_addons, start_addons_stopped_for_memory, stop_addons_for_memory
-from . import (boot_logo, boot_path, box_config, camera, errors, klipper_cfg, klipper_tree, messages, moonruster, patches,
-               printer_disruption, probe_offset_reset,
+from . import (boot_logo, boot_path, box_config, camera, duplicate_sensors, errors, klipper_cfg, klipper_tree, messages,
+               moonruster, patches, printer_disruption, probe_offset_reset,
                printer_time_zone, progress, safety, shaketune_takeover, touchscreen, vo_screen_service)
 from .auto_update import (
     LOCK_HELD_ENV,
@@ -396,6 +396,9 @@ def _run_install(
             dry_run=True,
         )
         reporter.emit_install_dry_run(plan=plan)
+        for sensor in plan.removed_sensors:
+            reporter.line(messages.DUPLICATE_SENSOR_WOULD_REMOVE.format(
+                section=sensor.section, file=sensor.file, kept=sensor.kept))
         reporter.line("Filament library dry-run:")
         reporter.line(filament_library.dry_run_line(paths.printer_data_root))
         maybe_emit_system_dry_run(
@@ -478,11 +481,13 @@ def build_install_plan(
         ManagedTreeFileRecord(path=path, sha256=sha)
         for path, sha in sorted(source_hashes.items())
     )
+    file_changes, removed_sensors = _build_install_file_changes(
+        paths=paths, manifest=manifest, patch_results=patch_results, detected_firmware=detected_firmware
+    )
     return InstallPlan(
         backup_label=backup_label,
-        file_changes=_build_install_file_changes(
-            paths=paths, manifest=manifest, patch_results=patch_results, detected_firmware=detected_firmware
-        ),
+        file_changes=file_changes,
+        removed_sensors=removed_sensors,
         managed_tree_intent=managed_tree_intent,
         include_line_intents=include_line_intents,
         patch_results=patch_results,
@@ -636,6 +641,9 @@ def _execute_install(
 
         apply_file_change_plan(config_changes, journal=journal)
         _report_probe_offset_reset(paths, config_changes, reporter)
+        for sensor in plan.removed_sensors:
+            reporter.line(messages.DUPLICATE_SENSOR_REMOVED.format(
+                section=sensor.section, file=sensor.file, kept=sensor.kept, backup=backup_zip_path))
         install_counters["patches"][0] = len(active_patches) + len(active_section_patches)
         install_counters["ensure_lines"][0] = len(manifest.install.ensure_lines)
         reporter.emit_install_counters(**_freeze_counters(install_counters))
@@ -1043,7 +1051,12 @@ def _build_install_file_changes(*, paths: RuntimePaths, manifest: Manifest, patc
         if new_text != text:
             file_plan.replace_text(path, new_text)
     _plan_probe_offset_reset(file_plan, paths=paths, manifest=manifest, detected_firmware=detected_firmware)
-    return file_plan.changes()
+    removed_sensors = duplicate_sensors.plan(
+        file_plan, printer_data_root=paths.printer_data_root,
+        managed_tree=paths.printer_data_root / manifest.managed_tree.destination,
+        sources=managed_tree_source_files(paths.installer_root, manifest, detected_firmware).values(),
+    )
+    return file_plan.changes(), removed_sensors
 
 
 def _report_probe_offset_reset(paths: RuntimePaths, config_changes, reporter) -> None:

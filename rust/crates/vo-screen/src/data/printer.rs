@@ -207,6 +207,8 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     // last poll.
     ("vo_box_rfid", &["job", "slot_tags", "blank_tags"]),
     ("vo_load_alert", &["pause"]),
+    // A PID calibration under way, which keeps the screen awake; it changes about twelve times in one.
+    (crate::screens::bed_pid::OBJECT, &["heater", "progress"]),
     // Tune's notice while quiet hours slow the print, not whether they're active between prints.
     (crate::screens::print_flow::tune::QUIET_HOURS, &["slowing", "speed"]),
     // Tune's notice while the print is slowed for Klipper to read it, not the load figures, which change every second.

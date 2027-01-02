@@ -302,9 +302,9 @@ class ControlTest(unittest.TestCase):
         for temp, target in ((25., NAN), (NAN, 200.), (NAN, NAN)):
             given = []
             control = heaters.ControlPID(
-                types.SimpleNamespace(name="extruder", open_5s_limit=False, get_max_power=lambda: 1.,
+                types.SimpleNamespace(name="extruder", printer=printer, open_5s_limit=False, get_max_power=lambda: 1.,
                                       get_smooth_time=lambda: 1., set_pwm=lambda read_time, value: given.append(value)),
-                types.SimpleNamespace(get_printer=lambda: printer, getfloat=lambda name: 20.))
+                20., 20., 20.)
             control.temperature_update(.3, temp, target)
             self.assertEqual(given, [0.])
 

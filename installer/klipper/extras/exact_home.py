@@ -109,6 +109,17 @@ class ExactHome:
         if all(getattr(end, "get_other", lambda: None)() is not None
                for rail in kin.rails[:2] for end, _ in rail.get_endstops()):
             printer.append("first to stall")
+        # The Max 4's drivers end a touch sooner with Valve Oil's firmware, which
+        # leaves a home 0.3 mm from what it was learned from with QIDI's.
+        drivers = [(axis, self.printer.lookup_object("closed_loop " + axis,
+                                                     None)) for axis in "xy"]
+        drivers = {axis: driver.get_status(None) for axis, driver in drivers
+                   if driver is not None}
+        if any(s.get("stepper_version") is None for s in drivers.values()):
+            return
+        ours = [a for a, s in drivers.items() if s.get("valve_oil_firmware")]
+        if ours:
+            printer.append("valve oil drivers " + "".join(ours))
         self._recall(home, printer)
         home.held = print_active(self.printer)
         if lib.vo_exact_home(home):

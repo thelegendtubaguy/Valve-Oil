@@ -63,7 +63,7 @@ class Heater:
         self.next_pwm_time = 0.
         self.last_pwm_value = 0.
         # Setup control algorithm sub-class
-        algos = {'watermark': ControlBangBang, 'pid': ControlPID}
+        algos = {'watermark': ControlBangBang, 'pid': setup_pid}
         self.is_hotend = short_name.startswith('extruder')
         if self.is_hotend:
             algos['mpc'] = setup_mpc
@@ -309,13 +309,13 @@ PID_SETTLE_DELTA = 1.
 PID_SETTLE_SLOPE = .1
 
 class ControlPID:
-    def __init__(self, heater, config):
-        self.printer = config.get_printer()
+    def __init__(self, heater, Kp, Ki, Kd):
+        self.printer = heater.printer
         self.heater = heater
         self.heater_max_power = heater.get_max_power()
-        self.Kp = config.getfloat('pid_Kp') / PID_PARAM_BASE
-        self.Ki = config.getfloat('pid_Ki') / PID_PARAM_BASE
-        self.Kd = config.getfloat('pid_Kd') / PID_PARAM_BASE
+        self.Kp = Kp / PID_PARAM_BASE
+        self.Ki = Ki / PID_PARAM_BASE
+        self.Kd = Kd / PID_PARAM_BASE
         self.min_deriv_time = heater.get_smooth_time()
         self.temp_integ_max = 0.
         if self.Ki:
@@ -373,6 +373,10 @@ class ControlPID:
                 or abs(self.prev_temp_deriv) > PID_SETTLE_SLOPE)
 
 
+def setup_pid(heater, config):
+    return ControlPID(heater, config.getfloat('pid_Kp'),
+                      config.getfloat('pid_Ki'), config.getfloat('pid_Kd'))
+
 def setup_mpc(heater, config):
     # Valve Oil: model predictive control, once MPC_CALIBRATE has measured the
     # hotend. PID runs it when a part of the model is missing.
@@ -382,7 +386,7 @@ def setup_mpc(heater, config):
     pconfig = config.get_printer().lookup_object('configfile')
     pconfig.runtime_warning(
         "The nozzle runs on PID until MPC_CALIBRATE has measured it")
-    return ControlPID(heater, config)
+    return setup_pid(heater, config)
 
 
 ######################################################################

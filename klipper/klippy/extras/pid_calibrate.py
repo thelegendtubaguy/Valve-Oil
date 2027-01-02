@@ -11,6 +11,20 @@ class PIDCalibrate:
         self.printer = config.get_printer()
         self.printer.register_event_handler("klippy:connect",
                                             self._handle_connect)
+        # Valve Oil: what the calibration under way heats and measures, and a
+        # way to stop it, since a command waits for it to end
+        self.heater_name = self.calibrate = None
+        self.printer.lookup_object('webhooks').register_endpoint(
+            "pid_calibrate/stop", self._handle_stop)
+    def get_status(self, eventtime):
+        calibrate = self.calibrate
+        if calibrate is None:
+            return {'heater': None, 'progress': 0.}
+        return {'heater': self.heater_name,
+                'progress': min(1., len(calibrate.peaks) / float(PEAKS))}
+    def _handle_stop(self, web_request):
+        if self.calibrate is not None:
+            self.printer.lookup_object('heaters').abort_waits()
     def _handle_connect(self):
         gcode = self.printer.lookup_object('gcode')
         pheaters = self.printer.lookup_object('heaters')
@@ -30,23 +44,26 @@ class PIDCalibrate:
         self.printer.lookup_object('toolhead').get_last_move_time()
         calibrate = ControlAutoTune(heater, target)
         old_control = heater.set_control(calibrate)
+        self.heater_name, self.calibrate = heater.get_name(), calibrate
         try:
             pheaters.set_temperature(heater, target, True)
-        except self.printer.command_error as e:
+        finally:
+            self.heater_name = self.calibrate = None
             heater.set_control(old_control)
-            raise
-        heater.set_control(old_control)
         if write_file:
             calibrate.write_file('/tmp/heattest.txt')
         if calibrate.check_busy(0., 0., 0.):
-            raise gcmd.error("pid_calibrate interrupted")
+            raise gcmd.error("PID_CALIBRATE stopped")
         # Log and report results
         Kp, Ki, Kd = calibrate.calc_final_pid()
         logging.info("Autotune: final: Kp=%f Ki=%f Kd=%f", Kp, Ki, Kd)
         gcmd.respond_info(
             "PID parameters: pid_Kp=%.3f pid_Ki=%.3f pid_Kd=%.3f\n"
-            "The SAVE_CONFIG command will update the printer config file\n"
-            "with these parameters and restart the printer." % (Kp, Ki, Kd))
+            "The heater runs on them now. SAVE_CONFIG keeps them after a"
+            " restart." % (Kp, Ki, Kd))
+        # Valve Oil: the heater is off here, so its control can change without
+        # a restart
+        heater.set_control(heaters.ControlPID(heater, Kp, Ki, Kd))
         # Store results for SAVE_CONFIG
         cfgname = heater.get_name()
         configfile = self.printer.lookup_object('configfile')
@@ -56,6 +73,8 @@ class PIDCalibrate:
         configfile.set(cfgname, 'pid_Kd', "%.3f" % (Kd,))
 
 TUNE_PID_DELTA = 2.5
+# Temperature peaks measured before it ends
+PEAKS = 12
 
 class ControlAutoTune:
     def __init__(self, heater, target):
@@ -103,7 +122,7 @@ class ControlAutoTune:
                 self.peak = temp
                 self.peak_time = read_time
     def check_busy(self, eventtime, smoothed_temp, target_temp):
-        if self.heating or len(self.peaks) < 12:
+        if self.heating or len(self.peaks) < PEAKS:
             return True
         return False
     # Analysis

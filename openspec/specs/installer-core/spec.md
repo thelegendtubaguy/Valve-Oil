@@ -632,6 +632,14 @@ Valve Oil's configuration SHALL preserve firmware-scoped peripheral ownership, s
 - **AND** the confirmed GD32F425 mainboard uses the datasheet's uncalibrated typical conversion instead of Klipper's incompatible STM32F407 calibration path
 - **AND** the approximate mainboard sensor is observational and uses broad bounds so normal readings do not trigger a machine shutdown
 
+#### Scenario: The operator already has a sensor for one of those chips
+- **WHEN** an install or update finds a `[temperature_sensor]` section of the operator's, in `printer.cfg` or a file it includes, that reads the own chip of a board whose chip one of Valve Oil's sensors on that printer reads, a QIDI Box's included
+- **THEN** it takes that section out before Klipper restarts, since Klipper doesn't start with two sensors on one chip, and leaves the rest of the file as it was
+- **AND** it names the section, its file, Valve Oil's sensor for the same chip, and the config backup that has the section, and a dry run says what it would take out
+- **AND** a section under the name of Valve Oil's sensor stays, as do sensors that read anything else
+- **AND** an install that fails puts the section back
+- **AND** where the file is a link or outside `printer_data`, the install stops before it changes anything and names the section to remove
+
 #### Scenario: Stock integration surfaces remain intact
 - **WHEN** Valve Oil configuration is installed
 - **THEN** stock-named macros required by QIDI software remain available

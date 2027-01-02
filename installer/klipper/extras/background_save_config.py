@@ -24,7 +24,7 @@
 #
 # SAVE_CONFIG RESTART=0, from Kalico (KalicoCrew/kalico#191), saves as
 # SAVE_CONFIG_QD does and doesn't restart Klipper. Values Klipper reads only
-# when it starts, such as PID values and the probe's z_offset, take effect at
+# when it starts, such as the probe's z_offset, take effect at
 # the next restart, and the console says so.
 #
 # QIDI's own SAVE_CONFIG_QD, which QIDI's calibration macros and the
@@ -95,7 +95,7 @@ class BackgroundSaveConfig:
             result = save_without_restart(gcmd)
             gcmd.respond_info(
                 "Saved without restarting. Values Klipper reads only when it"
-                " starts, such as PID values and the probe's z_offset, take"
+                " starts, such as the probe's z_offset, take"
                 " effect at the next restart.")
             return result
         return handler

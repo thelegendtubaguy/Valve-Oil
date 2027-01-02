@@ -151,6 +151,8 @@ pub struct Local {
     pub bed_screws: super::bed_screws::BedScrewsView,
     /// Calibration's Pressure advance page.
     pub filament_measure: super::filament_measure::MeasureView,
+    /// Calibration's Bed PID page.
+    pub bed_pid: super::bed_pid::PidView,
     pub edit: Option<Edit>,
     pub time_zone: Option<TimeZonePage>,
     pub ask: Option<Ask>,
@@ -180,7 +182,10 @@ pub struct Local {
 impl Local {
     /// Settings → Screen's or Printer's rows, Updates, or Calibration's steps show, which scroll when they overflow.
     pub fn scrolling_rows_visible(&self) -> bool {
-        let steps = self.pane == Pane::Calibration && !self.bed_screws.open && !self.filament_measure.open;
+        let steps = self.pane == Pane::Calibration
+            && !self.bed_screws.open
+            && !self.filament_measure.open
+            && !self.bed_pid.open;
         (steps || matches!(self.pane, Pane::Screen | Pane::Printer | Pane::Updates)) && self.pane_visible()
     }
 
@@ -283,6 +288,7 @@ impl Local {
             motion: Default::default(),
             bed_screws: super::bed_screws::from_fixture(&v["bed_screws"]),
             filament_measure: super::filament_measure::from_fixture(&v["filament_measure"]),
+            bed_pid: super::bed_pid::from_fixture(&v["bed_pid"]),
             edit,
             time_zone,
             ask,
@@ -465,6 +471,11 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local, title: Rect) {
     if local.pane == Pane::Calibration && local.bed_screws.open {
         super::bed_screws::title(ui, title);
         super::bed_screws::draw(ui, s, &local.bed_screws);
+        return;
+    }
+    if local.pane == Pane::Calibration && local.bed_pid.open {
+        super::bed_pid::title(ui, title);
+        super::bed_pid::draw(ui, s, &local.bed_pid);
         return;
     }
     if local.pane == Pane::Calibration && local.filament_measure.open {
