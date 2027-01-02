@@ -1,8 +1,8 @@
 """The Max 4's closed-loop X/Y motor drivers during a QIDI firmware update (design D13).
 
-The drivers are updated with QIDI's own Klipper command and image, as QIDI's updater does, while the old Klipper still
-runs and before QIDI's package is installed: `UPGRADE_MOTOR STEPPER=<x|y> FILE=<image>` (QIDI's `upgrade_motor`
-module) silences the bus, tells the driver to enter its loader, switches the mainboard to a passthrough at 115200 baud
+The drivers are updated with the running Klipper's command and QIDI's image, as QIDI's updater does, before QIDI's
+package is installed: `UPGRADE_MOTOR STEPPER=<x|y> FILE=<image>` (Valve Oil's `motor_update`, or QIDI's `upgrade_motor`
+on a printer without Valve Oil's Klipper) silences the bus, tells the driver to enter its loader, switches the mainboard to a passthrough at 115200 baud
 and sends the image with YMODEM, then waits for the driver to answer again. The G-code returns after about 4 s and
 the transfer runs on in Klipper's timers; its progress is `closed_loop <axis>.upgrade_status`.
 

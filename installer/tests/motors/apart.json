@@ -301,11 +301,129 @@
   "all": "9134bf3ddef16d2ec73821b8e0b726eb758c2cebec82010ce140c0be81b756ab"
  },
  "bus_upgrade_commands": {
+  "seen": [],
+  "all": "11acdd32445b657886432abaa0a7a3ad480e91b477548d5e635dd7778fcbe397"
+ },
+ "update_x": {
   "seen": [
-   "steps[0].error: \"Error on 'UPGRADE_MOTOR STEPPER=x': missing FILE\" -> null",
-   "steps[1].error: \"Error on 'UPGRADE_MOTOR STEPPER=y': missing FILE\" -> null"
+   "steps[1].took: 4.2 -> 5.10355",
+   "steps[2].status.closed_loop x.temperature: null -> 49",
+   "steps[2].status.closed_loop x.stored_faults: null -> []",
+   "steps[3].status.closed_loop x.upgrade_status.percentage: 91.0 -> 89.0",
+   "steps[3].status.closed_loop x.temperature: null -> 49",
+   "steps[3].status.closed_loop x.stored_faults: null -> []"
   ],
-  "all": "e1f81acb1e720b353539994a86d97b634a71f36ef773c106afc36db78d8bbd9b"
+  "all": "864c17d574223f1e0560c113432d650b8352cad1bc38c8006b427ce881024e57"
+ },
+ "update_y": {
+  "seen": [
+   "steps[1].took: 4.2 -> 5.10355",
+   "steps[2].status.closed_loop y.temperature: null -> 49",
+   "steps[2].status.closed_loop y.stored_faults: null -> []",
+   "steps[3].status.closed_loop y.upgrade_status.percentage: 91.0 -> 89.0",
+   "steps[3].status.closed_loop y.temperature: null -> 49",
+   "steps[3].status.closed_loop y.stored_faults: null -> []"
+  ],
+  "all": "8f8178645e880cda9c2098d1feecc3914a4e81355bee77dddc1ad72c177adf37"
+ },
+ "update_loader_that_doesnt_ask": {
+  "seen": [
+   "steps[1].took: 4.2 -> 5.10355",
+   "steps[2].status.closed_loop x.temperature: null -> 49",
+   "steps[2].status.closed_loop x.stored_faults: null -> []",
+   "steps[3].status.closed_loop x.upgrade_status.percentage: 70.0 -> 69.0",
+   "steps[3].status.closed_loop x.temperature: null -> 49",
+   "steps[3].status.closed_loop x.stored_faults: null -> []"
+  ],
+  "all": "36bac0c31a93f7391e7101758c33fda7ccd5693ac12ed9482ce2cf42942870c3"
+ },
+ "update_silent_loader": {
+  "seen": [
+   "steps[1].took: 4.2 -> 5.10355",
+   "steps[2].status.closed_loop x.temperature: null -> 49",
+   "steps[2].status.closed_loop x.stored_faults: null -> []",
+   "steps[3].status.closed_loop x.temperature: null -> 49",
+   "steps[3].status.closed_loop x.stored_faults: null -> []",
+   "steps[5].status.closed_loop x.stepper_version: \"03.01.10.15\" -> null",
+   "steps[5].status.closed_loop x.stepper_hd_version: \"9.1\" -> null"
+  ],
+  "all": "90915c0045c77bbc813930c8b0611c610e252b6387393f132623d1c51181c7ff"
+ },
+ "update_loader_that_stops": {
+  "seen": [
+   "steps[1].took: 4.2 -> 5.10355",
+   "steps[2].status.closed_loop x.temperature: null -> 49",
+   "steps[2].status.closed_loop x.stored_faults: null -> []",
+   "steps[3].status.closed_loop x.upgrade_status.percentage: 43.0 -> 41.0",
+   "steps[3].status.closed_loop x.temperature: null -> 49",
+   "steps[3].status.closed_loop x.stored_faults: null -> []",
+   "steps[5].status.closed_loop x.stepper_version: \"03.01.10.15\" -> null",
+   "steps[5].status.closed_loop x.stepper_hd_version: \"9.1\" -> null",
+   "steps[5].status.closed_loop x.upgrade_status.percentage: 43.0 -> 41.0"
+  ],
+  "all": "313e83d76d205bf81b77208b821223df4fc68b71c0203980bd26875b9a82a9bf"
+ },
+ "update_lost_answers": {
+  "seen": [
+   "steps[1].took: 4.2 -> 5.10355",
+   "steps[2].status.closed_loop x.temperature: null -> 49",
+   "steps[2].status.closed_loop x.stored_faults: null -> []",
+   "steps[3].status.closed_loop x.upgrade_status.percentage: 21.0 -> 20.0",
+   "steps[3].status.closed_loop x.temperature: null -> 49",
+   "steps[3].status.closed_loop x.stored_faults: null -> []"
+  ],
+  "all": "1be8c6bc6013d6e36818e0e3d9e24f2eebcd12c2173a4825096b925d34486a50"
+ },
+ "update_refused_packets": {
+  "seen": [
+   "steps[1].took: 4.2 -> 5.10355",
+   "steps[2].status.closed_loop x.temperature: null -> 49",
+   "steps[2].status.closed_loop x.stored_faults: null -> []",
+   "steps[3].status.closed_loop x.upgrade_status.percentage: 51.0 -> 50.0",
+   "steps[3].status.closed_loop x.temperature: null -> 49",
+   "steps[3].status.closed_loop x.stored_faults: null -> []"
+  ],
+  "all": "ba0f1141e31f6c22d76d2338a7b9ddb1bc7bf498f5b0145fbe52899184d6c960"
+ },
+ "update_driver_that_stays_away": {
+  "seen": [
+   "steps[1].took: 4.2 -> 5.10355",
+   "steps[2].status.closed_loop x.temperature: null -> 49",
+   "steps[2].status.closed_loop x.stored_faults: null -> []",
+   "steps[3].status.closed_loop x.upgrade_status.percentage: 91.0 -> 89.0",
+   "steps[3].status.closed_loop x.temperature: null -> 49",
+   "steps[3].status.closed_loop x.stored_faults: null -> []",
+   "steps[5].status.closed_loop x.stepper_version: \"03.01.10.15\" -> null",
+   "steps[5].status.closed_loop x.stepper_hd_version: \"9.1\" -> null"
+  ],
+  "all": "20887d358129f7724ca191cfdb2c35077b39bd6eaf9868f1eb95f0a9f82e1315"
+ },
+ "update_refused": {
+  "seen": [
+   "steps[1].took: 4.201 -> 0.0",
+   "steps[2].packets: 5 -> 0",
+   "steps[3].status.closed_loop x.upgrade_status.percentage: 100.0 -> 0.0",
+   "steps[3].status.closed_loop x.upgrade_status.status: \"success\" -> \"idle\""
+  ],
+  "all": "77ab8f2d18fac549e1fb50972ea3333a801d33d46d75da6c22dc6ab72bf47fbb"
+ },
+ "update_interrupted": {
+  "seen": [
+   "steps[0].took: 4.20001 -> 4.20155",
+   "steps[2].error: \"The X motor's driver is getting new firmware, so homing stopped before moving. Home again once the update has finished.\" -> \"A motor driver's firmware is being written. Try again once that is done.\"",
+   "steps[3].error: null -> \"A motor driver's firmware is being written. Try again once that is done.\"",
+   "steps[4].error: null -> \"A motor driver's firmware is being written. Try again once that is done.\"",
+   "steps[7].took: 16.78656 -> 16.72757",
+   "steps[7].steps[0]: 14934 -> 14933",
+   "steps[7].steps[1]: 64608 -> 64615",
+   "steps[7].toolhead[0]: 392.354531 -> 392.372813",
+   "steps[7].toolhead[1]: -1.350469 -> -1.374844",
+   "steps[7].triggers[0][0]: 91.40308 -> 91.3451",
+   "steps[7].triggers[1][0]: 94.02208 -> 93.96409",
+   "steps[7].triggers[2][0]: 98.81157 -> 98.75359",
+   "steps[7].triggers[3][0]: 101.43057 -> 101.37307"
+  ],
+  "all": "89fbf0191d8e34eb6b16d4b5d926a8702ea6156e139f253009ea545d523117d4"
  },
  "stall_home_z": {
   "seen": [

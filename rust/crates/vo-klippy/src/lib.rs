@@ -9,6 +9,7 @@
 //! `vo_aht20_` functions (`aht20.rs`) read a QIDI Box's temperature and humidity sensor. The `vo_lc_` functions
 //! (`load_cell.rs`) are Klippy's side of the toolhead's load cell, and `vo_zh_next` (`z_home.rs`) decides which touches
 //! of a Z home set Z 0. `vo_exact_home` (`exact_home.rs`) says how far off an X/Y home was.
+//! The `vo_mup_` functions (`motor_update.rs`) write a Max 4 motor driver's firmware.
 //! The `vo_box_` functions make the Box's status (`box_status.rs`), check its commands (`box_command.rs`), say when its slots are fed
 //! (`box_feed.rs`), what its lights show (`box_lights.rs`), and when the nozzle goes off after a load that failed
 //! (`box_heat_left.rs`).
@@ -31,6 +32,7 @@ pub mod closed_loop;
 pub mod exact_home;
 pub mod load_cell;
 pub mod motor_bus;
+pub mod motor_update;
 mod round;
 pub mod stall;
 pub mod sweep;
