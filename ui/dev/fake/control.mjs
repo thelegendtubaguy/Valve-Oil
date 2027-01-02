@@ -50,6 +50,7 @@ export function install(fake) {
       'neopixel RGB': { color_data: Array.from({ length: 25 }, () => [0, 0, 0, 0]) },
       'temperature_sensor Chamber_Thermal_Protection_Sensor': { temperature: 31.4, measured_min_temp: 24.1, measured_max_temp: 47.9 },
       'temperature_sensor Toolhead_MCU': { temperature: 44.2, measured_min_temp: 30.5, measured_max_temp: 51.2 },
+      pid_calibrate: { heater: null, progress: 0 },
       manual_probe: { is_active: false, z_position: null, z_position_lower: null, z_position_upper: null },
       stepper_enable: { steppers: { stepper_x: false, stepper_y: false, stepper_z: false, stepper_z1: false, extruder: false } },
     })
@@ -114,6 +115,14 @@ export function install(fake) {
   let savedAbsolute = true
 
   // Returns true when the line is fully handled here; false passes it on to the core as well.
+  let pidStopped = false
+  fake.handle({
+    'printer.pid_calibrate.stop': () => {
+      pidStopped = true
+      return 'ok'
+    },
+  })
+
   async function handle(line) {
     const [cmd, ...rest] = line.trim().split(/\s+/)
     if (!cmd) return true
@@ -199,10 +208,15 @@ export function install(fake) {
         const obj = p.HEATER === 'extruder' || p.HEATER === 'heater_bed' ? p.HEATER : `heater_generic ${p.HEATER}`
         if (!s[obj]) throw fake.rpcError(`Unknown heater '${p.HEATER}'`)
         set(obj, { target: Number(p.TARGET) })
-        setTimeout(() => {
-          set(obj, { target: 0 })
-          pushConsole(`// PID parameters: pid_Kp=28.512 pid_Ki=3.401 pid_Kd=59.766\n// The SAVE_CONFIG command will update the printer config file\n// with these parameters and restart the printer.`)
-        }, 8000)
+        pidStopped = false
+        for (let peak = 0; peak < 12 && !pidStopped; peak++) {
+          set('pid_calibrate', { heater: obj, progress: peak / 12 })
+          await new Promise((done) => setTimeout(done, 1000))
+        }
+        set('pid_calibrate', { heater: null, progress: 0 })
+        set(obj, { target: 0, ...(obj === 'extruder' && !pidStopped && { mpc: false }) })
+        if (pidStopped) throw fake.rpcError('PID_CALIBRATE stopped')
+        pushConsole('// PID parameters: pid_Kp=28.512 pid_Ki=3.401 pid_Kd=59.766\n// The heater runs on them now. SAVE_CONFIG keeps them after a restart.')
         return true
       }
       case 'MPC_CALIBRATE':

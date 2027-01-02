@@ -72,6 +72,8 @@ The screen stays awake while a step runs, even if you leave the tab. If Klipper 
 
 **Filament**, beside it, measures the loaded filament's [pressure advance](tools.md#pressure-advance) and [max flow](tools.md#max-flow).
 
+**Bed PID** measures how the bed heats and cools, to hold its temperature steadily. See [Bed temperature control](tools.md#bed-temperature-control).
+
 ## Time zone
 
 The VO screen's clock is in the printer's [time zone](settings.md#time-zone). **Settings → About** shows it with the printer's time, and tapping it lists the zones by region, each with its time now. Tapping one sets the printer's zone, and the clock follows. Under it, **Clock** picks the printer's [clock](settings.md#clock), 12-hour or 24-hour, or the one the time zone gives, for the VO screen, Valve Oil UI, and Fluidd.

@@ -448,11 +448,11 @@ The nozzle runs on PID, as QIDI ships it. Model predictive control (MPC) is an a
 
 To switch to MPC, run **Nozzle temperature** in **Tune → Full calibration** in Valve Oil UI or **Settings → Calibration** on the VO screen. It calibrates at 220 °C and saves the result, without restarting Klipper.
 
-For another temperature, such as for filaments you print much hotter, choose **MPC_CALIBRATE** in the nozzle's menu under **Control → Temperatures** in Valve Oil UI, or run `MPC_CALIBRATE HEATER=extruder TARGET=280` with the printer idle and nothing touching the nozzle. It cools a hot nozzle to 80 °C, heats it, and measures it at several part fan speeds, which takes 2 to 5 minutes. The nozzle then runs on MPC, and `SAVE_CONFIG` keeps it that way after a restart.
+For another temperature, such as for filaments you print much hotter, choose **MPC_CALIBRATE** in the nozzle's menu under **Control → Temperatures** in Valve Oil UI, or run `MPC_CALIBRATE HEATER=extruder TARGET=280` with the printer idle and nothing touching the nozzle. It cools a hot nozzle to 80 °C, heats it, and measures it at several part fan speeds, which takes 2 to 5 minutes. The nozzle then runs on MPC. Valve Oil UI saves that by itself. After the command in the console, run `SAVE_CONFIG` to keep it after a restart.
 
 **MPC** shows beside the nozzle's name in Valve Oil UI's temperatures and under **Control → Temperatures** on the VO screen. Calibrate again after changing the hotend, its heater, its silicone sock, or the part fan.
 
-To go back to PID, run `PID_CALIBRATE HEATER=extruder TARGET=200` and then `SAVE_CONFIG`.
+To go back to PID, choose **PID_CALIBRATE** in the nozzle's menu under **Control → Temperatures** in Valve Oil UI, or run `PID_CALIBRATE HEATER=extruder TARGET=200` and then `SAVE_CONFIG`.
 
 If you fitted a heater that gives more or less than about 50 W at 200 °C, set its power in `[extruder]` in `printer.cfg` before calibrating:
 
@@ -460,9 +460,20 @@ If you fitted a heater that gives more or less than about 50 W at 200 °C, set i
 heater_power: 60
 ```
 
+## Bed temperature control
+
+The bed runs on PID with QIDI's values. If its temperature swings, or you changed the bed or its heater, calibrate it.
+
+1. Open **Settings → Calibration → Bed PID** on the VO screen, or choose **PID_CALIBRATE** in the bed's menu under **Control → Temperatures** in Valve Oil UI.
+2. Set the bed temperature you print at most, and choose **Calibrate**.
+
+The bed heats to that temperature and is measured as it warms and cools around it, which takes a few minutes. **Stop** ends it and keeps the values from before. The bed runs on the new values as soon as it finishes, and they are saved without restarting Klipper.
+
+From the console, run `PID_CALIBRATE HEATER=heater_bed TARGET=60` and then `SAVE_CONFIG`.
+
 ## Saving without a restart
 
-`SAVE_CONFIG RESTART=0` saves calibration results to `printer.cfg`, as `SAVE_CONFIG` does, without restarting Klipper. Input shaper, bed mesh, and MPC results are already in use. Values Klipper reads only when it starts, such as PID values from `PID_CALIBRATE`, take effect at the next restart, and the console says so. With nothing to save, it says `Nothing to save.`
+`SAVE_CONFIG RESTART=0` saves calibration results to `printer.cfg`, as `SAVE_CONFIG` does, without restarting Klipper. Input shaper, bed mesh, MPC, and PID results are already in use. Values Klipper reads only when it starts, such as the probe's `z_offset`, take effect at the next restart, and the console says so. With nothing to save, it says `Nothing to save.`
 
 ## Reloading macros
 
