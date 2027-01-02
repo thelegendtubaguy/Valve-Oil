@@ -536,6 +536,16 @@ class Homing:
             axis = 2
             script = ""
 
+        # Valve Oil: QIDI's scripts give the drivers time to take each frame.
+        # Where the homing guard waits for their answers before a touch, that
+        # is 2 s a home for nothing.
+        guard = self.printer.lookup_object('vo_homing_guard', None)
+        if axis != 2 and guard is not None and guard.confirms_arm():
+            script, recover_script = [
+                "\n".join(line for line in lines.split("\n")
+                          if not line.startswith("G4 "))
+                for lines in (script, recover_script)]
+
         curpos = self.toolhead.get_position()
         homepos_axis = self._fill_coord(curpos)
         homepos_axis[axis] = homepos[axis]

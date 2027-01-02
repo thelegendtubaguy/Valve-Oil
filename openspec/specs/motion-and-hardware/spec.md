@@ -397,6 +397,7 @@ On printers with QIDI's closed-loop X/Y drivers, while the X/Y homing guard is o
 #### Scenario: Touch starts once the drivers are armed
 - **WHEN** the guard is on and QIDI's homing arms the drivers for an X or Y touch (`SET_HOMING_STATE` 1 on both X/Y drivers, `SET_HOMING_MODE` 1 on the homing driver)
 - **THEN** the touch starts only after both drivers have acknowledged the homing state and the homing driver has acknowledged the homing mode
+- **AND** QIDI's pauses between the arm and recover frames are left out, which stay while the guard is off
 - **AND** on driver firmware `03.01.10.15`, only after the homing driver reports its end-of-axis detector armed and started since the arm, with no detection since
 - **AND** a homing driver still armed from an earlier touch is disarmed (`SET_HOMING_MODE` 2) before the arm
 - **AND** `klippy.log` gets one line saying the axis was armed and how long the drivers took to reply

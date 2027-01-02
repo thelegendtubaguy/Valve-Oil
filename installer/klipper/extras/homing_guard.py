@@ -545,11 +545,15 @@ class HomingGuard:
                 return ("its detector didn't start (armed %d, starts %d)"
                         % (armed, starts))
 
+    def confirms_arm(self):
+        """Whether arm() waits until the drivers have answered."""
+        return self.cl is not None and self._enabled()
+
     def arm(self, name, run_arm):
         """Runs QIDI's arm script for homing axis name ("x" or "y") through
         run_arm and returns once the drivers have taken it. Raises the
         printer's command error, before anything moves, when they haven't."""
-        if self.cl is None or name not in STEPPERS or not self._enabled():
+        if name not in STEPPERS or not self.confirms_arm():
             run_arm()
             return
         self.arming += 1

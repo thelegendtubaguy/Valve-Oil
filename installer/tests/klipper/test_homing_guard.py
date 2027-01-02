@@ -583,6 +583,10 @@ class Guard:
         self.arms = []
         # The arm (counting from 1) whose drivers don't confirm homing mode.
         self.fail_arm = None
+        self.confirms = True
+
+    def confirms_arm(self):
+        return self.confirms
 
     def arm(self, name, run_arm):
         run_arm()
@@ -777,6 +781,19 @@ class GuardedHomingTest(unittest.TestCase):
                 # It stays there, which is where Klipper has it.
                 self.assertEqual(
                     printer.toolhead.position[HomingMove.axis], off)
+
+    def test_pauses_stay_only_where_nothing_waits_for_the_drivers(self) -> None:
+        def off(printer):
+            printer.guard.confirms = False
+        for label, kwargs, pauses in (("guard on", {}, 0), ("guard off", {"setup": off}, 16), ("no guard", {"guard": False}, 16)):
+            with self.subTest(label):
+                printer = home([150, 20], **kwargs)
+                scripts = [script for script in printer.gcode.scripts if "SET_HOMING" in script]
+                self.assertEqual(len(scripts), 4)
+                self.assertEqual(sum(script.count("G4 P") for script in scripts), pauses)
+                # Every frame still goes out, after the last move.
+                self.assertEqual(sum(script.count("SET_HOMING") for script in scripts), 14)
+                self.assertTrue(all(script.startswith("M400") for script in scripts))
 
     def test_silent_drivers_fail_homing_without_another_touch(self) -> None:
         with self.assertRaisesRegex(CommandError, "because silent"):
