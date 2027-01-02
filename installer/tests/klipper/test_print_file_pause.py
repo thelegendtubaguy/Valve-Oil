@@ -25,6 +25,12 @@ gcode = load_source("vo_test_pause_gcode", KLIPPY / "gcode.py")
 gcode_move = load_source("vo_test_pause_gcode_move", KLIPPY / "extras/gcode_move.py")
 pause_resume = load_source("vo_test_pause_resume", KLIPPY / "extras/pause_resume.py")
 virtual_sdcard = load_source("vo_test_pause_sdcard", KLIPPY / "extras/virtual_sdcard.py")
+_display = types.ModuleType("vo_test_pause_extras.display")
+_display.display = None
+_extras = types.ModuleType("vo_test_pause_extras")
+_extras.__path__ = []
+output_pin = load_source("vo_test_pause_extras.output_pin", KLIPPY / "extras/output_pin.py", stand_ins={
+    "vo_test_pause_extras": _extras, "vo_test_pause_extras.display": _display})
 gcode_arcs = load_source("vo_test_pause_arcs", KLIPPY / "extras/gcode_arcs.py")
 
 
@@ -293,6 +299,25 @@ class Bench:
         """A macro that changes what the next moves do."""
         self.ran.append(gcmd.get_commandline())
         self.gm.speed_factor *= .9
+
+    def add_fan(self):
+        """A fan as SET_PIN and SET_FAN_SPEED set one. Returns its changes, each (when it was sent, print time, value)."""
+        changes = []
+        mcu = types.SimpleNamespace(min_schedule_time=lambda: .1,
+                                    estimated_print_time=self.toolhead.mcu.estimated_print_time)
+        queue = object.__new__(output_pin.GCodeRequestQueue)
+        queue.printer, queue.mcu, queue.toolhead = self.printer, mcu, self.toolhead
+        queue.rqueue, queue.next_min_flush_time = [], 0.
+        queue.motion_queuing = self.toolhead.motion_queuing
+
+        def apply(print_time, value):
+            if changes and changes[-1][2] == value:
+                return "discard", 0.
+            changes.append((self.reactor.now, print_time, value))
+        queue.callback = apply
+        queue.motion_queuing.register_flush_callback(queue._flush_notification)
+        self.gcode.register_command("FAN", lambda gcmd: queue.queue_gcode_request(gcmd.get_float("S")))
+        return changes
 
     # The operator
     def script(self, script, at=0.):
@@ -604,6 +629,44 @@ class PauseTest(unittest.TestCase):
         self.assertGreater(th.print_time - bench.reactor.now, motion_queuing.BGFLUSH_SG_LOW_TIME)
         bench.finish()
         self.assertEqual(th.print_stall, 0)
+
+    def test_an_operators_fan_change_doesnt_wait_for_what_was_read(self) -> None:
+        for seed in range(6):
+            with self.subTest(seed=seed):
+                bench = Bench(print_file(random.Random(seed)), self.LINE_TIME)
+                changes = bench.add_fan()
+                bench.start()
+                bench.reactor.run(bench.reactor.now + 6.)
+                sent = bench.reactor.now
+                bench.script("FAN S=0.4")
+                bench.reactor.run(bench.reactor.now + 15.)
+                self.assertEqual([value for _, _, value in changes], [.4])
+                self.assertLess(changes[0][1], sent + .3)
+                # One that follows a move of its own waits for that move
+                sent = bench.reactor.now
+                bench.script("G91\nG1 Z0.1 F600\nG90\nFAN S=0.7")
+                bench.reactor.run(bench.reactor.now + 15.)
+                self.assertGreater(changes[-1][1], sent + 2.)
+
+    def test_the_files_own_fan_changes_stay_at_their_moves(self) -> None:
+        """With an operator's change among them, each still comes with the move it's before, and the operator's is there
+        again after the ones that were read."""
+        text = "\n".join(line.replace("M106 S", "FAN S=") for line in print_file(random.Random(4), lines=12000).split("\n"))
+        plain, bench = (Bench(text, self.LINE_TIME) for _ in range(2))
+        before, changes = plain.add_fan(), bench.add_fan()
+        plain.start()
+        plain.finish()
+        bench.start()
+        bench.reactor.run(bench.reactor.now + 8.)
+        sent = bench.reactor.now
+        bench.script("FAN S=0.5")
+        bench.finish()
+        files = [(round(print_time, 3), value) for _, print_time, value in changes if value != .5]
+        self.assertGreater(len(before), 3)
+        for _, print_time, value in before:
+            if not sent - 1. < print_time < sent + 6.:
+                self.assertIn((round(print_time, 3), value), files)
+        self.assertLess(min(print_time for _, print_time, value in changes if value == .5), sent + .3)
 
     def change_z_offset(self, seed, changes, bed=False, pause=None):
         """Prints a file with CHANGES to the Z offset, each (s after the last, mm). Returns the bench, the print without

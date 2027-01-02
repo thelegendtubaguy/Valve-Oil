@@ -570,6 +570,12 @@ class PrintFileHold:
         if self._get_key() != self.other_key:
             self._set_barrier()
         self.other_key = None
+    def is_live_change(self):
+        # Whether a command comes from outside the file while its moves run,
+        # with no move of its own before it
+        return (not self.sdcard.cmd_from_sd and self.other_key is not None
+                and (self.moves or self.sdcard.work_timer is not None)
+                and self.other_key[3] is self.toolhead.lookahead.get_last())
     # Pausing
     def _find_stop(self):
         # Slow down all the way from the speed the queued moves end at:
@@ -742,10 +748,8 @@ class PrintFileHold:
         gm = self.gcode_move
         exclude_object = self.exclude_object
         moves = list(self.moves) + toolhead.lookahead.queue
-        if (self.sdcard.cmd_from_sd or toolhead.special_queuing_state
-            or not self.moves
-            or abs(delta) > SHIFT_Z_MAX or self.other_key is None
-            or self.other_key[3] is not toolhead.lookahead.get_last()
+        if (not self.is_live_change() or toolhead.special_queuing_state
+            or not self.moves or abs(delta) > SHIFT_Z_MAX
             or (exclude_object is not None
                 and exclude_object.next_transform is not None
                 and exclude_object.in_excluded_region)):

@@ -63,6 +63,12 @@ class GCodeRequestQueue:
         self.motion_queuing.note_mcu_movequeue_activity(
             print_time, is_step_gen=False)
     def queue_gcode_request(self, value):
+        hold = getattr(self.toolhead, 'print_hold', None)
+        if hold is not None and hold.is_live_change():
+            # Valve Oil: an operator's change doesn't wait for the seconds of
+            # the print that were read already. It's made again after them,
+            # since they can have changes of their own.
+            self.send_async_request(value)
         self.toolhead.register_lookahead_callback(
             (lambda pt: self._queue_request(pt, value)))
     def send_async_request(self, value, print_time=None):

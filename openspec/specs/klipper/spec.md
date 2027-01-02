@@ -429,6 +429,11 @@ While the toolhead moves, Valve Oil's Klipper SHALL send the boards motor steps 
 - **THEN** the toolhead reaches the new height about 2.3 s later, spread over moves it makes anyway, without stopping or changing their speed
 - **AND** a pause and resume right after it keeps the new offset
 
+#### Scenario: Fan, light, or pin change during a print
+- **WHEN** an operator changes a fan, a light, or an output pin while a file prints
+- **THEN** it changes at once, and the file's own changes still come with the moves they're at
+- **AND** it is set to the operator's value again after the changes Klipper had read already
+
 #### Scenario: Speed or flow change during a print
 - **WHEN** the speed or flow of a print is changed
 - **THEN** the change takes effect after the moves already planned, up to 5 s of them
