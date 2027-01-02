@@ -61,6 +61,7 @@
 - The printer now looks for updates every 6 hours, or as often as you chose. A check ran every hour.
 - Moonruster, a Moonraker server written in Rust, now runs in place of QIDI's Moonraker, and uses about a quarter of its memory and less than half of its processor time. QIDI's stays when `moonraker.conf` has something Moonruster can't use, and takes over again if Moonruster doesn't run. `./moonruster.sh off` keeps QIDI's. See [Moonruster](docs/moonruster.md).
 - On the Smart 5, X and Y push against the frame for less time when they home, and no longer snap back from it. QIDI's homing pushes until the motor slips.
+- On the Plus 5, Q2, and Q2C, X and Y homing now stops as soon as either motor is stopped by the frame. Before, only one of the two was watched, and the other could slip against the frame, which put the first of Y's two touches about 0.6 mm off.
 - On the Smart 5, a stall threshold (`ec`) you changed in `[cuc x]` or `[cuc y]` now counts as at least 8 and at most 25. Outside of that, homing stops too early or not at all.
 - The Smart 5's mainboard firmware is now `02.01.01.110-valve-oil.3`. QIDI's sends Klipper a status message many times a second that is meant to go out every 5 seconds, which took processor time. An update flashes it by itself, so keep the printer powered on.
 - The toolhead board's firmware is now `open-valve-oil.8`. Reading the accelerometer, as input shaper calibration does, keeps the board busy about a quarter as long. An update flashes it by itself, so keep the printer powered on.

@@ -635,6 +635,8 @@ class TMCVirtualPinHelper:
         self.printer.register_event_handler("homing:homing_move_end",
                                             self.handle_homing_move_end)
         self.mcu_endstop = ppins.setup_pin('endstop', self.diag_pin)
+        # Valve Oil: read by corexy.py
+        self.mcu_endstop.motor_stall = True
         return self.mcu_endstop
     def _set_field(self, field_name, value):
         self._prev_state[field_name] = self.fields.get_field(field_name)

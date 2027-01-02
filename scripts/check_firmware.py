@@ -4,7 +4,8 @@
 Downloads the release the THR manifest pins, kept between runs in the cache scripts/vo_cache.py names, checks the THR
 image the bundle carries and its transfer safety, checks the Box and mainboard patches against the stock images the
 release holds, and checks each Box image a printer's package carries in place of the stock image (read from that
-package's restore set), and the Smart 5's mainboard image and its transfers. scripts/build_open_thr_firmware.py builds the THR image from source, which needs Docker. Needs
+package's restore set), X and Y homing on the Plus 5's and Q2's stock mainboard images, and the Smart 5's mainboard
+image and its transfers. scripts/build_open_thr_firmware.py builds the THR image from source, which needs Docker. Needs
 firmware/check-requirements.txt.
 """
 from __future__ import annotations
@@ -26,6 +27,8 @@ from scripts.vo_cache import cache_dir  # noqa: E402
 BUILD = REPO_ROOT / "build"
 THR_MANIFEST = REPO_ROOT / "firmware/thr-02.02.01.08.json"
 CACHE = cache_dir("qidi")
+# QD_Q2_MCU_02.01.01.09_20260303.bin, which the Q2C has too
+Q2_MCU = "c31c4c7d0980e73acdd675e6954218ceb473c2ec48499bcbe5c6d4bb78e7f62f"
 
 
 def run(*args: str | Path) -> None:
@@ -106,6 +109,10 @@ def main() -> int:
             carried += ["--carried-image", BUILD / f"carried-{board}-{entry['version']}.bin"]
             carried[-1].write_bytes(packaged_image(entry["sha256"]))
         run(f"scripts/check_{board}_firmware.py", "--stock-image", image, *carried)
+    # The Plus 5's mainboard has the Max 4's image.
+    q2_mcu = BUILD / "stock-q2-mcu.bin"
+    q2_mcu.write_bytes(packaged_image(Q2_MCU))
+    run("scripts/check_xy_homing_firmware.py", "--plus5-image", BUILD / "stock-mcu.bin", "--q2-image", q2_mcu)
 
     smart5 = REPO_ROOT / "firmware/smart5-mcu-valve-oil-v1.json"
     stock_mcu, patched_mcu = BUILD / "stock-smart5-mcu.bin", BUILD / "patched-smart5-mcu.bin"

@@ -59,7 +59,14 @@ class HomingMove:
         self.toolhead = toolhead
         self.stepper_positions = []
     def get_mcu_endstops(self):
-        return [es for es, name in self.endstops]
+        endstops = [es for es, name in self.endstops]
+        # Valve Oil: a second endstop that can end the move (mcu.py), whose
+        # driver has to be set up for it too
+        for es in list(endstops):
+            other = getattr(es, 'get_other', lambda: None)()
+            if other is not None and other not in endstops:
+                endstops.append(other)
+        return endstops
     def _calc_endstop_rate(self, mcu_endstop, movepos, speed):
         startpos = self.toolhead.get_position()
         axes_d = [mp - sp for mp, sp in zip(movepos, startpos)]
