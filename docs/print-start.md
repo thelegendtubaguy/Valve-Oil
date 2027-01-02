@@ -6,13 +6,13 @@ Prints sliced with this project's [start G-code](install.md#slicer-start-g-code)
 
 ## What's faster
 
-- **Homing:** print preparation doesn't home anything twice. On the Max 4, X and Y home faster and back off less, and QIDI's closed-loop homing checks stay in place.
+- **Homing:** X and Y home once. On the Max 4, X and Y home faster and back off less, and QIDI's closed-loop homing checks stay in place.
 - **Leveling and bed mesh:** the moves between probe points run at your printer's top speed and full acceleration instead of QIDI's slower limits. On the Q2 they run at 500 mm/s instead of QIDI's 150 mm/s for Z tilt and 100 mm/s for the bed mesh.
 - **Filament handling:** less fixed waiting around the cutter, chute wipes, and saving settings. The [QIDI Box](qidi-box.md#load-and-unload-speed) loads and unloads faster.
 - **Filament stays loaded** between prints, so the next print with the same slot skips the unload and reload. See [below](#end-of-print-filament).
 - **Filament changes** to a slot that's already loaded skip heating to the filament-change temperature and cooling back down, saving about 25 seconds per change.
 
-The start also cleans the nozzle at the rear chute and scrapes it on the rear of the bed before leveling, homes Z again after leveling on the Max 4 and Plus 5, and draws the front prime line just ahead of your print when there's room, ending in front of the part the print starts on. The prime line's retract is put back right before the print first extrudes, so the first line starts where it should.
+The start also cleans the nozzle at the rear chute and scrapes it on the rear of the bed. Once the nozzle is clean it homes Z again, and once more after leveling, so filament that hung from the nozzle at the first home doesn't leave the height wrong. Then it draws the front prime line just ahead of your print when there's room, ending in front of the part the print starts on. The prime line's retract is put back right before the print first extrudes, so the first line starts where it should.
 
 ### No input shaper calibration
 
@@ -257,7 +257,7 @@ When you stop or cancel a print from Fluidd, the touchscreen, or the console (`C
 
 A cancel never homes. It moves only the axes Klipper has homed. If X and Y aren't homed the toolhead stays where it is, and if Z isn't homed the toolhead goes to the chute at its current height, which can take the nozzle across the top of the print. A print resumed after a power loss counts as homed.
 
-When a print stops on an error, such as a failed probe during print start, the heaters and fans turn off and the bed drops 50 mm, or to the bottom of its travel if that's closer. Nothing else moves, so the toolhead stays over the print. If Z isn't homed the bed stays where it is.
+When a print stops on an error, such as a failed probe during print start, the heaters and fans turn off and the bed drops 50 mm, or to the bottom of its travel if that's closer. Nothing else moves, so the toolhead stays over the print. If Z isn't homed the bed stays where it is. Valve Oil UI and the VO screen show the error that stopped it.
 
 Cancelling from Fluidd or Valve Oil UI while print start meshes the bed ends the mesh within a few seconds. `CANCEL_PRINT` typed in the console still waits for the command running to finish.
 

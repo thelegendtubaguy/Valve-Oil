@@ -64,6 +64,8 @@ class VirtualSD:
         # Work timer
         self.reactor = self.printer.get_reactor()
         self.must_pause_work = self.cmd_from_sd = False
+        # Valve Oil: the error that failed the print, while its cancel runs
+        self.failure = None
         self.next_file_position = 0
         self.work_timer = None
         # Valve Oil: toolhead.py's PrintFileHold, and whether it moved
@@ -230,7 +232,10 @@ class VirtualSD:
             self.current_file.close()
             self.current_file = None
             self.lines = 0
-            self.print_stats.note_cancel()
+            if self.failure is None:
+                self.print_stats.note_cancel()
+            else:
+                self.print_stats.note_error(self.failure)
         # if self.current_zip is not None:
         #     self.current_zip.close()
         #     self.current_zip = None
@@ -629,6 +634,16 @@ class VirtualSD:
         self.next_file_position = pos
     def is_cmd_from_sd(self):
         return self.cmd_from_sd
+    def _run_on_error(self, error_message):
+        # Valve Oil: on_error_gcode cancels the print, and do_cancel then
+        # records this error, not a cancel
+        self.failure = error_message
+        try:
+            self.gcode.run_script(self.on_error_gcode.render())
+        except:
+            logging.exception("virtual_sdcard on_error")
+        finally:
+            self.failure = None
     # Background work timer
     def work_handler(self, eventtime):
         logging.info("Starting SD card print (position %d)", self.file_position)
@@ -669,10 +684,7 @@ class VirtualSD:
         except self.gcode.error as e:
             error_message = "M4050 execution failed: " + str(e)
             logging.error(error_message)
-            try:
-                self.gcode.run_script(self.on_error_gcode.render())
-            except:
-                logging.exception("virtual_sdcard on_error")
+            self._run_on_error(error_message)
             self.work_timer = None
             self.cmd_from_sd = False
             self.print_stats.note_error(error_message)
@@ -714,10 +726,7 @@ class VirtualSD:
                         self.print_hold.finish_line()
                 except self.gcode.error as e:
                     error_message = str(e)
-                    try:
-                        self.gcode.run_script(self.on_error_gcode.render())
-                    except:
-                        logging.exception("virtual_sdcard on_error")
+                    self._run_on_error(error_message)
                     self.cmd_from_sd = False
                     break
                 self.cmd_from_sd = False
@@ -790,10 +799,7 @@ class VirtualSD:
                     hold.end_line(next_file_position)
             except self.gcode.error as e:
                 error_message = str(e)
-                try:
-                    self.gcode.run_script(self.on_error_gcode.render())
-                except:
-                    logging.exception("virtual_sdcard on_error")
+                self._run_on_error(error_message)
                 break
             except:
 

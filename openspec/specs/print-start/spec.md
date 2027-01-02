@@ -198,7 +198,7 @@ Valve Oil's print start SHALL report, while it runs, every stage of that start i
 
 #### Scenario: Printer without leveling
 - **WHEN** a print starts on a Smart 5
-- **THEN** the stages have no leveling or Z home
+- **THEN** the stages have no leveling, and homing Z comes before the bed mesh
 
 #### Scenario: Start that measures the Z offset
 - **WHEN** a print starts with Z offset measurement on
@@ -209,6 +209,17 @@ Valve Oil's print start SHALL report, while it runs, every stage of that start i
 - **WHEN** a print starts with measuring new filaments on and its first filament has something to measure
 - **THEN** measuring the filament is a stage before cleaning the nozzle
 - **AND** a start that measures nothing doesn't list it
+
+### Requirement: Print start homes Z on a clean nozzle
+On every printer and every start path, print start SHALL home Z after the nozzle's last wipe or scrape and before it levels or probes the bed mesh, and again after leveling.
+
+#### Scenario: Filament under the nozzle at the first home
+- **WHEN** filament hanging from the nozzle touches the bed first at the start's first Z home, which leaves Z 0 above the bed
+- **THEN** Z homes again once the nozzle is clean, so leveling and the bed mesh reach the bed and the print starts
+
+#### Scenario: Printer without leveling
+- **WHEN** a print starts on a printer without `[z_tilt]`
+- **THEN** Z homes once between cleaning the nozzle and the bed mesh
 
 ### Requirement: A failed Box load stops print start
 When the Box load at print start fails, print start SHALL stop, pause the print, and turn the nozzle off before it purges, waits for the bed or chamber, levels, or probes.

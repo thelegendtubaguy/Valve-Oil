@@ -108,6 +108,7 @@ Valve Oil's cut, purge, cooldown, cleaning, calibration, and cancel helpers MUST
 - **THEN** heaters, fans, optional Box heat, pause state, and print state are cleaned up before base cancellation
 - **AND** with Z homed in Klipper's toolhead, the bed drops 50 mm, or less where Z's travel ends sooner, and without Z homed, or while a home has given any axis a made-up position it hasn't found yet, it doesn't move
 - **AND** no homing, parking, wiping, or other toolhead motion occurs
+- **AND** a print a failed line of its file stopped is recorded as stopped with an error, with that line's error as the reason in Klipper's print status, so Valve Oil UI and the VO screen show why it stopped
 
 #### Scenario: Operator helpers remain guarded and available
 - **WHEN** Valve Oil macros load

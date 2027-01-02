@@ -189,7 +189,7 @@ Forbidden patterns:
 
 Condition: `keep filament loaded between prints is on, the Box is in use, and filament is at the toolhead`
 
-Source: `installer/klipper/macros/filament.cfg:713-720`
+Source: `installer/klipper/macros/filament.cfg:725-732`
 
 Direct visible macro calls in branch slice:
 
@@ -215,7 +215,7 @@ Forbidden patterns:
 
 Condition: `filament is not kept loaded for the next print`
 
-Source: `installer/klipper/macros/filament.cfg:721-736`
+Source: `installer/klipper/macros/filament.cfg:733-748`
 
 Direct visible macro calls in branch slice:
 
@@ -247,7 +247,7 @@ Forbidden patterns:
 
 Condition: `every print end; tool mappings reset only after a print that ended normally`
 
-Source: `installer/klipper/macros/filament.cfg:792-830`
+Source: `installer/klipper/macros/filament.cfg:804-842`
 
 Direct visible macro calls in branch slice:
 
@@ -285,7 +285,7 @@ Forbidden patterns:
 
 Condition: `after the cooldown starts; each wipe waits for the nozzle to cool to its stage`
 
-Source: `installer/klipper/macros/filament.cfg:843-859`
+Source: `installer/klipper/macros/filament.cfg:855-871`
 
 Direct visible macro calls in branch slice:
 
@@ -318,7 +318,7 @@ Forbidden patterns:
 
 Condition: `older slicer packs' single end-cleanup command`
 
-Source: `installer/klipper/macros/filament.cfg:863-866`
+Source: `installer/klipper/macros/filament.cfg:875-878`
 
 Direct visible macro calls in branch slice:
 
