@@ -370,6 +370,9 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
                 settings::printer::draw(&mut ui, s, view.settings.pane_scroll, view.settings.quiet_hours)
             }
             settings::Pane::Updates => settings::updates::draw(&mut ui, s, view.settings.pane_scroll),
+            settings::Pane::Calibration => {
+                calibration::draw(&mut ui, s, &view.settings.calibration, &view.settings.motion)
+            }
             _ => settings::screen::draw(&mut ui, s, look, &view.settings),
         }
     }

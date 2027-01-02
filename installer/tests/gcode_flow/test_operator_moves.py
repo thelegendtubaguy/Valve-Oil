@@ -14,7 +14,7 @@ PRINTERS = (*FIRMWARE, "q2")
 # Refused while a print runs or is paused: QIDI's touchscreen, Fluidd, and the console send each of these.
 MOVES = ("G28", "G28 X Y", "g28 z", "G29", "BED_MESH_CALIBRATE", "Z_TILT_ADJUST", "MOVE_SCREW1", "move_screw4",
          "M4029", "M4030", "M4031", "M4032", "N12 G28", "M901", "OPTIMIZED_PRINT_START_HOME", "PREPARE_FILAMENT_DRY",
-         "RESTORE_FACTORY_SETTINGS", "VO_PROBE_ACCURACY_CENTER", "VO_WIPE_AND_SCRAPE_NOZZLE", "TRY_INTO_EXTRUDER",
+         "RESTORE_FACTORY_SETTINGS", "VO_PROBE_ACCURACY_CENTER", "_VO_CALIBRATE_NOZZLE", "VO_WIPE_AND_SCRAPE_NOZZLE", "TRY_INTO_EXTRUDER",
          "FILAMENT_IN_OUT_HOTEND T=1", "TOOL_CHANGE_START F=0 T=1",
          "PRINT_START BED=60 HOTEND=220", "M18", "M84", "PRINT_END", "TIMELAPSE_RENDER")
 # Refused while a print runs, and not while it is paused, where RESUME goes back to the print and puts its frame back.
@@ -87,12 +87,14 @@ class OperatorMoveTests(checks.FlowTestCase):
                               printer.responses.lines)
 
     def test_a_paused_print_refuses_homing_but_lets_the_operator_jog_and_resumes_where_it_paused(self):
-        """Paused, the operator may move the nozzle aside to clean it, with a jog's G91 or by setting a position with
-        G92, and even leave relative moves on. RESUME puts the print's frame back, so its moves to the chute and
-        back to the print go where they should. Homing, probing, and QIDI's Z moves stay refused."""
+        """Paused, the operator may move the nozzle aside to clean it or lower the bed to reach in (issue #1075), with a
+        jog's G91 or by setting a position with G92, and even leave relative moves on. RESUME puts the print's frame
+        back, so its moves to the chute and back to the print go where they should. Homing, probing, and QIDI's Z
+        moves stay refused."""
         for printer_id in PRINTERS:
             for case, box in (("no Box", BoxSetup()), ("Box", BoxSetup(**LOADED))):
-                for left in ("G91\nG1 X-20 Y-20 F6000\nG90", "G92 X0 Y0 Z0", "G91", "PARK", "CUT_FILAMENT_1"):
+                for left in ("G91\nG1 X-20 Y-20 F6000\nG90", "G91\nG1 Z60 F600\nG90",
+                             "G92 X0 Y0 Z0", "G91", "PARK", "CUT_FILAMENT_1"):
                     with self.subTest(printer=printer_id, box=case, left=left):
                         printer = FlowPrinter(printer_id, box=box)
                         if left.split()[0] not in printer.gcode.ready_gcode_handlers:

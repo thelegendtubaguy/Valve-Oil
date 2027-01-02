@@ -96,17 +96,18 @@ Install and update SHALL place each bundled package-owned Klipper extra module, 
 - **AND** a modified module is left in place
 
 ### Requirement: The nozzle can run on a model of the hotend
-Valve Oil's Klipper SHALL offer model predictive control (MPC) of the nozzle's heater in place of PID, on every printer. PID SHALL stay the default until the operator saves a calibration. MPC SHALL set the heater's power from a model of the hotend, which each reading corrects, and SHALL count the heat the part fan and the filament being extruded take. It SHALL keep each printer's soft start, power limit, and heater checks.
+Valve Oil's Klipper SHALL offer model predictive control (MPC) of the nozzle's heater in place of PID, on every printer. PID SHALL stay the default until the operator calibrates MPC. MPC SHALL set the heater's power from a model of the hotend, which each reading corrects, and SHALL count the heat the part fan and the filament being extruded take. It SHALL keep each printer's soft start, power limit, and heater checks.
 
 #### Scenario: Calibrating
 - **WHEN** `MPC_CALIBRATE HEATER=extruder` runs on an idle printer
 - **THEN** it cools a hot nozzle to 80 °C, heats it to the target, turns the heater on and off around the target at several part fan speeds, and gives the results to `SAVE_CONFIG`
+- **AND** the nozzle runs on MPC from then on without a restart, and after one once the results are saved
 - **AND** it doesn't move the printer
 - **AND** the nozzle is off and the part fan is at its earlier speed when it ends, whether it finished, failed, or was stopped
 - **AND** a stray sensor reading doesn't spoil the result, and temperatures the model can't match save nothing
 
 #### Scenario: The nozzle runs on a saved calibration
-- **WHEN** Klipper starts with MPC chosen and its calibration complete
+- **WHEN** Klipper starts with MPC chosen and its calibration complete, or a calibration finishes
 - **THEN** Valve Oil UI shows **MPC** beside the nozzle's name on its temperature charts, Home's Temperatures card, and Control's heaters, and the VO screen shows it on Control's Temperatures
 
 #### Scenario: Calibrating during a print
@@ -386,7 +387,7 @@ Valve Oil's configuration SHALL report an MCU whose commands Klipper keeps resen
 - **THEN** no lossy link is reported and no printer warning is raised
 
 ### Requirement: Valve Oil's Klipper keeps about 2 s of steps queued
-While the toolhead moves, Valve Oil's Klipper SHALL send the boards motor steps 1.95 to 2.2 s before they run, and SHALL plan moves up to 2.5 s ahead, so a lone main-loop block shorter than 1.95 s leaves motion unbroken. Work a block leaves queued, such as an accelerometer's samples during a resonance test, holds the loop again afterwards and counts toward that time.
+While the toolhead moves, Valve Oil's Klipper SHALL send the boards motor steps 1.95 to 2.2 s before they run, and SHALL plan moves up to 2.5 s ahead, or 5 s for a print file's, so a lone main-loop block shorter than 1.95 s leaves motion unbroken. Work a block leaves queued, such as an accelerometer's samples during a resonance test, holds the loop again afterwards and counts toward that time.
 
 #### Scenario: Main-loop block during motion
 - **WHEN** Klipper's main loop is held for less than 1.95 s while the toolhead moves on Valve Oil's Klipper, and nothing holds it for long in the seconds after
@@ -414,13 +415,48 @@ While the toolhead moves, Valve Oil's Klipper SHALL send the boards motor steps 
 - **THEN** Klipper's next step generation sends steps up to 2.2 s ahead, or to the end of the planned moves if sooner, instead of a quarter second at a time
 - **AND** when steps are less than 0.7 s ahead, it sends the steps up to 0.7 s ahead to the boards before it generates the rest
 
-#### Scenario: Pause, cancel, or speed change during a print
-- **WHEN** a print is paused or cancelled, or its speed or flow is changed
-- **THEN** the change takes effect after the moves already planned, up to 2.5 s of them, as with QIDI's Klipper
+#### Scenario: Pause or cancel during a print
+- **WHEN** a print file's print is paused, also for a runout, or cancelled
+- **THEN** the toolhead stops about 2.3 s later, also inside a long line, and moves Klipper had planned past that don't run
+- **AND** a resumed print goes on from there with every move of the file made once, and each macro in the file runs once
+- **AND** within 5 s after a macro in the file that changes how it moves, a cancelled part, or a speed or flow change, the stop can take up to 5 s
+
+#### Scenario: Pause as the file ends
+- **WHEN** a print is paused after Klipper has read the last of its file
+- **THEN** every move of the file still runs
+
+#### Scenario: Z offset change during a print
+- **WHEN** an operator changes the Z offset with a move while a file prints
+- **THEN** the toolhead reaches the new height about 2.3 s later, spread over moves it makes anyway, without stopping or changing their speed
+- **AND** a pause and resume right after it keeps the new offset
+
+#### Scenario: Fan, light, or pin change during a print
+- **WHEN** an operator changes a fan, a light, or an output pin while a file prints
+- **THEN** it changes at once, and the file's own changes still come with the moves they're at
+- **AND** it is set to the operator's value again after the changes Klipper had read already
+
+#### Scenario: Speed or flow change during a print
+- **WHEN** the speed or flow of a print is changed
+- **THEN** the change takes effect after the moves already planned, up to 5 s of them
 
 #### Scenario: Short lines the acceleration keeps slow
 - **WHEN** a print file on Valve Oil's Klipper has many short lines that the acceleration keeps well below their commanded speed, such as infill of 0.4 mm lines at F27000
 - **THEN** the toolhead keeps moving through them while Klipper has read moves past the planned ones, and stops at the end of the planned moves only when it hasn't
+
+### Requirement: A print doesn't stop because its file is slow to read
+Where a print file's moves take longer to read than to print, Valve Oil's Klipper SHALL slow the shortest extruding moves to the speed it reads them at as its planned moves run low, and SHALL NOT leave the toolhead standing until it has caught up while it can read on. Slowing and stops SHALL be reported.
+
+#### Scenario: Fuzzy skin at a fine resolution
+- **WHEN** a file's walls are made of moves a few hundredths of a millimeter long, with a pressure advance change every few of them
+- **THEN** the toolhead keeps moving through them, at the sliced speed where Klipper keeps up and slower where it doesn't
+
+#### Scenario: Print slowed down
+- **WHEN** Klipper slows a print so that it can keep up
+- **THEN** the console says so once in the print, Tune in Valve Oil UI and on the VO screen says so while it lasts, and `klippy.log` has the print's totals at its end
+
+#### Scenario: Toolhead stopped anyway
+- **WHEN** the toolhead runs out of moves while the file is still being read, as when Klipper is held for longer than the planned moves last
+- **THEN** `klippy.log` says for how long, at what height, and where in the file, the console says so at most once a minute, and Diagnostics and the support bundle list it with what to do
 
 ### Requirement: Waits for the toolhead end with its moves
 A wait for the toolhead's queued moves, such as `M400`, SHALL end within 5 ms after the last of them on Valve Oil's Klipper while its main loop is free, and SHALL NOT end before it.
@@ -601,11 +637,15 @@ When Valve Oil's `M106` and `M107` macros are the ones installed, unchanged, Val
 - **THEN** every `M106` and `M107` runs that macro, and `klippy.log` says the fast path is off and why
 
 ### Requirement: Quiet per-layer commands
-`SET_PRESSURE_ADVANCE` SHALL apply every call but write its `klippy.log` line and console reply only when it changes the pressure advance or smoothing time, or is sent with neither. A disabled timelapse SHALL NOT post a console message for each frame unless an operator turned its verbose setting on.
+`SET_PRESSURE_ADVANCE` SHALL apply every call but write its `klippy.log` line and console reply only when it changes the pressure advance or smoothing time, or is sent with neither. Of the changes a print file makes, only the first SHALL be written. A disabled timelapse SHALL NOT post a console message for each frame unless an operator turned its verbose setting on.
 
 #### Scenario: Slicer repeats the same pressure advance each layer
 - **WHEN** a print sends `SET_PRESSURE_ADVANCE ADVANCE=0.034` at every layer with an unchanged value
 - **THEN** only the first changes the log and console
+
+#### Scenario: Adaptive pressure advance
+- **WHEN** a print file changes the pressure advance thousands of times, as OrcaSlicer's adaptive pressure advance does
+- **THEN** each change applies, only the first shows in the log and console, and a new log file starts with the latest value
 
 #### Scenario: Operator asks for the values
 - **WHEN** an operator sends `SET_PRESSURE_ADVANCE` with no parameters

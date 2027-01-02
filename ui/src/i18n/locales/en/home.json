@@ -185,7 +185,8 @@
     "z_offset": "Z offset",
     "aux_fan": "Aux fan",
     "exhaust_fan": "Exhaust fan",
-    "quiet_hours": "Quiet hours slow this print to {{speed}}%."
+    "quiet_hours": "Quiet hours slow this print to {{speed}}%.",
+    "reading_slowed": "Parts of this print run slower so that Klipper keeps up with reading them."
   },
   "deck": {
     "fine": "Fine",

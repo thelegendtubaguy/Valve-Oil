@@ -178,12 +178,14 @@ pub struct Local {
 }
 
 impl Local {
-    /// Settings → Screen's or Printer's rows, or Updates, show, which scroll when they overflow.
+    /// Settings → Screen's or Printer's rows, Updates, or Calibration's steps show, which scroll when they overflow.
     pub fn scrolling_rows_visible(&self) -> bool {
-        matches!(self.pane, Pane::Screen | Pane::Printer | Pane::Updates) && self.pane_visible()
+        let steps = self.pane == Pane::Calibration && !self.bed_screws.open && !self.filament_measure.open;
+        (steps || matches!(self.pane, Pane::Screen | Pane::Printer | Pane::Updates)) && self.pane_visible()
     }
 
-    /// Settings → Screen's or Printer's rows, or Updates' middle, show with nothing over them, so a drag scrolls them.
+    /// Settings → Screen's or Printer's rows, Updates' middle, or Calibration's steps show with nothing over them, so a
+    /// drag scrolls them.
     pub fn scrolls(&self) -> bool {
         self.scrolling_rows_visible() && self.ask.is_none() && self.choose.is_none() && self.mesh_keypad.is_none()
     }
@@ -495,7 +497,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local, title: Rect) {
             printer::choices(ui, s, local.choose, local.quiet_hours);
             printer::mesh_keypad(ui, s, local.mesh_keypad.as_ref());
         }
-        Pane::Calibration => super::calibration::draw(ui, s, &local.calibration, &local.motion),
+        Pane::Calibration => {}
         Pane::About => about::draw(ui, s),
     }
     if let Some(ask) = &local.ask {

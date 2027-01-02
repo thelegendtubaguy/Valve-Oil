@@ -83,8 +83,9 @@ Valve Oil's cut, purge, cooldown, cleaning, calibration, and cancel helpers MUST
 
 #### Scenario: Operator cancellation drops the bed and parks at the chute without homing
 - **WHEN** `CANCEL_PRINT` parks the toolhead, on every supported printer
-- **THEN** with Z homed in Klipper's toolhead, the bed first drops 20 mm, or less where Z's travel ends sooner
+- **THEN** with Z homed in Klipper's toolhead, the bed first drops 20 mm to clear the print, or less where Z's travel ends sooner
 - **AND** with X and Y homed in Klipper's toolhead, the toolhead then moves to the waste chute by the printer's chute approach, within its rear limits, at the height the drop left it
+- **AND** with Z homed, the bed then lowers to half of Z's travel plus 10 mm, about where a finished print leaves it, or when that is less than 50 mm below where the cancel found it, to 50 mm below there or the end of Z's travel
 - **AND** the park follows Klipper's homed axes, not the vendor's own homed flag, so a print resumed after a power loss, whose Z the vendor resume sets without homing, still drops and parks
 - **AND** an axis that isn't homed isn't moved, so without Z homed the toolhead goes to the chute at its height, and without X and Y homed it stays where it is
 - **AND** while a home has given any axis a made-up position it hasn't found yet, neither the bed nor the toolhead moves
@@ -220,6 +221,28 @@ When the resume record holds the toolhead's position, the vendor power-loss resu
 #### Scenario: Resumed after a stop while printing
 - **WHEN** the print stopped while printing with a Z offset applied
 - **THEN** the first move after the resume is at the height the print stopped at, with the vendor's restored offset
+
+### Requirement: Power-loss resume goes on from where the nozzle was
+When the resume record says where in the file the nozzle was and is past the start G-code, the resume SHALL go on from exactly there, and not from the vendor's 4 KiB before the record.
+
+#### Scenario: Resumed inside a long line
+- **WHEN** the power went off partway through a line or an arc
+- **THEN** the resume moves to the recorded point, prints the rest of that line with the filament it had left, and goes on with the next line of the file
+
+#### Scenario: Record from an earlier release
+- **WHEN** a print interrupted under an earlier release is resumed
+- **THEN** the file restarts where the vendor resume does, 4 KiB before the record
+
+### Requirement: Power-loss resume keeps the print's settings
+A resume that goes on from where the nozzle was SHALL keep the shift the print's coordinates had from `G92`, as `M1006` in the start G-code makes for a hot nozzle, its speed override, and the pressure advance and acceleration its file last set before that place.
+
+#### Scenario: Start G-code raised the print
+- **WHEN** the start G-code raised the print by 0.03 mm and the power goes off on a later layer
+- **THEN** the rest of the print is at the height the layers before it were
+
+#### Scenario: Homing for the resume
+- **WHEN** a print at 50 % speed is resumed, whose file set pressure advance once at its start
+- **THEN** it goes on at 50 % with that pressure advance
 
 ### Requirement: Power-loss resume waits for filament at the toolhead
 The vendor power-loss resume SHALL NOT start while the toolhead's filament switch reports no filament, from any app or command, and the touchscreen and VO UI SHALL say to load filament first instead of offering to resume. A printer without the switch SHALL resume as before.

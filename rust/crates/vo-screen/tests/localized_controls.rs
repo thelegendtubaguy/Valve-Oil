@@ -72,6 +72,7 @@ fn full_calibration_actions_fit_in_every_language() {
         ("calibration-ru", "Calibrate input shaper"),
         ("calibration-interrupted-ru", "I checked the saved mesh"),
         ("calibration-chopper-ru", "Run chopper tuning"),
+        ("calibration-nozzle-ru", "Calibrate nozzle temperature"),
     ] {
         for language in Language::ALL {
             let (mut state, view) = fixture::load(&path(name)).expect("fixture");

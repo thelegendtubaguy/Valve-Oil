@@ -209,6 +209,8 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     ("vo_load_alert", &["pause"]),
     // Tune's notice while quiet hours slow the print, not whether they're active between prints.
     (crate::screens::print_flow::tune::QUIET_HOURS, &["slowing", "speed"]),
+    // Tune's notice while the print is slowed for Klipper to read it, not the load figures, which change every second.
+    (crate::screens::print_flow::tune::KLIPPER_HEALTH, &["print_slowing"]),
     // Valve Oil's setup warnings: Calibration's input shaper warning, and the Box tab's Boxes left out of box.cfg.
     // They change only when a warning comes or goes.
     ("vo_printer_warnings", &["warnings"]),
@@ -483,6 +485,11 @@ impl Printer {
     /// One field of one object.
     pub fn get(&self, object: &str, field: &str) -> &Value {
         self.status.get(object).and_then(|o| o.get(field)).unwrap_or(&Value::Null)
+    }
+
+    /// Whether Klipper runs a heater on model predictive control now, as VO UI's MPC tag reads it.
+    pub fn on_mpc(&self, object: &str) -> bool {
+        self.get(object, "mpc").as_bool() == Some(true)
     }
 
     pub fn num(&self, object: &str, field: &str) -> Option<f64> {

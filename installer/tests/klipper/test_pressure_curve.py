@@ -238,7 +238,8 @@ class CommandTests(unittest.TestCase):
         s.pressure_advance, s.pressure_advance_smooth_time = 0., .03
         s.printer = types.SimpleNamespace(
             command_error=CommandError, set_rollover_info=lambda *args, **kwargs: None,
-            lookup_object=lambda name: {"toolhead": toolhead, "motion_queuing": queuing}[name])
+            lookup_object=lambda name, *default: {"toolhead": toolhead, "motion_queuing": queuing,
+                                                  "virtual_sdcard": None}[name])
 
     def value(self, **params):
         self.stepper.cmd_SET_PRESSURE_ADVANCE(GCmd(self.said, **params))
@@ -329,9 +330,12 @@ class MaxFlowTests(unittest.TestCase):
     """Printing moves over the max flow slow down to it, and nothing else about any move changes."""
 
     def setUp(self):
-        self.toolhead = load_source("vo_test_flow_toolhead", REPO_ROOT / "klipper/klippy/toolhead.py", stand_ins={
-            name: types.ModuleType(name) for name in ("mcu", "chelper", "kinematics", "kinematics.extruder",
-                                                    "extras", "extras.motion_queuing")})
+        modules = {name: types.ModuleType(name) for name in ("mcu", "chelper", "kinematics", "kinematics.extruder",
+                                                            "extras", "extras.motion_queuing")}
+        modules["extras"].motion_queuing = modules["extras.motion_queuing"]
+        modules["extras.motion_queuing"].BGFLUSH_SG_HIGH_TIME = 2.2
+        self.toolhead = load_source("vo_test_flow_toolhead", REPO_ROOT / "klipper/klippy/toolhead.py",
+                                    stand_ins=modules)
         module = load_source("vo_test_flow_extruder", REPO_ROOT / "klipper/klippy/kinematics/extruder.py",
                              stand_ins={name: types.ModuleType(name) for name in ("chelper", "stepper")})
         self.head = types.SimpleNamespace(max_accel=10000., junction_deviation=.01, max_velocity=600.,

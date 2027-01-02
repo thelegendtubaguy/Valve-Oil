@@ -77,6 +77,14 @@ SUPPLY_HIGH = [
     "2026-11-22 12:00:40 - vo_toolhead_supply: the toolhead board's 3.3 V supply reads high, 4.09 V (1.2 V reference "
     "1202 of 4095, temperature_sensor Toolhead_MCU 89.0 C, extruder 30.6 C)",
 ]
+PRINT_STOPPED = [
+    "2026-11-22 12:40:00 - vo_klipper_health: The toolhead stopped for 1.7 s during the print because Klipper fell "
+    "behind reading it, at Z 2.60, file position 2749597. Klipper took 2.4 ms to read a move.",
+]
+PRINT_READ = [
+    "2026-11-22 12:50:00 - vo_klipper_health: print file reading: 513875 moves, 26602 slowed over 51 s, 0 stops for "
+    "0.0 s, at least 3.3 s of moves planned",
+]
 SUPPLY_NORMAL = [
     "2026-11-22 12:00:40 - vo_toolhead_supply: the toolhead board's 3.3 V supply reads 3.33 V (1.2 V reference 1475 "
     "of 4095, temperature_sensor Toolhead_MCU 28.7 C, extruder 27.0 C)",
@@ -114,6 +122,7 @@ class SignatureTest(unittest.TestCase):
             ("the mainboard and a Box dropped off USB", _log(LOST_BOARDS), {"board_connection_lost"}),
             ("a closed-loop driver didn't answer", _log(CLOSED_LOOP_SILENT), {"closed_loop_driver_not_answering"}),
             ("the toolhead board's supply read high", _log(SUPPLY_HIGH), {"toolhead_supply_high"}),
+            ("the print's moves ran out", _log(PRINT_STOPPED), {"print_stopped_reading"}),
         ):
             with self.subTest(name):
                 self.assertEqual(set(_found(path)), expected)
@@ -125,6 +134,7 @@ class SignatureTest(unittest.TestCase):
             ("Klipper's health lines without a stall", _log(HEALTH_ONLY)),
             ("closed-loop drivers that answered", _log(CLOSED_LOOP_ANSWERED)),
             ("a normal toolhead supply", _log(SUPPLY_NORMAL)),
+            ("a print slowed for reading that never stopped", _log(PRINT_READ)),
         ):
             with self.subTest(name):
                 self.assertEqual(_found(path), {})
@@ -158,6 +168,10 @@ class SignatureTest(unittest.TestCase):
         self.assertEqual(finding["severity"], "fault")
         self.assertEqual(finding["details"], ["Y: version None, state not ready"])
         self.assertTrue(finding["docs"].startswith(diagnostics.DOCS_URL + "#"))
+
+    def test_a_print_stop_says_how_long_and_where(self) -> None:
+        finding = _found(_log(PRINT_STOPPED))["print_stopped_reading"]
+        self.assertEqual((finding["severity"], finding["details"]), ("fault", ["1.7 s at Z 2.60"]))
 
     def test_high_toolhead_supply_says_the_voltage_and_what_to_tell_qidi(self) -> None:
         finding = _found(_log(SUPPLY_HIGH))["toolhead_supply_high"]

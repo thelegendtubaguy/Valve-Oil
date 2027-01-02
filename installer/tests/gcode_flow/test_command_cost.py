@@ -412,7 +412,10 @@ class PressureAdvanceTests(checks.FlowTestCase):
             rollover[name] = info
             if log:
                 logged.append(info)
-        stepper.printer = type("P", (), {"set_rollover_info": set_rollover_info})()
+        sdcard = types.SimpleNamespace(printing=False, is_cmd_from_sd=lambda: sdcard.printing)
+        stepper.file_advance_told = False
+        stepper.printer = type("P", (), {"set_rollover_info": set_rollover_info,
+                                         "lookup_object": lambda self, name, default=None: sdcard})()
         replies, headers = [], []
         # The first is the config's value: a new klippy.log still has to start with it.
         for params in ({"ADVANCE": 0.}, {"ADVANCE": .034}, {"ADVANCE": .034}, {"ADVANCE": .034, "SMOOTH_TIME": .04},
@@ -426,6 +429,23 @@ class PressureAdvanceTests(checks.FlowTestCase):
         self.assertEqual(len(logged), 3)
         self.assertEqual(headers[0], "extruder: pressure_advance: 0.000000\npressure_advance_smooth_time: 0.040000")
         self.assertEqual(headers[-1], "extruder: pressure_advance: 0.034000\npressure_advance_smooth_time: 0.020000")
+
+        # Adaptive pressure advance changes it over 100,000 times in a print: the first change is said, each applies,
+        # and the next print says its first again. The console's changes are always said.
+        def change(advance):
+            gcmd = FakeGcmd({"ADVANCE": advance})
+            stepper.cmd_SET_PRESSURE_ADVANCE(gcmd)
+            self.assertEqual(applied[-1][0], advance)
+            self.assertIn("%.6f" % advance, rollover["extruder"])
+            return len(gcmd.replies)
+        sdcard.printing = True
+        self.assertEqual([change(.02), change(.021), change(.022)], [1, 0, 0])
+        self.assertEqual(len(logged), 4)
+        sdcard.printing = False
+        self.assertEqual(change(.03), 1)
+        stepper._handle_reset_file()
+        sdcard.printing = True
+        self.assertEqual([change(.02), change(.021)], [1, 0])
 
 
 if __name__ == "__main__":

@@ -87,10 +87,13 @@ class MPCCalibrate:
         configfile = self.printer.lookup_object('configfile')
         for option, value in values.items():
             configfile.set(heater.get_name(), option, value)
+        # The heater is off here, so its control can change without a restart
+        heater.set_control(control_mpc.ControlMPC(heater, model,
+                                                  heater.get_soft_start()))
         gcmd.respond_info(
             "MPC parameters: %s\n"
-            "The SAVE_CONFIG command will update the printer config file\n"
-            "with these parameters and restart the printer."
+            "The nozzle runs on them now. SAVE_CONFIG keeps them after a"
+            " restart."
             % (" ".join(["%s=%s" % (option, value.replace(" ", ""))
                          for option, value in values.items()]),))
     def _measure(self, gcmd, heat_up, target, steps):

@@ -61,9 +61,10 @@ Open **Settings → Calibration** after installing Valve Oil or flashing the too
 2. **Chopper tuning**, on the Plus 5, Q2, and Q2C, tunes each X and Y motor's [driver settings](tools.md#chopper-tuning). It's optional, so it has its own **Run chopper tuning** button and the steps after it don't wait for it. If it saves new settings, phase correction shows **Calibrate again** and runs next. The screen shows the motor and how far it has got.
 3. **Phase correction**, with [Valve Oil's Klipper](klipper.md), measures each X and Y motor and saves a [correction](tools.md#phase-correction).
 4. **Full bed mesh** levels the bed with Z tilt on the Max 4, Plus 5 and Q2, then probes the whole bed and saves the mesh as the `default` profile. It doesn't heat, and it leaves the print Z offset as it was. The screen marks each point as it's probed, with the front of the bed at the bottom.
-5. **Print Z offset**. Start a print and watch the first layer. If it's too high or too low, adjust Z offset in **Print → Tune** while it prints. The printer keeps the new offset when the print ends.
+5. **Nozzle temperature**, with [Valve Oil's Klipper](klipper.md), heats the nozzle to 220 °C at the waste chute and measures it for [MPC](tools.md#nozzle-temperature-control), which then holds the nozzle's temperature in place of PID. It takes up to about 5 minutes.
+6. **Print Z offset**. Start a print and watch the first layer. If it's too high or too low, adjust Z offset in **Print → Tune** while it prints. The printer keeps the new offset when the print ends.
 
-A step that's already done shows **Done**, with **Calibrate again**, **Tune again**, or **Mesh again** to run it again. That's a saved input shaper with no warning to run it again, motors whose chopper was tuned or kept, motors already corrected, or a saved `default` mesh.
+A step that's already done shows **Done**, with **Calibrate again**, **Tune again**, or **Mesh again** to run it again. That's a saved input shaper with no warning to run it again, motors whose chopper was tuned or kept, motors already corrected, a saved `default` mesh, or a nozzle on MPC.
 
 The screen stays awake while a step runs, even if you leave the tab. If Klipper restarts or the connection drops during a step, the screen won't repeat it. For the bed mesh, check the saved mesh in Valve Oil UI under **Tune → Bed**, then choose **I checked the saved mesh**.
 

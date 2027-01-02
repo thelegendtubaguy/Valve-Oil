@@ -66,6 +66,10 @@ class VirtualSD:
         self.must_pause_work = self.cmd_from_sd = False
         self.next_file_position = 0
         self.work_timer = None
+        # Valve Oil: toolhead.py's PrintFileHold, and whether it moved
+        # file_position back
+        self.print_hold = None
+        self.rewound = False
         # Error handling
         gcode_macro = self.printer.load_object(config, 'gcode_macro')
         aio = self.printer.load_object(config, 'aio_executor')
@@ -192,6 +196,14 @@ class VirtualSD:
             self.must_pause_work = True
             while self.work_timer is not None and not self.cmd_from_sd:
                 self.reactor.pause(self.reactor.monotonic() + .001)
+            # Valve Oil: stop where the toolhead can, not after every move
+            # that was read
+            if self.print_hold is not None and not self.cmd_from_sd:
+                self.print_hold.cut()
+    def rewind(self, position):
+        # Valve Oil: go on reading from here, now or after a pause
+        self.file_position = self.next_file_position = position
+        self.rewound = True
     def do_resume(self):
         if self.work_timer is not None:
             raise self.gcode.error("SD busy")
@@ -687,7 +699,28 @@ class VirtualSD:
         #     if os.path.exists(file_path):
         #         os.remove(file_path)
         #     plr_file = open(file_path, 'w', buffering=1)
+        # Valve Oil: also finishes a line that a pause stopped in
+        self.rewound = self.print_hold is not None
         while not self.must_pause_work:
+            if self.rewound:
+                # Valve Oil: a pause took moves back
+                self.rewound = False
+                self.current_file.seek(self.file_position)
+                lines = []
+                partial_input = ""
+                self.cmd_from_sd = True
+                try:
+                    with gcode_mutex:
+                        self.print_hold.finish_line()
+                except self.gcode.error as e:
+                    error_message = str(e)
+                    try:
+                        self.gcode.run_script(self.on_error_gcode.render())
+                    except:
+                        logging.exception("virtual_sdcard on_error")
+                    self.cmd_from_sd = False
+                    break
+                self.cmd_from_sd = False
             if not lines:
                 # Read more data
                 try:
@@ -718,9 +751,18 @@ class VirtualSD:
             if gcode_mutex.test():
                 self.reactor.pause(self.reactor.monotonic() + 0.050)
                 continue
+            hold = self.print_hold
+            if hold is not None and hold.wait_for_room():
+                continue
             # Dispatch command
-            self.cmd_from_sd = True
             line = lines.pop()
+            if hold is not None:
+                run_line = hold.start_line(line, self.file_position)
+                if self.rewound or self.must_pause_work:
+                    # It waited, and a pause came meanwhile
+                    self.rewound = True
+                    continue
+            self.cmd_from_sd = True
             if line.isascii():
                 next_file_position = self.file_position + len(line) + 1
             else:
@@ -741,7 +783,11 @@ class VirtualSD:
                         self.gcode.run_script(f"SET_EXTRUDER_ENABLE ENABLE=1")
                     elif ";TYPE:" in line or "; FEATURE:" in line:
                         self.gcode.run_script("SET_EXTRUDER_ENABLE ENABLE=0")
-                self.gcode.run_script(line)
+                if hold is None:
+                    self.gcode.run_script(line)
+                elif run_line:
+                    self.gcode.run_script(line)
+                    hold.end_line(next_file_position)
             except self.gcode.error as e:
                 error_message = str(e)
                 try:

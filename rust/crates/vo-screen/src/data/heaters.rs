@@ -68,25 +68,6 @@ pub fn advertised_max(settings: &Map<String, Value>, object: &str) -> Option<f64
     (n > 0.0).then_some(n)
 }
 
-/// What MPC_CALIBRATE saves (`OPTIONS` in `klipper/klippy/extras/control_mpc.py`). Klipper runs the nozzle on PID while
-/// one is missing, whatever `control` says.
-const MPC_OPTIONS: [&str; 6] = [
-    "heater_power_drop",
-    "block_heat_capacity",
-    "metal_heat_capacity",
-    "metal_transfer",
-    "sensor_responsiveness",
-    "ambient_transfer",
-];
-
-/// `onMpc`: whether Klipper runs a heater on model predictive control, with MPC chosen and its calibration complete.
-pub fn on_mpc(settings: &Map<String, Value>, object: &str) -> bool {
-    settings.get(&object.to_lowercase()).is_some_and(|c| {
-        c.get("control").and_then(Value::as_str) == Some("mpc")
-            && MPC_OPTIONS.iter().all(|o| c.get(o).is_some_and(|v| !v.is_null()))
-    })
-}
-
 /// `targetSteps`: where a heater's − and + go from `target`, or None when that button does nothing. They step through
 /// off (0), the lowest target, every multiple of `step` between, and the highest target; a target between stops goes
 /// to the next stop each way, and + from off goes to `start` kept within the range.
@@ -207,20 +188,6 @@ mod tests {
         // Keeps a heater within its advertised maximum, below max_temp.
         assert_eq!(range_of(json!({"min_temp": -100, "max_temp": 68}), Some(65.0), 0.0).max, 65.0);
         assert_eq!(range_of(json!({"min_temp": -100, "max_temp": 125}), Some(120.0), 0.0).max, 120.0);
-    }
-
-    #[test]
-    fn mpc_needs_its_whole_calibration() {
-        let mut nozzle = json!({"control": "mpc"});
-        for option in MPC_OPTIONS {
-            assert!(!on_mpc(json!({"extruder": nozzle}).as_object().unwrap(), "extruder"), "{option}");
-            nozzle[option] = json!(0.5);
-        }
-        assert!(on_mpc(json!({"extruder": nozzle}).as_object().unwrap(), "extruder"));
-        // PID_CALIBRATE leaves MPC's values in the section.
-        nozzle["control"] = json!("pid");
-        assert!(!on_mpc(json!({"extruder": nozzle}).as_object().unwrap(), "extruder"));
-        assert!(!on_mpc(&Map::new(), "extruder"));
     }
 
     #[test]
