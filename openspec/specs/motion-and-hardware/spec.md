@@ -419,6 +419,30 @@ On Valve Oil's Klipper, a CoreXY `G28` that names several axes SHALL home each o
 - **WHEN** a `G28` that includes Z fails with no trigger on the Z endstop
 - **THEN** Z homing is retried up to QIDI's five times, and the other axes home once as before
 
+### Requirement: Either motor's stall ends an X or Y touch
+On a CoreXY printer whose X and Y endstops are its TMC drivers' stall detection, which are the Plus 5, Q2 and Q2C, the first of the two motors to stall SHALL end an X or Y touch and stop both, since both push on the frame and the other one slips. Everything read from the touch SHALL be the homing axis's own.
+
+#### Scenario: The other motor stalls first
+- **WHEN** X homes and the stepper_y motor stalls before the stepper_x motor, or Y homes and the stepper_x motor stalls first
+- **THEN** both motors stop at that stall, and the homing axis gets its position from the time of it
+- **AND** `klippy.log` names the endstop that ended the touch
+
+#### Scenario: The mainboard waits for every armed endstop
+- **WHEN** the mainboard's firmware counts the endstops a move arms, as QIDI's `02.01.01.12` does
+- **THEN** each touch resets that count behind both endstops, so the first one triggers, and a touch before it doesn't hold up the next
+
+#### Scenario: The mainboard's firmware isn't known
+- **WHEN** the firmware has no `endstop_sync_reset` and isn't one known to trigger at the first of two endstops
+- **THEN** the homing motor alone ends the touch, as on stock, and `klippy.log` says so
+
+#### Scenario: A motor stalls on the way
+- **WHEN** either motor stalls on the way to the frame in an axis's first touch
+- **THEN** its second touch, which starts near where the first ended, finds the frame
+
+#### Scenario: Exact homing learns again
+- **WHEN** a printer first homes with either motor ending its touches
+- **THEN** exact homing doesn't use what it learned from homes that one motor ended, and learns from new ones
+
 ### Requirement: Plus 5 motion follows its own hardware
 On the Plus 5, Valve Oil's macros SHALL use the Plus 5's homing sequence, positions, cutter, wiper, and waste-chute coordinates under the same macro names as on the Max 4, and SHALL issue no QIDI closed-loop driver command.
 

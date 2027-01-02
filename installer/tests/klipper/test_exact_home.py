@@ -64,7 +64,8 @@ class Toolhead:
         self.motors, self.real, self.position, self.waited, self.sets = {}, [0., 0.], [0., 0., 5., 0.], 0, 0
         self.endstops = [-2., -4.]
         self.rails = [types.SimpleNamespace(get_homing_info=lambda i=i: types.SimpleNamespace(
-            position_endstop=self.endstops[i])) for i in range(2)]
+            position_endstop=self.endstops[i]), get_endstops=lambda: [(self.endstop, "")]) for i in range(2)]
+        self.endstop = object()
 
     def get_kinematics(self):
         return self
@@ -164,6 +165,19 @@ class ExactHomeTests(unittest.TestCase):
                 self.assertEqual(printer.toolhead.waited, 65)
                 self.assertEqual(len(printer.shift.off), 61)
                 self.assertRegex(printer.shift.lines[-1], r"^X and Y put right by [+-]0\.0\d\d and [+-]0\.0\d\d mm")
+
+    def test_it_learns_again_once_either_motor_ends_a_touch(self):
+        """The Plus 5's touches then end sooner, and what it learned from the later ones could be half a cycle off."""
+        printer = self.taught()
+        printer.home(self.off())
+        self.assertEqual(printer.toolhead.sets, 2)
+        printer.toolhead.endstop = types.SimpleNamespace(get_other=lambda: None)
+        printer.home(self.off())    # on one motor still
+        self.assertEqual(printer.toolhead.sets, 3)
+        printer.toolhead.endstop = types.SimpleNamespace(get_other=object)
+        for sets in (3, 3, 3, 3, 4, 5):
+            printer.home(self.off())
+            self.assertEqual(printer.toolhead.sets, sets)
 
     def test_it_learns_again_once_the_drivers_have_other_firmware(self):
         """Seen on a Max 4: with Valve Oil's firmware its homes end 0.15 and 0.3 mm from where QIDI's ended them, and a

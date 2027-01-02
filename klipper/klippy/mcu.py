@@ -162,6 +162,9 @@ class MCU_trsync:
     REASON_HOST_REQUEST = 2
     REASON_PAST_END_TIME = 3
     REASON_COMMS_TIMEOUT = 4
+    # Valve Oil: MCU_endstop.end_at_either's other endstop. A trsync gives
+    # none of its own for 0.
+    REASON_OTHER_ENDSTOP = 0
     def __init__(self, mcu, trdispatch):
         self._mcu = mcu
         self._trdispatch = trdispatch
@@ -343,6 +346,11 @@ class TriggerDispatch:
             return err_res[0]
         return res[0]
 
+# Valve Oil: mainboard firmware without endstop_sync_reset that is known to
+# trigger at the first of two endstops on one trsync (the Q2's and Q2C's),
+# also as an image of Valve Oil's made from it, such as 02.01.01.09-valve-oil.1
+FIRST_ENDSTOP_TRIGGERS = ("02.01.01.09",)
+
 class MCU_endstop:
     def __init__(self, mcu, pin_params):
         self._mcu = mcu
@@ -354,6 +362,7 @@ class MCU_endstop:
         self._endstop_sync_reset_cmd = None
         self._mcu.register_config_callback(self._build_config)
         self._rest_ticks = 0
+        self._other = self._first_triggers_cmd = None
         self._dispatch = TriggerDispatch(mcu)
     def get_mcu(self):
         return self._mcu
@@ -384,6 +393,29 @@ class MCU_endstop:
         if self._mcu.get_name() == 'mcu':
             self._endstop_sync_reset_cmd = self._mcu.try_lookup_command(
                 "endstop_sync_reset oid=%c")
+        if self._other is not None:
+            self._build_other(cmd_queue)
+    # Valve Oil: end this endstop's touches at the first of it and `other`, an
+    # endstop on the same board. Everything about the touch stays this
+    # endstop's: its steppers, its trsync, and when it says it triggered.
+    def end_at_either(self, other):
+        self._other = other
+    # QIDI's 02.01.01.12 counts the endstops a move arms and triggers only once
+    # as many have seen theirs, so both motors would have to stall. Its count
+    # goes back to 0 with endstop_sync_reset, sent behind both in their queue,
+    # and then the first triggers. Firmware that has neither the command nor
+    # been seen to trigger at the first gets this endstop alone, as before.
+    def _build_other(self, cmd_queue):
+        version = self._mcu.get_status()['mcu_version']
+        if self._endstop_sync_reset_cmd is not None:
+            self._first_triggers_cmd = self._mcu.lookup_command(
+                "endstop_sync_reset oid=%c", cq=cmd_queue)
+        elif str(version).split('-valve-oil.')[0] not in FIRST_ENDSTOP_TRIGGERS:
+            logging.info("Endstop %s ends its touches alone with mainboard"
+                         " firmware %s", self._pin, version)
+            self._other = None
+    def get_other(self):
+        return self._other
     # QIDI: hooks QIDI's probe code calls on any endstop
     def home_zero(self):
         pass
@@ -404,19 +436,35 @@ class MCU_endstop:
              sample_count, rest_ticks, triggered ^ self._invert,
              self._dispatch.get_oid(), MCU_trsync.REASON_ENDSTOP_HIT],
             reqclock=clock)
+        if self._other is not None:
+            self._home_cmd.send(
+                [self._other._oid, clock,
+                 self._mcu.seconds_to_clock(sample_time), sample_count,
+                 rest_ticks, triggered ^ self._other._invert,
+                 self._dispatch.get_oid(), MCU_trsync.REASON_OTHER_ENDSTOP],
+                reqclock=clock)
+            if self._first_triggers_cmd is not None:
+                self._first_triggers_cmd.send([self._oid], reqclock=clock)
         return trigger_completion
     def home_wait(self, home_end_time):
         self._dispatch.wait_end(home_end_time)
         self._home_cmd.send([self._oid, 0, 0, 0, 0, 0, 0, 0])
+        if self._other is not None:
+            self._home_cmd.send([self._other._oid, 0, 0, 0, 0, 0, 0, 0])
         res = self._dispatch.stop()
         if res >= MCU_trsync.REASON_COMMS_TIMEOUT:
             cmderr = self._mcu.get_printer().command_error
             raise cmderr("Communication timeout during homing")
-        if res != MCU_trsync.REASON_ENDSTOP_HIT:
+        ended = self
+        if res == MCU_trsync.REASON_OTHER_ENDSTOP and self._other is not None:
+            ended = self._other
+            logging.info("Endstop %s's touch ended at endstop %s",
+                         self._pin, ended._pin)
+        elif res != MCU_trsync.REASON_ENDSTOP_HIT:
             return 0.
         if self._mcu.is_fileoutput():
             return home_end_time
-        params = self._query_cmd.send([self._oid])
+        params = ended._query_cmd.send([ended._oid])
         next_clock = self._mcu.clock32_to_clock64(params['next_clock'])
         return self._mcu.clock_to_print_time(next_clock - self._rest_ticks)
     def query_endstop(self, print_time):

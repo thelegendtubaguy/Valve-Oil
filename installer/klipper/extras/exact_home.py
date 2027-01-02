@@ -104,6 +104,11 @@ class ExactHome:
             # What was learned holds only for these
             printer += [round(home.turn[place], 6), source.dir_sign(),
                         kin.rails[place].get_homing_info().position_endstop]
+        # Homes that end at the first motor to stall end up to a full step
+        # sooner than those it was learned from before.
+        if all(getattr(end, "get_other", lambda: None)() is not None
+               for rail in kin.rails[:2] for end, _ in rail.get_endstops()):
+            printer.append("first to stall")
         # The Max 4's drivers end a touch sooner with Valve Oil's firmware, which
         # leaves a home 0.3 mm from what it was learned from with QIDI's.
         drivers = [(axis, self.printer.lookup_object("closed_loop " + axis,

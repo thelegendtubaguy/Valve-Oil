@@ -15,6 +15,13 @@ class CoreXYKinematics:
             self.rails[0].get_endstops()[0][0].add_stepper(s)
         for s in self.rails[0].get_steppers():
             self.rails[1].get_endstops()[0][0].add_stepper(s)
+        # Valve Oil: both motors push on the frame as X homes and as Y does.
+        # Where their drivers feel a stall, the first one to stall ends it.
+        ends = [rail.get_endstops()[0][0] for rail in self.rails[:2]]
+        if (all(getattr(end, 'motor_stall', False) for end in ends)
+                and ends[0].get_mcu() is ends[1].get_mcu()):
+            ends[0].end_at_either(ends[1])
+            ends[1].end_at_either(ends[0])
         self.rails[0].setup_itersolve('corexy_stepper_alloc', b'+')
         self.rails[1].setup_itersolve('corexy_stepper_alloc', b'-')
         self.rails[2].setup_itersolve('cartesian_stepper_alloc', b'z')

@@ -1333,6 +1333,8 @@ class Homing:
         # Probe touches, and what a test runs at each one before it touches.
         self.probing_moves = 0
         self.on_probing_move = None
+        # How far before the frame each X/Y touch to come ends, as with a stall on the way. The rest reach it.
+        self.short_touches = []
         gcode = printer.lookup_object("gcode")
         gcode.register_command("G28", self.cmd_G28)
         gcode.register_command("G99", lambda gcmd: None)
@@ -1394,7 +1396,12 @@ class Homing:
         # The motors drive X and Y to their ends from where they really are, wherever Klipper took them to be.
         kin = toolhead.kin
         real = kin.calc_position({stepper.get_name(): stepper.position for stepper in kin.steppers})
-        kin.note_move(real, [pos[i] if i in axes and i < 2 else real[i] for i in range(3)])
+        end = [pos[i] if i in axes and i < 2 else real[i] for i in range(3)]
+        for i in axes:
+            if i < 2 and self.short_touches:
+                short = min(self.short_touches.pop(0), abs(end[i] - real[i]))
+                end[i] -= short if end[i] > real[i] else -short
+        kin.note_move(real, end)
         toolhead.set_position(pos, homing_axes=axes)
         self.printer.send_event("homing:home_rails_end", homing_state, [])
         # gcode_move takes the homed axes' G92 offsets back to its homing position, as after Klipper's G28.

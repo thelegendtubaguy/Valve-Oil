@@ -165,6 +165,30 @@ class HomingTests(checks.FlowTestCase):
                     printer.command("G1 X9999 F3000")
                 self.assertEqual(printer.status("toolhead")["homed_axes"], "xyz")
 
+    def test_a_stall_on_the_way_is_put_right_by_the_second_touch(self):
+        """Either motor's stall ends a touch on the Plus 5 and Q2, so something in the way of one ends it there. Each axis
+        is touched again, which finds the frame, and the log says how far off the first was."""
+        for printer_id in ("plus5", "q2"):
+            for short in ([60., 0.], [0., 45.], [60., 45.]):
+                with self.subTest(printer=printer_id, short=short):
+                    printer = FlowPrinter(printer_id, box=BoxSetup())
+                    printer.command("G28")
+                    printer.toolhead.manual_move([150., 150.], 200.)
+                    kin = printer.toolhead.kin
+
+                    def off():
+                        real = kin.calc_position({stepper.get_name(): stepper.position for stepper in kin.steppers})
+                        return [there - ours for there, ours in zip(real, printer.toolhead.get_position()[:2])]
+                    printer.lookup_object("homing").short_touches = list(short)
+                    printer.command("G28 X Y")
+                    checks.assert_no_errors(self, printer)
+                    for error in off():
+                        self.assertAlmostEqual(error, 0., places=2)
+                    found = [line for line in checks.homes_log(printer) if " home found " in line][-4:]
+                    # Y homes toward its lower end and X toward its upper one.
+                    for line, expected in zip(found, (-short[0], short[1], 0., 0.)):
+                        self.assertAlmostEqual(float(line.split(", ")[1].split(" mm")[0]), expected, delta=.02)
+
     def test_every_home_logs_both_motors(self):
         """A report of a print that carried on beside its part after a power loss couldn't be settled, since the log had
         neither both motors' angles at one standstill nor where the toolhead stood before the home. Every X/Y home logs
