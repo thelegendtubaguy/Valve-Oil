@@ -901,7 +901,7 @@ A home ends where the motor's stall is noticed, up to 0.1 mm early or late, whil
 - **AND** with no print running, the middle of the homes since then decides after three of them, and for good after five
 
 #### Scenario: The first homes
-- **WHEN** fewer than five homes since Valve Oil first ran, or since the axes' end positions or the motors' steps changed, agree on where the motors stand
+- **WHEN** fewer than five homes since Valve Oil first ran, or since the axes' end positions, the motors' steps, or whose firmware the Max 4's motor drivers run changed, agree on where the motors stand
 - **THEN** a home stays as it ended, and where the motors stand is saved with Klipper's variables
 
 #### Scenario: A home once that's learned

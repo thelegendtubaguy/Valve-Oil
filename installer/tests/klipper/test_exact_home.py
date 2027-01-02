@@ -165,6 +165,25 @@ class ExactHomeTests(unittest.TestCase):
                 self.assertEqual(len(printer.shift.off), 61)
                 self.assertRegex(printer.shift.lines[-1], r"^X and Y put right by [+-]0\.0\d\d and [+-]0\.0\d\d mm")
 
+    def test_it_learns_again_once_the_drivers_have_other_firmware(self):
+        """Seen on a Max 4: with Valve Oil's firmware its homes end 0.15 and 0.3 mm from where QIDI's ended them, and a
+        home after a driver restart was then often counted a cycle off."""
+        printer = Printer(signs=(1, 1))
+        status = {"stepper_version": "03.01.10.15", "valve_oil_firmware": False}
+        for axis in "xy":
+            printer.objects["closed_loop " + axis] = types.SimpleNamespace(get_status=lambda eventtime: status)
+        for _ in range(6):
+            printer.home(self.off())
+        self.assertEqual(printer.toolhead.sets, 2)
+        saves = len(printer.saves)
+        status["stepper_version"] = None    # a driver that hasn't said what it runs changes nothing
+        printer.home(self.off())
+        self.assertEqual((printer.toolhead.sets, len(printer.saves)), (2, saves))
+        status.update(stepper_version="03.01.10.15", valve_oil_firmware=True)
+        for sets in (2, 2, 2, 2, 3, 4):
+            printer.home([.15 + self.off()[0], -.3 + self.off()[1]])
+            self.assertEqual(printer.toolhead.sets, sets)
+
     def test_homes_far_apart_end_on_one_spot_with_an_encoder(self):
         """The Max 4's homes were up to 0.43 mm apart in Y, more than half a cycle."""
         printer = Printer(signs=(1, 1))
