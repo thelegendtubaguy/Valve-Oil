@@ -101,13 +101,6 @@ class MotorsOff:
         lubricate = self.printer.lookup_object("vo_lubricate", None)
         if lubricate is not None and lubricate.holding(eventtime):
             return True
-        for _, obj in self.printer.lookup_objects("box_stepper"):
-            stepper = getattr(obj, "stepper", None)
-            end = getattr(obj, "next_cmd_time", 0.)
-            if stepper is None or not isinstance(end, (int, float)):
-                continue
-            if stepper.get_mcu().estimated_print_time(eventtime) < end:
-                return True
         return False
 
     def _check(self, eventtime):

@@ -96,12 +96,10 @@ class PrintStartAsksTests(ToolWithoutSlotCase):
                 status = self.runout(printer)
                 self.assertEqual(status["choices"], [0, 1, 2, 3])
                 self.assertEqual((status["family"], status["color"]), ("PLA", "#FAFAFA"))
-                self.assertEqual(printer.vendor.slot_loads, [])
                 self.assertEqual([out for _, out in checks.pushed_out(printer.toolhead.moves) if out > .01], [])
 
                 printer.command("RESUME")
                 self.assert_asks(printer, 4)
-                self.assertEqual(printer.vendor.slot_loads, [])
 
                 printer.command("VO_RUNOUT_CONTINUE SLOT=0")
                 self.assertEqual(printer.variables()["value_t4"], "slot0")

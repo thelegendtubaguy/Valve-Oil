@@ -1,11 +1,18 @@
-//! Klippy's accelerometer decoding, resonance test moves, and QIDI Box sensor, moved out of Python.
+//! Klippy's accelerometer decoding, resonance test moves, QIDI Box sensor, load-cell probe, and Z home's last touches,
+//! moved out of Python.
 //!
 //! Klipper's serial thread hands each `sensor_bulk_data` block to `vo_bulk_ring_sink`, which keeps its sequence and
 //! data in a ring in memory Klippy owns. Klippy's main thread then calls `vo_bulk_decode` once per batch, which does
 //! what `FixedFreqReader.pull_samples` and `LIS2DW._convert_samples` did (Klipper 0.14) and gives the same doubles.
 //!
 //! The `vo_sweep_` functions (`sweep.rs`) plan the resonance test's moves and append them to the toolhead's trapq. The
-//! `vo_aht20_` functions (`aht20.rs`) read a QIDI Box's temperature and humidity sensor.
+//! `vo_aht20_` functions (`aht20.rs`) read a QIDI Box's temperature and humidity sensor. The `vo_lc_` functions
+//! (`load_cell.rs`) are Klippy's side of the toolhead's load cell, and `vo_zh_next` (`z_home.rs`) decides which touches
+//! of a Z home set Z 0. `vo_exact_home` (`exact_home.rs`) says how far off an X/Y home was.
+//! The `vo_mup_` functions (`motor_update.rs`) write a Max 4 motor driver's firmware.
+//! The `vo_box_` functions make the Box's status (`box_status.rs`), check its commands (`box_command.rs`), say when its slots are fed
+//! (`box_feed.rs`), what its lights show (`box_lights.rs`), and when the nozzle goes off after a load that failed
+//! (`box_heat_left.rs`).
 //!
 //! The library uses `core` alone, so it calls nothing from the C library of the process that loads it. Its release
 //! build is `no_std`. Builds that unwind (the workspace's checks) link `std` but use none of it, since a `no_std`
@@ -14,8 +21,24 @@
 #![cfg_attr(all(not(test), panic = "abort"), no_std)]
 
 pub mod aht20;
+pub mod box_command;
+pub mod box_feed;
+pub mod box_filament;
+pub mod box_heat_left;
+pub mod box_lights;
+pub mod box_status;
+pub mod box_tags;
+pub mod closed_loop;
+pub mod exact_home;
+pub mod load_cell;
+pub mod motor_bus;
+pub mod motor_update;
 mod round;
+pub mod stall;
 pub mod sweep;
+pub mod tag;
+mod text;
+pub mod z_home;
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -554,7 +577,8 @@ fn pack_live(rows: &[[f64; 4]], out: &mut [u8]) {
 #[cfg(all(not(test), panic = "abort"))]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
-    // Nothing here can panic, and with no C library there is no abort to call.
+    // Nothing here can panic, and with no C library there is no abort to call. The only panic the compiler leaves is
+    // an `async fn`'s for being polled after its end, and `tag::link` drops a walk that ends.
     loop {
         core::hint::spin_loop();
     }

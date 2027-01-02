@@ -23,7 +23,7 @@ It runs from the restart that ends the install. On a printer where an earlier re
 
 ## Which printers
 
-It runs on the firmware whose QIDI modules were checked against it, which is every firmware Valve Oil installs on:
+It runs on every firmware Valve Oil installs on:
 
 | Printer | QIDI firmware |
 |---|---|
@@ -34,7 +34,7 @@ It runs on the firmware whose QIDI modules were checked against it, which is eve
 
 On an older Max 4 firmware, `01.01.06.03` to `01.01.06.05`, the install [updates the QIDI firmware](install.md#qidi-firmware-updates) first. If that update doesn't start, nothing is installed.
 
-If QIDI's modules in `~/klipper/klippy` aren't the ones Valve Oil's Klipper was checked with, for example because an older firmware left one behind, the installer says `QIDI's Klipper modules on this printer aren't the ones Valve Oil's Klipper was checked with.` and installs nothing. An update leaves the installed release as it is. It writes what differs to `vo_klipper_modules.json` in `~/printer_data/logs` and prints a link to a prefilled [support issue](https://github.com/thelegendtubaguy/valve-oil/issues/new?template=printer-support.yml). Open it and attach that file so a release can support your printer. The file goes away once an install finds modules it was checked with.
+If `~/klipper/klippy` has a compiled module, a `.so` file, that Valve Oil doesn't know, for example because an older firmware left one behind, the installer says `QIDI's Klipper on this printer has a compiled module Valve Oil doesn't know.` and installs nothing. An update leaves the installed release as it is. It writes which to `vo_klipper_modules.json` in `~/printer_data/logs` and prints a link to a prefilled [support issue](https://github.com/thelegendtubaguy/valve-oil/issues/new?template=printer-support.yml). Open it and attach that file so a release can support your printer. If you added the module yourself, remove it and install again. The report goes away once an install finds no such module.
 
 ## Modules you added to Klipper
 
@@ -48,7 +48,7 @@ Add Klipper modules, such as TMC autotune, LED effects, or an NFC spool reader, 
 
 Some modules don't work with Valve Oil's Klipper:
 
-- **A compiled module,** a `.so` file, built for QIDI's Klipper may not load. The printer warning says `QIDI's Klipper modules changed since Valve Oil's Klipper was installed.` Remove the file and restart Klipper.
+- **A compiled module,** a `.so` file, isn't loaded. The printer warning says `A compiled module was added to QIDI's Klipper since Valve Oil's Klipper was installed.` Remove the file and restart Klipper.
 - **A module with the name of one of Valve Oil's Klipper's own modules** isn't loaded. Valve Oil's Klipper uses its own module of that name.
 - **QIDI's own `[motion_accuracy_calibration]`, `[heater_feng]`, and `[heater_air]`,** which no printer uses as shipped, aren't in Valve Oil's Klipper. An install or update refuses a config that has one and says which file it's in.
 - **A project that changes Klipper's own files,** rather than adding a module, changes only QIDI's Klipper, which doesn't run.
@@ -64,7 +64,8 @@ An installer for a module doesn't need anything specific to Valve Oil. It should
 
 Every time Klipper starts, Valve Oil's Klipper runs. When something changed since it was installed, a printer warning says what, followed by `Install Valve Oil again to put it back.` It says so when:
 
-- QIDI's firmware, or QIDI's modules in its Klipper, changed since Valve Oil's Klipper was installed, as after installing QIDI's own package from a USB drive;
+- QIDI's firmware changed since Valve Oil's Klipper was installed, as after installing QIDI's own package from a USB drive;
+- a compiled module was added to QIDI's Klipper;
 - Valve Oil's Klipper is missing, incomplete, or its files changed since they were installed.
 
 `VO_KLIPPER` in the console says which release of Valve Oil's Klipper is running, and what changed.

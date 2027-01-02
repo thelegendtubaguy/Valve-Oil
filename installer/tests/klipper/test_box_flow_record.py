@@ -56,7 +56,7 @@ def recorder():
         lookup_object=lambda name, default=None: {"webhooks": webhooks}.get(name, default),
         register_event_handler=lambda event, handler: None)
     box = types.SimpleNamespace(printer=printer, reactor=types.SimpleNamespace(monotonic=lambda: 10.),
-                                takeover=types.SimpleNamespace(cut=lambda trigger, handler: None))
+                                motion=types.SimpleNamespace(hardware=types.SimpleNamespace(on=lambda sensor, handler: None)))
     return RECORD.Recorder(box), webhooks.endpoints
 
 

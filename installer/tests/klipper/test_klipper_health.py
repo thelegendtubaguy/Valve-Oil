@@ -52,14 +52,14 @@ class Reactor:
 
 
 class BoxStatusCopyTest(unittest.TestCase):
-    """QIDI's multi_color_controller deep-copies its flattened Box status on
-    every get_status."""
+    """A module that deep-copies a status, as Klipper's gcode_macro does with
+    each object a macro reads."""
 
     def controller(self):
-        module = types.ModuleType("vo_test_multi_color_controller")
+        module = types.ModuleType("vo_test_status_copier")
         module.copy = copy
         source = (
-            "class MultiColorController:\n"
+            "class StatusCopier:\n"
             "    def __init__(self):\n"
             "        self.flat = {'loaded_slot': 'slot3', 'box_count': 2, 'temp': 29.5, 'ok': True,\n"
             "                     'retry_step': None, 'box0_color_rgb_str': ['#FF0000'],\n"
@@ -71,7 +71,7 @@ class BoxStatusCopyTest(unittest.TestCase):
         exec(source, module.__dict__)
         sys.modules[module.__name__] = module
         self.addCleanup(sys.modules.pop, module.__name__)
-        return module, module.MultiColorController()
+        return module, module.StatusCopier()
 
     def test_status_is_the_same_independent_copy(self) -> None:
         module, controller = self.controller()
@@ -152,7 +152,7 @@ class BoxStatusCopyTest(unittest.TestCase):
 
 
 class LoadCellProbeSyncFailureTest(unittest.TestCase):
-    """QIDI's load-cell probe (extras/air) raises "WEIGHT sensor error" for
+    """QIDI's load-cell probe (probe_air) raises "WEIGHT sensor error" for
     any failed endstop sync, the timeout included."""
 
     def setUp(self) -> None:
@@ -199,7 +199,7 @@ class LoadCellProbeSyncFailureTest(unittest.TestCase):
         self.mcu = MCU_trsync(MCU("mcu", 168000000))
         trsyncs = [self.thr, self.mcu]
 
-        class WeighEndstopWrapper:
+        class LoadCellEndstop:
             def __init__(self):
                 self._dispatch = types.SimpleNamespace(_trsyncs=trsyncs)
                 self.error = None
@@ -211,10 +211,10 @@ class LoadCellProbeSyncFailureTest(unittest.TestCase):
                     raise RuntimeError(self.error)
                 return home_end_time
 
-        air = types.ModuleType("extras.air")
-        air.WeighEndstopWrapper = WeighEndstopWrapper
-        sys.modules["extras.air"] = air
-        self.addCleanup(sys.modules.pop, "extras.air")
+        probe_air = types.ModuleType("extras.probe_air")
+        probe_air.LoadCellEndstop = LoadCellEndstop
+        sys.modules["extras.probe_air"] = probe_air
+        self.addCleanup(sys.modules.pop, "extras.probe_air")
 
         health = object.__new__(klipper_health.KlipperHealth)
         health.printer = types.SimpleNamespace(lookup_object=lambda name, default=None: default)
@@ -231,7 +231,7 @@ class LoadCellProbeSyncFailureTest(unittest.TestCase):
         klipper_health._current[0] = health
         self.addCleanup(klipper_health._current.__setitem__, 0, None)
         health._connect()
-        self.endstop = WeighEndstopWrapper()
+        self.endstop = LoadCellEndstop()
 
     @staticmethod
     def report(trsync, receive_time, clock, can_trigger=1, reason=0):

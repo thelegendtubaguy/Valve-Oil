@@ -12,6 +12,7 @@ import types
 import unittest
 
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
+from installer.tests.gcode_flow.qidi_status import PrinterWithQidiStatus
 from installer.tests.gcode_flow.qidi import BoxSetup
 from installer.tests.klipper.test_box_motion import MODULE, GCode, Printer
 from installer.tests.klipper_fakes import CommandError
@@ -363,16 +364,13 @@ class StopTests(unittest.TestCase):
         self.assertIsNone(box.engine.flow)
 
     def test_qidis_flow_stop_endpoint_stops_valve_oils_flow(self):
-        # QIDI's own handler stops the flow QIDI's code runs, which is never one.
-        path, qidi_calls = "multi_color_controller/flow_stop", []
-        webhooks = types.SimpleNamespace(_endpoints={path: qidi_calls.append})
-        printer, box = start(before_ready=lambda box: box.printer.objects.update(webhooks=webhooks))
+        # QIDI's Moonraker calls it.
+        printer, box = start()
         steps(box.engine, BOX_HEAT=lambda flow: box.engine.fail("stuck", QDE_LOAD))
         box.engine.run(1, 5)
-        webhooks._endpoints[path](None)
+        printer.endpoints["multi_color_controller/flow_stop"](None)
         self.assertIsNone(box.get_status()["task"]["flow_id"])
         self.assertEqual(printer.heaters.targets, [0.])
-        self.assertEqual(qidi_calls, [])
 
 
 class RestartTests(unittest.TestCase):
@@ -414,8 +412,8 @@ class RestartTests(unittest.TestCase):
 class FlowChoiceTests(unittest.TestCase):
     def test_flow_choice_follows_qidis_decision_table(self):
         for printer_id in PRINTERS:
-            printer = FlowPrinter(printer_id, box=BoxSetup(boxes=1, enable_box=1))
-            adapter = printer.vendor.controller.box_adapter
+            printer = PrinterWithQidiStatus(printer_id, box=BoxSetup(boxes=1, enable_box=1))
+            qidis = printer.qidi
             sensor = printer.lookup_object("filament_switch_sensor filament_switch_sensor").runout_helper
             variables = printer.lookup_object("save_variables").allVariables
             for action, slot, toolhead, hub, loaded in itertools.product(
@@ -430,20 +428,21 @@ class FlowChoiceTests(unittest.TestCase):
                     variables.pop("last_load_slot", None)
                     if loaded is not None:
                         variables["last_load_slot"] = loaded
+                    qidis.see()
                     number = MODULE.slot_number(loaded)
                     self.assertEqual(MODULE.flow_for(action, slot, toolhead, hub,
                                                      MODULE.EXTERNAL_SLOT if number is None else number),
-                                     adapter.flow_decision_func(action, slot))
+                                     qidis.controller.box_adapter.flow_decision_func(action, slot))
 
     def test_every_flow_has_qidis_steps(self):
         for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
-                printer = FlowPrinter(printer_id, box=BoxSetup(boxes=1, enable_box=1))
+                printer = PrinterWithQidiStatus(printer_id, box=BoxSetup(boxes=1, enable_box=1))
                 # The Smart 5's flows have no EXT_BITE, whose filament its EXT_LOAD waits for instead.
                 left_out = ("EXT_BITE",) if printer_id == "smart5" else ()
                 self.assertEqual({flow: [step for step in found if step not in left_out]
                                   for flow, found in MODULE.FLOW_MAP.items() if flow not in VALVE_OIL_FLOWS},
-                                 printer.vendor.controller.task_queue_manager.FLOW_MAP)
+                                 printer.qidi.controller.task_queue_manager.FLOW_MAP)
 
     def test_where_qidi_has_no_flow_for_stranded_filament_valve_oil_pulls_it_back_first(self):
         printer, box = start()
@@ -475,41 +474,6 @@ class Buttons:
         entries.append((1 << len(entries), len(entries), callback))
 
 
-class QidiParts:
-    """QIDI's Box objects whose callbacks D2 cuts, recording what they do."""
-
-    def __init__(self, printer):
-        self.calls = []
-        self.printer = printer
-        buttons = printer.objects["buttons"] = Buttons()
-        for slot, box in printer.box.items():
-            box.r_endstop_state = 1
-            box.runout_button_callback = self._recorder("inlet slot%d" % (slot,))
-            box.slot_sync = self._recorder("slot_sync slot%d" % (slot,))
-            buttons.add("mcu_box%d" % (slot // 4 + 1,), box.runout_button_callback)
-        self.extras = printer.objects["box_extras"] = types.SimpleNamespace(
-            b_endstop_state=1, b_button_callback=self._recorder("hub"))
-        buttons.add("mcu_box2", self.extras.b_button_callback)
-        autofeed = printer.autofeed
-        autofeed.limit_a_state = 0
-        autofeed.limit_a_event = self._recorder("buffer")
-        autofeed.auto_start = self._recorder("auto_start")
-        autofeed.auto_abort = self._recorder("auto_abort")
-        # box_autofeed reads the buffer switch through its own button on the Box MCU.
-        autofeed.irq_btn = types.SimpleNamespace(callbacks=[(1, 0, autofeed.limit_a_event)])
-
-    def _recorder(self, name):
-        def call(*args):
-            self.calls.append(name)
-        return call
-
-    def fire_all(self, state):
-        holders = [*self.printer.objects["buttons"].mcu_buttons.values(), self.printer.autofeed.irq_btn]
-        for entries in holders:
-            for _mask, _shift, callback in entries.callbacks:
-                callback(200., state)
-
-
 class TakeoverTests(unittest.TestCase):
     def test_only_commands_valve_oil_runs_are_taken(self):
         printer, box = start(qidi_commands=("CLEAR_FLUSH", "E_LOAD", "FLOW_RETRY", "FLOW_STOP"))
@@ -526,50 +490,20 @@ class TakeoverTests(unittest.TestCase):
         printer, box = start()
         with self.assertRaises(ValueError):
             box.takeover.command("VO_BOX_MOTION", lambda gcmd: None)
-        with self.assertRaises(ValueError):
-            box.takeover.cut("toolhead")
 
-    def test_a_trigger_stays_qidis_until_a_handler_is_given(self):
-        parts = None
-
-        def before_ready(box):
-            nonlocal parts
-            parts = QidiParts(box.printer)
-            box.takeover.cuts.pop("inlet", None)
-            box.takeover.cuts.pop("hub", None)
-        printer, box = start(before_ready=before_ready)
-        parts.fire_all(0)
-        self.assertEqual(sorted(call for call in parts.calls if call != "buffer"),
-                         sorted(["inlet slot%d" % (slot,) for slot in range(8)] + ["hub"]))
-        self.assertNotIn("inlet", box.takeover.cut_at)
-        self.assertNotIn("hub", box.takeover.cut_at)
-
-    def test_cut_triggers_run_valve_oils_handlers_and_never_qidis(self):
+    def test_each_sensor_change_runs_valve_oils_handler_with_its_slot(self):
         handled = []
-        parts = None
 
         def before_ready(box):
-            nonlocal parts
-            parts = QidiParts(box.printer)
-            box.takeover.cut("inlet", lambda slot, eventtime, state: handled.append(("inlet", slot, state)))
-            box.takeover.cut("hub", lambda eventtime, state: handled.append(("hub", state)))
-            box.takeover.cut("buffer", lambda eventtime, state: handled.append(("buffer", state)))
-            box.takeover.cut("auto_feed")
-            box.takeover.cut("slot_sync")
+            for sensor in ("inlet", "hub", "buffer"):
+                box.motion.hardware.handlers[sensor] = [lambda *change, sensor=sensor: handled.append((sensor, *change))]
         printer, box = start(before_ready=before_ready)
-        parts.fire_all(0)
-        printer.autofeed.auto_start(40, 40, 18, 1, printer.box[0])
-        printer.autofeed.auto_abort()
-        for slot_box in printer.box.values():
-            slot_box.slot_sync(True)
-        self.assertEqual(parts.calls, [])
-        self.assertEqual(sorted(handled), sorted(
-            [("inlet", slot, 0) for slot in range(8)] + [("hub", 0), ("buffer", 0)]))
-        # The sensor states QIDI's callbacks kept, which Valve Oil UI, the VO screen, and Valve Oil's modules read.
-        self.assertEqual({box_.r_endstop_state for box_ in printer.box.values()}, {0})
-        self.assertEqual(parts.extras.b_endstop_state, 0)
-        self.assertEqual(printer.autofeed.limit_a_state, 0)
-        self.assertEqual(box.takeover.cut_at["inlet"], ", ".join(MODULE.slot_label(n) for n in range(8)))
+        for callback in printer.box[3].inlet_changed:
+            callback(3, 200., 0)
+        for changed in (printer.objects["box_extras"].hub_changed, printer.autofeed.buffer_changed):
+            for callback in changed:
+                callback(200., 1)
+        self.assertEqual(handled, [("inlet", 3, 200., 0), ("hub", 200., 1), ("buffer", 200., 1)])
 
 
 if __name__ == "__main__":

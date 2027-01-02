@@ -7,12 +7,13 @@ whose moves the fake MCU steps as Klipper would."""
 from __future__ import annotations
 
 import ast
+import contextlib
 import math
 import types
 import unittest
 
 from installer.tests.helpers import load_source
-from installer.tests.klipper_fakes import KLIPPY, NEVER, CommandError, load_extra
+from installer.tests.klipper_fakes import KLIPPY, NEVER, CommandError, load_box_autofeed, load_extra, needs_library
 
 STEP_DIST = .01
 # Where each sensor sits along the filament path, in mm from the slot's inlet sensor.
@@ -201,6 +202,9 @@ class Stepper:
     def get_mcu(self):
         return self.mcu
 
+    def get_oid(self):
+        return 10 + int(self.name[4:])
+
     def get_trapq(self):
         return self.trapq
 
@@ -281,10 +285,22 @@ class BoxMcu:
     def register_response(self, callback, name, oid=None):
         pass
 
+    def get_printer(self):
+        return types.SimpleNamespace(get_reactor=lambda: self.reactor)
+
+    def create_oid(self):
+        return 21 + int(self.name[-1])
+
+    def register_config_callback(self, callback):
+        callback()
+
+    def add_config_cmd(self, cmd):
+        pass
+
 
 class McuEndstop:
     """The Box MCU's MCU_endstop for one sensor: it reads 0 with filament at the sensor. The hub's and the toolhead's read
-    a pin, 0 from Klipper's start, which follows the sensor only while box_extras' timer for it, `relay`, runs."""
+    a pin, 0 from Klipper's start, which follows the sensor only while box_extras copies it there, as `relay` has."""
 
     def __init__(self, machine, name, detects, relayed=False):
         self.machine, self.name, self.detects = machine, name, detects
@@ -325,16 +341,6 @@ class McuEndstop:
         return self.trigger_time
 
 
-class BoxEndstop:
-    """QIDI's box_extras.BoxEndstop: get_endstops() gives Klipper's (MCU_endstop, name) pairs."""
-
-    def __init__(self, mcu_endstop):
-        self.mcu_endstop = mcu_endstop
-
-    def get_endstops(self):
-        return [(self.mcu_endstop, self.mcu_endstop.name)]
-
-
 class Command:
     def __init__(self, log, name):
         self.log, self.name = log, name
@@ -352,10 +358,31 @@ class ExtruderStepper:
         self.stepper.set_trapq("extruder-tq" if name else None)
 
 
-class BoxStepper:
-    def __init__(self, stepper):
-        self.stepper = stepper
+class BoxSlot:
+    """Klipper's box_config.BoxSlot."""
+
+    def __init__(self, number, stepper, endstops):
+        self.number, self.stepper = number, stepper
         self.extruder_stepper = ExtruderStepper(stepper)
+        self.r_endstop_state, self.inlet_changed = 0, []
+        self.endstops = lambda sensor: [(endstops[sensor], endstops[sensor].name)]
+
+
+class BoxExtras:
+    """Klipper's box_extras, which copies a sensor to the pin its homes stop on while one runs."""
+
+    def __init__(self, relays):
+        self.relays = relays
+        self.b_endstop_state, self.hub_changed = 1, []
+
+    @contextlib.contextmanager
+    def relayed(self, sensor):
+        relay = self.relays[sensor]
+        relay.running, relay.started = True, relay.started + 1
+        try:
+            yield
+        finally:
+            relay.running = False
 
 
 class Enable:
@@ -478,6 +505,9 @@ class Config:
     def getsection(self, name):
         return Section(self.profile)
 
+    def get_prefix_sections(self, prefix):
+        return []
+
 
 class Printer:
     """A Box of eight slots on two Box MCUs, with the hub and toolhead endstops on the second, as config/box.cfg has it.
@@ -505,18 +535,18 @@ class Printer:
                                lambda tips, name=stepper.name: tips.get(name, -1.) > 0.)
             for endstop in (hub, toolhead, inlet):
                 endstop.add_stepper(stepper)
-            box = BoxStepper(stepper)
-            box.b_endstop, box.e_endstop, box.r_endstop = BoxEndstop(hub), BoxEndstop(toolhead), BoxEndstop(inlet)
             self.endstops["inlet%d" % slot] = inlet
-            self.box[slot] = box
-        self.autofeed = types.SimpleNamespace(bind_stepper="slot-1", active_slot=None, _dev_by_mcu={
-            mcu: {"oid": 22 + n, "cmd_mcb_abort": Command(self.feed_log, "mcb_auto_abort"),
-                  "cmd_set_limit_a": Command(self.feed_log, "set_limit_a")} for n, mcu in enumerate(mcus)})
+            self.box[slot] = BoxSlot(slot, stepper, {"hub": hub, "toolhead": toolhead, "inlet": inlet})
+        self.autofeed = types.SimpleNamespace(
+            polarity=0, buffer_changed=[],
+            devices={box: FEED_DEVICES.FeedDevice(mcu) for box, mcu in enumerate(mcus)})
         self.sensor = types.SimpleNamespace(runout_helper=types.SimpleNamespace(sensor_enabled=True))
+        self.endpoints = {}
         self.objects = {
+            "webhooks": types.SimpleNamespace(register_endpoint=self.endpoints.__setitem__),
             "gcode": self.gcode, "toolhead": Toolhead(self), "stepper_enable": StepperEnable(),
             "save_variables": SaveVariables(variables), "motion_queuing": self.machine,
-            "box_extras": types.SimpleNamespace(b_endstop_timer=hub.relay, e_endstop_timer=toolhead.relay),
+            "box_extras": BoxExtras({"hub": hub.relay, "toolhead": toolhead.relay}),
             "box_autofeed": self.autofeed, "extruder": types.SimpleNamespace(
                 get_trapq=lambda: "extruder-tq", get_status=lambda eventtime: {"target": 0.},
                 get_heater=lambda nozzle=types.SimpleNamespace(set_temp=lambda temp: None): nozzle),
@@ -572,6 +602,7 @@ def load_module():
 
 
 MODULE = load_module()
+FEED_DEVICES = load_box_autofeed()
 
 
 def start(filament=None, **kwargs):
@@ -616,15 +647,6 @@ class SlotHomeTests(unittest.TestCase):
                 relays = {name: (e.relay.started, e.relay.running) for name, e in printer.endstops.items() if e.relay}
                 self.assertEqual(relays, {name: (int(name == sensor), False) for name in ("hub", "toolhead")})
 
-    def test_a_home_whose_sensor_cant_be_relayed_moves_nothing(self):
-        # A home on a pin nothing copies the sensor to ran its full length on a Plus 5, 1500 mm of an unload.
-        printer, motion = start({1: 50.})
-        del printer.objects["box_extras"].b_endstop_timer
-        with self.assertRaisesRegex(CommandError, "can't stop at the hub sensor"):
-            motion.motion.home(1, "hub", 3000., 85., 50.)
-        self.assertEqual(printer.filament[1].tip, 50.)
-        self.assert_handed_back(printer, 1)
-
     def test_a_home_that_never_reaches_its_sensor_runs_its_full_length(self):
         printer, motion = start({2: 50.})
         result = motion.motion.home(2, "hub", 200., 85., 50.)
@@ -649,13 +671,6 @@ class SlotHomeTests(unittest.TestCase):
         self.assert_handed_back(printer, 1)
         self.assertFalse(motion.motion.queue.busy())
         self.assertFalse(printer.endstops["hub"].relay.running)
-
-    def test_a_sensor_that_does_not_stop_the_slot_is_refused(self):
-        printer, motion = start()
-        printer.endstops["hub"].steppers.remove(printer.stepper(1))
-        with self.assertRaisesRegex(CommandError, "no hub sensor"):
-            motion.motion.home(1, "hub", 3000., 85., 50.)
-        self.assertEqual(printer.stepper(1).get_trapq(), "qidi-tq-slot1")
 
     def test_a_missing_slot_is_refused(self):
         _printer, motion = start()
@@ -687,7 +702,7 @@ class SlotMoveTests(unittest.TestCase):
         self.assertEqual([event for event, _time in enable.events], ["on", "off"])
         self.assertAlmostEqual(printer.filament[1].tip, HUB_AT - 260., delta=2 * STEP_DIST)
 
-    def test_qidis_box_code_taking_the_motor_fails_the_move(self):
+    def test_something_else_taking_the_motor_fails_the_move(self):
         printer, motion = start({1: 50.})
         with self.assertRaisesRegex(CommandError, "FIRMWARE_RESTART"), self.assertLogs(level="WARNING"):
             with motion.motion.borrow(1) as rail:
@@ -695,11 +710,12 @@ class SlotMoveTests(unittest.TestCase):
                 rail.move(10., 80., 50.)
         self.assertEqual(printer.stepper(1).get_stepper_kinematics(), "valve-oil-sk")
 
+    @needs_library
     def test_a_move_of_the_fed_slot_stops_the_feed_and_resets_its_step_clock_first(self):
         # The Box's feed saves and restores the slot's step clock; a move it overlapped ran late or all at once.
         printer, motion = start({1: 50., 2: 50.})
-        printer.autofeed.bind_stepper = "slot1"
-        # Klipper's start stopped every Box's feed.
+        motion.feed.arm(1)
+        motion.feed.stop(1)
         printer.feed_log.clear()
         motion.motion.move(2, 10., 80., 50.)
         self.assertEqual(printer.feed_log, [])
@@ -709,18 +725,20 @@ class SlotMoveTests(unittest.TestCase):
                                             ("mcb_auto_abort", [22])])
         self.assertEqual(len(printer.stepper(1).homing_ends), 1)
 
+    @needs_library
     def test_a_move_of_another_slot_on_the_fed_slots_box_stops_the_feed_first(self):
         # The Box saves one step clock for all its slots.
         printer, motion = start({1: 50., 2: 50., 5: 50.})
-        motion.feed.armed = (motion.feed._device(1), 1)
+        motion.feed.arm(1)
         printer.feed_log.clear()
         motion.motion.move(5, 10., 80., 50.)
         self.assertEqual(printer.feed_log, [])
         motion.motion.move(2, 10., 80., 50.)
         self.assertEqual(printer.feed_log, [("set_limit_a", [22, 0]), ("mcb_auto_abort", [22]),
                                             ("mcb_auto_abort", [22])])
-        self.assertIsNone(motion.feed.armed)
+        self.assertIsNone(motion.feed.armed_slot)
 
+    @needs_library
     def test_gearing_resets_the_step_clock_then_ties_the_slot_to_the_extruder(self):
         printer, motion = start({5: 50.})
         printer.feed_log.clear()

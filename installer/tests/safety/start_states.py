@@ -116,8 +116,7 @@ def fixture(printer: str, firmware: str | None = None) -> Fixture:
     firmware = firmware or FIRMWARE[printer]
     manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
     manifest = with_valve_oil_ui(with_moonraker_speedups(with_fluidd_build(manifest)))
-    # Valve Oil's Klipper as a few small files, and QIDI's compiled modules for the firmware: every root gets the
-    # same ones, written by the start state from the fixture's pins.
+    # Valve Oil's Klipper as a few small files, and QIDI's compiled modules for the firmware: every root gets the same ones.
     scratch = temp_path("vo-safety-klipper-")
     manifest, tree_patch = fake_klipper_tree(scratch, manifest, firmware)
     patches = [tree_patch, recognize_touchscreen_changes()]
@@ -224,15 +223,15 @@ PACKAGE_BOARDS = {"mcu": "MCU", "thr": "THR", "box": "BOX", "closed_loop": "CLOS
 
 def _pin_firmware_update(manifest, printer: str, firmware: str):
     """The manifest with the printer's target firmware pinned to the stand-in of QIDI's package (`qidi_package`), the
-    update folder that package leaves pinned as the target firmware's restore set, and QIDI's compiled modules for the
-    target firmware pinned beside the fixture's own."""
+    update folder that package leaves pinned as the target firmware's restore set, and Valve Oil's Klipper for the target
+    firmware too."""
     import dataclasses
 
     from installer.runtime.models import ImagePin, RestoreSet, SystemKlipperTreeSpec
 
     spec = manifest.printer_for_firmware(firmware)
     target = spec.target_firmware
-    archive, files, modules, _klipper = qidi_package(printer)
+    archive, files, _klipper = qidi_package(printer)
     data = archive.read_bytes()
     pinned_target = dataclasses.replace(target, sha256=hashlib.sha256(data).hexdigest(), size=len(data))
     target_set = RestoreSet(name=target.soc_version, firmware=target.version, mirror="", release="", archive="",
@@ -243,16 +242,16 @@ def _pin_firmware_update(manifest, printer: str, firmware: str):
                      for item in manifest.printers)
     system = manifest.system_optimizations
     tree = system.klipper_tree
-    tree = dataclasses.replace(tree, qidi_modules=(*tree.qidi_modules, (target.version, modules)))
+    tree = dataclasses.replace(tree, firmware=(*tree.firmware, target.version))
     return dataclasses.replace(manifest, printers=printers,
                                system_optimizations=dataclasses.replace(system, klipper_tree=tree))
 
 
 @functools.lru_cache(maxsize=None)
-def qidi_package(printer: str) -> tuple[Path, dict[str, bytes], tuple, Path]:
+def qidi_package(printer: str) -> tuple[Path, dict[str, bytes], Path]:
     """A stand-in of QIDI's package for the printer's target firmware, made once per process: the archive the
-    firmware update downloads, the update folder's files it holds besides the system package, the pins of QIDI's
-    compiled modules in it, and those modules as a fixture's `_qidi_klipper` holds them.
+    firmware update downloads, the update folder's files it holds besides the system package, and QIDI's compiled
+    modules in it, as a fixture's `_qidi_klipper` holds them.
 
     Its system package (installer/tests/host/commands.py, `dpkg -i --force-overwrite`) holds what the stock printer on
     that firmware has in QIDI's folders under /home/qidi and in the config folder, but the files QIDI's preinst keeps,
@@ -266,8 +265,7 @@ def qidi_package(printer: str) -> tuple[Path, dict[str, bytes], tuple, Path]:
     target = spec.target_firmware
     folder = temp_path("vo-safety-qidi-package-")
     klipper = folder / "klipper"
-    pinned, _patch = fake_klipper_tree(klipper, manifest, target.version)
-    modules = dict(pinned.system_optimizations.klipper_tree.qidi_modules)[target.version]
+    fake_klipper_tree(klipper, manifest, target.version)
     stock = folder / "stock"
     stock.mkdir()
     _build_stock_tree(stock, Fixture(printer=printer, firmware=target.version, manifest=manifest,
@@ -316,7 +314,7 @@ def qidi_package(printer: str) -> tuple[Path, dict[str, bytes], tuple, Path]:
             info = zipfile.ZipInfo(name, date_time=(2026, 11, 23, 0, 0, 0))
             info.external_attr = 0o100644 << 16
             package.writestr(info, content)
-    return archive, files, modules, klipper
+    return archive, files, klipper
 
 
 def _add(tar, name: str, data: bytes, *, mode: int = 0o644) -> None:
@@ -878,7 +876,7 @@ def _updated_reference(root: Path, fix: Fixture, state: str) -> None:
 
     from installer.tests.host.commands import qidi_restore_flag
 
-    archive, _files, _modules, klipper = qidi_package(fix.printer)
+    archive, _files, klipper = qidi_package(fix.printer)
     spec = fix.manifest.printer_for_firmware(fix.firmware)
     START_STATES[state].reference(root, Fixture(printer=fix.printer, firmware=spec.target_firmware.version,
                                                 manifest=fix.manifest, templates={"_qidi_klipper": klipper}))

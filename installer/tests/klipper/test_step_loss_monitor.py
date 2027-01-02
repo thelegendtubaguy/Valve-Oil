@@ -21,7 +21,7 @@ def reply(addr, value):
 
 
 class ClInterface:
-    """QIDI's cl_interface queue: one request on the bus at a time."""
+    """The drivers' bus: one request on it at a time."""
 
     def __init__(self):
         self.name2addr = dict(ADDRS)
@@ -29,9 +29,6 @@ class ClInterface:
 
     def send_command(self, addr, msg, expects_response=True, timeout=0.5):
         self.sent.append(bytes(msg))
-
-    def is_any_upgrading(self):
-        return False
 
 
 class Status:

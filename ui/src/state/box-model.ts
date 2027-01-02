@@ -32,8 +32,6 @@ export type BoxSent = { action: 'load' | 'unload' | 'eject' | 'purge' | 'cut' | 
 export type BoxState = {
   boxCount: number
   hasController: boolean
-  /** Detection on insertion goes through QIDI's SET_ENABLE_RFID_READ, which also sends it to online RS-485 Boxes. */
-  rfidViaController: boolean
   enabled: boolean
   /** What a print does when a Box slot runs out, as vo_box_runout_continue reports it (Settings → Filament and Box). */
   runoutMode: BoxRunoutMode
@@ -209,9 +207,6 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
   return {
     boxCount,
     hasController,
-    // QIDI's SET_ENABLE_RFID_READ saves auto_read_rfid and, without a USB Box, also sends it to the RS-485 Boxes online
-    // through box485. Without a [box485] section that path stops Klipper with an internal error, so it needs box485.
-    rfidViaController: hasController && hasCommand(commands, 'SET_ENABLE_RFID_READ') && s.objects.includes('box485'),
     enabled,
     runoutMode,
     slots,
@@ -570,7 +565,7 @@ export function slotTagLabel(format: SlotTagFormat): string {
 }
 
 /**
- * A QIDI Box spool whose blank tag Valve Oil asks about (vo_box_rfid's blank_tags): QIDI's read of the slot found no
+ * A QIDI Box spool whose blank tag Valve Oil asks about (vo_box_rfid's blank_tags): the read of the slot found no
  * tag it accepts while a blank tag came past the reader. `tag` names the tag. A question is open until the operator
  * answers it with a filament or asks never to be asked about that tag again.
  */
@@ -631,8 +626,8 @@ export const boxCommands = {
   feedAgain: () => 'VO_BOX_FEED_RETRY',
   stop: () => 'FLOW_STOP',
   mapTool: (tool: number, slot: number) => gcode`SAVE_VARIABLE VARIABLE=value_t${tool} VALUE="'slot${slot}'"`,
-  // QIDI's SET_ENABLE_INIT_READ_RFID only saves its variable, so that stays a direct save.
-  setting: (name: BoxSetting, on: boolean, box?: Pick<BoxState, 'rfidViaController'>) => (name === 'auto_read_rfid' && box?.rfidViaController ? gcode`SET_ENABLE_RFID_READ ENABLE=${on ? 1 : 0}` : gcode`SAVE_VARIABLE VARIABLE=${name} VALUE=${on ? 1 : 0}`),
+  // QIDI's own commands for these only save the variable with a USB Box.
+  setting: (name: BoxSetting, on: boolean) => gcode`SAVE_VARIABLE VARIABLE=${name} VALUE=${on ? 1 : 0}`,
   tool: (tool: number) => gcode`T${tool}`,
   heater: heaterCommand,
   // Valve Oil's timed heat takes over QIDI's drying commands. TIME is whole hours, and starting again on a Box that

@@ -319,6 +319,186 @@ defs_vo_klippy = """
     int32_t vo_aht20_step(void *state, double now, double report_wait
         , int32_t off, struct vo_aht20_out *out);
 
+    typedef void (*vo_tag_send_fn)(void *sq, void *cq, const uint8_t *msg
+        , int32_t len, uint64_t min_clock, uint64_t req_clock
+        , uint64_t notify_id);
+    struct vo_tag_prefix {
+        uint32_t len;
+        uint8_t bytes[8];
+    };
+    struct vo_tag_link {
+        void *serialqueue;
+        void *command_queue;
+        vo_tag_send_fn send;
+        struct vo_tag_prefix commands[3];
+        struct vo_tag_prefix replies[3];
+    };
+    struct vo_tag_out {
+        int32_t doing;
+        double wait;
+        int32_t what;
+        int32_t block;
+        int32_t second;
+        uint8_t key[6];
+    };
+    struct vo_tag_decoded {
+        char brand[96];
+        char material[96];
+        char kind[96];
+        char alias[96];
+        char code[96];
+        uint32_t codes[3];
+        uint32_t color_count;
+        uint8_t colors[15];
+        uint8_t spare;
+    };
+    struct vo_tag {
+        int32_t status;
+        int32_t kind;
+        int32_t layout;
+        int32_t page;
+        int32_t blank;
+        int32_t has_block;
+        int32_t held;
+        uint32_t held_len;
+        uint32_t id;
+        uint32_t uid_len;
+        uint8_t sak;
+        uint8_t uid[10];
+        uint8_t ident[20];
+        uint8_t block[16];
+        char name[96];
+        struct vo_tag_decoded decoded;
+    };
+    struct vo_tag_check {
+        int32_t writable;
+        int32_t no_room;
+        const char *reason;
+        int32_t number;
+        int32_t chip;
+        int32_t written;
+        int32_t verified;
+        int32_t lost;
+    };
+    struct vo_tag_report {
+        uint64_t blocks;
+        uint8_t keys[16];
+        uint32_t version_len;
+        uint8_t version[16];
+    };
+    struct vo_tag_slot {
+        int32_t end;
+        int32_t confirmed;
+        int32_t blank;
+        uint32_t blank_id;
+        int32_t stayed;
+        uint32_t looks;
+        uint8_t block[16];
+    };
+    struct vo_tag_ack {
+        uint8_t answered;
+        uint8_t error;
+        uint16_t bits;
+        uint8_t data[4];
+    };
+    struct vo_tag_found {
+        struct vo_tag tag;
+        struct vo_tag_check check;
+        struct vo_tag_decoded now;
+        struct vo_tag_report report;
+        struct vo_tag_slot slot;
+        uint8_t memory[1024];
+        uint32_t ack_count;
+        struct vo_tag_ack acks[224];
+    };
+    struct vo_tag_filament {
+        char id[6];
+        uint16_t color_count;
+        uint8_t colors[12];
+    };
+    int32_t vo_box_tag_filament(const struct vo_tag_decoded *decoded
+        , int32_t layout, const uint8_t *library, uint32_t library_len
+        , const uint8_t *catalog, uint32_t catalog_len, double limit
+        , uint8_t *out, uint32_t room);
+    int32_t vo_box_tags(const uint8_t *call, uint32_t len, uint8_t *out
+        , uint32_t room);
+    size_t vo_tag_bytes(void);
+    size_t vo_tag_found_bytes(void);
+    int32_t vo_tag_init(void *state, size_t bytes
+        , const struct vo_tag_link *link);
+    void *vo_tag_sink_of(void *state, int32_t which);
+    void vo_tag_sink(void *sink, double eventtime, uint8_t *data
+        , int32_t len);
+    int32_t vo_tag_start(void *state, int32_t what, const uint8_t *ident
+        , int32_t openspool, const uint8_t *data, size_t len);
+    int32_t vo_tag_step(void *state, double now, struct vo_tag_out *out);
+    int32_t vo_tag_answer(void *state, double now, int32_t status
+        , int32_t logged_in, const uint8_t *data, size_t len);
+    void vo_tag_stop(void *state);
+    void vo_tag_spool_turns(void *state, const double *legs, size_t count);
+    void vo_tag_spool_stopped(void *state);
+    int32_t vo_tag_write_next(void *state, uint32_t id
+        , const uint8_t *area);
+    const struct vo_tag_found *vo_tag_found(const void *state);
+    int32_t vo_tag_area(const char *id, const char *name
+        , const uint8_t *colors, uint32_t count, uint8_t *out);
+    int32_t vo_tag_openspool(const char *name, const char *vendor
+        , const char *kind, const char *low, const char *high
+        , const uint8_t *colors, uint32_t count, uint8_t *out
+        , size_t capacity);
+    int32_t vo_tag_filament(const uint8_t *block
+        , struct vo_tag_filament *out);
+    int32_t vo_tag_ident(const uint8_t *uid, size_t len, uint8_t sak
+        , uint8_t *out);
+
+    struct vo_box_filament {
+        uint32_t name;
+        uint32_t name_len;
+        uint32_t entry;
+        uint32_t entry_len;
+        uint32_t id;
+        uint32_t id_len;
+    };
+    struct vo_box_reading {
+        int32_t temperature;
+        int32_t target;
+        int32_t humidity;
+        uint8_t inserted[4];
+    };
+    struct vo_box_status_in {
+        const uint8_t *saved;
+        const uint8_t *library;
+        const struct vo_box_filament *index;
+        uint32_t saved_len;
+        uint32_t library_len;
+        uint32_t filaments;
+        int32_t hub;
+        int32_t toolhead;
+        int32_t has_box;
+        uint32_t version;
+        struct vo_box_reading boxes[4];
+    };
+    size_t vo_box_status_bytes(void);
+    int32_t vo_box_status_init(void *state, size_t bytes);
+    int32_t vo_box_library_read(const uint8_t *text, uint32_t len
+        , struct vo_box_filament *index, uint32_t room);
+    int32_t vo_box_status_update(void *state
+        , const struct vo_box_status_in *in, uint8_t *out, uint32_t room);
+    int32_t vo_box_command(const uint8_t *call, uint32_t len
+        , const uint8_t *library, uint32_t library_len
+        , uint8_t *out, uint32_t room);
+    size_t vo_box_feed_bytes(void);
+    int32_t vo_box_feed_init(void *state, size_t bytes);
+    int32_t vo_box_feed(void *state, const uint8_t *call, uint32_t len
+        , double step, uint8_t *out, uint32_t room);
+    int32_t vo_box_lights(const int8_t *states, uint32_t slots, double now
+        , uint8_t *levels);
+    double vo_box_heat_left(int32_t has_failed, int64_t sets_since
+        , double target, int32_t flow_runs, int32_t flow_waits
+        , int32_t prints, int32_t command_runs);
+    int32_t vo_box_slot_read(int32_t end, const uint8_t *block, int32_t slot
+        , uint8_t *out, uint32_t room);
+
     typedef void (*vo_trapq_append_fn)(void *tq, double print_time
         , double accel_t, double cruise_t, double decel_t
         , double start_pos_x, double start_pos_y, double start_pos_z
@@ -363,6 +543,204 @@ defs_vo_klippy = """
     };
     int64_t vo_sweep_generate(const struct vo_sweep_gen *gen, double *out
         , uint64_t capacity);
+
+    struct vo_mbus_step {
+        uint32_t unanswered;
+        uint32_t len;
+        uint8_t data[48];
+        double wait;
+    };
+    struct vo_mbus_heard {
+        int32_t kind;
+        uint32_t address;
+        uint32_t ends;
+    };
+    size_t vo_mbus_bytes(void);
+    int32_t vo_mbus_init(void *state, size_t bytes);
+    int32_t vo_mbus_register(void *state, uint32_t address);
+    int32_t vo_mbus_add(void *state, const uint8_t *data, size_t len
+        , int32_t expects_reply);
+    int32_t vo_mbus_frame(uint32_t address, uint32_t function
+        , const uint8_t *data, size_t len, uint8_t *into);
+    int32_t vo_mbus_next(void *state, double now, struct vo_mbus_step *step);
+    int32_t vo_mbus_hear(void *state, double now, const uint8_t *data
+        , size_t len, struct vo_mbus_heard *heard);
+    void vo_mbus_stop(void *state);
+    const char *vo_mbus_message(int32_t code);
+
+    struct vo_mup_step {
+        int32_t kind, status;
+        uint32_t value, len;
+        uint8_t data[56];
+        double wait, percent;
+    };
+    size_t vo_mup_bytes(void);
+    int32_t vo_mup_init(void *state, size_t bytes, uint32_t address
+        , const uint8_t *name, size_t len, size_t size);
+    int32_t vo_mup_next(void *state, double now, const uint8_t *image
+        , size_t len, struct vo_mup_step *step);
+    int32_t vo_mup_hear(void *state, double now, uint32_t byte
+        , const uint8_t *image, size_t len);
+    int32_t vo_mup_reply(void *state, double now, const uint8_t *data
+        , size_t len);
+    const char *vo_mup_message(int32_t status);
+
+    struct vo_cld_config {
+        uint32_t address;
+        uint32_t run_current;
+        uint32_t home_current;
+        uint32_t microstep;
+        uint32_t homing_trigger_sval;
+        uint32_t homing_trigger_eval;
+        uint32_t trigger_current;
+        uint32_t trigger_time;
+        uint32_t trigger_speed;
+        uint32_t batch;
+        double query_cycle;
+        uint8_t axis;
+    };
+    struct vo_cld_action {
+        int32_t kind;
+        uint32_t len;
+        double until;
+        uint8_t data[48];
+        char text[640];
+    };
+    struct vo_cld_status {
+        const char *state;
+        char version[16];
+        char hardware[8];
+        int32_t answers;
+        int32_t has_temperature;
+        int32_t temperature;
+        int32_t has_faults;
+        char faults[96];
+    };
+    size_t vo_cld_bytes(void);
+    size_t vo_cld_job_bytes(void);
+    int32_t vo_cld_init(void *state, size_t bytes
+        , const struct vo_cld_config *config);
+    int32_t vo_cld_begin(void *state, void *job, size_t bytes, int32_t kind
+        , uint32_t command, double first, double second);
+    int32_t vo_cld_step(void *job, double now, int32_t stopped
+        , const uint8_t *reply, size_t len, struct vo_cld_action *action);
+    int32_t vo_cld_hear(void *state, int32_t stopped, const uint8_t *data
+        , size_t len, struct vo_cld_action *action);
+    int32_t vo_cld_status(void *state, struct vo_cld_status *status);
+    int32_t vo_cld_homes(void *state);
+    void vo_cld_set_homes(void *state, int32_t homes);
+    void vo_cld_motor_off(void *state);
+    int32_t vo_cld_is_set_up(void *state);
+    double vo_cld_ready(void *state, double now);
+    const char *vo_cld_command_name(uint32_t command);
+    const char *vo_cld_command_help(uint32_t command);
+    const char *vo_cld_command_value(uint32_t command, uint32_t value
+        , uint32_t *highest);
+
+    struct vo_cuc_options {
+        int32_t motor;
+        int32_t microsteps;
+        double current;
+        double threshold;
+        double gains[6];
+    };
+    struct vo_cuc_numbers {
+        uint32_t motor;
+        uint32_t microsteps;
+        uint32_t current;
+        uint32_t after_restart;
+        uint32_t threshold;
+        uint32_t gains[6];
+    };
+    struct vo_cuc_touches {
+        uint32_t short_ones;
+    };
+    struct vo_cuc_touch {
+        int32_t reason;
+        int32_t watching;
+        uint32_t clock;
+        uint64_t began;
+        uint64_t now;
+        double frequency;
+    };
+    int32_t vo_cuc_numbers(const struct vo_cuc_options *options
+        , struct vo_cuc_numbers *into);
+    int32_t vo_cuc_current(double amperes, uint32_t *into);
+    uint32_t vo_cuc_look(uint64_t began, uint64_t again);
+    int32_t vo_cuc_ended(struct vo_cuc_touches *touches
+        , const struct vo_cuc_touch *touch, uint64_t *clock);
+    const char *vo_cuc_message(int32_t code);
+
+    struct vo_lc_setup {
+        double frequency;
+        uint32_t oid;
+        uint32_t trsync_oid;
+        uint32_t threshold;
+        int32_t commands[8];
+        uint32_t prefix_lens[6];
+    };
+    struct vo_lc_run {
+        int32_t op;
+        uint64_t clock;
+        int32_t action;
+        uint32_t len;
+        uint8_t data[64];
+        double pause;
+        int32_t value;
+        uint32_t homing;
+        uint32_t trigger_clock;
+        char text[80];
+        uint32_t place;
+        uint32_t asked;
+    };
+    struct vo_lc_console {
+        const char *name;
+        const char *help;
+        int32_t op;
+    };
+    int32_t vo_lc_config(double delta_v, int32_t one_board);
+    double vo_lc_millivolts(int32_t counts);
+    const char *vo_lc_command(uint32_t place);
+    const char *vo_lc_reply(uint32_t place);
+    int32_t vo_lc_console(uint32_t place, struct vo_lc_console *command);
+    size_t vo_lc_bytes(void);
+    int32_t vo_lc_init(void *state, size_t bytes
+        , const struct vo_lc_setup *setup);
+    void *vo_lc_mailbox(void *state, uint32_t place);
+    void vo_lc_sink(void *mailbox, double eventtime, uint8_t *data
+        , int32_t len);
+    int32_t vo_lc_next(void *state, struct vo_lc_run *run);
+    int32_t vo_lc_touch(void *state, const struct vo_lc_run *run
+        , uint32_t reason, uint64_t now, uint64_t *trigger);
+    const char *vo_lc_message(int32_t code);
+
+    struct vo_zh_check {
+        int32_t action;
+        uint32_t zero;
+        uint32_t lifts;
+        uint32_t count;
+        uint32_t failed;
+        double lift;
+        double heights[3];
+        char text[320];
+    };
+    int32_t vo_zh_next(struct vo_zh_check *check, double height);
+
+    struct vo_exact_home {
+        double cycle[2];
+        double turn[2];
+        double at[2];
+        double learned[2];
+        double seen[20][2];
+        int32_t whole[2];
+        uint32_t since;
+        uint32_t held;
+        uint32_t known;
+        uint32_t count;
+        int32_t action;
+        double off[2];
+    };
+    int32_t vo_exact_home(struct vo_exact_home *home);
 """
 
 defs_all = [

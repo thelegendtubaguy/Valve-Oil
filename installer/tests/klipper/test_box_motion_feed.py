@@ -1,5 +1,5 @@
-"""vo_box_motion_feed: the Box's feed of the loaded slot on the Valve Oil Box firmware, driven by Valve Oil's host code
-(design D6): arming with QIDI's commands whenever a slot's filament is at the toolhead, relaying the buffer switch,
+"""vo_box_motion_feed, with Klipper's box_autofeed and vo_klippy.so: the Box's feed of the loaded slot on the Valve Oil
+Box firmware (design D6): arming with QIDI's commands whenever a slot's filament is at the toolhead, relaying the buffer switch,
 staying out of flows and Box moves, stopping on a move of the fed slot, a restart, and Klipper start, wrap detection,
 and leaving out a Box on other firmware (D7)."""
 from __future__ import annotations
@@ -8,12 +8,15 @@ import types
 import unittest
 from unittest import mock
 
-from installer.tests.klipper_fakes import PrintStats, Reactor, load_extra
+from installer.tests.klipper_fakes import PrintStats, Reactor, load_extra, needs_library
 
 FEED = load_extra("box_motion_feed")
+AUTOFEED = FEED.box_autofeed
 # Every Box slot motor: rotation_distance 13.6 at 3200 steps a turn.
 STEP_DIST = 0.00425
 VALVE_OIL = "02.03.01.21-valve-oil.5"
+# How long the Box takes to put a stopped feed's step clock back, twice.
+ABORT_TIME = .2
 
 
 class Command:
@@ -27,10 +30,22 @@ class Command:
 class BoxMcu:
     """A Box MCU, with the commands its firmware has, sending to LOG."""
 
-    def __init__(self, name, log, version=VALVE_OIL, commands=None):
-        self.name, self.log, self.version = name, log, version
-        self.commands = set(FEED.COMMANDS) if commands is None else commands
-        self.responses = {}
+    def __init__(self, printer, name, oid, version=VALVE_OIL, commands=None):
+        self.printer, self.log, self.name, self.oid, self.version = printer, printer.log, name, oid, version
+        self.commands = set(AUTOFEED.COMMANDS) if commands is None else commands
+        self.responses, self.config = {}, []
+
+    def get_printer(self):
+        return self.printer
+
+    def create_oid(self):
+        return self.oid
+
+    def register_config_callback(self, callback):
+        callback()
+
+    def add_config_cmd(self, cmd):
+        self.config.append(cmd)
 
     def get_name(self):
         return self.name
@@ -43,7 +58,7 @@ class BoxMcu:
 
     def try_lookup_command(self, msgformat):
         name = msgformat.split()[0]
-        if not any(FEED.COMMANDS[key].split()[0] == name for key in self.commands):
+        if not any(AUTOFEED.COMMANDS[key].split()[0] == name for key in self.commands):
             return None
         return Command(self.log, self.name, name)
 
@@ -69,14 +84,17 @@ class Stepper:
 
 
 class Hardware:
-    def __init__(self, slots, autofeed):
-        self.slots, self.autofeed = slots, autofeed
+    def __init__(self, slots):
+        self.slots, self.handlers = slots, {}
+
+    def on(self, sensor, handler):
+        self.handlers[sensor] = handler
 
     def stepper(self, slot):
         return self.slots[slot].stepper
 
-    def feed_slot(self, slot):
-        return "slot%d" % slot in (self.autofeed.bind_stepper, self.autofeed.active_slot)
+    def box_number(self, box):
+        return box + 1
 
 
 class Enable:
@@ -93,14 +111,6 @@ class Enable:
         self.offs.append(print_time)
 
 
-class Takeover:
-    def __init__(self):
-        self.cuts = []
-
-    def cut(self, trigger, handler=None):
-        self.cuts.append((trigger, handler))
-
-
 class Printer:
     """A printer with two USB Boxes of four slots each, Box 2 on FIRMWARE."""
 
@@ -108,11 +118,10 @@ class Printer:
         self.reactor = Reactor()
         self.reactor.on_pause = lambda waketime: setattr(self.reactor, "now", max(self.reactor.now, waketime))
         self.log, self.handlers, self.events = [], {}, []
-        self.mcus = [BoxMcu("mcu_box1", self.log), BoxMcu("mcu_box2", self.log, firmware, box2_commands)]
+        self.mcus = [BoxMcu(self, "mcu_box1", 22), BoxMcu(self, "mcu_box2", 23, firmware, box2_commands)]
         slots = {slot: types.SimpleNamespace(stepper=Stepper(self.mcus[slot // 4], 10 + slot)) for slot in range(8)}
         self.autofeed = types.SimpleNamespace(
-            _dev_by_mcu={mcu: {"oid": 22 + n} for n, mcu in enumerate(self.mcus)}, limit_polarity=0, limit_a_state=0,
-            bind_stepper="slot-1", active_slot=None)
+            polarity=0, devices={box: AUTOFEED.FeedDevice(mcu) for box, mcu in enumerate(self.mcus)})
         self.print_stats = PrintStats()
         self.scripts, self.raw = [], []
         self.inlet, self.tangled = {}, []
@@ -127,17 +136,18 @@ class Printer:
             "save_variables": types.SimpleNamespace(allVariables=self.variables),
             "vo_box_runout_continue": types.SimpleNamespace(inlet_filament=lambda slot: self.inlet.get(slot, True),
                                                             spool_tangled=self.tangled.append),
+            "mcu": types.SimpleNamespace(estimated_print_time=lambda eventtime: eventtime),
+            "extruder": types.SimpleNamespace(find_past_position=lambda print_time: 0.),
         }
         self.enables = {"slot%d" % slot: Enable() for slot in slots}
         self.objects["stepper_enable"] = types.SimpleNamespace(lookup_enable=self.enables.__getitem__)
         self.objects["vo_print_guard"] = types.SimpleNamespace(run_in_print=self.scripts.append)
         self.gcode = types.SimpleNamespace(respond_raw=self.raw.append, respond_info=lambda text: None,
                                            register_command=lambda name, handler, desc=None: None)
-        self.takeover = Takeover()
-        hardware = Hardware(slots, self.autofeed)
+        self.hardware = Hardware(slots)
         self.owner = types.SimpleNamespace(
-            printer=self, gcode=self.gcode, takeover=self.takeover, engine=self.engine,
-            motion=types.SimpleNamespace(hardware=hardware, geared=lambda slot: slot in self.geared,
+            printer=self, gcode=self.gcode, engine=self.engine,
+            motion=types.SimpleNamespace(hardware=self.hardware, geared=lambda slot: slot in self.geared,
                                          queue=types.SimpleNamespace(busy=lambda: self.busy)),
             values=lambda slot: dict({"feed_speed": 26, "feed_accel": 40, "feed_length": 18}, **self.slot_values.get(slot, {})))
         self.slot_values = {}
@@ -178,7 +188,7 @@ class Printer:
     def push(self, mcu, limit_state, oid=None):
         """The Box answers a push's end, from Klipper's serial thread."""
         mcu = self.mcus[mcu]
-        oid = self.autofeed._dev_by_mcu[mcu]["oid"] if oid is None else oid
+        oid = mcu.oid if oid is None else oid
         mcu.responses[("MCB_DONE", oid)]({"oid": oid, "steps": 4235, "limit_state": limit_state})
         callbacks, self.reactor.callbacks = self.reactor.callbacks, []
         for callback in callbacks:
@@ -187,16 +197,14 @@ class Printer:
     def reject(self, mcu):
         """The Box answers an arm whose push it can't plan, from Klipper's serial thread."""
         mcu = self.mcus[mcu]
-        oid = self.autofeed._dev_by_mcu[mcu]["oid"]
-        mcu.responses[("MCB_ERR", oid)]({"oid": oid})
+        mcu.responses[("MCB_ERR", mcu.oid)]({"oid": mcu.oid})
         callbacks, self.reactor.callbacks = self.reactor.callbacks, []
         for callback in callbacks:
             callback(self.reactor.now)
 
     def buffer(self, state):
         """The buffer switch's button reading, as Klipper's buttons_irq passes it."""
-        handler = dict(self.takeover.cuts)["buffer"]
-        handler(self.reactor.now, state)
+        self.hardware.handlers["buffer"](self.reactor.now, state)
 
     def sent(self):
         return [(mcu, name, data) for mcu, name, data in self.log]
@@ -211,6 +219,7 @@ def arm_commands(mcu, oid, stepper_oid, wants, v=6118, a=9411, lmax=4235, enable
             (mcu, "set_limit_a", [oid, wants]), (mcu, "mcb_auto_start", [oid, v, a, lmax, 1, enable, 1])]
 
 
+@needs_library
 class ArmTests(unittest.TestCase):
     def test_arming_sends_qidis_commands_at_the_slots_feed_speed_and_length(self):
         # QIDI's arm (harness, 2026-12-21) at 26 mm/s rather than 40: v 6118, a 9411, lmax 4235 steps, forward, the
@@ -227,13 +236,6 @@ class ArmTests(unittest.TestCase):
         printer.feed.arm(6)
         # 2C: Box 2's feed device, PD2 (pin 50).
         self.assertEqual(printer.sent(), arm_commands("mcu_box2", 23, 16, 0, v=3529, a=4705, lmax=7059, enable=50))
-
-    def test_arming_relays_what_the_buffer_last_read(self):
-        printer = Printer()
-        printer.autofeed.limit_a_state = 1
-        printer.ready()
-        printer.feed.arm(0)
-        self.assertEqual(printer.sent()[2], ("mcu_box1", "set_limit_a", [22, 1]))
 
     def test_arming_the_same_slot_again_sends_nothing(self):
         printer = Printer().ready()
@@ -264,6 +266,7 @@ class ArmTests(unittest.TestCase):
         self.assertEqual(printer.sent(), [])
 
 
+@needs_library
 class MotorTests(unittest.TestCase):
     """The Box switches the slot's motor off as it's armed and on every abort without telling Klipper, which switches
     on only a motor it has as off."""
@@ -296,7 +299,7 @@ class MotorTests(unittest.TestCase):
             printer.reactor.on_pause = started
             printer.tick()
             self.assertEqual(printer.sent(), [])
-            self.assertIsNone(printer.feed.armed)
+            self.assertIsNone(printer.feed.armed_slot)
 
     def test_a_stop_switches_off_the_slot_and_the_one_the_box_is_bound_to(self):
         printer = Printer().ready()
@@ -312,10 +315,10 @@ class MotorTests(unittest.TestCase):
             self.assertLess(printer.enables[slot].offs[0], printer.reactor.now)
 
 
+@needs_library
 class BufferTests(unittest.TestCase):
-    def test_the_buffer_switch_is_cut_from_qidi_and_relayed_to_the_armed_box(self):
+    def test_the_buffer_switch_is_relayed_to_the_armed_box(self):
         printer = Printer().ready()
-        self.assertEqual([trigger for trigger, _handler in printer.takeover.cuts], ["buffer", "auto_feed", "slot_sync"])
         # Not armed: only read.
         printer.buffer(0)
         self.assertEqual(printer.sent(), [])
@@ -328,6 +331,7 @@ class BufferTests(unittest.TestCase):
         self.assertEqual(printer.sent(), [("mcu_box1", "set_limit_a", [22, 0]), ("mcu_box1", "set_limit_a", [22, 1])])
 
 
+@needs_library
 class LoadedSlotTests(unittest.TestCase):
     """The feed is on whenever a Box slot's filament is at the toolhead, and off while the Box moves filament."""
 
@@ -342,7 +346,7 @@ class LoadedSlotTests(unittest.TestCase):
             printer.send_event("print_stats_manager:main_stats_changed", "printing", status)
             printer.tick()
         self.assertEqual(printer.sent(), [])
-        self.assertEqual(printer.feed.armed[1], 1)
+        self.assertEqual(printer.feed.armed_slot, 1)
 
     def test_nothing_is_armed_during_a_flow_a_box_move_or_with_the_slot_geared(self):
         printer = Printer().ready()
@@ -376,11 +380,11 @@ class LoadedSlotTests(unittest.TestCase):
                 printer.hub = False
                 printer.state(state)
                 printer.tick()
-                self.assertEqual(printer.feed.armed is not None, fed)
+                self.assertEqual(printer.feed.armed_slot is not None, fed)
 
     def test_the_loaded_slot_is_fed_with_use_qidi_box_off(self):
         printer = Printer(variables={"enable_box": 0}).ready().tick()
-        self.assertEqual(printer.feed.armed[1], 1)
+        self.assertEqual(printer.feed.armed_slot, 1)
 
     def test_filament_that_leaves_the_toolhead_stops_the_feed_except_during_a_print(self):
         printer = Printer().ready().tick()
@@ -390,7 +394,7 @@ class LoadedSlotTests(unittest.TestCase):
         self.assertEqual(printer.tick().sent(), [])
         printer.state("paused")
         self.assertEqual(printer.tick().sent(), STOP_BOX1)
-        self.assertIsNone(printer.feed.armed)
+        self.assertIsNone(printer.feed.armed_slot)
 
     def test_a_new_feed_setting_is_used_at_once(self):
         printer = Printer().ready().tick()
@@ -407,6 +411,7 @@ class LoadedSlotTests(unittest.TestCase):
         self.assertEqual(printer.reactor.timers[0].waketime, printer.reactor.NEVER)
 
 
+@needs_library
 class RejectedTests(unittest.TestCase):
     """The Box answers MCB_ERR to a push it can't plan and feeds nothing."""
 
@@ -433,7 +438,7 @@ class RejectedTests(unittest.TestCase):
                 printer.state(state)
                 printer.feed.arm(1)
                 with self.assertLogs(level="WARNING") as logs:
-                    for _ in range(FEED.REJECTED_RETRIES):
+                    for _ in range(10):
                         printer.reject(0)
                     self.assertEqual(printer.raw, [])
                     printer.log.clear()
@@ -458,6 +463,7 @@ class RejectedTests(unittest.TestCase):
         self.assertEqual((printer.sent(), printer.raw), ([], []))
 
 
+@needs_library
 class StopTests(unittest.TestCase):
     def test_klipper_start_stops_every_boxs_feed(self):
         printer = Printer()
@@ -472,8 +478,8 @@ class StopTests(unittest.TestCase):
         printer.feed.arm(1)
         start = printer.reactor.now
         printer.feed.stop(1)
-        self.assertAlmostEqual(printer.reactor.now - start, 2 * FEED.FEED_ABORT_SETTLE)
-        self.assertIsNone(printer.feed.armed)
+        self.assertAlmostEqual(printer.reactor.now - start, ABORT_TIME)
+        self.assertIsNone(printer.feed.armed_slot)
         # The Box keeps the slot bound, so its next move still resets its step clock first.
         self.assertTrue(printer.feed.fed(1))
 
@@ -483,20 +489,16 @@ class StopTests(unittest.TestCase):
         printer.log.clear()
         printer.send_event("gcode:request_restart", 0.)
         self.assertEqual([command for command in printer.sent() if command[0] == "mcu_box1"], STOP_BOX1)
-        self.assertIsNone(printer.feed.armed)
+        self.assertIsNone(printer.feed.armed_slot)
 
     def test_stopping_another_box_leaves_the_feed_armed(self):
         printer = Printer().ready()
         printer.feed.arm(1)
         printer.feed.stop(5)
-        self.assertEqual(printer.feed.armed[1], 1)
-
-    def test_a_slot_qidi_armed_before_the_takeover_counts_as_fed(self):
-        printer = Printer().ready()
-        printer.autofeed.bind_stepper = "slot3"
-        self.assertTrue(printer.feed.fed(3))
+        self.assertEqual(printer.feed.armed_slot, 1)
 
 
+@needs_library
 class WrapTests(unittest.TestCase):
     """Eight pushes in a row ending with the buffer still asking (QIDI's count, harness 2026-12-16)."""
 
@@ -519,7 +521,7 @@ class WrapTests(unittest.TestCase):
                                        "filament."])
         self.assertEqual(printer.scripts, ["PAUSE\n\nM400"])
         self.assertEqual(printer.tangled, [1])
-        self.assertIsNone(printer.feed.armed)
+        self.assertIsNone(printer.feed.armed_slot)
 
     def test_a_push_that_fills_the_buffer_starts_the_count_again(self):
         printer = self.printing()
@@ -564,10 +566,10 @@ class WrapTests(unittest.TestCase):
                 for _ in range(8):
                     printer.push(0, 1)
                 printer.tick()
-                self.assertIsNone(printer.feed.armed)
+                self.assertIsNone(printer.feed.armed_slot)
                 change(printer)
                 printer.tick()
-                self.assertEqual(printer.feed.armed[1], 1)
+                self.assertEqual(printer.feed.armed_slot, 1)
 
     def test_answers_from_a_box_not_fed_are_ignored(self):
         printer = self.printing()
@@ -576,12 +578,13 @@ class WrapTests(unittest.TestCase):
         self.assertEqual((printer.sent(), printer.scripts), ([], []))
 
 
+@needs_library
 class FirmwareTests(unittest.TestCase):
     """A Box on QIDI's firmware, which can reach box.cfg under the Valve Oil Box firmware's USB name (D7)."""
 
     def test_a_box_on_qidis_02_03_01_21_is_left_out_and_klipper_starts(self):
         printer = Printer(firmware="02.03.01.21").ready()
-        self.assertEqual(printer.feed.left_out, {2: "02.03.01.21"})
+        self.assertIn("isn't on the Valve Oil Box firmware", printer.feed.refusal(5))
         self.assertEqual((printer.feed.usable(5), printer.feed.usable(1)), (False, True))
         self.assertFalse(printer.feed.arm(5))
         self.assertEqual(printer.sent(), [])
@@ -600,13 +603,13 @@ class FirmwareTests(unittest.TestCase):
 
     def test_an_earlier_valve_oil_build_without_the_feed_fixes_is_left_out(self):
         printer = Printer(firmware="02.03.01.21-valve-oil.2").ready()
-        self.assertEqual(printer.feed.left_out, {2: "02.03.01.21-valve-oil.2"})
+        self.assertIn("isn't on the Valve Oil Box firmware", printer.feed.refusal(5))
 
     def test_firmware_without_the_feed_commands_is_left_out(self):
         # QIDI's 02.03.01.13 has none of them; Klipper still starts.
         printer = Printer(firmware="02.03.01.13", box2_commands=set())
         printer.send_event("klippy:ready")
-        self.assertEqual(printer.feed.left_out, {2: "02.03.01.13"})
+        self.assertIn("isn't on the Valve Oil Box firmware", printer.feed.refusal(5))
         self.assertFalse(any(mcu == "mcu_box2" for mcu, _name, _data in printer.sent()))
         self.assertFalse(printer.feed.arm(4))
 
@@ -620,6 +623,18 @@ class FirmwareTests(unittest.TestCase):
         self.assertIn("box.cfg", printer.feed.refusal(1))
         self.assertNotIn("firmware", printer.feed.refusal(1) + printer.feed.remedy(1))
         self.assertEqual([warning["id"] for warning in printer.feed.printer_warnings()], ["box_feed_missing"])
+
+
+class NoLibraryTests(unittest.TestCase):
+    def test_without_the_library_no_box_is_fed_or_loaded_and_klipper_starts(self):
+        printer = Printer()
+        with mock.patch.object(FEED, "vo_klippy", types.SimpleNamespace(get_lib=lambda: None)):
+            printer.ready()
+        self.assertFalse(printer.feed.usable(1))
+        self.assertFalse(printer.feed.arm(1))
+        self.assertIn("vo_klippy.so", printer.feed.refusal(1))
+        self.assertIn("update Valve Oil", printer.feed.remedy(1))
+        self.assertEqual((printer.feed.printer_warnings(), printer.reactor.timers), ([], []))
 
 
 if __name__ == "__main__":

@@ -61,10 +61,12 @@ def _import_klipper_toolhead():
 _import_klipper_toolhead()
 
 from installer.tests.gcode_flow import box_hardware, gcode_senders, hardware, qidi, qidi_modules, sdcard  # noqa: E402
+from installer.tests.klipper import box_reader  # noqa: E402
 
 import chelper  # noqa: E402  (Klipper's)
 import configfile  # noqa: E402  (Klipper's)
 import pins as klipper_pins  # noqa: E402  (Klipper's)
+import vo_klippy  # noqa: E402  (Klipper's)
 import gcode as klipper_gcode  # noqa: E402  (Klipper's)
 import greenlet  # noqa: E402
 import jinja2  # noqa: E402
@@ -118,7 +120,7 @@ IGNORED_SECTIONS = {
     "screws_tilt_adjust": "bed screw calibration",
     "bed_screws": "bed screw calibration",
     "d_bus_service_manager": "QIDI's D-Bus link to the touchscreen",
-    "cl_interface": "the Max 4's closed-loop driver link, looked up only when present",
+    "cl_interface": "the Max 4's closed-loop driver link, looked up only when present. installer/tests/motors/ runs it",
     "smart_output_pin": "QIDI's light and camera pins",
     "motor_constants": "the Q2's stepper motor constants",
 }
@@ -421,6 +423,7 @@ class FlowPrinter:
         # Klipper's C step generation, which Valve Oil's own slot moves append to (hardware.StepGeneration).
         self.step_generation = hardware.StepGeneration(self.reactor)
         self.add_object("motion_queuing", self.step_generation)
+        self.step_generation.serial = box_reader.SerialFfi(vo_klippy.get_lib()[0])
         chelper.get_ffi = lambda: (self.step_generation, self.step_generation)
         self.vendor = qidi.Vendor(self, config)
         self._add_boards(config)
@@ -589,7 +592,8 @@ class FlowPrinter:
         installed = str(self.extras)
         if _INSTALLED_EXTRAS in extras.__path__:
             extras.__path__.remove(_INSTALLED_EXTRAS)
-        extras.__path__.insert(0, installed)
+        # Last, since QIDI's Klipper has modules of the same names as Valve Oil's, such as box_config
+        extras.__path__.append(installed)
         _INSTALLED_EXTRAS = installed
         name = "extras." + section.split()[0]
         module = importlib.import_module(name)

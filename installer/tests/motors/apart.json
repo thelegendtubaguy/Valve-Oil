@@ -1,0 +1,881 @@
+{
+ "bus_commands": {
+  "seen": [
+   "steps[0].took: 0.0 -> 0.5",
+   "steps[1].took: 0.0 -> 0.5",
+   "steps[2].took: 0.0 -> 0.5",
+   "steps[18].took: 0.0 -> 0.50099",
+   "steps[19].took: 0.0 -> 0.5",
+   "steps[20].took: 0.0 -> 0.5",
+   "steps[21].took: 0.0 -> 0.5"
+  ],
+  "all": "05751f1578c299aa6036e7090ff8efbf6ee88b82fdeec23ffcaf02329bd4f607"
+ },
+ "bus_position_error_reset": {
+  "seen": [
+   "steps[1].took: 0.0 -> 0.951",
+   "steps[3].took: 3.89827 -> 4.39827",
+   "steps[4].triggers[0][0]: 27.97012 -> 28.92113",
+   "steps[4].triggers[1][0]: 30.58912 -> 31.54012",
+   "steps[4].triggers[2][0]: 35.37167 -> 36.32255",
+   "steps[4].triggers[3][0]: 37.99115 -> 38.94216"
+  ],
+  "all": "5c60ed3f2e0c580a5e4ea9c78e4d19b9992bf5a771372fc7a24449b9d2c4cace"
+ },
+ "bus_answer_with_wrong_checksum": {
+  "seen": [],
+  "all": "03cfd4b8cacc21b44d017a412407a44b2925275396c40cb108311802e482e26f"
+ },
+ "bus_answer_with_flipped_status": {
+  "seen": [],
+  "all": "af16cddfaa7a75487a1639b317bf46799cc6fdcd3d8dae93b0213e04a6a2a5ab"
+ },
+ "bus_answer_cut_short": {
+  "seen": [],
+  "all": "de721c4ba85f4354fd03efae9a94feebaad9dd11637d78a3431e7e269bd0cf55"
+ },
+ "bus_answer_of_one_byte": {
+  "seen": [
+   "steps[0].status.closed_loop y.temperature: null -> 49",
+   "steps[0].status.closed_loop y.stored_faults: null -> []",
+   "steps[1].status.closed_loop x.temperature: null -> 49",
+   "steps[1].status.closed_loop x.stored_faults: null -> []",
+   "steps[1].status.closed_loop y.temperature: null -> 49",
+   "steps[1].status.closed_loop y.stored_faults: null -> []",
+   "steps[2].took: 0.0 -> 16.72745",
+   "steps[2].error: \"Unhandled exception during run\" -> null",
+   "steps[2].klipper: [\"shutdown\", \"Unhandled exception during run\"] -> null",
+   "steps[2].position[0]: \"0.0\" -> \"392.0\"",
+   "steps[2].position[1]: \"0.0\" -> \"-1.0\"",
+   "steps[2].steps[0]: 0 -> 14932",
+   "steps[2].steps[1]: 0 -> 64614",
+   "steps[2].toolhead[0]: 150.0 -> 392.366719",
+   "steps[2].toolhead[1]: 150.0 -> -1.374844",
+   "steps[2].triggers: null -> [[49.14209, 1], [51.76109, 1], [56.55058, 1], [59.17007, 1]]"
+  ],
+  "all": "09c8bd5928664888db7634971e74a0b62488a45c38cc485498024254f0b11bc8"
+ },
+ "bus_answer_of_no_bytes": {
+  "seen": [
+   "steps[0].status.closed_loop y.temperature: null -> 49",
+   "steps[0].status.closed_loop y.stored_faults: null -> []",
+   "steps[1].status.closed_loop x.temperature: null -> 49",
+   "steps[1].status.closed_loop x.stored_faults: null -> []",
+   "steps[1].status.closed_loop y.temperature: null -> 49",
+   "steps[1].status.closed_loop y.stored_faults: null -> []",
+   "steps[2].took: 0.0 -> 16.72745",
+   "steps[2].error: \"Unhandled exception during run\" -> null",
+   "steps[2].klipper: [\"shutdown\", \"Unhandled exception during run\"] -> null",
+   "steps[2].position[0]: \"0.0\" -> \"392.0\"",
+   "steps[2].position[1]: \"0.0\" -> \"-1.0\"",
+   "steps[2].steps[0]: 0 -> 14932",
+   "steps[2].steps[1]: 0 -> 64614",
+   "steps[2].toolhead[0]: 150.0 -> 392.366719",
+   "steps[2].toolhead[1]: 150.0 -> -1.374844",
+   "steps[2].triggers: null -> [[49.14209, 1], [51.76109, 1], [56.55058, 1], [59.17007, 1]]"
+  ],
+  "all": "22795ee22acc3852fe22a6abd51f340b5793b5210e524a891bb91f130ec9718c"
+ },
+ "bus_answer_too_long": {
+  "seen": [],
+  "all": "61307dbb47e8cc36d9b6eae74145cd727b11825f8b8ac480da4c447ee74a1bd5"
+ },
+ "bus_answer_from_the_other_driver": {
+  "seen": [],
+  "all": "f8b197f2eabd4790448df36d7c041e592ebe3206abcf67c3a49b50ab4093d77c"
+ },
+ "bus_answer_from_a_stranger": {
+  "seen": [],
+  "all": "f8b197f2eabd4790448df36d7c041e592ebe3206abcf67c3a49b50ab4093d77c"
+ },
+ "bus_answer_of_another_function": {
+  "seen": [],
+  "all": "b81a2a5a092d5458bd479e4ee12b3c857923c6c10f99d4c94a4e1fc561e9514b"
+ },
+ "bus_answer_with_another_start": {
+  "seen": [],
+  "all": "64b6b1c93d6a9570ec44bb4463154324c48f3f844a0fd46804b074fb9dfea7ee"
+ },
+ "bus_answer_never": {
+  "seen": [],
+  "all": "f8b197f2eabd4790448df36d7c041e592ebe3206abcf67c3a49b50ab4093d77c"
+ },
+ "bus_answer_with_noise_first": {
+  "seen": [],
+  "all": "d69847cff7fb8454dbfe82c4b632f4259d060aee00594ef85747c3f8cd4f7a38"
+ },
+ "bus_answer_late": {
+  "seen": [],
+  "all": "a26f4db5b5d2e245d66264bd80b6a5f905d9dd8371a7afcf42cbaecbb2410df9"
+ },
+ "bus_noise_at_rest": {
+  "seen": [
+   "steps[0].klipper: \"shutdown\" -> \"ready\"",
+   "steps[1].klipper: \"shutdown\" -> \"ready\"",
+   "steps[2].klipper: \"shutdown\" -> \"ready\"",
+   "steps[3].klipper: \"shutdown\" -> \"ready\"",
+   "steps[4].klipper: \"shutdown\" -> \"ready\"",
+   "steps[5].klipper: \"shutdown\" -> \"ready\"",
+   "steps[6].klipper: \"shutdown\" -> \"ready\"",
+   "steps[7].klipper: \"shutdown\" -> \"ready\"",
+   "steps[8].klipper: \"shutdown\" -> \"ready\"",
+   "steps[9].took: 0.0 -> 16.56797",
+   "steps[9].error: \"Unhandled exception during run\" -> null",
+   "steps[9].klipper: [\"shutdown\", \"Unhandled exception during run\"] -> null",
+   "steps[9].position[0]: \"0.0\" -> \"392.0\"",
+   "steps[9].position[1]: \"0.0\" -> \"-1.0\"",
+   "steps[9].steps[0]: 0 -> 14934",
+   "steps[9].steps[1]: 0 -> 64608",
+   "steps[9].toolhead[0]: 150.0 -> 392.354531",
+   "steps[9].toolhead[1]: 150.0 -> -1.350469",
+   "steps[9].triggers: null -> [[15.79015, 1], [18.40256, 1], [23.19206, 1], [25.81105, 1]]"
+  ],
+  "all": "c7caf2566b46e665259afc372b1d294f7735e5d7d40fcaeae6654ddb57b6be77"
+ },
+ "bus_x_silent_from_the_start": {
+  "seen": [
+   "steps[1].took: 2.30001 -> 2.00101",
+   "steps[2].took: 2.301 -> 2.00101",
+   "steps[5].took: 16.7873 -> 16.78681",
+   "steps[5].steps[0]: 14932 -> 14936",
+   "steps[5].steps[1]: 64614 -> 64610",
+   "steps[5].toolhead[1]: -1.374844 -> -1.350469",
+   "steps[5].triggers[0][0]: 88.4826 -> 87.58357",
+   "steps[5].triggers[1][0]: 91.1016 -> 90.20257",
+   "steps[5].triggers[2][0]: 95.8911 -> 94.99206",
+   "steps[5].triggers[3][0]: 98.51058 -> 97.61106"
+  ],
+  "all": "d29bb754589e19083a450d826550f03f51d5c27f52746922bb5e64d2832cebd8"
+ },
+ "bus_both_silent_from_the_start": {
+  "seen": [
+   "steps[1].took: 2.30001 -> 2.00101"
+  ],
+  "all": "5ad3b9d8cd4fe3dd39c11e1dd84c043c3ae8a17eeb300b1b22b8a8fb1ebdfba6"
+ },
+ "bus_cut_while_moving": {
+  "seen": [
+   "steps[6].took: 2.30001 -> 2.00101",
+   "steps[7].took: 16.63365 -> 16.63266",
+   "steps[7].triggers[0][0]: 86.2181 -> 85.91811",
+   "steps[7].triggers[1][0]: 88.8371 -> 88.53711",
+   "steps[7].triggers[2][0]: 96.21961 -> 95.91961",
+   "steps[7].triggers[3][0]: 98.8391 -> 98.5391"
+  ],
+  "all": "5925d63432ad8560fac1a89dd9c4605e8853da8e8789a61eb0249737596b3ad3"
+ },
+ "bus_fault_2": {
+  "seen": [],
+  "all": "1ab48a79c3a4cb46aed0dea01bfc78c39411d9be238921b4901a035b13bf0bb8"
+ },
+ "bus_fault_3": {
+  "seen": [],
+  "all": "1ab48a79c3a4cb46aed0dea01bfc78c39411d9be238921b4901a035b13bf0bb8"
+ },
+ "bus_fault_4": {
+  "seen": [],
+  "all": "1ab48a79c3a4cb46aed0dea01bfc78c39411d9be238921b4901a035b13bf0bb8"
+ },
+ "bus_fault_5": {
+  "seen": [],
+  "all": "1ab48a79c3a4cb46aed0dea01bfc78c39411d9be238921b4901a035b13bf0bb8"
+ },
+ "bus_fault_6": {
+  "seen": [],
+  "all": "1ab48a79c3a4cb46aed0dea01bfc78c39411d9be238921b4901a035b13bf0bb8"
+ },
+ "bus_fault_7": {
+  "seen": [],
+  "all": "1ab48a79c3a4cb46aed0dea01bfc78c39411d9be238921b4901a035b13bf0bb8"
+ },
+ "bus_fault_8": {
+  "seen": [],
+  "all": "1ab48a79c3a4cb46aed0dea01bfc78c39411d9be238921b4901a035b13bf0bb8"
+ },
+ "bus_fault_9": {
+  "seen": [],
+  "all": "1ab48a79c3a4cb46aed0dea01bfc78c39411d9be238921b4901a035b13bf0bb8"
+ },
+ "bus_fault_in_a_touch": {
+  "seen": [],
+  "all": "89c98dec14afd4460b05f51c58b6372c2aee1f26855bcdc44fe5d686416a0b2e"
+ },
+ "bus_silent_in_a_touch": {
+  "seen": [
+   "steps[0].took: 6.60631 -> 6.60657",
+   "steps[0].position[0]: \"29.71421875\" -> \"29.726406250000004\"",
+   "steps[0].steps[0]: 6189 -> 6191",
+   "steps[0].steps[1]: 6189 -> 6191",
+   "steps[0].toolhead[0]: 187.714219 -> 187.726406",
+   "steps[0].triggers[0][0]: 3.04892 -> 3.04918",
+   "steps[1].took: 2.50001 -> 2.20101",
+   "steps[1].position[0]: \"29.71421875\" -> \"29.726406250000004\"",
+   "steps[1].steps[0]: 6189 -> 6191",
+   "steps[1].steps[1]: 6189 -> 6191",
+   "steps[1].toolhead[0]: 187.714219 -> 187.726406"
+  ],
+  "all": "7f4d00c46b475c263a052b86b2daab7f3528a3db92810227509c0d1fa3ebf79d"
+ },
+ "bus_short_answer_in_a_touch": {
+  "seen": [
+   "steps[0].took: 1.85433 -> 9.31845",
+   "steps[0].error: \"Homing failed due to printer shutdown\" -> null",
+   "steps[0].klipper: [\"shutdown\", \"Unhandled exception during run\"] -> null",
+   "steps[0].position[0]: \"4.607968750000001\" -> \"392.0\"",
+   "steps[0].steps[0]: 2069 -> 39773",
+   "steps[0].steps[1]: 2069 -> 39773",
+   "steps[0].toolhead[0]: 162.607969 -> 392.366719",
+   "steps[0].triggers: [[2.54727, 2]] -> [[7.14211, 1], [9.76107, 1]]",
+   "steps[1].took: 0.0 -> 7.40849",
+   "steps[1].error: \"Unhandled exception during run\" -> null",
+   "steps[1].klipper: [\"shutdown\", \"Unhandled exception during run\"] -> null",
+   "steps[1].position[0]: \"4.607968750000001\" -> \"392.0\"",
+   "steps[1].position[1]: \"0.0\" -> \"-1.0\"",
+   "steps[1].steps[0]: 2069 -> 14936",
+   "steps[1].steps[1]: 2069 -> 64610",
+   "steps[1].toolhead[0]: 162.607969 -> 392.366719",
+   "steps[1].toolhead[1]: 150.0 -> -1.350469",
+   "steps[1].triggers: null -> [[14.55056, 1], [17.16956, 1]]"
+  ],
+  "all": "6c49d88a07c22fff8ed0136987e0965f3709989c9a4cdb67239ec338d1b09ec1"
+ },
+ "bus_emergency_stop_in_a_touch": {
+  "seen": [
+   "steps[0].position[0]: \"4.711562500000001\" -> \"4.723750000000001\"",
+   "steps[0].steps[0]: 2086 -> 2088",
+   "steps[0].steps[1]: 2086 -> 2088",
+   "steps[0].toolhead[0]: 162.711563 -> 162.72375"
+  ],
+  "all": "dec5fd1e13259d85b7ba02ffb97792e85224e69cb030a6ca394ed2552d4e5844"
+ },
+ "bus_firmware_restart": {
+  "seen": [
+   "steps[3].took: 8.85238 -> 8.85257",
+   "steps[3].steps[0]: -1 -> 0",
+   "steps[3].steps[1]: 1 -> 2",
+   "steps[3].toolhead[0]: 392.366719 -> 392.372813",
+   "steps[3].triggers[0][0]: 25.73053 -> 25.73077",
+   "steps[3].triggers[1][0]: 28.34953 -> 28.34973",
+   "steps[3].triggers[2][0]: 30.11201 -> 30.11221",
+   "steps[3].triggers[3][0]: 32.73101 -> 32.73121"
+  ],
+  "all": "2ec17e76c8ea94f419548cdcdedd2f7f6d169a83c2940fff8a194f7cdd5d9ccd"
+ },
+ "bus_listener_that_fails": {
+  "seen": [
+   "steps[0].took: 0.0 -> 16.72709",
+   "steps[0].error: \"Unhandled exception during run\" -> null",
+   "steps[0].klipper: [\"shutdown\", \"Unhandled exception during run\"] -> null",
+   "steps[0].position[0]: \"0.0\" -> \"392.0\"",
+   "steps[0].position[1]: \"0.0\" -> \"-1.0\"",
+   "steps[0].steps[0]: 0 -> 14935",
+   "steps[0].steps[1]: 0 -> 64611",
+   "steps[0].toolhead[0]: 150.0 -> 392.366719",
+   "steps[0].toolhead[1]: 150.0 -> -1.356562",
+   "steps[0].triggers: null -> [[15.14255, 1], [17.76155, 1], [22.55116, 1], [25.17016, 1]]"
+  ],
+  "all": "8742fad61dff85883639f9070d2135c10d13ee360b96a8e38f40ad5cea7bef3f"
+ },
+ "bus_config_no_addr": {
+  "seen": [
+   "steps: [{\"step\": \"Klipper doesn't start\", \"klipper\": [\"error\", \"Option 'addr' in section 'cl_interface' must be specified\\n\"]}] -> []"
+  ],
+  "all": "63ce715df49a685b71c9c58878cf3753b2b10b7340e11b1a0d8bd29163f9b48e"
+ },
+ "bus_config_no_mcu": {
+  "seen": [
+   "steps: [{\"step\": \"Klipper doesn't start\", \"klipper\": [\"error\", \"Option 'mcu' in section 'cl_interface' must be specified\\n\"]}] -> []"
+  ],
+  "all": "2b137e0bd48b289677eb9c2cc0be38948c791ace140d3c20abbecfb2d4b56655"
+ },
+ "bus_config_no_section": {
+  "seen": [
+   "steps: [{\"step\": \"Klipper doesn't start\", \"klipper\": [\"error\", \"Option 'addr' in section 'cl_interface' must be specified\\n\"]}] -> []"
+  ],
+  "all": "63ce715df49a685b71c9c58878cf3753b2b10b7340e11b1a0d8bd29163f9b48e"
+ },
+ "bus_config_two_drivers_at_one_address": {
+  "seen": [
+   "steps[0].klipper[1]: \"closedloop addr 0x01 already registered\\n\" -> \"[closed_loop y] addr 1 can't be used: another driver has that address\\n\""
+  ],
+  "all": "9134bf3ddef16d2ec73821b8e0b726eb758c2cebec82010ce140c0be81b756ab"
+ },
+ "bus_upgrade_commands": {
+  "seen": [],
+  "all": "11acdd32445b657886432abaa0a7a3ad480e91b477548d5e635dd7778fcbe397"
+ },
+ "update_x": {
+  "seen": [
+   "steps[1].took: 4.2 -> 5.10355",
+   "steps[2].status.closed_loop x.temperature: null -> 49",
+   "steps[2].status.closed_loop x.stored_faults: null -> []",
+   "steps[3].status.closed_loop x.upgrade_status.percentage: 91.0 -> 89.0",
+   "steps[3].status.closed_loop x.temperature: null -> 49",
+   "steps[3].status.closed_loop x.stored_faults: null -> []"
+  ],
+  "all": "864c17d574223f1e0560c113432d650b8352cad1bc38c8006b427ce881024e57"
+ },
+ "update_y": {
+  "seen": [
+   "steps[1].took: 4.2 -> 5.10355",
+   "steps[2].status.closed_loop y.temperature: null -> 49",
+   "steps[2].status.closed_loop y.stored_faults: null -> []",
+   "steps[3].status.closed_loop y.upgrade_status.percentage: 91.0 -> 89.0",
+   "steps[3].status.closed_loop y.temperature: null -> 49",
+   "steps[3].status.closed_loop y.stored_faults: null -> []"
+  ],
+  "all": "8f8178645e880cda9c2098d1feecc3914a4e81355bee77dddc1ad72c177adf37"
+ },
+ "update_loader_that_doesnt_ask": {
+  "seen": [
+   "steps[1].took: 4.2 -> 5.10355",
+   "steps[2].status.closed_loop x.temperature: null -> 49",
+   "steps[2].status.closed_loop x.stored_faults: null -> []",
+   "steps[3].status.closed_loop x.upgrade_status.percentage: 70.0 -> 69.0",
+   "steps[3].status.closed_loop x.temperature: null -> 49",
+   "steps[3].status.closed_loop x.stored_faults: null -> []"
+  ],
+  "all": "36bac0c31a93f7391e7101758c33fda7ccd5693ac12ed9482ce2cf42942870c3"
+ },
+ "update_silent_loader": {
+  "seen": [
+   "steps[1].took: 4.2 -> 5.10355",
+   "steps[2].status.closed_loop x.temperature: null -> 49",
+   "steps[2].status.closed_loop x.stored_faults: null -> []",
+   "steps[3].status.closed_loop x.temperature: null -> 49",
+   "steps[3].status.closed_loop x.stored_faults: null -> []",
+   "steps[5].status.closed_loop x.stepper_version: \"03.01.10.15\" -> null",
+   "steps[5].status.closed_loop x.stepper_hd_version: \"9.1\" -> null"
+  ],
+  "all": "90915c0045c77bbc813930c8b0611c610e252b6387393f132623d1c51181c7ff"
+ },
+ "update_loader_that_stops": {
+  "seen": [
+   "steps[1].took: 4.2 -> 5.10355",
+   "steps[2].status.closed_loop x.temperature: null -> 49",
+   "steps[2].status.closed_loop x.stored_faults: null -> []",
+   "steps[3].status.closed_loop x.upgrade_status.percentage: 43.0 -> 41.0",
+   "steps[3].status.closed_loop x.temperature: null -> 49",
+   "steps[3].status.closed_loop x.stored_faults: null -> []",
+   "steps[5].status.closed_loop x.stepper_version: \"03.01.10.15\" -> null",
+   "steps[5].status.closed_loop x.stepper_hd_version: \"9.1\" -> null",
+   "steps[5].status.closed_loop x.upgrade_status.percentage: 43.0 -> 41.0"
+  ],
+  "all": "313e83d76d205bf81b77208b821223df4fc68b71c0203980bd26875b9a82a9bf"
+ },
+ "update_lost_answers": {
+  "seen": [
+   "steps[1].took: 4.2 -> 5.10355",
+   "steps[2].status.closed_loop x.temperature: null -> 49",
+   "steps[2].status.closed_loop x.stored_faults: null -> []",
+   "steps[3].status.closed_loop x.upgrade_status.percentage: 21.0 -> 20.0",
+   "steps[3].status.closed_loop x.temperature: null -> 49",
+   "steps[3].status.closed_loop x.stored_faults: null -> []"
+  ],
+  "all": "1be8c6bc6013d6e36818e0e3d9e24f2eebcd12c2173a4825096b925d34486a50"
+ },
+ "update_refused_packets": {
+  "seen": [
+   "steps[1].took: 4.2 -> 5.10355",
+   "steps[2].status.closed_loop x.temperature: null -> 49",
+   "steps[2].status.closed_loop x.stored_faults: null -> []",
+   "steps[3].status.closed_loop x.upgrade_status.percentage: 51.0 -> 50.0",
+   "steps[3].status.closed_loop x.temperature: null -> 49",
+   "steps[3].status.closed_loop x.stored_faults: null -> []"
+  ],
+  "all": "ba0f1141e31f6c22d76d2338a7b9ddb1bc7bf498f5b0145fbe52899184d6c960"
+ },
+ "update_driver_that_stays_away": {
+  "seen": [
+   "steps[1].took: 4.2 -> 5.10355",
+   "steps[2].status.closed_loop x.temperature: null -> 49",
+   "steps[2].status.closed_loop x.stored_faults: null -> []",
+   "steps[3].status.closed_loop x.upgrade_status.percentage: 91.0 -> 89.0",
+   "steps[3].status.closed_loop x.temperature: null -> 49",
+   "steps[3].status.closed_loop x.stored_faults: null -> []",
+   "steps[5].status.closed_loop x.stepper_version: \"03.01.10.15\" -> null",
+   "steps[5].status.closed_loop x.stepper_hd_version: \"9.1\" -> null"
+  ],
+  "all": "20887d358129f7724ca191cfdb2c35077b39bd6eaf9868f1eb95f0a9f82e1315"
+ },
+ "update_refused": {
+  "seen": [
+   "steps[1].took: 4.201 -> 0.0",
+   "steps[2].packets: 5 -> 0",
+   "steps[3].status.closed_loop x.upgrade_status.percentage: 100.0 -> 0.0",
+   "steps[3].status.closed_loop x.upgrade_status.status: \"success\" -> \"idle\""
+  ],
+  "all": "77ab8f2d18fac549e1fb50972ea3333a801d33d46d75da6c22dc6ab72bf47fbb"
+ },
+ "update_interrupted": {
+  "seen": [
+   "steps[0].took: 4.20001 -> 4.20155",
+   "steps[2].error: \"The X motor's driver is getting new firmware, so homing stopped before moving. Home again once the update has finished.\" -> \"A motor driver's firmware is being written. Try again once that is done.\"",
+   "steps[3].error: null -> \"A motor driver's firmware is being written. Try again once that is done.\"",
+   "steps[4].error: null -> \"A motor driver's firmware is being written. Try again once that is done.\"",
+   "steps[7].took: 16.78656 -> 16.72757",
+   "steps[7].steps[0]: 14934 -> 14933",
+   "steps[7].steps[1]: 64608 -> 64615",
+   "steps[7].toolhead[0]: 392.354531 -> 392.372813",
+   "steps[7].toolhead[1]: -1.350469 -> -1.374844",
+   "steps[7].triggers[0][0]: 91.40308 -> 91.3451",
+   "steps[7].triggers[1][0]: 94.02208 -> 93.96409",
+   "steps[7].triggers[2][0]: 98.81157 -> 98.75359",
+   "steps[7].triggers[3][0]: 101.43057 -> 101.37307"
+  ],
+  "all": "89fbf0191d8e34eb6b16d4b5d926a8702ea6156e139f253009ea545d523117d4"
+ },
+ "stall_home_z": {
+  "seen": [
+   "steps[1].took: 172.67067 -> 172.67079",
+   "steps[1].triggers[1][0]: 71.4065 -> 71.40652",
+   "steps[1].triggers[2][0]: 100.18489 -> 100.18493",
+   "steps[1].triggers[3][0]: 128.96311 -> 128.96317",
+   "steps[1].triggers[4][0]: 157.74123 -> 157.74131",
+   "steps[1].triggers[5][0]: 186.51928 -> 186.51938"
+  ],
+  "all": "b9f4a90aa6502e78624016c13ef7eaa6bc83d82c0c2d0b155823f396d8a253c3"
+ },
+ "stall_commands": {
+  "seen": [
+   "steps[0].commands: - CUC_LOG",
+   "steps[0].commands: - CUC_SET_THRESH",
+   "steps[0].commands: - CUC_TEST_CLOSE",
+   "steps[0].commands: - CUC_TEST_EN",
+   "steps[0].help.CUC_TEST_EN: \"CUC read data\" -> null",
+   "steps[0].help.CUC_TEST_CLOSE: \"CUC read data\" -> null",
+   "steps[0].help.CUC_READ: \"CUC read data\" -> \"Measure the current in one coil of a motor\"",
+   "steps[0].help.SET_CUC_CURRENT: null -> \"Set a motor's current in A\"",
+   "steps[7].error: null -> \"Error on 'SET_CUC_CURRENT STEPPER=x': missing CURRENT\"",
+   "steps[23].error: \"Error on 'CUC_SET_THRESH STEPPER=x': missing TH\" -> null",
+   "steps[26].thresholds.x: 40000 -> 13000",
+   "steps[28].thresholds.x: 40000 -> 13000",
+   "steps[29].error: \"MT must match STEPPER=x (mt=1)\" -> null",
+   "steps[30].thresholds.x: 40000 -> 13000",
+   "steps[32].thresholds.x: 40000 -> 13000",
+   "steps[32].thresholds.y: 41700 -> 13000",
+   "steps[33].error: \"Error on 'CUC_SET_THRESH STEPPER=x MT=9 TH=40': MT must have maximum of 3\" -> null",
+   "steps[34].thresholds.x: 40000 -> 13000",
+   "steps[34].thresholds.y: 41700 -> 13000",
+   "steps[35].error: \"Error on 'CUC_SET_THRESH MT=1 TH=40': missing STEPPER\" -> null",
+   "steps[36].thresholds.x: 40000 -> 13000",
+   "steps[36].thresholds.y: 41700 -> 13000",
+   "steps[38].thresholds.x: 40000 -> 13000",
+   "steps[38].thresholds.y: 41700 -> 13000",
+   "steps[40].thresholds.x: 40000 -> 13000",
+   "steps[40].thresholds.y: 41700 -> 13000",
+   "steps[42].thresholds.x: 40000 -> 13000",
+   "steps[42].thresholds.y: 41700 -> 13000",
+   "steps[44].thresholds.x: 40000 -> 13000",
+   "steps[44].thresholds.y: 41700 -> 13000",
+   "steps[46].thresholds.x: 40000 -> 13000",
+   "steps[46].thresholds.y: 41700 -> 13000",
+   "steps[48].thresholds.x: 40000 -> 13000",
+   "steps[48].thresholds.y: 41700 -> 13000",
+   "steps[50].thresholds.x: 40000 -> 13000",
+   "steps[50].thresholds.y: 41700 -> 13000",
+   "steps[52].thresholds.x: 40000 -> 13000",
+   "steps[52].thresholds.y: 41700 -> 13000"
+  ],
+  "all": "df10747e72b5135f51506289bd8d2c66d2ff83cbc3e2ca4e3605a6b38cb149e3"
+ },
+ "stall_current_of_0": {
+  "seen": [
+   "steps[0].error: null -> \"SET_CUC_CURRENT: a motor's current is from 0.1 to 2.0625 A\"",
+   "steps[1].currents.x: 0.0 -> 1.6"
+  ],
+  "all": "1ffc477713aceb5c1f233f41a65bb28db09847a2b6c259898bb3d9f0978beedf"
+ },
+ "stall_current_of_under_0": {
+  "seen": [
+   "steps[0].error: \"Error on 'SET_CUC_CURRENT STEPPER=x CURRENT=-0.5': CURRENT must have minimum of 0.0\" -> \"SET_CUC_CURRENT: a motor's current is from 0.1 to 2.0625 A\""
+  ],
+  "all": "e36da3c64ae262acee0c9ac0bd0248bac9d6cd62bea055356c2adf6f1b7d375b"
+ },
+ "stall_current_of_0.05": {
+  "seen": [
+   "steps[0].error: null -> \"SET_CUC_CURRENT: a motor's current is from 0.1 to 2.0625 A\"",
+   "steps[1].currents.x: 0.05 -> 1.6"
+  ],
+  "all": "dca64713b7a0f8c1477be64e3756de45fd86d584bc1bc41ffdd1fea30d7e2db4"
+ },
+ "stall_current_of_2.1": {
+  "seen": [
+   "steps[0].error: \"Error on 'SET_CUC_CURRENT STEPPER=x CURRENT=2.1': CURRENT must have maximum of 2.0625\" -> \"SET_CUC_CURRENT: a motor's current is from 0.1 to 2.0625 A\""
+  ],
+  "all": "8e4f255c91697770c80e85c31c3db01d23e158f18d90ca69354ebd6a07634a6c"
+ },
+ "stall_current_of_3": {
+  "seen": [
+   "steps[0].error: \"Error on 'SET_CUC_CURRENT STEPPER=x CURRENT=3': CURRENT must have maximum of 2.0625\" -> \"SET_CUC_CURRENT: a motor's current is from 0.1 to 2.0625 A\""
+  ],
+  "all": "c9da83a49f59aee0f2dca8892dbf56ca62419d33acfa79e3c5995d75b3d5df46"
+ },
+ "stall_current_of_20": {
+  "seen": [
+   "steps[0].error: \"Error on 'SET_CUC_CURRENT STEPPER=x CURRENT=20': CURRENT must have maximum of 2.0625\" -> \"SET_CUC_CURRENT: a motor's current is from 0.1 to 2.0625 A\""
+  ],
+  "all": "8c7e6e2079580c679ebab73b858c51a285dbe41ddc5b728e8cbd134197375959"
+ },
+ "stall_current_of_1000": {
+  "seen": [
+   "steps[0].error: \"Error on 'SET_CUC_CURRENT STEPPER=x CURRENT=1000': CURRENT must have maximum of 2.0625\" -> \"SET_CUC_CURRENT: a motor's current is from 0.1 to 2.0625 A\""
+  ],
+  "all": "2f2142eaf4a5e0c528c6f69b6c38ddbeeff71067d7839edc00118d78fc34e589"
+ },
+ "stall_current_of_without_end": {
+  "seen": [
+   "steps[0].error: \"Error on 'SET_CUC_CURRENT STEPPER=x CURRENT=inf': CURRENT must have maximum of 2.0625\" -> \"SET_CUC_CURRENT: a motor's current is from 0.1 to 2.0625 A\""
+  ],
+  "all": "541d96a63dd5e23ce3ff7d7bf7c8cc145fc4167da3f1d9978ad0144259316029"
+ },
+ "stall_threshold_of_0": {
+  "seen": [
+   "steps[0].error: \"Error on 'CUC_SET_THRESH STEPPER=x MT=1 TH=0': TH must have minimum of 0.001\" -> null"
+  ],
+  "all": "c101e2929daf8638eb8d073d10520d1ab63de7bbc4ba9f08a22092ab5be0906c"
+ },
+ "stall_threshold_of_under_0": {
+  "seen": [
+   "steps[0].error: \"Error on 'CUC_SET_THRESH STEPPER=x MT=1 TH=-5': TH must have minimum of 0.001\" -> null"
+  ],
+  "all": "c0a2c02cfde176448f55b40e3f1b4c32ea30177cda34d50554a5409ae51b6bdd"
+ },
+ "stall_threshold_of_70": {
+  "seen": [
+   "steps[1].thresholds.x: 70000 -> 13000"
+  ],
+  "all": "57277bbf064a34d93ef0fed1b596d3f9a4e1c807093fe7da840352a469e240c4"
+ },
+ "stall_threshold_of_1000000": {
+  "seen": [
+   "steps[1].thresholds.x: 1000000000 -> 13000"
+  ],
+  "all": "b31a710ccddc46b6fce38c29782340f36fa906f64552969ed6ee646173770bfc"
+ },
+ "stall_never_comes": {
+  "seen": [
+   "steps[1].currents.x: 0.5 -> 1.6",
+   "steps[1].currents.y: 0.5 -> 1.6"
+  ],
+  "all": "b96d9c808da39f627191902ac26426eebdeed0c7d9ebd88809a1414db455d8bb"
+ },
+ "stall_comes_at_once": {
+  "seen": [
+   "steps[0].took: 4.85804 -> 2.18128",
+   "steps[0].error: \"Error during homing stepper_x: the motor looked stalled twice before the toolhead was back at the end of the axis, so homing stopped. Check that the toolhead moves freely and that nothing is in its way.\" -> \"Error during homing stepper_x: the motor looked stalled twice in a row as soon as it began to move, so homing stopped. Check that the toolhead moves freely and that the motor's cable is in, then home again\"",
+   "steps[0].position[0]: \"-2.0\" -> \"278.5\"",
+   "steps[0].steps[0]: 16410 -> 8205",
+   "steps[0].steps[1]: 16410 -> 8205",
+   "steps[0].toolhead[0]: 249.998438 -> 199.999219",
+   "steps[0].triggers: [[1.21461, 1], [2.62265, 1], [3.51868, 1], [4.92669, 1]] -> [[1.21461, 1], [2.62265, 1]]"
+  ],
+  "all": "05beaabece2add891c500e86711d259a187e1ca6aa901265c7e08607d63093fd"
+ },
+ "stall_at_once_around_a_failed_home": {
+  "seen": [
+   "steps[1].took: 0.50226 -> 0.50228",
+   "steps[3].took: 1.10226 -> 1.10228",
+   "steps[3].triggers[0][0]: 8.95325 -> 8.95327"
+  ],
+  "all": "5870ee67c54125bb044c9e88985c5371bc93169bab8ab803aef5c98e6767f2f5"
+ },
+ "stall_home_state_lost": {
+  "seen": [
+   "steps[0].took: 4.13783 -> 4.13905",
+   "steps[0].position[0]: \"118.51468750000001\" -> \"125.95515624999999\"",
+   "steps[2].took: 7.15144 -> 4.20401",
+   "steps[2].error: \"No trigger on stepper_x after full movement\" -> null",
+   "steps[2].position[0]: \"285.94046875\" -> \"-2.0\"",
+   "steps[2].steps[0]: -25033 -> -25034",
+   "steps[2].steps[1]: -25033 -> -25034",
+   "steps[2].toolhead[0]: -2.544844 -> -2.550938",
+   "steps[2].triggers: [[11.73064, 3]] -> [[5.9597, 1], [8.4117, 1]]"
+  ],
+  "all": "9ade9b21366e098497b99b75f2b33f78a8c6175aa19231127605e5edc4d4cea8"
+ },
+ "stall_home_state_still_homing": {
+  "seen": [
+   "steps[0].took: 6.70346 -> 3.82724",
+   "steps[0].position[0]: \"-2.0\" -> \"125.95515624999999\"",
+   "steps[0].steps[0]: -25025 -> -25033",
+   "steps[0].steps[1]: -25025 -> -25033",
+   "steps[0].toolhead[0]: -2.496094 -> -2.544844",
+   "steps[0].triggers: [[4.26861, 1], [6.72469, 1]] -> [[4.26861, 1]]",
+   "steps[0].error: null -> \"Error during homing stepper_x: the mainboard stopped the motor without having seen it stall\"",
+   "steps[1].currents.x: 1.6 -> 0.5",
+   "steps[1].currents.y: 1.6 -> 0.5",
+   "steps[2].took: 3.60401 -> 4.3518",
+   "steps[2].steps[0]: -25026 -> -25034",
+   "steps[2].steps[1]: -25026 -> -25034",
+   "steps[2].toolhead[0]: -2.502188 -> -2.550938",
+   "steps[2].triggers[0][0]: 7.92411 -> 5.79569",
+   "steps[2].triggers[1][0]: 10.37611 -> 8.24769"
+  ],
+  "all": "31776080c5820573743f356252f22a99af8cf6096779f023450e75c045938617"
+ },
+ "stall_home_state_with_no_trigger_clock": {
+  "seen": [
+   "steps[0].error: \"No trigger on stepper_x after full movement\" -> \"Error during homing stepper_x: the mainboard says the motor stalled at a time outside of this touch\""
+  ],
+  "all": "3496fcc6589d49e539c25e3ffc0ea16e08d3d541b3ef2ba7a2fa6e2ee19f3497"
+ },
+ "stall_home_state_with_a_trigger_clock_in_the_future": {
+  "seen": [
+   "steps[0].took: 6.70346 -> 3.82724",
+   "steps[0].position[0]: \"-2.0\" -> \"125.95515624999999\"",
+   "steps[0].steps[0]: -25025 -> -25033",
+   "steps[0].steps[1]: -25025 -> -25033",
+   "steps[0].toolhead[0]: -2.496094 -> -2.544844",
+   "steps[0].triggers: [[4.26861, 1], [6.72469, 1]] -> [[4.26861, 1]]",
+   "steps[0].error: null -> \"Error during homing stepper_x: the mainboard says the motor stalled at a time outside of this touch\"",
+   "steps[1].currents.x: 1.6 -> 0.5",
+   "steps[1].currents.y: 1.6 -> 0.5",
+   "steps[2].took: 3.60401 -> 4.3518",
+   "steps[2].steps[0]: -25026 -> -25034",
+   "steps[2].steps[1]: -25026 -> -25034",
+   "steps[2].toolhead[0]: -2.502188 -> -2.550938",
+   "steps[2].triggers[0][0]: 7.92411 -> 5.79569",
+   "steps[2].triggers[1][0]: 10.37611 -> 8.24769"
+  ],
+  "all": "60d0110985b494d7ef6f8c24615c783af6372e105034e2b6e0c8ea5a3cd2934c"
+ },
+ "stall_restart_in_a_touch": {
+  "seen": [
+   "steps[1].currents.x: 0.5 -> 1.6",
+   "steps[1].currents.y: 0.5 -> 1.6"
+  ],
+  "all": "2226538516f81b1f81bfb9c3c949c77a88e5089947fbd6b2c54e8b2cf5fbac93"
+ },
+ "stall_commands_in_a_touch": {
+  "seen": [],
+  "all": "5043fadd4ab13223e510d0d9b0879f02139a234269c16d44a8e5a7401abf2421"
+ },
+ "stall_log": {
+  "seen": [],
+  "all": "b1ce7e0a3107f59d0fedefe3799a803a20d30f1d2bf5d498950c19a58415f308"
+ },
+ "stall_log_without_a_probe": {
+  "seen": [
+   "steps[0].raised: \"KeyError: 'probe'\" -> null",
+   "steps[0].klipper: [\"shutdown\", \"Internal error on command:\\\"CUC_LOG\\\"\"] -> null"
+  ],
+  "all": "2ae395c7066af4412a31e1e2b7ccb36815f25654aef0cee27b3f5ef0d3c8cd9c"
+ },
+ "stall_config_theshold_0": {
+  "seen": [
+   "steps: [{\"step\": \"note\", \"currents\": {}, \"thresholds\": {}}, {\"step\": \"G28 X\", \"took\": 0.0, \"error\": \"Option 'theshold' in section 'cuc x' must have minimum of 1\\n\", \"klipper\": [\"error\", \"Option 'theshold' in section 'cuc x' must have minimum of 1\\n\"], \"console\": [\"// Option 'theshold' in section 'cuc x' must have minimum of 1\\n// \\n// Once the underlying issue is corrected, use the \\\"RESTART\\\"\\n// command to reload the config and restart the host software.\\n// Printer is halted\", \"!! Option 'theshold' in section 'cuc x' must have minimum of 1\"]}, {\"step\": \"Klipper doesn't start\", \"klipper\": [\"error\", \"Option 'theshold' in section 'cuc x' must have minimum of 1\\n\"]}] -> [{\"step\": \"note\", \"currents\": {\"x\": 1.6, \"y\": 1.6, \"z\": 0.9}, \"thresholds\": {\"x\": 13000, \"y\": 13000, \"z\": 13000}}, {\"step\": \"G28 X\", \"took\": 6.70346, \"position\": [\"-2.0\", \"0.0\", \"0.0\"], \"steps\": [-25025, -25025, 0], \"toolhead\": [-2.496094, 150.0, 20.0], \"triggers\": [[4.26861, 1], [6.72469, 1]], \"console\": [\"// Klipper state: Ready\"]}]"
+  ],
+  "all": "0a78d1a0fa69c2d4bc94ae428cdf0af82630bcda3080adf573d7c8cda015d912"
+ },
+ "stall_config_theshold_-1": {
+  "seen": [
+   "steps: [{\"step\": \"note\", \"currents\": {}, \"thresholds\": {}}, {\"step\": \"G28 X\", \"took\": 0.0, \"error\": \"Option 'theshold' in section 'cuc x' must have minimum of 1\\n\", \"klipper\": [\"error\", \"Option 'theshold' in section 'cuc x' must have minimum of 1\\n\"], \"console\": [\"// Option 'theshold' in section 'cuc x' must have minimum of 1\\n// \\n// Once the underlying issue is corrected, use the \\\"RESTART\\\"\\n// command to reload the config and restart the host software.\\n// Printer is halted\", \"!! Option 'theshold' in section 'cuc x' must have minimum of 1\"]}, {\"step\": \"Klipper doesn't start\", \"klipper\": [\"error\", \"Option 'theshold' in section 'cuc x' must have minimum of 1\\n\"]}] -> [{\"step\": \"note\", \"currents\": {\"x\": 1.6, \"y\": 1.6, \"z\": 0.9}, \"thresholds\": {\"x\": 13000, \"y\": 13000, \"z\": 13000}}, {\"step\": \"G28 X\", \"took\": 6.70346, \"position\": [\"-2.0\", \"0.0\", \"0.0\"], \"steps\": [-25025, -25025, 0], \"toolhead\": [-2.496094, 150.0, 20.0], \"triggers\": [[4.26861, 1], [6.72469, 1]], \"console\": [\"// Klipper state: Ready\"]}]"
+  ],
+  "all": "0a78d1a0fa69c2d4bc94ae428cdf0af82630bcda3080adf573d7c8cda015d912"
+ },
+ "stall_config_theshold_10000": {
+  "seen": [
+   "steps: [{\"step\": \"note\", \"currents\": {}, \"thresholds\": {}}, {\"step\": \"G28 X\", \"took\": 0.0, \"error\": \"Option 'theshold' in section 'cuc x' must have maximum of 100\\n\", \"klipper\": [\"error\", \"Option 'theshold' in section 'cuc x' must have maximum of 100\\n\"], \"console\": [\"// Option 'theshold' in section 'cuc x' must have maximum of 100\\n// \\n// Once the underlying issue is corrected, use the \\\"RESTART\\\"\\n// command to reload the config and restart the host software.\\n// Printer is halted\", \"!! Option 'theshold' in section 'cuc x' must have maximum of 100\"]}, {\"step\": \"Klipper doesn't start\", \"klipper\": [\"error\", \"Option 'theshold' in section 'cuc x' must have maximum of 100\\n\"]}] -> [{\"step\": \"note\", \"currents\": {\"x\": 1.6, \"y\": 1.6, \"z\": 0.9}, \"thresholds\": {\"x\": 13000, \"y\": 13000, \"z\": 13000}}, {\"step\": \"G28 X\", \"took\": 6.70346, \"position\": [\"-2.0\", \"0.0\", \"0.0\"], \"steps\": [-25025, -25025, 0], \"toolhead\": [-2.496094, 150.0, 20.0], \"triggers\": [[4.26861, 1], [6.72469, 1]], \"console\": [\"// Klipper state: Ready\"]}]"
+  ],
+  "all": "7ecc1d92daf889945a09e0882ffa80bac760739d4401ca6c3ac9089bc2fbeee7"
+ },
+ "stall_config_mt_0": {
+  "seen": [],
+  "all": "fb57ff979694b46d44275b3c378ce4983d56eb291e8823e7d4b17e7dc8242e71"
+ },
+ "stall_config_mt_3": {
+  "seen": [],
+  "all": "b9e82e353c2845ff0d4a8ee32ca3ed2b6ad1ed96614881a00054c8dd7c590ab8"
+ },
+ "stall_config_mt_4": {
+  "seen": [
+   "steps: [{\"step\": \"note\", \"currents\": {\"y\": 1.6, \"z\": 0.9}, \"thresholds\": {\"y\": 13000, \"z\": 13000}}, {\"step\": \"G28 X\", \"took\": 0.0, \"error\": \"MCU 'mcu' shutdown: Invalid motor ID for CUC configuration\", \"klipper\": [\"shutdown\", \"MCU 'mcu' shutdown: Invalid motor ID for CUC configuration\"], \"console\": [\"// MCU 'mcu' shutdown: Invalid motor ID for CUC configuration\\n// Once the underlying issue is corrected, use the\\n// \\\"FIRMWARE_RESTART\\\" command to reset the firmware, reload the\\n// config, and restart the host software.\\n// Printer is shutdown\", \"!! MCU 'mcu' shutdown: Invalid motor ID for CUC configuration\"]}] -> [{\"step\": \"note\", \"currents\": {}, \"thresholds\": {}}, {\"step\": \"G28 X\", \"took\": 0.0, \"error\": \"[cuc x]: mt is the mainboard's number for the motor, 0 to 3\\n\", \"klipper\": [\"error\", \"[cuc x]: mt is the mainboard's number for the motor, 0 to 3\\n\"], \"console\": [\"// [cuc x]: mt is the mainboard's number for the motor, 0 to 3\\n// \\n// Once the underlying issue is corrected, use the \\\"RESTART\\\"\\n// command to reload the config and restart the host software.\\n// Printer is halted\", \"!! [cuc x]: mt is the mainboard's number for the motor, 0 to 3\"]}, {\"step\": \"Klipper doesn't start\", \"klipper\": [\"error\", \"[cuc x]: mt is the mainboard's number for the motor, 0 to 3\\n\"]}]"
+  ],
+  "all": "0395861d95df6479cd2db03e652cb90253e17f8c8d7e3f13bd3d1e062602ca10"
+ },
+ "stall_config_mt_-1": {
+  "seen": [
+   "steps: [{\"step\": \"note\", \"currents\": {\"y\": 1.6, \"z\": 0.9}, \"thresholds\": {\"y\": 13000, \"z\": 13000}}, {\"step\": \"G28 X\", \"took\": 0.0, \"error\": \"MCU 'mcu' shutdown: Invalid motor ID for CUC configuration\", \"klipper\": [\"shutdown\", \"MCU 'mcu' shutdown: Invalid motor ID for CUC configuration\"], \"console\": [\"// MCU 'mcu' shutdown: Invalid motor ID for CUC configuration\\n// Once the underlying issue is corrected, use the\\n// \\\"FIRMWARE_RESTART\\\" command to reset the firmware, reload the\\n// config, and restart the host software.\\n// Printer is shutdown\", \"!! MCU 'mcu' shutdown: Invalid motor ID for CUC configuration\"]}] -> [{\"step\": \"note\", \"currents\": {}, \"thresholds\": {}}, {\"step\": \"G28 X\", \"took\": 0.0, \"error\": \"[cuc x]: mt is the mainboard's number for the motor, 0 to 3\\n\", \"klipper\": [\"error\", \"[cuc x]: mt is the mainboard's number for the motor, 0 to 3\\n\"], \"console\": [\"// [cuc x]: mt is the mainboard's number for the motor, 0 to 3\\n// \\n// Once the underlying issue is corrected, use the \\\"RESTART\\\"\\n// command to reload the config and restart the host software.\\n// Printer is halted\", \"!! [cuc x]: mt is the mainboard's number for the motor, 0 to 3\"]}, {\"step\": \"Klipper doesn't start\", \"klipper\": [\"error\", \"[cuc x]: mt is the mainboard's number for the motor, 0 to 3\\n\"]}]"
+  ],
+  "all": "20f347a3ae60014e9a68b00a4fb3299557d784443234cef356171cccd77ffc74"
+ },
+ "stall_config_ec_0": {
+  "seen": [
+   "steps[1].error: \"Option 'ec' in section 'cuc x' must have minimum of 0.001\\n\" -> \"[cuc x]: the stall threshold is from 0.001 to 1000\\n\"",
+   "steps[1].klipper[1]: \"Option 'ec' in section 'cuc x' must have minimum of 0.001\\n\" -> \"[cuc x]: the stall threshold is from 0.001 to 1000\\n\"",
+   "steps[2].klipper[1]: \"Option 'ec' in section 'cuc x' must have minimum of 0.001\\n\" -> \"[cuc x]: the stall threshold is from 0.001 to 1000\\n\""
+  ],
+  "all": "2d507e647c443936382259595f658a60e83973f42283fbfe05c43f59cb6248a2"
+ },
+ "stall_config_ec_-1": {
+  "seen": [
+   "steps[1].error: \"Option 'ec' in section 'cuc x' must have minimum of 0.001\\n\" -> \"[cuc x]: the stall threshold is from 0.001 to 1000\\n\"",
+   "steps[1].klipper[1]: \"Option 'ec' in section 'cuc x' must have minimum of 0.001\\n\" -> \"[cuc x]: the stall threshold is from 0.001 to 1000\\n\"",
+   "steps[2].klipper[1]: \"Option 'ec' in section 'cuc x' must have minimum of 0.001\\n\" -> \"[cuc x]: the stall threshold is from 0.001 to 1000\\n\""
+  ],
+  "all": "2d507e647c443936382259595f658a60e83973f42283fbfe05c43f59cb6248a2"
+ },
+ "stall_config_ec_500": {
+  "seen": [
+   "steps[0].thresholds.x: 500000 -> 25000"
+  ],
+  "all": "4aa360d19a2179ad8dce3699155b88ce41d7a7022cbc02ef1e063c6d205d41d9"
+ },
+ "stall_config_ec_5000000": {
+  "seen": [
+   "steps: [{\"step\": \"note\", \"currents\": {\"x\": 1.6, \"y\": 1.6, \"z\": 0.9}, \"thresholds\": {\"x\": 705032704, \"y\": 13000, \"z\": 13000}}, {\"step\": \"G28 X\", \"took\": 6.70346, \"position\": [\"-2.0\", \"0.0\", \"0.0\"], \"steps\": [-25025, -25025, 0], \"toolhead\": [-2.496094, 150.0, 20.0], \"triggers\": [[4.26861, 1], [6.72469, 1]], \"console\": [\"// Klipper state: Ready\"]}] -> [{\"step\": \"note\", \"currents\": {}, \"thresholds\": {}}, {\"step\": \"G28 X\", \"took\": 0.0, \"error\": \"[cuc x]: the stall threshold is from 0.001 to 1000\\n\", \"klipper\": [\"error\", \"[cuc x]: the stall threshold is from 0.001 to 1000\\n\"], \"console\": [\"// [cuc x]: the stall threshold is from 0.001 to 1000\\n// \\n// Once the underlying issue is corrected, use the \\\"RESTART\\\"\\n// command to reload the config and restart the host software.\\n// Printer is halted\", \"!! [cuc x]: the stall threshold is from 0.001 to 1000\"]}, {\"step\": \"Klipper doesn't start\", \"klipper\": [\"error\", \"[cuc x]: the stall threshold is from 0.001 to 1000\\n\"]}]"
+  ],
+  "all": "efcf4f0536583c6504ef664fecaa243626a7271341af439ebcc85fe005b5e031"
+ },
+ "stall_config_homing_delay_us_0": {
+  "seen": [
+   "steps: [{\"step\": \"note\", \"currents\": {}, \"thresholds\": {}}, {\"step\": \"G28 X\", \"took\": 0.0, \"error\": \"Option 'homing_delay_us' in section 'cuc x' must have minimum of 10\\n\", \"klipper\": [\"error\", \"Option 'homing_delay_us' in section 'cuc x' must have minimum of 10\\n\"], \"console\": [\"// Option 'homing_delay_us' in section 'cuc x' must have minimum of 10\\n// \\n// Once the underlying issue is corrected, use the \\\"RESTART\\\"\\n// command to reload the config and restart the host software.\\n// Printer is halted\", \"!! Option 'homing_delay_us' in section 'cuc x' must have minimum of 10\"]}, {\"step\": \"Klipper doesn't start\", \"klipper\": [\"error\", \"Option 'homing_delay_us' in section 'cuc x' must have minimum of 10\\n\"]}] -> [{\"step\": \"note\", \"currents\": {\"x\": 1.6, \"y\": 1.6, \"z\": 0.9}, \"thresholds\": {\"x\": 13000, \"y\": 13000, \"z\": 13000}}, {\"step\": \"G28 X\", \"took\": 6.70346, \"position\": [\"-2.0\", \"0.0\", \"0.0\"], \"steps\": [-25025, -25025, 0], \"toolhead\": [-2.496094, 150.0, 20.0], \"triggers\": [[4.26861, 1], [6.72469, 1]], \"console\": [\"// Klipper state: Ready\"]}]"
+  ],
+  "all": "9f55c879281ac8774b35016aacc3f6bcf54448d5b57ed9901ae0c22245f94004"
+ },
+ "stall_config_homing_delay_us_-1": {
+  "seen": [
+   "steps: [{\"step\": \"note\", \"currents\": {}, \"thresholds\": {}}, {\"step\": \"G28 X\", \"took\": 0.0, \"error\": \"Option 'homing_delay_us' in section 'cuc x' must have minimum of 10\\n\", \"klipper\": [\"error\", \"Option 'homing_delay_us' in section 'cuc x' must have minimum of 10\\n\"], \"console\": [\"// Option 'homing_delay_us' in section 'cuc x' must have minimum of 10\\n// \\n// Once the underlying issue is corrected, use the \\\"RESTART\\\"\\n// command to reload the config and restart the host software.\\n// Printer is halted\", \"!! Option 'homing_delay_us' in section 'cuc x' must have minimum of 10\"]}, {\"step\": \"Klipper doesn't start\", \"klipper\": [\"error\", \"Option 'homing_delay_us' in section 'cuc x' must have minimum of 10\\n\"]}] -> [{\"step\": \"note\", \"currents\": {\"x\": 1.6, \"y\": 1.6, \"z\": 0.9}, \"thresholds\": {\"x\": 13000, \"y\": 13000, \"z\": 13000}}, {\"step\": \"G28 X\", \"took\": 6.70346, \"position\": [\"-2.0\", \"0.0\", \"0.0\"], \"steps\": [-25025, -25025, 0], \"toolhead\": [-2.496094, 150.0, 20.0], \"triggers\": [[4.26861, 1], [6.72469, 1]], \"console\": [\"// Klipper state: Ready\"]}]"
+  ],
+  "all": "9f55c879281ac8774b35016aacc3f6bcf54448d5b57ed9901ae0c22245f94004"
+ },
+ "stall_config_homing_delay_us_5000000": {
+  "seen": [
+   "steps: [{\"step\": \"note\", \"currents\": {}, \"thresholds\": {}}, {\"step\": \"G28 X\", \"took\": 0.0, \"error\": \"Option 'homing_delay_us' in section 'cuc x' must have maximum of 2000000\\n\", \"klipper\": [\"error\", \"Option 'homing_delay_us' in section 'cuc x' must have maximum of 2000000\\n\"], \"console\": [\"// Option 'homing_delay_us' in section 'cuc x' must have maximum of 2000000\\n// \\n// Once the underlying issue is corrected, use the \\\"RESTART\\\"\\n// command to reload the config and restart the host software.\\n// Printer is halted\", \"!! Option 'homing_delay_us' in section 'cuc x' must have maximum of 2000000\"]}, {\"step\": \"Klipper doesn't start\", \"klipper\": [\"error\", \"Option 'homing_delay_us' in section 'cuc x' must have maximum of 2000000\\n\"]}] -> [{\"step\": \"note\", \"currents\": {\"x\": 1.6, \"y\": 1.6, \"z\": 0.9}, \"thresholds\": {\"x\": 13000, \"y\": 13000, \"z\": 13000}}, {\"step\": \"G28 X\", \"took\": 6.70346, \"position\": [\"-2.0\", \"0.0\", \"0.0\"], \"steps\": [-25025, -25025, 0], \"toolhead\": [-2.496094, 150.0, 20.0], \"triggers\": [[4.26861, 1], [6.72469, 1]], \"console\": [\"// Klipper state: Ready\"]}]"
+  ],
+  "all": "3a07bc044db27dfca1f354ab9240b8045db5b029bb8ec5c2899260cbf1b7dde4"
+ },
+ "stall_config_current_0": {
+  "seen": [
+   "steps[1].error: \"Option 'current' in section 'cuc x' must have minimum of 0.1\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\"",
+   "steps[1].klipper[1]: \"Option 'current' in section 'cuc x' must have minimum of 0.1\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\"",
+   "steps[2].klipper[1]: \"Option 'current' in section 'cuc x' must have minimum of 0.1\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\""
+  ],
+  "all": "19213faa98535e55c0ffd598723e2555936364d1da14d9006186920eab8451eb"
+ },
+ "stall_config_current_-1": {
+  "seen": [
+   "steps[1].error: \"Option 'current' in section 'cuc x' must have minimum of 0.1\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\"",
+   "steps[1].klipper[1]: \"Option 'current' in section 'cuc x' must have minimum of 0.1\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\"",
+   "steps[2].klipper[1]: \"Option 'current' in section 'cuc x' must have minimum of 0.1\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\""
+  ],
+  "all": "19213faa98535e55c0ffd598723e2555936364d1da14d9006186920eab8451eb"
+ },
+ "stall_config_current_0.05": {
+  "seen": [
+   "steps[1].error: \"Option 'current' in section 'cuc x' must have minimum of 0.1\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\"",
+   "steps[1].klipper[1]: \"Option 'current' in section 'cuc x' must have minimum of 0.1\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\"",
+   "steps[2].klipper[1]: \"Option 'current' in section 'cuc x' must have minimum of 0.1\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\""
+  ],
+  "all": "19213faa98535e55c0ffd598723e2555936364d1da14d9006186920eab8451eb"
+ },
+ "stall_config_current_2.1": {
+  "seen": [
+   "steps[1].error: \"Option 'current' in section 'cuc x' must have maximum of 2.0625\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\"",
+   "steps[1].klipper[1]: \"Option 'current' in section 'cuc x' must have maximum of 2.0625\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\"",
+   "steps[2].klipper[1]: \"Option 'current' in section 'cuc x' must have maximum of 2.0625\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\""
+  ],
+  "all": "80f42181a5e92bf1d2cfeb1426c63e760bdbddf0dee653afeb9d280eada5e7a2"
+ },
+ "stall_config_current_3": {
+  "seen": [
+   "steps[1].error: \"Option 'current' in section 'cuc x' must have maximum of 2.0625\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\"",
+   "steps[1].klipper[1]: \"Option 'current' in section 'cuc x' must have maximum of 2.0625\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\"",
+   "steps[2].klipper[1]: \"Option 'current' in section 'cuc x' must have maximum of 2.0625\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\""
+  ],
+  "all": "80f42181a5e92bf1d2cfeb1426c63e760bdbddf0dee653afeb9d280eada5e7a2"
+ },
+ "stall_config_current_20": {
+  "seen": [
+   "steps[1].error: \"Option 'current' in section 'cuc x' must have maximum of 2.0625\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\"",
+   "steps[1].klipper[1]: \"Option 'current' in section 'cuc x' must have maximum of 2.0625\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\"",
+   "steps[2].klipper[1]: \"Option 'current' in section 'cuc x' must have maximum of 2.0625\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\""
+  ],
+  "all": "80f42181a5e92bf1d2cfeb1426c63e760bdbddf0dee653afeb9d280eada5e7a2"
+ },
+ "stall_config_current_1000": {
+  "seen": [
+   "steps[1].error: \"Option 'current' in section 'cuc x' must have maximum of 2.0625\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\"",
+   "steps[1].klipper[1]: \"Option 'current' in section 'cuc x' must have maximum of 2.0625\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\"",
+   "steps[2].klipper[1]: \"Option 'current' in section 'cuc x' must have maximum of 2.0625\\n\" -> \"[cuc x]: a motor's current is from 0.1 to 2.0625 A\\n\""
+  ],
+  "all": "80f42181a5e92bf1d2cfeb1426c63e760bdbddf0dee653afeb9d280eada5e7a2"
+ },
+ "stall_config_microestep_0": {
+  "seen": [
+   "steps[1].error: \"Option 'microestep' in section 'cuc x' must have minimum of 8\\n\" -> \"[cuc x]: microestep is 16, 32 or 64\\n\"",
+   "steps[1].klipper[1]: \"Option 'microestep' in section 'cuc x' must have minimum of 8\\n\" -> \"[cuc x]: microestep is 16, 32 or 64\\n\"",
+   "steps[2].klipper[1]: \"Option 'microestep' in section 'cuc x' must have minimum of 8\\n\" -> \"[cuc x]: microestep is 16, 32 or 64\\n\""
+  ],
+  "all": "b7f71ad7fc85e90ca2bd362d42b4489400213686f32ab753f7a3d00f11e2a498"
+ },
+ "stall_config_microestep_8": {
+  "seen": [
+   "steps: [{\"step\": \"note\", \"currents\": {\"y\": 1.6, \"z\": 0.9}, \"thresholds\": {\"y\": 13000, \"z\": 13000}}, {\"step\": \"G28 X\", \"took\": 0.0, \"error\": \"MCU 'mcu' shutdown: Invalid microstep setting for CUC configuration\", \"klipper\": [\"shutdown\", \"MCU 'mcu' shutdown: Invalid microstep setting for CUC configuration\"], \"console\": [\"// MCU 'mcu' shutdown: Invalid microstep setting for CUC configuration\\n// Once the underlying issue is corrected, use the\\n// \\\"FIRMWARE_RESTART\\\" command to reset the firmware, reload the\\n// config, and restart the host software.\\n// Printer is shutdown\", \"!! MCU 'mcu' shutdown: Invalid microstep setting for CUC configuration\"]}] -> [{\"step\": \"note\", \"currents\": {}, \"thresholds\": {}}, {\"step\": \"G28 X\", \"took\": 0.0, \"error\": \"[cuc x]: microestep is 16, 32 or 64\\n\", \"klipper\": [\"error\", \"[cuc x]: microestep is 16, 32 or 64\\n\"], \"console\": [\"// [cuc x]: microestep is 16, 32 or 64\\n// \\n// Once the underlying issue is corrected, use the \\\"RESTART\\\"\\n// command to reload the config and restart the host software.\\n// Printer is halted\", \"!! [cuc x]: microestep is 16, 32 or 64\"]}, {\"step\": \"Klipper doesn't start\", \"klipper\": [\"error\", \"[cuc x]: microestep is 16, 32 or 64\\n\"]}]"
+  ],
+  "all": "58334576410e46da0bba0dec7e8e8f7f932c0390ad0be9a49a3ad0dd52d52cab"
+ },
+ "stall_config_microestep_64": {
+  "seen": [
+   "steps: [{\"step\": \"note\", \"currents\": {}, \"thresholds\": {}}, {\"step\": \"G28 X\", \"took\": 0.0, \"error\": \"Option 'microestep' in section 'cuc x' must have maximum of 32\\n\", \"klipper\": [\"error\", \"Option 'microestep' in section 'cuc x' must have maximum of 32\\n\"], \"console\": [\"// Option 'microestep' in section 'cuc x' must have maximum of 32\\n// \\n// Once the underlying issue is corrected, use the \\\"RESTART\\\"\\n// command to reload the config and restart the host software.\\n// Printer is halted\", \"!! Option 'microestep' in section 'cuc x' must have maximum of 32\"]}, {\"step\": \"Klipper doesn't start\", \"klipper\": [\"error\", \"Option 'microestep' in section 'cuc x' must have maximum of 32\\n\"]}] -> [{\"step\": \"note\", \"currents\": {\"x\": 1.6, \"y\": 1.6, \"z\": 0.9}, \"thresholds\": {\"x\": 13000, \"y\": 13000, \"z\": 13000}}, {\"step\": \"G28 X\", \"took\": 6.70346, \"position\": [\"-2.0\", \"0.0\", \"0.0\"], \"steps\": [-25025, -25025, 0], \"toolhead\": [-2.496094, 150.0, 20.0], \"triggers\": [[4.26861, 1], [6.72469, 1]], \"console\": [\"// Klipper state: Ready\"]}]"
+  ],
+  "all": "ebf34b8d7d8a8a83e29363ba3faaf26f5c5e073b92e07b82c93da4fa76e3b8ca"
+ },
+ "stall_config_microestep_256": {
+  "seen": [
+   "steps[1].error: \"Option 'microestep' in section 'cuc x' must have maximum of 32\\n\" -> \"[cuc x]: microestep is 16, 32 or 64\\n\"",
+   "steps[1].klipper[1]: \"Option 'microestep' in section 'cuc x' must have maximum of 32\\n\" -> \"[cuc x]: microestep is 16, 32 or 64\\n\"",
+   "steps[2].klipper[1]: \"Option 'microestep' in section 'cuc x' must have maximum of 32\\n\" -> \"[cuc x]: microestep is 16, 32 or 64\\n\""
+  ],
+  "all": "c982499ad39e58858d124820512338ec1a5fc59273a71d01979ae2a2d31aa4f3"
+ },
+ "stall_config_m_kp_-1": {
+  "seen": [
+   "steps[1].error: \"Option 'm_kp' in section 'cuc x' must have minimum of 0.0\\n\" -> \"[cuc x]: a gain is from 0 to 1000\\n\"",
+   "steps[1].klipper[1]: \"Option 'm_kp' in section 'cuc x' must have minimum of 0.0\\n\" -> \"[cuc x]: a gain is from 0 to 1000\\n\"",
+   "steps[2].klipper[1]: \"Option 'm_kp' in section 'cuc x' must have minimum of 0.0\\n\" -> \"[cuc x]: a gain is from 0 to 1000\\n\""
+  ],
+  "all": "10ed8eabfb411ddb8784ba7f9ecd14ebf57006af8fe423ee3c77a892e2ed18dd"
+ },
+ "stall_config_m_ki_-1": {
+  "seen": [
+   "steps[1].error: \"Option 'm_ki' in section 'cuc x' must have minimum of 0.0\\n\" -> \"[cuc x]: a gain is from 0 to 1000\\n\"",
+   "steps[1].klipper[1]: \"Option 'm_ki' in section 'cuc x' must have minimum of 0.0\\n\" -> \"[cuc x]: a gain is from 0 to 1000\\n\"",
+   "steps[2].klipper[1]: \"Option 'm_ki' in section 'cuc x' must have minimum of 0.0\\n\" -> \"[cuc x]: a gain is from 0 to 1000\\n\""
+  ],
+  "all": "6e906816c822c6d68d320758caa36dfa4cd1a2419875f672b42281ed0fbec9a1"
+ },
+ "stall_config_m_kd_-1": {
+  "seen": [
+   "steps[1].error: \"Option 'm_kd' in section 'cuc x' must have minimum of 0.0\\n\" -> \"[cuc x]: a gain is from 0 to 1000\\n\"",
+   "steps[1].klipper[1]: \"Option 'm_kd' in section 'cuc x' must have minimum of 0.0\\n\" -> \"[cuc x]: a gain is from 0 to 1000\\n\"",
+   "steps[2].klipper[1]: \"Option 'm_kd' in section 'cuc x' must have minimum of 0.0\\n\" -> \"[cuc x]: a gain is from 0 to 1000\\n\""
+  ],
+  "all": "e3bc2e537a70b0824afcfb4cfdf8d51468d1dee0eea3fc214134ee034318b720"
+ },
+ "stall_config_s_kp_-1": {
+  "seen": [
+   "steps[1].error: \"Option 's_kp' in section 'cuc x' must have minimum of 0.0\\n\" -> \"[cuc x]: a gain is from 0 to 1000\\n\"",
+   "steps[1].klipper[1]: \"Option 's_kp' in section 'cuc x' must have minimum of 0.0\\n\" -> \"[cuc x]: a gain is from 0 to 1000\\n\"",
+   "steps[2].klipper[1]: \"Option 's_kp' in section 'cuc x' must have minimum of 0.0\\n\" -> \"[cuc x]: a gain is from 0 to 1000\\n\""
+  ],
+  "all": "020b41fbc9c5b2f416ac2881955d63014f207f0b512487912edbe1e64b49dea7"
+ },
+ "stall_config_s_ki_-1": {
+  "seen": [
+   "steps[1].error: \"Option 's_ki' in section 'cuc x' must have minimum of 0.0\\n\" -> \"[cuc x]: a gain is from 0 to 1000\\n\"",
+   "steps[1].klipper[1]: \"Option 's_ki' in section 'cuc x' must have minimum of 0.0\\n\" -> \"[cuc x]: a gain is from 0 to 1000\\n\"",
+   "steps[2].klipper[1]: \"Option 's_ki' in section 'cuc x' must have minimum of 0.0\\n\" -> \"[cuc x]: a gain is from 0 to 1000\\n\""
+  ],
+  "all": "6dae629d64c855d84758b58ec8ef807ff58cd172a9dc29c8b2f4b10df1293f62"
+ },
+ "stall_config_s_kd_-1": {
+  "seen": [
+   "steps[1].error: \"Option 's_kd' in section 'cuc x' must have minimum of 0.0\\n\" -> \"[cuc x]: a gain is from 0 to 1000\\n\"",
+   "steps[1].klipper[1]: \"Option 's_kd' in section 'cuc x' must have minimum of 0.0\\n\" -> \"[cuc x]: a gain is from 0 to 1000\\n\"",
+   "steps[2].klipper[1]: \"Option 's_kd' in section 'cuc x' must have minimum of 0.0\\n\" -> \"[cuc x]: a gain is from 0 to 1000\\n\""
+  ],
+  "all": "86abda5078c9dc3a3dfbb1b18b3ea8c4f3088752587dab14b770ac72d30404bf"
+ }
+}

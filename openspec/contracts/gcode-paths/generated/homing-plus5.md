@@ -11,7 +11,7 @@ Contract: `openspec/contracts/gcode-paths/homing-plus5.path.json`
 
 Condition: `X, Y, and Z are homed, or Z alone before X and Y are; Y first, straight forward from the chute`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:119-130`
+Source: `installer/klipper/printers/plus5/homing.cfg:120-131`
 
 Direct visible macro calls in branch slice:
 
@@ -43,7 +43,7 @@ Forbidden patterns:
 
 Condition: `X and Y, or X alone with Y unhomed, are homed without Z; Y first, straight forward from the chute`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:131-138`
+Source: `installer/klipper/printers/plus5/homing.cfg:132-139`
 
 Direct visible macro calls in branch slice:
 
@@ -70,7 +70,7 @@ Forbidden patterns:
 
 Condition: `every homing request; an axis a full home gave a made-up position counts as unhomed until a home finds it`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:70-94`
+Source: `installer/klipper/printers/plus5/homing.cfg:71-95`
 
 Direct visible macro calls in branch slice:
 
@@ -85,7 +85,7 @@ Ordered invariants:
 
 Condition: `X alone; with Y unhomed it is an X/Y home, Y first`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:97-98`
+Source: `installer/klipper/printers/plus5/homing.cfg:98-99`
 
 Direct visible macro calls in branch slice:
 
@@ -100,7 +100,7 @@ Ordered invariants:
 
 Condition: `X alone with Y homed; straight forward out of the chute before X moves`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:144-152`
+Source: `installer/klipper/printers/plus5/homing.cfg:145-153`
 
 Direct visible macro calls in branch slice:
 
@@ -125,7 +125,7 @@ Forbidden patterns:
 
 Condition: `Z alone with X and Y already homed`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:153-156`
+Source: `installer/klipper/printers/plus5/homing.cfg:154-157`
 
 Direct visible macro calls in branch slice:
 
@@ -147,7 +147,7 @@ Forbidden patterns:
 
 Condition: `the end of every homing request; nothing after it can raise and leave homing acceleration set`
 
-Source: `installer/klipper/printers/plus5/homing.cfg:164-165`
+Source: `installer/klipper/printers/plus5/homing.cfg:165-166`
 
 Direct visible macro calls in branch slice:
 

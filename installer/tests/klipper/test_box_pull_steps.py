@@ -285,9 +285,6 @@ class Endstop:
     def endstop_sync_reset(self):
         pass
 
-    def get_endstops(self):
-        return [(self, "b_endstop")]
-
     def home_start(self, print_time, sample_time, sample_count, rest_time, triggered=True):
         reactor, board = self.printer.reactor, self.stepper.get_mcu()
         self.trigger, self.completion = 0., reactor.completion()
@@ -355,7 +352,7 @@ class Printer:
             "stepper_enable": types.SimpleNamespace(lookup_enable=self.enables.get),
             k.box_motion.TOOLHEAD_SENSOR: types.SimpleNamespace(
                 runout_helper=types.SimpleNamespace(sensor_enabled=True)),
-            "box_extras": types.SimpleNamespace(b_endstop_timer=self.reactor.register_timer(lambda e: NEVER)),
+            "box_extras": types.SimpleNamespace(relayed=lambda sensor: contextlib.nullcontext()),
         }
         self.queuing = self.load_object(Config(self, "printer"), "motion_queuing")
         generate = self.queuing.steppersyncmgr_gen_steps
@@ -391,7 +388,7 @@ class Printer:
             for config in board.configs:
                 config()
         self.motion = k.box_motion.SlotMotion(self, self.queuing)
-        self.box = types.SimpleNamespace(stepper=self.slot, extruder_stepper=None)
+        self.box = types.SimpleNamespace(number=1, stepper=self.slot, extruder_stepper=None)
         self.objects["box_stepper slot1"] = self.box
         self.motion.hardware.find()
 
@@ -502,7 +499,8 @@ class BoxPullTest(unittest.TestCase):
                     self.assert_steps_agree(printer)
 
                     # Back to the hub, whose sensor clears 200 mm on: the home counts from where the pull ended.
-                    printer.box.b_endstop = Endstop(printer, printer.slot, -200.)
+                    endstop = Endstop(printer, printer.slot, -200.)
+                    printer.box.endstops = lambda sensor: [(endstop, "b_endstop")]
                     home = rail.home("hub", -1500., 100., 50.)
                     clocks = printer.slot.get_mcu().clocks[printer.slot.get_oid()]
                     first = clocks[bisect.bisect_right(clocks, sent)]
@@ -579,7 +577,7 @@ class BoxPullTest(unittest.TestCase):
             "print_stats": PrintStats("printing"),
             "box_extras": types.SimpleNamespace(b_endstop_state=0),
             "vo_box_motion": types.SimpleNamespace(
-                motion=printer.motion, inserts=None, feed=types.SimpleNamespace(armed=("mcu_box1", 0)),
+                motion=printer.motion, inserts=None, feed=types.SimpleNamespace(armed_slot=0),
                 engine=types.SimpleNamespace(flow=None, tool_change=False))})
         spare = self.k.box_spare_slots.load_config(Config(printer, "vo_box_spare_slots"))
         spare._connect()

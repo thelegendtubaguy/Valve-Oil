@@ -23,8 +23,7 @@ def box(**overrides):
 
 def vo_moves(printer, slot):
     """The moves Valve Oil queued on the slot's motor: (start, end, mm)."""
-    qidi = printer.vendor.steppers[slot]
-    return [(move.start, move.end, move.distance) for trapq in qidi.stepper.trapqs if trapq is not qidi.trapq
+    return [(move.start, move.end, move.distance) for trapq in printer.vendor.steppers[slot].stepper.trapqs
             for move in trapq.moves]
 
 
@@ -75,7 +74,6 @@ class SpareSlotTests(checks.FlowTestCase):
                 self.assertAlmostEqual(travel(printer, "slot1"), GRAB)
                 run_for(printer, 5.)
                 self.assertEqual(printer.variables()["slot1"], 3)
-                self.assertEqual(printer.vendor.slot_loads, [])
                 self.assertEqual(printer.vendor.rfid_reads, [])
                 self.assertEqual(printer.variables().get("runout_1", 0), 0)
                 self.assertEqual(printer.status("vo_box_spare_slots")["moving"], [])
@@ -98,7 +96,6 @@ class SpareSlotTests(checks.FlowTestCase):
                 self.assertLess(starts[1] - starts[0], GRAB_TIME)
                 self.assertEqual((printer.variables()["slot1"], printer.variables()["slot3"]), (3, 3))
                 self.assertNotIn("RELOAD_ALL", [command.name for command in printer.trace])
-                self.assertEqual(printer.vendor.slot_loads, [])
                 checks.assert_no_errors(self, printer)
 
     def test_inserts_between_prints_only_grab_without_tag_reads_or_with_the_hub_occupied(self):
@@ -116,7 +113,6 @@ class SpareSlotTests(checks.FlowTestCase):
                     self.assertAlmostEqual(travel(printer, slot), GRAB)
                     self.assertEqual(printer.variables()[slot], 3)
                     self.assertFalse(printer.vendor.powered(slot))
-                self.assertEqual(printer.vendor.slot_loads, [])
                 self.assertEqual(printer.vendor.rfid_reads, [])
                 checks.assert_no_errors(self, printer)
 
@@ -156,7 +152,6 @@ class SpareSlotTests(checks.FlowTestCase):
                 self.assertLess(-travel(printer, "slot1"), INLET_END + 350.)
                 self.assertEqual(printer.variables()["slot1"], 0)
                 self.assertEqual(printer.variables().get("runout_1", 0), 0)
-                self.assertTrue(printer.vendor.steppers["slot1"].slot_not_unload)
                 self.assertFalse(printer.vendor.powered("slot1"))
                 self.assertIn("Box slot 1B ejected.", "\n".join(printer.responses.lines))
                 self.assertEqual(travel(printer, "slot0"), 0.)
@@ -225,7 +220,6 @@ class SpareSlotTests(checks.FlowTestCase):
                 self.assertAlmostEqual(distance, GRAB)
                 self.assertEqual(printer.status("vo_box_spare_slots")["queued"], [])
                 self.assertNotIn("RELOAD_ALL", [command.name for command in printer.trace])
-                self.assertEqual((printer.vendor.qidi_moves, printer.vendor.slot_loads), ([], []))
                 self.assertEqual(printer.variables().get("runout_1", 0), 0)
 
                 printer.command("RESUME")

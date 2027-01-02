@@ -433,7 +433,7 @@ Any other value is ignored and `klippy.log` says so.
 
 Below full speed, the exhaust fan and a USB QIDI Box's circulation fans are switched on and off 100 times a second, and some fans whine or buzz with it. If a fan is noisy at part speed and quiet at 100%, try another frequency from 30 to 1000 Hz. In Valve Oil UI's [Settings](valve-oil-ui.md#printer-settings), set **Exhaust fan PWM frequency** under **Hardware → Advanced** or **Circulation fan PWM frequency** under **Filament and Box → Advanced**, then restart Klipper.
 
-A higher frequency can be quieter but rougher at low speeds, or keep a fan from turning at all. If a fan you set no longer turns, go back to 100 Hz. The fans of an RS-485 Box aren't changed.
+A higher frequency can be quieter but rougher at low speeds, or keep a fan from turning at all. If a fan you set no longer turns, go back to 100 Hz.
 
 From the console:
 

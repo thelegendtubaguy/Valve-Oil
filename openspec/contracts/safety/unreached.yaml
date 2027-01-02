@@ -700,22 +700,6 @@ unreached:
     call: "subprocess.run(...)"
     reason: "compiles Klipper's C helper with the printer's compiler; the fixture pins a small Klipper tree"
   - file: installer/runtime/klipper_tree.py
-    function: _link_same_module
-    call: "destination.parent.mkdir(...)"
-    reason: "makes a folder that every start state already has, so it records no change"
-  - file: installer/runtime/klipper_tree.py
-    function: _link_same_module
-    call: "os.link(...)"
-    reason: "hard-links an unchanged module from the earlier tree; the fake trees differ in every pinned module"
-  - file: installer/runtime/klipper_tree.py
-    function: _link_same_module
-    call: "destination.unlink(...)"
-    reason: "hard-links an unchanged module from the earlier tree; the fake trees differ in every pinned module"
-  - file: installer/runtime/klipper_tree.py
-    function: _link_same_module
-    call: "destination.chmod(...)"
-    reason: "hard-links an unchanged module from the earlier tree; the fake trees differ in every pinned module"
-  - file: installer/runtime/klipper_tree.py
     function: discard
     call: "directory.unlink(...)"
     reason: "removes a leftover that is a link; leftovers are folders"
@@ -974,11 +958,11 @@ unreached:
   - file: installer/runtime/system_optimizations.py
     function: _publish_klipper_modules_report
     call: "target.unlink(...)"
-    reason: "the report of Klipper modules that don't match the firmware, which the fake trees always do"
+    reason: "the report of a compiled Klipper module Valve Oil doesn't know, which no fake printer has"
   - file: installer/runtime/system_optimizations.py
     function: _publish_klipper_modules_report
     call: "atomic_write_text(...)"
-    reason: "the report of Klipper modules that don't match the firmware, which the fake trees always do"
+    reason: "the report of a compiled Klipper module Valve Oil doesn't know, which no fake printer has"
   - file: installer/runtime/system_optimizations.py
     function: _restore_moonraker_speedups
     call: "previous.rename(...)"

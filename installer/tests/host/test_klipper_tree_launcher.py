@@ -55,9 +55,9 @@ class LauncherTests(unittest.TestCase):
         with tree_source:
             tree = klipper_tree.plan(
                 source=klipper_tree.TREE_SOURCE, printer="max4", firmware=FIRMWARE, package_version="test",
-                extra_modules=(), qidi_modules=manifest.system_optimizations.klipper_tree.modules_for(FIRMWARE),
+                extra_modules=(),
             )
-            klipper_tree.stage(tree, root / "home/qidi/vo-klipper", qidi_klippy=root / "home/qidi/klipper/klippy", soc=SOC)
+            klipper_tree.stage(tree, root / "home/qidi/vo-klipper", soc=SOC)
         self.root = root
         self.data = root / "home/qidi/printer_data"
         self.data.mkdir(parents=True)
@@ -112,9 +112,10 @@ class LauncherTests(unittest.TestCase):
             "other firmware": (lambda: Path(self.paths["firmware_manifest"]).write_text(
                 json.dumps({"SOC": {**SOC, "version": "01.01.07.02"}}), encoding="utf-8"), "firmware_changed"),
             "no firmware manifest": (lambda: Path(self.paths["firmware_manifest"]).unlink(), "firmware_changed"),
-            "a QIDI module changed": (lambda: replace_same_size(self.qidi / "extras/box_stepper.so"),
-                                      "qidi_modules_changed"),
-            "a QIDI module added": (lambda: (self.qidi / "extras/new.so").write_bytes(b"new"), "qidi_modules_changed"),
+            # Nothing of QIDI's Klipper runs.
+            "a QIDI module changed": (lambda: replace_same_size(self.qidi / "extras/box_stepper.so"), None),
+            "QIDI's modules gone": (lambda: shutil.rmtree(self.qidi), None),
+            "a compiled module added": (lambda: (self.qidi / "extras/new.so").write_bytes(b"new"), "qidi_modules_changed"),
             # Valve Oil's Klipper imports its own module of that name.
             "a compiled copy of a module the tree has its own of": (
                 lambda: (self.qidi / "extras/heaters.cpython-39-aarch64-linux-gnu.so").write_bytes(b"heaters"), None),
@@ -123,8 +124,6 @@ class LauncherTests(unittest.TestCase):
                 lambda: [(self.qidi / f"{module}.cpython-39-aarch64-linux-gnu.so").write_bytes(b"any build")
                          for module in klipper_tree.UNUSED_MODULES], None),
             "a tree file changed": (lambda: replace_same_size(self.tree / "klippy/klippy.py"), "tree_changed"),
-            "a copied QIDI module removed": (lambda: (self.tree / "klippy/extras/box_stepper.so").unlink(),
-                                             "tree_changed"),
             "a tree file touched, its content the same": (lambda: touch_later(self.tree / "klippy/klippy.py"), None),
             # Klipper would try to rebuild the library, and the printers have no compiler.
             "a C helper source newer than the library": (
@@ -175,9 +174,9 @@ class LauncherTests(unittest.TestCase):
                 with tree_source:
                     tree = klipper_tree.plan(
                         source=klipper_tree.TREE_SOURCE, printer="max4", firmware=FIRMWARE, package_version="test",
-                        extra_modules=(), qidi_modules=manifest.system_optimizations.klipper_tree.modules_for(FIRMWARE),
+                        extra_modules=(),
                     )
-                    klipper_tree.stage(tree, self.tree, qidi_klippy=self.qidi, soc=SOC, python=python)
+                    klipper_tree.stage(tree, self.tree, soc=SOC, python=python)
                     self.assertEqual(klipper_tree.state(self.tree, tree), klipper_tree.CURRENT)
                     modules = [path for path in self.tree.rglob("*.py")]
                     compiled = [Path(importlib.util.cache_from_source(str(path))).is_file() for path in modules]
@@ -345,19 +344,19 @@ class RefusalTests(unittest.TestCase):
         paths, manifest, env, root, patch = self.printer()
         with patch:
             self.assertEqual(self.refusal(paths, manifest, env), (None, ""))
-            # QIDI's modules aren't the ones it was checked with: the modules report and its issue link come first,
-            # and a dry run publishes neither.
-            module = root / klipper_tree.QIDI_KLIPPY.lstrip("/") / "extras/box_stepper.so"
-            module.write_bytes(b"QIDI's newer box_stepper\n")
+            # A compiled module in QIDI's Klipper Valve Oil doesn't know: the modules report and its issue link come
+            # first, and a dry run publishes neither.
+            module = root / klipper_tree.QIDI_KLIPPY.lstrip("/") / "extras/qidi_legacy.so"
+            module.write_bytes(b"an older QIDI module\n")
             report = paths.printer_data_root / "logs" / klipper_tree.MODULES_REPORT
             refusal, output = self.refusal(paths, manifest, env, publish=False)
             self.assertEqual(refusal, (system_optimizations.TREE_REFUSAL_MODULES,
-                                       system_optimizations.KLIPPER_MODULES_CHANGED))
+                                       system_optimizations.KLIPPER_MODULES_UNKNOWN))
             self.assertFalse(report.exists())
             refusal, output = self.refusal(paths, manifest, env)
             self.assertEqual(refusal[0], system_optimizations.TREE_REFUSAL_MODULES)
             self.assertIn(str(report), output)
-            self.assertEqual(json.loads(report.read_text(encoding="utf-8"))["changed"][0]["path"], "extras/box_stepper.so")
+            self.assertEqual(json.loads(report.read_text(encoding="utf-8"))["unknown"][0]["path"], "extras/qidi_legacy.so")
         # A ~/vo-klipper the installer didn't make, and a klipper.service that isn't QIDI's.
         paths, manifest, env, root, patch = self.printer()
         with patch:
@@ -374,7 +373,7 @@ class RefusalTests(unittest.TestCase):
         paths, manifest, env, root, patch = self.printer("01.01.06.03", tree=False)
         self.assertEqual(self.refusal(paths, manifest, env)[0], (
             system_optimizations.TREE_REFUSAL_FIRMWARE,
-            "Valve Oil's Klipper isn't checked with QIDI's Klipper modules of firmware 01.01.06.03 yet."))
+            "Valve Oil's Klipper doesn't run on firmware 01.01.06.03 yet."))
 
     def test_a_section_of_a_module_it_leaves_out_is_refused_before_anything_changes(self):
         """Klipper wouldn't start with a section whose module isn't there, and an operator may have uncommented QIDI's
@@ -424,7 +423,7 @@ class RefusalTests(unittest.TestCase):
             run_install(paths, manifest, PlainReporter(io.StringIO()), input_stream=io.StringIO("yes\n"),
                         urlopen=moonraker_urlopen(), environ=env, run=fake_host_run(root))
         self.assertEqual(str(refused.exception), messages.KLIPPER_TREE_REFUSED.format(
-            reason="Valve Oil's Klipper isn't checked with QIDI's Klipper modules of firmware 01.01.06.03 yet."))
+            reason="Valve Oil's Klipper doesn't run on firmware 01.01.06.03 yet."))
         self.assertEqual(snapshot_tree(paths.printer_data_root), printer_before)
         self.assertEqual(snapshot_tree(root), root_before)
 
@@ -487,13 +486,11 @@ class PackageTreeTests(unittest.TestCase):
         root = temp_path("vo-klipper-vo-klippy-")
         manifest, tree_source = fake_klipper_tree(root, load_manifest(REPO_ROOT / "installer/package.yaml"), FIRMWARE,
                                                   unit=False)
-        qidi = root / "home/qidi/klipper/klippy"
-        pins = manifest.system_optimizations.klipper_tree.modules_for(FIRMWARE)
         with tree_source:
             tree = klipper_tree.plan(source=klipper_tree.TREE_SOURCE, printer="max4", firmware=FIRMWARE,
-                                     package_version="test", extra_modules=(), qidi_modules=pins)
+                                     package_version="test", extra_modules=())
             target = root / "tree"
-            klipper_tree.stage(tree, target, qidi_klippy=qidi, soc=SOC)
+            klipper_tree.stage(tree, target, soc=SOC)
             self.assertEqual((target / klipper_tree.VO_KLIPPY).read_bytes(), klipper_tree.VO_KLIPPY_PAYLOAD.read_bytes())
             self.assertEqual(klipper_tree.read_marker(target)["files"][klipper_tree.VO_KLIPPY]["sha256"],
                              klipper_tree.sha256_file(klipper_tree.VO_KLIPPY_PAYLOAD))
@@ -505,10 +502,10 @@ class PackageTreeTests(unittest.TestCase):
             other.write_bytes(b"\x7fELF another build")
             with mock.patch.object(klipper_tree, "VO_KLIPPY_PAYLOAD", other), \
                     self.assertRaises(klipper_tree.KlipperTreeError):
-                klipper_tree.stage(tree, root / "changed", qidi_klippy=qidi, soc=SOC)
+                klipper_tree.stage(tree, root / "changed", soc=SOC)
             self.assertFalse((root / "changed" / klipper_tree.MARKER).exists())
             unmade = klipper_tree.plan(source=klipper_tree.TREE_SOURCE, printer="max4", firmware=FIRMWARE,
-                                       package_version="test", extra_modules=(), qidi_modules=pins)
+                                       package_version="test", extra_modules=())
             with mock.patch.object(klipper_tree, "VO_KLIPPY_PAYLOAD", root / "missing.so"), \
                     self.assertRaises(klipper_tree.KlipperTreeError):
                 unmade.expected()
@@ -517,62 +514,31 @@ class PackageTreeTests(unittest.TestCase):
             module.write_text("# a module\n", encoding="utf-8")
             with self.assertRaises(klipper_tree.KlipperTreeError):
                 klipper_tree.plan(source=klipper_tree.TREE_SOURCE, printer="max4", firmware=FIRMWARE,
-                                  package_version="test", extra_modules=[(module, klipper_tree.VO_KLIPPY)],
-                                  qidi_modules=pins)
+                                  package_version="test", extra_modules=[(module, klipper_tree.VO_KLIPPY)])
 
-    def test_a_pinned_module_the_tree_has_in_python_makes_no_tree(self):
-        # Python loads a compiled module ahead of a .py of the same name, so QIDI's would run without a message.
-        root = temp_path("vo-klipper-own-module-")
-        manifest, tree_source = fake_klipper_tree(root, load_manifest(REPO_ROOT / "installer/package.yaml"), FIRMWARE,
-                                                  unit=False)
-        pins = dict(manifest.system_optimizations.klipper_tree.modules_for(FIRMWARE))
-        pin = next(iter(pins.values()))
-        module = root / "module.py"
-        module.write_text("# a module\n", encoding="utf-8")
-        with tree_source:
-            package = klipper_tree.TREE_SOURCE / "klippy/extras/display/__init__.py"
-            package.parent.mkdir()
-            package.write_text("# display\n", encoding="utf-8")
+    def test_every_firmwares_tree_has_valve_oils_modules_and_none_of_qidis(self):
+        from installer.tests.gcode_flow.qidi_modules import REPLACED
 
-            def plan(*pinned, printer="max4"):
-                return klipper_tree.plan(
-                    source=klipper_tree.TREE_SOURCE, printer=printer, firmware=FIRMWARE, package_version="test",
-                    extra_modules=[(module, "klippy/extras/vo_module.py")],
-                    qidi_modules={**pins, **dict.fromkeys(pinned, pin)})
-
-            for path in ("extras/heaters.so", "extras/heaters.cpython-39-aarch64-linux-gnu.so", "extras/display.so",
-                         "extras/vo_module.so"):
-                with self.subTest(path=path), self.assertRaises(klipper_tree.KlipperTreeError) as refused:
-                    plan(path)
-                self.assertIn(path, refused.exception.message)
-            # The Smart 5's own files count for the Smart 5 only.
-            with self.assertRaises(klipper_tree.KlipperTreeError):
-                plan("mcu.so", printer="smart5")
-            plan("mcu.so")
-            # Another folder's module of the same name is another module.
-            plan("heaters.so")
-
-    def test_every_firmwares_tree_has_valve_oils_modules_and_not_qidis(self):
         manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
-        lists = manifest.system_optimizations.klipper_tree.qidi_modules
-        self.assertEqual({manifest.printer_for_firmware(firmware).id for firmware, _ in lists},
+        firmwares = manifest.system_optimizations.klipper_tree.firmware
+        self.assertEqual({manifest.printer_for_firmware(firmware).id for firmware in firmwares},
                          {printer.id for printer in manifest.printers})
-        for firmware, modules in lists:
+        for firmware in firmwares:
             with self.subTest(firmware=firmware):
                 tree = klipper_tree.plan(
                     source=klipper_tree.TREE_SOURCE, printer=manifest.printer_for_firmware(firmware).id,
                     firmware=firmware, package_version="test",
                     extra_modules=[(REPO_ROOT / "installer" / module.source, module.destination)
-                                   for module in manifest.install.extra_modules],
-                    qidi_modules=dict(modules))
-                for name in ("closed_loop", "aht20_f"):
-                    self.assertEqual([path for path in tree.expected() if path.startswith(f"klippy/extras/{name}.")],
-                                     [f"klippy/extras/{name}.py"])
-                self.assertEqual({klipper_tree.module_name(path[len("klippy/"):]) for path in tree.expected()}
+                                   for module in manifest.install.extra_modules])
+                files = {relative for relative, _ in tree.files}
+                self.assertEqual([path for path in files if path.endswith((".so", ".pyc"))], [])
+                self.assertEqual({klipper_tree.module_name(path[len("klippy/"):]) for path in files}
                                  & klipper_tree.UNUSED_MODULES, set())
-                # The two QIDI modules it works with.
-                self.assertLess({"klippy/extras/cl_interface.so", "klippy/extras/upgrade_motor.so"},
-                                set(tree.expected()))
+                # Each of QIDI's compiled modules is on the printer, and none keeps the tree from being installed.
+                # The Q2C's are the Q2's.
+                qidis = {klipper_tree.module_name(path) for path in REPLACED[firmware.replace("q2c-", "q2-")]
+                         if path.endswith(".so")}
+                self.assertEqual(qidis - tree.known_modules(), set())
 
     def test_the_package_tree_has_moonrakers_config_and_docs_folders(self):
         # Moonraker warns `Supplied path (/home/qidi/vo-klipper/config) for (config_examples) is invalid` without them.
@@ -580,44 +546,3 @@ class PackageTreeTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertTrue((klipper_tree.TREE_SOURCE / name / "README.md").is_file())
                 self.assertIn(f"{name}/README.md", klipper_tree.SUPPORT_FILES)
-
-    def test_an_update_links_qidis_modules_only_where_the_replaced_tree_holds_their_bytes(self):
-        """An update builds the new tree beside the one it replaces. QIDI's modules, about 50 MB, are linked from the
-        replaced tree rather than written again, and only when both QIDI's file and the replaced tree's copy hold the
-        pinned bytes; a copy that doesn't is never carried into the new tree. Either way the marker is the one a full
-        copy writes, and the tree checks as current."""
-        root = temp_path("vo-klipper-update-")
-        manifest, tree_source = fake_klipper_tree(root, load_manifest(REPO_ROOT / "installer/package.yaml"), FIRMWARE,
-                                                  unit=False)
-        qidi = root / "home/qidi/klipper/klippy"
-        pins = manifest.system_optimizations.klipper_tree.modules_for(FIRMWARE)
-        with tree_source:
-            def staged(version, name, replacing=None):
-                tree = klipper_tree.plan(source=klipper_tree.TREE_SOURCE, printer="max4", firmware=FIRMWARE,
-                                         package_version=version, extra_modules=(), qidi_modules=pins)
-                target = root / name
-                klipper_tree.stage(tree, target, qidi_klippy=qidi, soc=SOC, replacing=replacing)
-                self.assertEqual(klipper_tree.state(target, tree), klipper_tree.CURRENT)
-                return target, klipper_tree.read_marker(target)
-
-            def without_times(marker):
-                return {**marker, "files": {key: {**value, "mtime_ns": 0} for key, value in marker["files"].items()},
-                        "package_version": None, "klipper_version": None}
-
-            first, first_marker = staged("1", "first")
-            second, second_marker = staged("2", "second", replacing=first)
-            copied, copied_marker = staged("2", "copied")
-            self.assertEqual(without_times(second_marker), without_times(copied_marker))
-            for relative in pins:
-                self.assertEqual((second / "klippy" / relative).stat().st_ino, (first / "klippy" / relative).stat().st_ino)
-                self.assertNotEqual((copied / "klippy" / relative).stat().st_ino, (qidi / relative).stat().st_ino)
-            # The replaced tree's copy changed on the disk, its size and marker as before: QIDI's file is copied.
-            damaged = next(iter(pins))
-            old = first / "klippy" / damaged
-            data = bytearray(old.read_bytes())
-            data[0] ^= 0xFF
-            old.unlink()
-            old.write_bytes(bytes(data))
-            third, _ = staged("3", "third", replacing=first)
-            self.assertNotEqual((third / "klippy" / damaged).stat().st_ino, old.stat().st_ino)
-            self.assertEqual((third / "klippy" / damaged).read_bytes(), (qidi / damaged).read_bytes())

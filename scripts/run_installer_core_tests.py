@@ -45,7 +45,9 @@ PARTS = ("native", "printer")
 DURATIONS = REPO_ROOT / "build/test-durations.json"
 PRINTER_DURATIONS = REPO_ROOT / "build/printer-test-durations.json"
 # The modules of the fake printer, which need the printers' Python and QIDI's modules.
-FAKE_PRINTER = ("installer.tests.gcode_flow.printer", "installer.tests.gcode_flow.qidi")
+FAKE_PRINTER = ("installer.tests.gcode_flow.printer", "installer.tests.gcode_flow.qidi",
+                "installer.tests.motors.compare", "installer.tests.load_cell.printer",
+                "installer.tests.load_cell.run")
 # Where each worker notes the Valve Oil modules it saw send G-code (gcode_senders.py's SEEN_ENV).
 SENDERS_ENV = "VO_GCODE_SENDERS"
 # The safety checks send every operator command there is, and only when their cache of what each does is gone, which
@@ -187,9 +189,11 @@ def split(module: str) -> list[str]:
 
 def plan(modules: list[str], took_before: dict[str, float], shards: int) -> dict[str, int]:
     """Each part to run, with the shard (1 to `shards`) that runs it. A module that took SPLIT_SECONDS or more last
-    time is split into parts. Slowest first, each part goes to the shard with the least time so far, so the shards
-    take about as long. Shards that plan from the same times plan alike, so together they run each part once."""
-    parts = {module: split(module) if took_before.get(module, 0) >= SPLIT_SECONDS else [module] for module in modules}
+    time, or has no time yet, is split into parts. Slowest first, each part goes to the shard with the least time so
+    far, so the shards take about as long. Shards that plan from the same times plan alike, so together they run each
+    part once."""
+    parts = {module: split(module) if took_before.get(module, SPLIT_SECONDS) >= SPLIT_SECONDS else [module]
+             for module in modules}
 
     def estimate(part: str, module: str) -> float:
         if part in took_before:

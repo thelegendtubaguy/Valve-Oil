@@ -123,8 +123,8 @@ class Recorder:
         if webhooks is not None:
             webhooks.register_endpoint(FOLLOW, self._handle_follow)
             webhooks.register_endpoint(STORED, self._handle_stored)
-        for trigger in ("inlet", "hub", "buffer"):
-            box.takeover.cut(trigger, getattr(self, "_on_" + trigger))
+        for sensor in ("inlet", "hub", "buffer"):
+            box.motion.hardware.on(sensor, getattr(self, "_on_" + sensor))
         register = self.printer.register_event_handler
         register("klippy:ready", self._ready)
         register(STRIKE_BEGIN, self._strike_begin)

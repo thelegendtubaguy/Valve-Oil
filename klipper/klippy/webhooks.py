@@ -481,31 +481,6 @@ class GCodeHelper:
 # SUBSCRIPTION_REFRESH_TIME = .25
 SUBSCRIPTION_REFRESH_TIME = 1.
 
-# Valve Oil: each Box's aht20_temp in box_extras wanders by 0.01-0.04 C and
-# sits in the large "boxes" list, so every wobble resent the whole list.
-# Report a Box's temperature again once it moves this far from the value
-# last reported.
-BOX_TEMP_STEP = 0.1
-_NUMBERS = (int, float)
-
-def _hold_box_temps(status, last):
-    boxes = status.get("boxes") if type(status) is dict else None
-    last_boxes = last.get("boxes") if type(last) is dict else None
-    if (type(boxes) is not list or type(last_boxes) is not list
-            or len(boxes) != len(last_boxes)):
-        return status
-    held = []
-    for box, last_box in zip(boxes, last_boxes):
-        if type(box) is dict and type(last_box) is dict:
-            temp = box.get("aht20_temp")
-            last_temp = last_box.get("aht20_temp")
-            if (temp != last_temp and type(temp) in _NUMBERS
-                    and type(last_temp) in _NUMBERS
-                    and abs(temp - last_temp) < BOX_TEMP_STEP):
-                box = dict(box, aht20_temp=last_temp)
-        held.append(box)
-    return dict(status, boxes=held)
-
 # Valve Oil: while a subscription pass runs, its eventtime and a function
 # that gives an object's status as the pass reads it, else None. A module
 # whose own status reads another object's (Valve Oil's Box runout continue
@@ -513,7 +488,7 @@ def _hold_box_temps(status, last):
 # pass instead of again.
 status_pass = None
 
-def _pass_reader(printer, eventtime, query, last_query):
+def _pass_reader(printer, eventtime, query):
     # Valve Oil: an object's status for the pass, read once and kept in query
     lookup_object = printer.lookup_object
     def read(obj_name):
@@ -523,10 +498,7 @@ def _pass_reader(printer, eventtime, query, last_query):
             if po is None or not hasattr(po, 'get_status'):
                 res = query[obj_name] = {}
             else:
-                res = po.get_status(eventtime)
-                if obj_name == "box_extras":
-                    res = _hold_box_temps(res, last_query.get(obj_name))
-                query[obj_name] = res
+                res = query[obj_name] = po.get_status(eventtime)
         return res
     return read
 
@@ -584,7 +556,7 @@ class QueryStatusHelper:
         same_macros = macros == self.last_macros
         self.last_macros = macros
         query = self.last_query = dict(macros)
-        read = _pass_reader(self.printer, eventtime, query, last_query)
+        read = _pass_reader(self.printer, eventtime, query)
         status_pass = (eventtime, read)
         try:
             return self._query_clients(eventtime, query, last_query, read,
@@ -714,8 +686,7 @@ class QueryStatusHelper:
         if is_subscribe:
             self.clients[cconn] = (cconn, objects, cconn.send, template)
     def _query_now(self, objects):
-        # The answer _do_query gives a query, with the Box temperatures held
-        # as the subscriptions last saw them
+        # The answer _do_query gives a query
         eventtime = self.printer.get_reactor().monotonic()
         lookup_object = self.printer.lookup_object
         cquery = {}
@@ -725,9 +696,6 @@ class QueryStatusHelper:
                 res = {}
             else:
                 res = po.get_status(eventtime)
-                if obj_name == "box_extras":
-                    res = _hold_box_temps(res,
-                                          self.last_query.get(obj_name))
             if req_items is None:
                 req_items = list(res.keys())
             cquery[obj_name] = {ri: res.get(ri, None) for ri in req_items}

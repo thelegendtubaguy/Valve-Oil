@@ -1518,20 +1518,18 @@ def _restore_static_build(operation_id: str, preimage: dict[str, Any], *, root: 
         raise SystemOptimizationRecoveryError(exc.message) from exc
 
 
-KLIPPER_MODULES_CHANGED = "QIDI's Klipper modules on this printer aren't the ones Valve Oil's Klipper was checked with."
+KLIPPER_MODULES_UNKNOWN = "QIDI's Klipper on this printer has a compiled module Valve Oil doesn't know."
 # A QIDI file name as it may go into an issue link; any other name is left out of the link and kept in the report.
 _LINKABLE_MODULE = re.compile(r"^[A-Za-z0-9._/+-]{1,120}$")
 
 
 def _publish_klipper_modules_report(paths: RuntimePaths, spec: SystemOptimizationsSpec, root: Path, manifest: Manifest,
                                     why: str, tree: klipper_tree.Plan | None, reporter) -> None:
-    """Where QIDI's compiled Klipper modules aren't the ones Valve Oil's Klipper was checked with, leave what differs in
-    Klipper's log folder and point the operator to a prefilled issue to attach it to; otherwise remove an earlier
-    report."""
+    """Where QIDI's Klipper has a compiled module Valve Oil doesn't know, leave a report of it in Klipper's log folder and
+    point the operator to a prefilled issue to attach it to; otherwise remove an earlier report."""
     target = paths.printer_data_root / "logs" / klipper_tree.MODULES_REPORT
     found = detect_supported_firmware_best_effort(paths.firmware_manifest_path, manifest)
-    pins = spec.klipper_tree.modules_for(found[1]) if found is not None else None
-    if why != KLIPPER_MODULES_CHANGED or pins is None:
+    if why != KLIPPER_MODULES_UNKNOWN or found is None or tree is None:
         with suppress(OSError, InstallerError):
             ensure_runtime_path_has_no_symlink_components(printer_data_root=paths.printer_data_root, target=target)
             if target.is_file():
@@ -1545,18 +1543,12 @@ def _publish_klipper_modules_report(paths: RuntimePaths, spec: SystemOptimizatio
         "package_version": manifest.package.version,
         "printer": printer.id,
         "firmware": printer.soc_version(firmware),
-        "qidi_klippy_symlinked": _path_has_symlink_component(qidi_klippy, root=root),
-        **klipper_tree.module_differences(qidi_klippy, pins, tree.passed_over() if tree else frozenset()),
+        "unknown": klipper_tree.unknown_modules(qidi_klippy, tree.known_modules()),
     }
 
-    def linkable(entry):
-        name = entry if isinstance(entry, str) else entry["path"]
-        if _LINKABLE_MODULE.match(name):
-            return entry
-        return "(name left out)" if isinstance(entry, str) else {**entry, "path": "(name left out)"}
-
-    linked = {key: report[key] for key in ("printer", "firmware", "qidi_klippy_symlinked")}
-    linked.update({key: [linkable(entry) for entry in report[key]] for key in ("missing", "changed", "extra")})
+    linked = {**{key: report[key] for key in ("printer", "firmware")},
+              "unknown": [entry if _LINKABLE_MODULE.match(entry["path"]) else {**entry, "path": "(name left out)"}
+                          for entry in report["unknown"]]}
     relative = os.path.relpath(target, paths.printer_data_root.parent)
     url, _ = board_firmware.issue_link(
         printer_name=printer.display_name, firmware=report["firmware"], box_count=0,
@@ -1583,7 +1575,7 @@ def _drop_klipper_choice(paths: RuntimePaths, reporter) -> None:
 
 # What keeps an install from installing Valve Oil's Klipper (klipper_tree_refusal).
 TREE_REFUSAL_PACKAGE = "package"
-TREE_REFUSAL_FIRMWARE = "firmware"  # firmware with no module list, which a QIDI firmware update may move on from
+TREE_REFUSAL_FIRMWARE = "firmware"  # firmware the tree isn't for, which a QIDI firmware update may move on from
 TREE_REFUSAL_MODULES = "modules"
 TREE_REFUSAL_FOREIGN = "foreign"
 TREE_REFUSAL_UNIT = "unit"
@@ -1594,8 +1586,8 @@ def klipper_tree_refusal(paths: RuntimePaths, manifest: Manifest, environ: dict[
                          publish: bool = True) -> tuple[str, str] | None:
     """What keeps an install or update from installing Valve Oil's Klipper here, as (one of the TREE_REFUSAL_ codes,
     why), or None. Valve Oil's Klipper is the only Klipper an installed printer runs, so the install refuses before it
-    changes anything. Where QIDI's compiled modules differ, the modules report and its issue link come first (publish),
-    as the install's tree step gave them."""
+    changes anything. Where QIDI's Klipper has a compiled module Valve Oil doesn't know, the modules report and its issue
+    link come first (publish), as the install's tree step gave them."""
     spec = manifest.system_optimizations
     if spec is None or not _system_root_allowed(paths=paths, environ=environ):
         return None
@@ -1613,7 +1605,7 @@ def klipper_tree_refusal(paths: RuntimePaths, manifest: Manifest, environ: dict[
         _publish_klipper_modules_report(paths, spec, root, manifest, why, tree, reporter)
     if state == "missing":
         return TREE_REFUSAL_PACKAGE, why
-    if why == KLIPPER_MODULES_CHANGED:
+    if why == KLIPPER_MODULES_UNKNOWN:
         return TREE_REFUSAL_MODULES, why
     if why:
         return TREE_REFUSAL_FIRMWARE, why
@@ -1635,23 +1627,19 @@ def _klipper_tree_plan(paths: RuntimePaths, spec: SystemOptimizationsSpec, root:
     if found is None:
         return "unsupported", None, "Valve Oil's Klipper needs a QIDI firmware Valve Oil supports."
     printer, firmware = found
-    pins = spec.klipper_tree.modules_for(firmware)
-    if pins is None:
-        return "unsupported", None, (f"Valve Oil's Klipper isn't checked with QIDI's Klipper modules of firmware "
-                                     f"{printer.soc_version(firmware)} yet.")
+    if firmware not in spec.klipper_tree.firmware:
+        return "unsupported", None, f"Valve Oil's Klipper doesn't run on firmware {printer.soc_version(firmware)} yet."
     destination = _map_path(root, klipper_tree.TREE_ROOT)
     _reject_parent_symlink_path(destination, root=root)
     qidi_klippy = _map_path(root, klipper_tree.QIDI_KLIPPY)
     tree = klipper_tree.plan(
         source=source, printer=printer.id, firmware=firmware, package_version=manifest.package.version,
         extra_modules=[(paths.installer_root / module.source, module.destination) for module in manifest.install.extra_modules],
-        qidi_modules=pins,
     )
-    # The tree to install comes back with "unsupported" here only so the modules report can tell QIDI's compiled
-    # modules it passes over from the ones it doesn't have.
-    if (_path_has_symlink_component(qidi_klippy, root=root)
-            or not klipper_tree.qidi_modules_match(qidi_klippy, pins, tree.passed_over())):
-        return "unsupported", tree, KLIPPER_MODULES_CHANGED
+    # The tree to install comes back with "unsupported" here only so the modules report can tell the compiled modules it
+    # knows from the others.
+    if klipper_tree.unknown_modules(qidi_klippy, tree.known_modules()):
+        return "unsupported", tree, KLIPPER_MODULES_UNKNOWN
     return klipper_tree.state(destination, tree), tree, ""
 
 
@@ -3145,9 +3133,7 @@ def apply_system_optimizations(
                 detected = detect_firmware(paths.firmware_manifest_path)
                 try:
                     klippy_python = _map_path(root, klipper_tree.KLIPPY_PYTHON)
-                    klipper_tree.stage(tree, staging, qidi_klippy=_map_path(root, klipper_tree.QIDI_KLIPPY),
-                                       soc={"version": detected.version, "file": detected.soc_file},
-                                       replacing=destination if state == klipper_tree.OUTDATED else None,
+                    klipper_tree.stage(tree, staging, soc={"version": detected.version, "file": detected.soc_file},
                                        python=klippy_python if klippy_python.is_file() else None)
                 except BaseException:
                     with suppress(OSError):

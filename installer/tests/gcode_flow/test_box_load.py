@@ -190,6 +190,25 @@ class LoadTests(checks.FlowTestCase):
                 checks.assert_purges_only_at_the_chute(self, printer, 0, len(printer.toolhead.moves))
                 checks.assert_no_errors(self, printer, codes=("QDE_004_006",))
 
+    def test_a_load_goes_on_when_the_load_cell_misses_readings(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = build(printer_id, filament=[("slot0", AT_INLET)])
+                cell, missed = printer.vendor.hardware.load_cell, []
+                read = cell.read_mv
+
+                def read_mv():
+                    if len(missed) < 2:
+                        missed.append(True)
+                        raise printer.command_error("The load cell didn't answer")
+                    return read()
+
+                cell.read_mv = read_mv
+                self.assertIsNone(flow(printer, "LOAD_FILAMENT_CONTROL SLOT=0"))
+                self.assertEqual(len(missed), 2)
+                self.assert_loaded(printer, "slot0")
+                checks.assert_no_errors(self, printer)
+
     def test_a_load_the_load_cell_feels_late_is_recovered_and_lowers_the_threshold_once(self):
         # The first check extrudes 140 mm, the shake 12, the second check 140, and the chute 30 and then 50.
         for printer_id in PRINTERS:
@@ -272,17 +291,15 @@ class UnloadTests(checks.FlowTestCase):
         return printer.lookup_object("filament_switch_sensor filament_switch_sensor").runout_helper
 
     def assert_motors_handed_back(self, printer):
-        """The extruder's motor is Klipper's again, where its G-code left it, the slot's is QIDI's, and the runout
+        """The extruder's motor is Klipper's again, where its G-code left it, the slot's is on no queue, and the runout
         sensor pauses prints again."""
         extruder, motor = printer.lookup_object("extruder"), printer.vendor.hardware.extruder
         self.assertEqual((motor.get_trapq(), motor.get_stepper_kinematics()), (extruder.get_trapq(), "extruder-sk"))
         self.assertAlmostEqual(motor.get_commanded_position(), extruder.last_position)
         self.assertEqual(printer.toolhead.get_position()[3], extruder.last_position)
-        qidi = printer.vendor.steppers["slot0"]
-        slot = qidi.stepper
-        # Klipper gives a slot's motor no queue until QIDI moves it.
-        self.assertIn(slot.get_trapq(), (None, qidi.trapq))
-        self.assertEqual(slot.get_stepper_kinematics(), qidi.extruder_stepper.sk_extruder)
+        slot = printer.vendor.steppers["slot0"]
+        self.assertIsNone(slot.stepper.get_trapq())
+        self.assertEqual(slot.stepper.get_stepper_kinematics(), slot.extruder_stepper.sk_extruder)
         self.assertTrue(self.runout(printer).sensor_enabled)
 
     def test_the_pull_stops_as_the_toolhead_clears_and_the_hub_pull_back_follows(self):

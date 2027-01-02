@@ -509,7 +509,7 @@ class PrintStartTests(checks.FlowTestCase):
                     lines = [c.line for c in printer.trace]
                     self.assertLess(lines.index(box_off), lines.index("T_MANAGER T=0"))
                     self.assertNotIn("BOX_PRINT_START", [c.name for c in printer.trace])
-                    self.assertTrue(any("No QIDI Box is attached" in line for line in printer.responses.lines))
+                    self.assertTrue(any("No USB QIDI Box is attached" in line for line in printer.responses.lines))
                     self.assert_primes_only_on_the_prime_line(printer, job)
                     self.assertEqual(printer.variables()["enable_box"], 0)
                     self.assertEqual(printer.variables()["vo_box_off_for_external_tool"], 0)

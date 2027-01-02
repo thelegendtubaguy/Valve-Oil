@@ -55,16 +55,16 @@
 #
 # The replies are read where Klipper's serial reader hands an unhandled reply
 # to its default handler, which still logs it as `got {...}`, so this module
-# takes no message from QIDI's code: if QIDI's code ever handles one of them,
-# it simply stops arriving here. QIDI's own `MCB_STATE` handler is wrapped
-# and still runs. The serial reader runs handlers in its own thread, so they
+# takes no message from another module: one that another handles simply stops
+# arriving here. Klipper's box_autofeed.py handles `MCB_STATE`, which is
+# wrapped and still runs. The serial reader runs handlers in its own thread, so they
 # only hand each reply to Klipper's reactor.
 
 import logging
 
 from .vo_printer_state import print_state, slot_label
 
-# QIDI box_autofeed's feed states in `MCB_STATE`: 1 armed, 2 a feed running.
+# The feed's states in `MCB_STATE`: 1 armed, 2 a feed running.
 ARMED = 1
 FEEDING = 2
 WATCHED_REPLIES = ("last_step_clk", "STEP-set_last_step", "MCB_CONFIG_STEPPER")
@@ -201,9 +201,7 @@ class BoxWatch:
         if not callable(lookup_objects):
             return
         for name, box_stepper in lookup_objects("box_stepper"):
-            stepper = self._mcu_stepper(box_stepper)
-            if stepper is None:
-                continue
+            stepper = box_stepper.stepper
             mcu = stepper.get_mcu()
             serial = getattr(mcu, "_serial", None)
             if serial is None or not hasattr(serial, "handle_default"):
@@ -218,7 +216,7 @@ class BoxWatch:
             slot.note_reset()
             box.slots[stepper.get_oid()] = slot
             self._watch_enable(slot)
-            self._watch_resets(box, slot, box_stepper)
+            self._watch_resets(box, slot)
         if not self.boxes:
             logging.info("vo_box_watch: inactive: no QIDI Box slots found")
             return
@@ -233,15 +231,6 @@ class BoxWatch:
                 slot.label for slot in sorted(box.slots.values(),
                                               key=lambda s: s.name)))
             for box in sorted(self.boxes.values(), key=lambda b: b.name)))
-
-    def _mcu_stepper(self, box_stepper):
-        for stepper in (getattr(box_stepper, "stepper", None),
-                        getattr(getattr(box_stepper, "extruder_stepper", None),
-                                "stepper", None)):
-            if all(callable(getattr(stepper, name, None)) for name in
-                   ("get_oid", "get_mcu", "get_mcu_position")):
-                return stepper
-        return None
 
     def _watch_replies(self, box):
         serial = box.serial
@@ -294,32 +283,24 @@ class BoxWatch:
         enable.motor_enable = motor_enable
         slot.enable = enable
 
-    def _watch_resets(self, box, slot, box_stepper):
+    def _watch_resets(self, box, slot):
         """Klipper resets a slot's step clock at a homing end, as a load
-        does and as Valve Oil does before an unload's pull-back, through
-        either name QIDI's box_stepper gives the slot's stepper."""
-        steppers = []
-        for stepper in (slot.stepper, getattr(getattr(
-                box_stepper, "extruder_stepper", None), "stepper", None)):
-            if callable(getattr(stepper, "note_homing_end", None)) \
-                    and all(stepper is not seen for seen in steppers):
-                steppers.append(stepper)
-        stepper_oid = slot.stepper.get_oid()
-        for stepper in steppers:
-            original = stepper.note_homing_end
+        does and as Valve Oil does before an unload's pull-back."""
+        oid = slot.stepper.get_oid()
+        original = slot.stepper.note_homing_end
 
-            def note_homing_end(*args, _original=original, **kwargs):
-                if box.feeding and box.active == stepper_oid:
-                    logging.info(
-                        "vo_box_watch: step clock reset during a feed: slot "
-                        "%s (Box %s): Klipper reset the slot's step clock, as "
-                        "a Box home does for every slot, while the Box was "
-                        "feeding it; the feed's end puts back a clock from "
-                        "before the reset", slot.label, box.number)
-                result = _original(*args, **kwargs)
-                slot.note_reset()
-                return result
-            stepper.note_homing_end = note_homing_end
+        def note_homing_end(*args, **kwargs):
+            if box.feeding and box.active == oid:
+                logging.info(
+                    "vo_box_watch: step clock reset during a feed: slot "
+                    "%s (Box %s): Klipper reset the slot's step clock, as "
+                    "a Box home does for every slot, while the Box was "
+                    "feeding it; the feed's end puts back a clock from "
+                    "before the reset", slot.label, box.number)
+            result = original(*args, **kwargs)
+            slot.note_reset()
+            return result
+        slot.stepper.note_homing_end = note_homing_end
 
     def _moving(self, slot):
         """Whether one of vo_box_motion's moves has SLOT's motor now."""
@@ -332,8 +313,9 @@ class BoxWatch:
         """When Valve Oil last stopped BOX's feed, or None while it's armed."""
         feed = getattr(self.printer.lookup_object("vo_box_motion", None),
                        "feed", None)
-        device = getattr(feed, "devices", {}).get(box.mcu)
-        return getattr(device, "stopped", None)
+        return next((device.stopped for device in
+                     getattr(feed, "devices", {}).values()
+                     if device.mcu is box.mcu), None)
 
     def _queued(self, box, slot, eventtime):
         """Seconds of steps Klipper has queued for SLOT past EVENTTIME, or

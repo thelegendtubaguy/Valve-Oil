@@ -183,16 +183,16 @@ Valve Oil's configuration SHALL keep an operator-assigned Spoolman spool for eac
 On USB Boxes running the Valve Oil Box firmware, and for the external spool read on a USB tag reader, a spool assigned to a slot SHALL become the spool of the tag last read in that slot, a tag read in a slot SHALL give the slot that tag's spool, and tags SHALL be told apart by their UIDs. A tag Spoolman links to a spool SHALL have that spool, whatever Valve Oil had recorded for it, and the UID SHALL be kept only by the configured Spoolman or the printer's spool library.
 
 #### Scenario: A tagged spool is inserted
-- **WHEN** QIDI's read of a slot accepts a tag that has a spool, or the USB tag reader applies one to the external spool
+- **WHEN** a read of a slot takes a tag that has a spool, or the USB tag reader applies one to the external spool
 - **THEN** that spool becomes the slot's spool and leaves any other slot
 
 #### Scenario: A tag linked in Spoolman is inserted
-- **WHEN** QIDI's read of a slot accepts a tag that Spoolman 0.27 or later links to a spool, or the USB tag reader applies one to the external spool, with or without any slot spools set
+- **WHEN** a read of a slot takes a tag that Spoolman 0.27 or later links to a spool, or the USB tag reader applies one to the external spool, with or without any slot spools set
 - **THEN** that spool becomes the tag's spool and the slot's, and leaves any other slot, once Spoolman answers
 - **AND** an answer that arrives after the slot read again, the tag was read in another slot, or the operator gave the slot a spool changes nothing
 
 #### Scenario: A spool with a new tag replaces a slot's spool
-- **WHEN** QIDI's read of a slot accepts a tag, or the USB tag reader applies one to the external spool, that has no spool and Spoolman links to none, while any slot or tag has one and no new spool is registered, other than the first read after a spool given to the empty slot goes in
+- **WHEN** a read of a slot takes a tag, or the USB tag reader applies one to the external spool, that has no spool and Spoolman links to none, while any slot or tag has one and no new spool is registered, other than the first read after a spool given to the empty slot goes in
 - **THEN** the slot's spool is cleared so the spool it held is not charged, the console says how to choose one, and Valve Oil UI lists the slot as needing a spool until one is given
 - **AND** while Spoolman is asked, for at most 15 seconds, the console message and the listing wait for its answer
 
@@ -201,7 +201,7 @@ On USB Boxes running the Valve Oil Box firmware, and for the external spool read
 - **THEN** the read uses the spools Valve Oil recorded for its tags, as for a tag Spoolman links to nothing
 
 #### Scenario: A read finds no tag
-- **WHEN** QIDI's read of a slot ends without accepting a tag, or its two confirming reads came from different tags, or the USB tag reader's tag is taken away
+- **WHEN** a read of a slot ends without taking a tag, or its two confirming reads came from different tags, or the USB tag reader's tag is taken away
 - **THEN** the read changes no slot's spool
 
 #### Scenario: A new spool in an empty inventory
@@ -257,47 +257,47 @@ The optional QIDI Box link monitor SHALL stay inert until its saved variable ena
 - **WHEN** the monitor's saved variable is absent or false
 - **THEN** no monitor log is written and printing is unaffected
 
-### Requirement: QIDI RS-485 device evidence
-Valve Oil's configuration SHALL detect QIDI RS-485 Boxes, buffers, and racks without changing how QIDI's code talks to them. Once detected, it SHALL record RS-485 frames in both directions, QIDI's RS-485 log lines, and status changes outside `klippy.log`, keep a shareable report current, and ask once per Klipper start for an issue. Chip ids and USB serial numbers SHALL be salted hashes. `VO_RS_BOX_REPORT` SHALL write the report on demand.
+### Requirement: QIDI's RS-485 Box isn't supported
+Valve Oil SHALL treat a printer whose only QIDI Box connects through an RS-485 adapter as one with no Box. Klipper starts, and prints use the external spool. Once an RS-485 Box, buffer, or filament rack answers Klipper, a printer warning SHALL say it isn't supported and how to report it. A USB serial adapter that nothing answers on SHALL NOT raise the warning, since other USB devices have the same chip.
 
-#### Scenario: Printer without RS-485 hardware
-- **WHEN** no RS-485 adapter, device, or non-Klipper USB serial adapter is present
-- **THEN** no RS-485 log, report, or salt file is written unless `VO_RS_BOX_REPORT` runs
-- **AND** QIDI's code retries its missing adapter every 30 s instead of every 2 s, and detection runs every minute instead of every 10 s, until RS-485 hardware is seen
+#### Scenario: Print with only an RS-485 Box
+- **WHEN** a print starts with **Use QIDI Box** on and the only Box is an RS-485 one
+- **THEN** the console says no USB QIDI Box is attached, **Use QIDI Box** turns off, and the print uses the external spool
 
-#### Scenario: RS-485 hardware is attached
-- **WHEN** QIDI's RS-485 code opens its adapter, an RS-485 device registers or sends traffic, or a non-Klipper USB serial adapter appears
-- **THEN** every frame in both directions is recorded with its time, address, command, and payload, identical repeats are counted rather than repeated, and the console asks once for an issue with the report and log
+#### Scenario: An RS-485 Box answers
+- **WHEN** an RS-485 Box answers after Klipper starts, or is connected later
+- **THEN** Valve Oil UI, the VO screen, and Fluidd show the warning until its adapter is unplugged
+- **AND** a USB Box on the same printer works as it does without it
 
-#### Scenario: Only saved RS-485 Box ids or leases
-- **WHEN** saved variables hold RS-485 Box ids or address leases and nothing else points to RS-485 hardware
-- **THEN** nothing is recorded and the console asks for nothing, and a report written by `VO_RS_BOX_REPORT` lists them with the ids as salted hashes
+#### Scenario: Klipper starts with QIDI's RS-485 sections
+- **WHEN** `printer.cfg` has QIDI's `[box485]` and `[box2base]`, with any options, or an operator removed them
+- **THEN** Klipper starts, and runs none of QIDI's RS-485 modules
 
-### Requirement: RS-485 report keeps Klipper's main loop free
-Keeping the RS-485 report current, and writing it for `VO_RS_BOX_REPORT`, SHALL hold Klipper's main loop only to read the printer's state. Hashing QIDI's modules, reading the kernel log, and writing the report SHALL happen outside it, and the hashes and kernel log SHALL be read again only when the modules or the USB serial devices change.
+#### Scenario: Looking for an RS-485 Box
+- **WHEN** a USB serial adapter is where `[box485]` says
+- **THEN** Klipper asks who is on it every 30 seconds until something answers, and sends nothing else
 
-#### Scenario: Report rewritten while recording
-- **WHEN** RS-485 hardware is being recorded and the report is due
-- **THEN** Klipper's main loop reads the printer's state and moves on, and the report file is written without holding it
+#### Scenario: An RS-485 Box fails during a print
+- **WHEN** an RS-485 Box that answered is unplugged or stops answering during a print, or looking for one fails
+- **THEN** the print goes on
 
-#### Scenario: Report asked for
-- **WHEN** `VO_RS_BOX_REPORT` runs, while printing or not
-- **THEN** it reads the kernel log again and writes the report outside Klipper's main loop, and answers once the report is written
-- **AND** the report at shutdown reads the kernel log again and is written before Klipper goes on
+#### Scenario: Automatic update on a printer with an RS-485 Box
+- **WHEN** an automatic update runs on a printer whose Valve Oil or QIDI software has an RS-485 Box connected
+- **THEN** the update installs, Klipper starts, and the warning says the Box isn't used
 
-### Requirement: QIDI RS-485 code stays off Klipper MCU ports
-Valve Oil's configuration SHALL keep QIDI's RS-485 code from opening a serial port that belongs to a Klipper MCU, and SHALL say in the console how to fix `[box485] serial_port`.
+### Requirement: A new install asks about an RS-485 Box
+On a printer with an RS-485 Box, a new install SHALL ask whether to go on without the Box before it reads a board or changes anything. It SHALL install nothing when the operator says no or it can't ask. An update SHALL go ahead without asking.
+
+#### Scenario: New install on a printer with an RS-485 Box
+- **WHEN** a new install finds that QIDI's software counts an RS-485 Box
+- **THEN** it says the Box won't be used and asks `Install without the RS-485 Box?`, and a run that can't ask installs nothing
+
+### Requirement: The look for an RS-485 Box stays off Klipper MCU ports
+Klipper SHALL NOT open a serial port that belongs to one of its MCUs to look for an RS-485 Box.
 
 #### Scenario: `[box485]` points at a Klipper MCU
 - **WHEN** `[box485] serial_port` resolves to the port of a configured `[mcu]` or names a Klipper USB device
-- **THEN** QIDI's RS-485 code never opens it, Klipper keeps that MCU's connection, and the console names the MCU and the stock `serial_port` value
-
-### Requirement: Missing RS-485 adapter is logged hourly
-QIDI's `Can not find 485 device` SHALL reach `klippy.log` at most once an hour, with the number of lines held back since the last one.
-
-#### Scenario: No RS-485 adapter is attached
-- **WHEN** QIDI's RS-485 code looks for its adapter every 2 seconds and doesn't find it
-- **THEN** `klippy.log` gains one `Can not find 485 device` line an hour, the later ones with a repeat count
+- **THEN** no RS-485 Box is looked for, and Klipper keeps that MCU's connection
 
 ### Requirement: QIDI Box heater refresh
 Valve Oil's configuration SHALL give each USB QIDI Box heater QIDI's 5 s heater limit on the Box MCU, and SHALL make it resend an unchanged output at most about one second after the last one it sent, so that a Klipper main-loop stall of up to about three seconds does not let that limit expire. Other heaters, their limits, and heater verification SHALL be unchanged.
@@ -450,13 +450,6 @@ The warning level SHALL be the saved variable `vo_box_humidity_threshold` from 1
 - **WHEN** a print raised a humidity warning for Box 1 and Box 1 then reads below the warning level
 - **THEN** the warning is gone
 
-### Requirement: Box temperatures in status updates
-Valve Oil's status update pass SHALL report each Box's `box_extras` `aht20_temp` as its last reported value until the reading moves 0.1 °C from it. Macros SHALL read the current value.
-
-#### Scenario: Box temperature wobble
-- **WHEN** a Box's temperature changes by less than 0.1 °C from the value last reported and nothing else in the Box status changes
-- **THEN** no `box_extras` update is sent; once it moves 0.1 °C, or another Box field changes, the update carries the Box list with the temperatures last reported or newly moved
-
 ### Requirement: Box heater sensors stop polling after a shutdown
 Once Klipper has shut down, Valve Oil's Klipper SHALL NOT read a Box's AHT20, a measurement under way included, so Klipper stays in its shutdown state with the original reason.
 
@@ -491,60 +484,91 @@ A measurement of a Box's AHT20 SHALL count as failed when its reply doesn't come
 - **WHEN** Klipper's main loop is held for 4 s while a Box measures
 - **THEN** that measurement's temperature isn't used, the heater is off, and the next measurement, about 0.6 s later, resumes the heat
 
+### Requirement: A Box slot's tag read always ends and never stops a print
+A read of a USB QIDI Box slot's tag SHALL look for a tag every 0.3 s for up to 30 s, take a tag whose data two looks agree on, and save the slot's `filament_slotN` and `color_slotN` as QIDI's module does. A look whose reply is missing, malformed, or an error SHALL count as one without a tag. No failure of a reader, a tag, or a Box's link SHALL shut Klipper down, end a print, change the slot, or keep a read going past its time.
+
+#### Scenario: QIDI's tags read the same
+- **WHEN** a slot is read whose tag holds a block in either of QIDI's layouts
+- **THEN** the slot gets the filament and colors QIDI's module gives it, on every printer and on either Box firmware
+
+#### Scenario: No tag comes past
+- **WHEN** a read ends after 30 s without a tag
+- **THEN** the slot keeps what it had and the console says `<slot> did not recognize the filament`
+
+#### Scenario: The slot's tag holds nothing to use
+- **WHEN** two looks of a read agree on a tag that is blank or holds data nobody knows, and while the spool turns the tag turned with it
+- **THEN** the read ends, the slot keeps what it had, and the console says `Unrecognized label read in <slot>`
+
+#### Scenario: The spool beside has a tag nobody knows
+- **WHEN** the other slot's tag stays at the reader while a slot's spool turns, and is blank or holds data nobody knows
+- **THEN** the read goes on, and the slot takes its own tag when that comes past
+
+#### Scenario: The Box stops answering during a read
+- **WHEN** a Box's board stops answering, drops replies, or loses its USB link while one of its slots is read
+- **THEN** a look that gets no reply within 0.4 s finds no tag and the next one follows, and the read ends at its usual time or as soon as Klipper shuts down for the lost Box
+
+#### Scenario: Klipper's main loop during a read
+- **WHEN** a tag is read, written, or reported, on any number of Boxes
+- **THEN** Klipper waits for no reply of theirs, and the next exchange with a tag doesn't wait for the main loop
+
+#### Scenario: Klipper can't read tags at all
+- **WHEN** Klipper starts without a usable `vo_klippy.so`
+- **THEN** Klipper starts and logs why, and a slot's read ends at once with a console message, with the slot as it was
+
 ### Requirement: QIDI Box reads vendor spool tags
-On a USB Box running the Valve Oil Box firmware, Valve Oil configuration SHALL answer QIDI's RFID reads by reading the tag according to its type, decoding Anycubic, Elegoo, Bambu Lab, Creality, TigerTag, OpenTag3D, OpenSpool, and Snapmaker tags to a filament database ID and colors, and handing QIDI's parser the result in QIDI's v1 layout. QIDI's confirmation, slot saving, and clients SHALL stay unchanged, and a Box on any other firmware SHALL keep QIDI's read.
+On a USB Box running the Valve Oil Box firmware, Valve Oil's Klipper SHALL read a slot's tag according to its type, decode Anycubic, Elegoo, Bambu Lab, Creality, TigerTag, OpenTag3D, OpenSpool, and Snapmaker tags to a filament database ID and colors, and set the slot as for QIDI's v1 layout. A Box on any other firmware SHALL read only the tags QIDI's module reads there.
 
 #### Scenario: QIDI spool is recognized
-- **WHEN** QIDI reads a Box slot holding a QIDI-tagged spool
-- **THEN** the slot's filament and color are set exactly as QIDI's own read sets them
+- **WHEN** the Box reads a slot holding a QIDI-tagged spool
+- **THEN** the slot's filament and color are set exactly as QIDI's own module sets them
 
 #### Scenario: Anycubic or Elegoo spool is recognized
-- **WHEN** QIDI reads a Box slot holding an Anycubic or Elegoo spool whose tag passes the reader
+- **WHEN** the Box reads a slot holding an Anycubic or Elegoo spool whose tag passes the reader
 - **THEN** the slot's filament is the database entry with that brand and material name, falling back to the brand's base material, then Generic's entry by name, then a Generic or QIDI entry of that material type, and its color is the tag's
 
 #### Scenario: TigerTag or OpenTag3D spool is recognized
-- **WHEN** QIDI reads a Box slot holding a spool with a TigerTag or OpenTag3D tag that passes the reader
+- **WHEN** the Box reads a slot holding a spool with a TigerTag or OpenTag3D tag that passes the reader
 - **THEN** the slot's filament is found from the tag's brand and material as for Anycubic and Elegoo spools, and its colors are the tag's up to four
 
 #### Scenario: OpenSpool spool is recognized
-- **WHEN** QIDI reads a Box slot holding a spool with an OpenSpool tag, with or without the Snapmaker U1 extension's subtype and extra colors
+- **WHEN** the Box reads a slot holding a spool with an OpenSpool tag, with or without the Snapmaker U1 extension's subtype and extra colors
 - **THEN** the slot's filament is found from the tag's brand, or Generic without one, and its type and subtype as for Anycubic and Elegoo spools, also trying the brand's filament named by the subtype alone, and its colors are the tag's up to four
 - **AND** the tag's temperatures, weight, and diameter are left to the filament entry
 
 #### Scenario: Other tags read no further
-- **WHEN** QIDI reads an NFC Type 2 tag whose NDEF message isn't a JSON record running past its first 128 bytes of user memory
+- **WHEN** the Box reads an NFC Type 2 tag whose NDEF message isn't a JSON record running past its first 128 bytes of user memory
 - **THEN** no more of the tag is read than those 128 bytes
 
 #### Scenario: Bambu Lab spool is recognized
-- **WHEN** QIDI reads a Box slot holding a Bambu Lab spool whose tag passes the reader
+- **WHEN** the Box reads a slot holding a Bambu Lab spool whose tag passes the reader
 - **THEN** the tag is read with the MIFARE keys derived from its UID, or the default key on a copy written to a blank tag, and never written
 - **AND** the slot's filament is the database entry named for the tag's Bambu filament ID, falling back to the tag's material name as for other brands, and its colors are the tag's one or two colors
 
 #### Scenario: Creality spool is recognized
-- **WHEN** QIDI reads a Box slot holding a Creality spool whose tag passes the reader
+- **WHEN** the Box reads a slot holding a Creality spool whose tag passes the reader
 - **THEN** the tag is opened with the MIFARE key Creality derives from its UID, as key A or key B, or the default key on a copy, and its encrypted record is decrypted and never written
 - **AND** the record's material code picks the Creality or Generic filament it names
 
 #### Scenario: Snapmaker spool is recognized
-- **WHEN** QIDI reads a Box slot holding a Snapmaker spool whose tag passes the reader
+- **WHEN** the Box reads a slot holding a Snapmaker spool whose tag passes the reader
 - **THEN** the tag is opened with the MIFARE keys Snapmaker derives from its UID and never written
 - **AND** the slot's filament is found from the tag's vendor and its filament's type and subtype as for other brands, and its colors are the tag's up to four
 
 #### Scenario: Bambu copy opens with QIDI's key
-- **WHEN** QIDI's default-key login opens a tag whose block 4 holds text rather than a QIDI block
-- **THEN** the tag is read as a Bambu Lab tag, and its text is never handed to QIDI's parser
+- **WHEN** the default key, which opens QIDI's tags, opens a tag whose block 4 holds text rather than a QIDI block
+- **THEN** the tag is read as a Bambu Lab tag, and its text is never taken for a QIDI block
 
 #### Scenario: Unusable tag is not misread
 - **WHEN** the tag opens with none of the known MIFARE keys, or its layout is not recognized
-- **THEN** QIDI's parser receives empty data, never an earlier tag's, and the slot keeps its saved filament
+- **THEN** the read never takes an earlier tag's data for it, and the slot keeps its saved filament
 
 #### Scenario: Tag leaves the reader mid-read
 - **WHEN** a tag stops answering partway through its read
-- **THEN** QIDI's parser receives no tag, so QIDI keeps polling
+- **THEN** the look finds no tag, and the read goes on
 
 #### Scenario: Stock Box firmware
 - **WHEN** a Box runs QIDI's firmware or the earlier shutdown-fix build
-- **THEN** RFID reads behave exactly as stock
+- **THEN** its slots take QIDI's tags with the default key, and nothing tells one tag from another
 
 ### Requirement: Startup tag read during an install
 While an install runs on the current boot, Valve Oil's configuration SHALL leave out the start-up tag read with a console line saying so, and the read SHALL run again from the next Klipper start after the install ends or the printer reboots. With a Box configured, the console SHALL say when the startup read starts and how long it took, and an install waiting for Klipper to be ready and idle SHALL say when it is waiting for that read.
@@ -558,10 +582,10 @@ While an install runs on the current boot, Valve Oil's configuration SHALL leave
 - **THEN** the startup read runs at the next Klipper start
 
 ### Requirement: Blank spool tag question
-On a USB Box with the Valve Oil Box firmware, a slot read that QIDI accepts no tag from, of a slot with filament at its inlet, during which exactly one blank tag was away from the reader for the read's first or last three polls, SHALL list the slot in `vo_box_rfid` `blank_tags`. `VO_BOX_RFID_BLANK_TAG SLOT= FILAMENT= COLORS=` SHALL set the slot's filament and colors at once and write that tag when it next comes past in a read of the slot. `IGNORE=1` SHALL never ask about that tag again.
+On a USB Box with the Valve Oil Box firmware, a slot read that takes no tag, of a slot with filament at its inlet, during which exactly one blank tag was away from the reader for the read's first or last three polls, SHALL list the slot in `vo_box_rfid` `blank_tags`. `VO_BOX_RFID_BLANK_TAG SLOT= FILAMENT= COLORS=` SHALL set the slot's filament and colors at once and write that tag when it next comes past in a read of the slot. `IGNORE=1` SHALL never ask about that tag again.
 
 #### Scenario: Blank tag comes past
-- **WHEN** a blank tag comes past the reader while a slot with filament is read and QIDI accepts no tag
+- **WHEN** a blank tag comes past the reader while a slot with filament is read and the read takes no tag
 - **THEN** Valve Oil UI and the VO screen ask which filament the slot's spool is
 
 #### Scenario: The other slot's blank tag
@@ -574,7 +598,7 @@ On a USB Box with the Valve Oil Box firmware, a slot read that QIDI accepts no t
 
 #### Scenario: Answer
 - **WHEN** the operator picks a filament and colors for the slot
-- **THEN** the slot is set to them at once, a read of the slot starts unless a print runs, filament is loaded from the Box or at its hub, or the Box is busy, and the tag is written and read back as it comes past, so QIDI's read takes the written filament
+- **THEN** the slot is set to them at once, a read of the slot starts unless a print runs, filament is loaded from the Box or at its hub, or the Box is busy, and the tag is written and read back as it comes past, so the read takes the written filament
 
 #### Scenario: Answer during a print
 - **WHEN** a running print uses the slot or may switch to it
@@ -582,7 +606,7 @@ On a USB Box with the Valve Oil Box firmware, a slot read that QIDI accepts no t
 
 #### Scenario: Write stopped partway
 - **WHEN** a read of the slot finds the answered tag holding a block other than the answer's
-- **THEN** the tag is written again as it comes past, and QIDI's read doesn't take the partial block
+- **THEN** the tag is written again as it comes past, and the read doesn't take the partial block
 
 #### Scenario: Tag refuses the write
 - **WHEN** the answered tag can't be written, such as one with its lock bits set
@@ -593,7 +617,7 @@ On a USB Box with the Valve Oil Box firmware, a slot read that QIDI accepts no t
 - **THEN** Valve Oil reads the slot once more
 
 #### Scenario: Question ends
-- **WHEN** the operator chooses not to be asked for that spool, the slot's filament leaves its inlet, or a read of the slot finds a tag QIDI accepts
+- **WHEN** the operator chooses not to be asked for that spool, the slot's filament leaves its inlet, or a read of the slot takes a tag
 - **THEN** the slot is no longer listed
 
 ### Requirement: A slot read takes only its own spool's tag
@@ -617,10 +641,10 @@ On a USB Box with the Valve Oil Box firmware, a read that runs a slot's filament
 - **THEN** the slot gets that tag's filament and spool
 
 ### Requirement: Slots read from a tag
-On a USB Box with the Valve Oil Box firmware, a slot read that QIDI accepts a tag from SHALL list the slot in `vo_box_rfid` `slot_tags` with the tag's format, kept across restarts, until a read of the slot accepts no tag or the slot's inlet sensor shows its filament gone. Valve Oil UI and the VO screen SHALL each show a chip on the slot's tile and beside its filament, and name the format in the slot's details.
+On a USB Box with the Valve Oil Box firmware, a slot read that takes a tag SHALL list the slot in `vo_box_rfid` `slot_tags` with the tag's format, kept across restarts, until a read of the slot takes no tag or the slot's inlet sensor shows its filament gone. Valve Oil UI and the VO screen SHALL each show a chip on the slot's tile and beside its filament, and name the format in the slot's details.
 
 #### Scenario: Tagged spool read
-- **WHEN** QIDI's read of a slot accepts the filament on its spool's tag
+- **WHEN** a read of a slot takes the filament on its spool's tag
 - **THEN** both screens show the chip on that slot
 
 #### Scenario: Chip ends
@@ -663,7 +687,7 @@ The start-up tag read SHALL leave out each slot whose last two reads found no ta
 Valve Oil's configuration SHALL save a report in Klipper's log folder for each distinct tag a Box with the Valve Oil Box firmware reads but cannot use, and `VO_BOX_RFID_REPORT SLOT=`, also answering to its earlier name `TLTG_BOX_RFID_REPORT`, SHALL read a slot's tag without slot motion into a report. Reports MUST NOT contain tag UID bytes.
 
 #### Scenario: Unknown tag during a QIDI read
-- **WHEN** QIDI reads a tag whose layout is unknown, that opens with no known key, or whose type is unsupported
+- **WHEN** the Box reads a tag whose layout is unknown, that opens with no known key, or whose type is unsupported
 - **THEN** one report with the tag's type and readable data is saved for that tag contents
 
 #### Scenario: Report on request
@@ -675,7 +699,7 @@ On a USB Box with the Valve Oil Box firmware, `VO_BOX_RFID_SCAN SLOT=` SHALL tur
 
 #### Scenario: Tag comes past
 - **WHEN** the operator scans an empty slot whose spool's tag faces the reader
-- **THEN** the spool stops with its tag at the reader, QIDI's read sets the slot's filament, and the console names it
+- **THEN** the spool stops with its tag at the reader, the slot's read sets its filament, and the console names it
 
 #### Scenario: No tag in a full turn
 - **WHEN** no tag comes past in 700 mm
@@ -685,12 +709,12 @@ On a USB Box with the Valve Oil Box firmware, `VO_BOX_RFID_SCAN SLOT=` SHALL tur
 - **WHEN** the tag of the spool in the reader's other slot stays at the reader through the turn
 - **THEN** the scan doesn't stop for it and sets nothing from it
 
-#### Scenario: QIDI reads the other slot during the turn
-- **WHEN** QIDI starts a read on the slot's reader while the spool turns, such as for filament put in the other slot
-- **THEN** the spool stops, QIDI's read carries on, and the console says to scan again when it finishes
+#### Scenario: The other slot is read during the turn
+- **WHEN** a read starts on the slot's reader while the spool turns, such as for filament put in the other slot
+- **THEN** the spool stops, that read carries on, and the console says to scan again when it finishes
 
 #### Scenario: Blank tag
-- **WHEN** a tag comes past but QIDI's read accepts no filament from it
+- **WHEN** a tag comes past but the slot's read takes no filament from it
 - **THEN** the console says so and points to `VO_BOX_RFID_WRITE` for the slot
 
 #### Scenario: Slot with filament
@@ -936,8 +960,8 @@ Each library entry SHALL be Valve Oil's, Valve Oil's edited by the operator, or 
 - **WHEN** a release ships an entry whose ID an operator entry on that printer already holds
 - **THEN** the operator's entry keeps the ID, the shipped entry isn't added on that printer, and the filament list says which shipped entry was left out and why
 
-### Requirement: QIDI's Box code reads the library
-On QIDI Box firmware Valve Oil supports, Valve Oil configuration SHALL give QIDI's Box code in Klipper the library's entries for every filament lookup, so slot status, temperature comparisons, and loads use the library's values. It SHALL NOT write QIDI's filament files. If the library can't be read, QIDI's code SHALL keep its own list and the console SHALL say so.
+### Requirement: The Box reads the library
+In Klipper, every filament lookup of the Box status, flows, and commands SHALL give the library's entry, so slot status, temperature comparisons, and loads use the library's values. Valve Oil SHALL NOT write QIDI's filament files. If the library can't be read, they SHALL use QIDI's own list and the console SHALL say so.
 
 #### Scenario: An operator filament in a Box slot
 - **WHEN** a slot holds an operator entry that QIDI's files don't have, and the Box loads it

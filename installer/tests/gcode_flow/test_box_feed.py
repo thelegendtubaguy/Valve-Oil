@@ -68,8 +68,7 @@ class BoxFeedTests(checks.FlowTestCase):
         self.assertTrue(printer.status("extruder")["can_extrude"])
 
     def test_every_printer_starts_with_a_feed_for_each_box_on_the_one_box_cfg(self):
-        # The Q2's box_extras needs buffer_pin, which that box.cfg doesn't have, and its box_stepper lacks a method
-        # box_autofeed needs. Klipper stopped at its start with a Box on a Q2 (issue #919).
+        # QIDI's Q2 modules need another box.cfg, and Klipper stopped at its start with a Box on a Q2 (issue #919).
         for printer_id in PRINTERS:
             for boxes in (1, 2):
                 with self.subTest(printer=printer_id, boxes=boxes):
@@ -77,15 +76,7 @@ class BoxFeedTests(checks.FlowTestCase):
                     settle(printer)
                     self.assertEqual(sorted(device.number for device in feed(printer).devices.values()),
                                      list(range(1, boxes + 1)))
-                    self.assertTrue(all(device.usable for device in feed(printer).devices.values()))
-                    self.assertEqual(
-                        [printer.lookup_object("box_stepper slot%d" % slot).get_stepper_enable_pin()
-                         for slot in range(4 * boxes)],
-                        ["!mcu_box%d:%s" % (box + 1, pin) for box in range(boxes)
-                         for pin in ("PC15", "PC0", "PD2", "PC10")])
-                    # Klipper refuses an option no module reads, and only the Q2's box_extras reads buffer_pin.
-                    self.assertEqual("buffer_pin" in printer.lookup_object("configfile").get_status(0)["settings"][
-                        "box_extras"], printer_id == "q2")
+                    self.assertTrue(all(feed(printer).usable(4 * box) for box in range(boxes)))
                     checks.assert_no_errors(self, printer)
 
     def test_a_q2_box_cfg_with_the_pin_added_by_hand_starts_too(self):
@@ -100,7 +91,7 @@ class BoxFeedTests(checks.FlowTestCase):
         setup.write_config = by_hand
         printer = FlowPrinter("q2", box=setup)
         settle(printer)
-        self.assertEqual([device.usable for device in feed(printer).devices.values()], [True])
+        self.assertTrue(feed(printer).usable(0))
         checks.assert_no_errors(self, printer)
 
     def test_a_print_feeds_the_loaded_slot_while_the_buffer_asks_and_leaves_the_feed_on(self):
@@ -121,7 +112,7 @@ class BoxFeedTests(checks.FlowTestCase):
                 self.assertIn(1, [params["state"] for params in sent(box, "set_limit_a")])
                 self.assertGreater(printer.vendor.hardware.feeds.feeds, 0)
                 self.assertEqual(sent(box, "mcb_auto_abort"), [])
-                self.assertEqual(feed(printer).armed[1], 0)
+                self.assertEqual(feed(printer).armed_slot, 0)
                 checks.assert_no_errors(self, printer)
 
     def test_the_loaded_slot_is_fed_between_prints_while_paused_and_after_a_cancel(self):
@@ -135,7 +126,7 @@ class BoxFeedTests(checks.FlowTestCase):
                         printer.start_print("\n".join(("G28", "M104 S220", "M109 S220", script, "")))
                         self.assertEqual(printer.status("print_stats")["state"], state)
                     settle(printer)
-                    self.assertEqual(feed(printer).armed[1], 0)
+                    self.assertEqual(feed(printer).armed_slot, 0)
                     before = printer.vendor.hardware.feeds.feeds
                     box.set_buffer(asking=True)
                     settle(printer, 1.)
@@ -160,18 +151,18 @@ class BoxFeedTests(checks.FlowTestCase):
                         state = printer.status("print_stats")["state"]
                         self.assertEqual(state == "paused", paused)
                         settle(printer)
-                        self.assertEqual(feed(printer).armed[1], 0)
+                        self.assertEqual(feed(printer).armed_slot, 0)
                         feeds = printer.vendor.hardware.feeds
                         before = feeds.feeds
                         box.mcus[0].sent.clear()
                         steps, armed = [], []
 
                         def watch(eventtime):
-                            armed_on = feed(printer).armed
+                            armed_on = feed(printer).armed_slot
                             step = printer.lookup_object("vo_box_motion").task["current_step"]
                             if step in ("BOX_UNLOAD", "BOX_LOAD") and armed_on is not None:
-                                steps.append((step, armed_on[1]))
-                            if armed_on is not None and armed_on[1] == 1:
+                                steps.append((step, armed_on))
+                            if armed_on == 1:
                                 # The purge draws from the buffer, which fills with the third push.
                                 asking = not (fills and feeds.feeds - before >= 3)
                                 if asking != bool(armed):
@@ -190,7 +181,7 @@ class BoxFeedTests(checks.FlowTestCase):
                         self.assertEqual([start.params["enable"] for start in starts], [32])
                         # A buffer that never fills stops the feed after eight pushes, in the ninth, with no error.
                         self.assertEqual(feeds.feeds - before, 3 if fills else 9)
-                        self.assertEqual(feed(printer).armed is not None, fills)
+                        self.assertEqual(feed(printer).armed_slot is not None, fills)
                         self.assertEqual(len([command for command in printer.trace if command.name == "PAUSE"]),
                                          int(paused))
                         self.assertEqual(printer.status("print_stats")["state"], state)
@@ -205,7 +196,7 @@ class BoxFeedTests(checks.FlowTestCase):
                     printer, box = printer_with_box(printer_id)
                     self.assertEqual([slot for slot in range(4) if box.geared("slot%d" % slot)], [])
                     settle(printer)
-                    self.assertEqual(feed(printer).armed[1], 0)
+                    self.assertEqual(feed(printer).armed_slot, 0)
                     printer.command(command)
                     self.assertEqual(printer.variables()["last_load_slot"], "slot16")
                     self.assertFalse(box.filaments["slot0"].sees("hub"))
@@ -217,13 +208,13 @@ class BoxFeedTests(checks.FlowTestCase):
             with self.subTest(printer=printer_id):
                 printer, box = printer_with_box(printer_id)
                 settle(printer)
-                self.assertEqual(feed(printer).armed[1], 0)
+                self.assertEqual(feed(printer).armed_slot, 0)
                 box.mcus[0].sent.clear()
                 printer.command("UNLOAD_FILAMENT_CONTROL SLOT=0")
                 settle(printer)
                 self.assertEqual(printer.variables()["last_load_slot"], "slot16")
                 self.assertEqual(sent(box, "mcb_auto_start"), [])
-                self.assertIsNone(feed(printer).armed)
+                self.assertIsNone(feed(printer).armed_slot)
                 checks.assert_no_errors(self, printer)
 
     def test_a_jog_of_the_fed_slot_is_followed_by_its_feed(self):
@@ -237,7 +228,7 @@ class BoxFeedTests(checks.FlowTestCase):
                 self.assertIn("mcb_auto_abort", names)
                 settle(printer)
                 self.assertEqual(box.commands()[-1].name, "mcb_auto_start")
-                self.assertEqual(feed(printer).armed[1], 0)
+                self.assertEqual(feed(printer).armed_slot, 0)
                 checks.assert_no_errors(self, printer)
 
     def test_a_retract_by_hand_pulls_the_loaded_slot_back_as_far_and_as_fast(self):
@@ -263,7 +254,7 @@ class BoxFeedTests(checks.FlowTestCase):
                     self.assertAlmostEqual(printer.status("gcode_move")["position"].e, position)
                     # The feed comes back for the next extrude, and the motor isn't left on without it.
                     settle(printer)
-                    self.assertEqual(feed(printer).armed[1], 0)
+                    self.assertEqual(feed(printer).armed_slot, 0)
                     self.assertEqual(printer.status("print_stats")["state"], state)
                     checks.assert_no_errors(self, printer)
 
@@ -286,7 +277,7 @@ class BoxFeedTests(checks.FlowTestCase):
                 before = box.steppers["slot0"].get_mcu_position()
                 printer.start_print("\n".join(("G28", "M104 S220", "M109 S220", "VO_RETRACT LENGTH=2 SPEED=30", "")))
                 self.assertEqual(box.steppers["slot0"].get_mcu_position(), before)
-                self.assertEqual(feed(printer).armed[1], 0)
+                self.assertEqual(feed(printer).armed_slot, 0)
                 checks.assert_no_errors(self, printer)
 
     def test_a_feed_that_stops_with_no_print_running_says_so_until_its_tried_again(self):
@@ -297,7 +288,7 @@ class BoxFeedTests(checks.FlowTestCase):
                 self.assertIsNone(printer.status("vo_box_motion")["feed_stopped"])
                 box.set_buffer(asking=True)
                 settle(printer, 12.)
-                self.assertIsNone(feed(printer).armed)
+                self.assertIsNone(feed(printer).armed_slot)
                 self.assertEqual(printer.status("vo_box_motion")["feed_stopped"], 0)
                 self.assertIn("The Box stopped feeding 1A", "\n".join(printer.responses.lines))
                 fed = box.feeds.feeds
@@ -309,7 +300,7 @@ class BoxFeedTests(checks.FlowTestCase):
                 box.set_buffer(asking=False)
                 settle(printer, 10.)
                 self.assertIsNone(printer.status("vo_box_motion")["feed_stopped"])
-                self.assertEqual(feed(printer).armed[1], 0)
+                self.assertEqual(feed(printer).armed_slot, 0)
                 checks.assert_no_errors(self, printer)
 
     def test_a_slot_moves_after_its_feed_and_after_an_abort(self):
@@ -338,7 +329,7 @@ class BoxFeedTests(checks.FlowTestCase):
                 self.assertEqual(printer.status("print_stats")["state"], "cancelled")
                 settle(printer, 10.)
                 self.assertNotIn(WRAP, " ".join(printer.responses.errors))
-                self.assertIsNone(feed(printer).armed)
+                self.assertIsNone(feed(printer).armed_slot)
                 checks.assert_no_errors(self, printer)
 
     def test_a_tangled_spool_stops_the_feed_and_pauses_naming_the_slot(self):

@@ -1,0 +1,262 @@
+# Valve Oil: the QIDI Box's status as its clients read it, in place of QIDI's
+# compiled multi_color_controller.so
+#
+# This file may be distributed under the terms of the GNU GPLv3 license.
+#
+# vo_klippy.so makes the status from the saved variables, the filament library
+# and the Box's sensors, and gives only the values that changed
+# (rust/crates/vo-klippy/src/box_status.rs). It also checks the commands that
+# QIDI's module had and Valve Oil's other modules don't take, and says what
+# each comes to (box_command.rs). This module has what only Klipper's Python
+# can do. It reads the sensors from Klipper's objects, keeps the status as the
+# dicts Klipper's webhooks compare, and registers the commands and runs what
+# they come to.
+#
+# Nothing here ends a print. A status that can't be made stays as it was, and
+# a saved value that isn't what its name says counts as unset.
+import json, logging
+import vo_klippy
+
+# QIDI's own filament list, used while Valve Oil's library can't be read
+FILAMENT_LIST = ("/home/qidi/QIDI_Client/resource/filament_config/"
+                 "filament-0.4.json")
+TOOLHEAD_SENSOR = "filament_switch_sensor filament_switch_sensor"
+BOXES, SLOTS = 4, 16
+EXTERNAL_SLOT = 16
+COMMANDS = {
+    "UPDATE_FILAMENT_INFORMATION": "Save a slot's filament and color",
+    "SET_BOX_TEMP_CONTROL": "Set a QIDI Box's temperature",
+    "SET_ENABLE_RFID_READ": "Save auto_read_rfid",
+    "SET_ENABLE_INIT_READ_RFID": "Save auto_init_detect",
+    "SET_ENABLE_AUTO_RELOAD": "Save auto_reload_detect",
+    "BOX_TEMP_SET": "Heat the QIDI Boxes of a print's tools",
+    "DISABLE_BOX_HEATER": "Turn off the QIDI Boxes BOX_TEMP_SET heated",
+    "EXTRUSION_AND_FLUSH": "Flush the nozzle hot enough for the last filament"}
+# The status's names for what it has about each slot's filament
+FILAMENT_FIELDS = ("index", "filament_id", "filament_str", "filament_type",
+                   "vendor_str", "color_rgb_str", "min_temp", "max_temp",
+                   "box_max_temp")
+SPOOL_NAMES = [
+    [(field, "box%d_filament_info_%d_%s" % (slot // 4, slot % 4, field))
+     for field in FILAMENT_FIELDS] for slot in range(SLOTS)]
+# What the status holds before the first one is made, as QIDI's did
+EMPTY = {
+    "task": {}, "box": {}, "box_warning_info": [], "extra": {},
+    "filament_dry_extra": {"dry_state": 0, "end_time": 0},
+    "extruder_limit_state": False, "auto_init_detect": 0,
+    "auto_read_rfid": 0, "auto_reload_detect": 0, "enable_box": 0,
+    "load_retry_num": 0, "box_count": 0,
+    "operation": {"box_button_state": 0, "operate_state": 0,
+                  "active_slot": "slot16"}}
+
+# The filament library in QIDI's shape, {display name: entry}, or QIDI's own
+# list while the library can't be read.
+class Filaments:
+    def __init__(self, printer):
+        self.printer = printer
+        self.own = self.own_text = None
+    def _library(self):
+        library = self.printer.lookup_object("vo_filament_library", None)
+        if library is None or library.entries() is None:
+            return None
+        return library
+    def _read_own(self):
+        if self.own is None:
+            self.own, self.own_text = {}, "{}"
+            try:
+                with open(FILAMENT_LIST, encoding="utf-8") as f:
+                    text = f.read()
+                self.own, self.own_text = dict(json.loads(text)), text
+            except (OSError, ValueError, TypeError):
+                logging.exception("multi_color_controller: can't read %s",
+                                  FILAMENT_LIST)
+        return self.own
+    def list_name(self):
+        return ("QIDI's filament list" if self._library() is None
+                else "the filament library")
+    def entries(self):
+        library = self._library()
+        return self._read_own() if library is None else library.entries()
+    # The entries as JSON, for vo_klippy.so
+    def text(self):
+        library = self._library()
+        if library is not None:
+            return library.text()
+        self._read_own()
+        return self.own_text
+    def get_filament_info_by_id(self, filament_id):
+        filament_id = str(filament_id).strip()
+        library = self._library()
+        if library is not None:
+            return (library.by_id(filament_id) or {}).get("entry")
+        return next((entry for entry in self._read_own().values()
+                     if entry.get("filament_id") == filament_id), None)
+
+# One status in vo_klippy.so
+class NativeStatus:
+    def __init__(self):
+        loaded = vo_klippy.get_lib()
+        if loaded is None:
+            raise ValueError("Klipper's vo_klippy.so can't be used")
+        self.ffi, self.lib = ffi, lib = loaded
+        self.size = lib.vo_box_status_bytes()
+        # uint64_t for 8-byte alignment
+        self.state = ffi.new("uint64_t[]", (self.size + 7) // 8)
+        self.input = ffi.new("struct vo_box_status_in *")
+        self.out = ffi.new("uint8_t[]", 32768)
+        self.saved = self.library = self.index = None
+        self.start()
+    # Makes the next update give everything
+    def start(self):
+        if self.lib.vo_box_status_init(self.state, self.size) != 0:
+            raise ValueError("vo_box_status_init failed")
+    def set_saved(self, text):
+        self.saved = self.ffi.from_buffer("uint8_t[]", text)
+        self.input.saved, self.input.saved_len = self.saved, len(text)
+        self.input.version += 1
+    def set_library(self, text, count):
+        library = self.ffi.from_buffer("uint8_t[]", text)
+        index = self.ffi.new("struct vo_box_filament[]", max(count, 1))
+        found = self.lib.vo_box_library_read(library, len(text), index, count)
+        if not 0 <= found <= count:
+            raise ValueError("vo_box_library_read gave %d" % (found,))
+        self.library, self.index = library, index
+        self.input.library, self.input.library_len = library, len(text)
+        self.input.index, self.input.filaments = index, found
+        self.input.version += 1
+    # What changed since the last update, or None
+    def update(self):
+        while 1:
+            count = self.lib.vo_box_status_update(
+                self.state, self.input, self.out, len(self.out))
+            if count >= 0:
+                break
+            if count != -2 or len(self.out) > 1 << 20:
+                raise ValueError("vo_box_status_update gave %d" % (count,))
+            self.out = self.ffi.new("uint8_t[]", 2 * len(self.out))
+            self.start()
+        return json.loads(self.ffi.buffer(self.out, count)[:]) \
+            if count else None
+
+class MultiColorController:
+    def __init__(self, config):
+        self.printer = config.get_printer()
+        self.gcode = self.printer.lookup_object("gcode")
+        self.fila_json = Filaments(self.printer)
+        self.status = EMPTY
+        self.native = None
+        self.is_failing = False
+        # The status spools() was made from, and what it and boxes() gave
+        self.spools_of, self.slot_spools, self.slot_boxes = None, {}, []
+        # The saved variables and the library the library has
+        self.variables = self.entries = None
+        self.box_extras = self.save_variables = self.toolhead = None
+        self.boxes = []
+        # The Boxes a print's BOX_TEMP_SET heated, by number
+        self.heated = []
+        self.printer.register_event_handler("klippy:ready", self._ready)
+        for name, desc in COMMANDS.items():
+            # The Smart 5's config and older firmware's have one as a macro
+            if not config.has_section("gcode_macro %s" % (name,)):
+                self.gcode.register_command(name, self.cmd_checked, desc=desc)
+    def _ready(self):
+        lookup = self.printer.lookup_object
+        heaters = lookup("heaters").heaters
+        self.box_extras = lookup("box_extras", None)
+        self.save_variables = lookup("save_variables", None)
+        self.toolhead = getattr(lookup(TOOLHEAD_SENSOR, None),
+                                "runout_helper", None)
+        self.boxes = [(lookup("aht20_f heater_box%d" % (n + 1,), None),
+                       heaters.get("heater_box%d" % (n + 1,)),
+                       [lookup("box_stepper slot%d" % (slot,), None)
+                        for slot in range(4 * n, 4 * n + 4)])
+                      for n in range(BOXES)]
+        try:
+            self.native = NativeStatus()
+        except Exception as e:
+            logging.exception("multi_color_controller: no status")
+            self.gcode.respond_info("The QIDI Box's status can't be shown: %s"
+                                    % (e,))
+    def _variables(self):
+        return getattr(self.save_variables, "allVariables", None) or {}
+    def get_status(self, eventtime=None):
+        if self.native is None:
+            return self.status
+        try:
+            self._update()
+            self.is_failing = False
+        except Exception:
+            # Every value again once it works
+            self.variables = self.entries = None
+            if not self.is_failing:
+                self.is_failing = True
+                logging.exception("multi_color_controller: status not updated")
+        return self.status
+    # Each slot's filament as the status has it, by slot number, 16 the
+    # external spool. Valve Oil's modules only read it.
+    def spools(self, eventtime=None):
+        status = self.get_status(eventtime)
+        if status is not self.spools_of:
+            box = status["box"]
+            spools = {slot: {field: box.get(name) for field, name in names}
+                      for slot, names in enumerate(SPOOL_NAMES)}
+            spools[EXTERNAL_SLOT] = status["extra"].get("filament_info", {})
+            self.spools_of, self.slot_spools = status, spools
+            self.slot_boxes = [
+                {"filament_info": [spools[slot] for slot in
+                                   range(4 * box, 4 * box + 4)]}
+                for box in range(BOXES)]
+        return self.slot_spools
+    # The same as box_extras has it, a list of Boxes
+    def spools_by_box(self, eventtime=None):
+        self.spools(eventtime)
+        return self.slot_boxes
+    def _update(self):
+        native, into = self.native, self.native.input
+        variables, entries = self._variables(), self.fila_json.entries()
+        if self.entries is None:
+            native.start()
+        if variables is not self.variables:
+            native.set_saved(json.dumps(variables, default=str).encode())
+        if entries is not self.entries:
+            native.set_library(self.fila_json.text().encode(), len(entries))
+        into.has_box = self.box_extras is not None
+        into.hub = getattr(self.box_extras, "b_endstop_state", 0)
+        into.toolhead = bool(getattr(self.toolhead, "filament_present", False))
+        for box, (sensor, heater, steppers) in zip(into.boxes, self.boxes):
+            box.temperature = round(getattr(sensor, "temp", 0.) * 100.)
+            box.target = round(getattr(heater, "target_temp", 0.) * 100.)
+            box.humidity = int(getattr(sensor, "humidity", 0))
+            box.inserted = [not getattr(stepper, "r_endstop_state", 1)
+                            for stepper in steppers]
+        changed = native.update()
+        if changed is not None:
+            # New dicts, since Klipper compares this status with the last
+            box = dict(self.status["box"], **changed.pop("box", {}))
+            self.status = dict(self.status, box=box, **changed)
+        self.variables, self.entries = variables, entries
+    def cmd_checked(self, gcmd):
+        if self.native is None:
+            gcmd.respond_info("%s does nothing without Klipper's vo_klippy.so"
+                              % (gcmd.get_command(),))
+            return
+        library, spools = self.fila_json, self.spools()
+        # What the filament of each slot that has some stands
+        stands = {"slot%d" % (slot,): spools[slot]["box_max_temp"]
+                  for slot, stepper in enumerate(
+                      stepper for _, _, slots in self.boxes for stepper in slots)
+                  if stepper is not None and not stepper.r_endstop_state}
+        answer = vo_klippy.box_command(
+            gcmd, dict(self._variables(), heated=self.heated,
+                       max_temps=stands),
+            library.text(), library.list_name())
+        if "fail" in answer:
+            raise gcmd.error(answer["fail"])
+        if "say" in answer:
+            gcmd.respond_info(answer["say"])
+        self.heated = answer.get("heated", self.heated)
+        for line in answer.get("run", ()):
+            self.gcode.run_script_from_command(line)
+
+def load_config(config):
+    return MultiColorController(config)

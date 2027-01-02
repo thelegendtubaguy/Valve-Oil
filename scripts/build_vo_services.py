@@ -15,14 +15,17 @@ The same container builds `rust/crates/vo-klippy` as `vo_klippy.so`, which the i
 tree beside c_helper.so (installer/runtime/klipper_tree.py) and Klipper's Python, a glibc program, loads with cffi. It
 builds in a target directory of its own with `-C target-feature=-crt-static`, since a musl target makes no shared
 library while linking statically, and that flag reaches no other build. The crate uses no C library of its own, so the
-library needs none. The build fails unless it names no shared library it needs, exports only `vo_bulk_`,
-`vo_sweep_` and `vo_aht20_` functions, and leaves to the process that loads it only the symbols in LIBRARY_UNDEFINED, which glibc
-provides or which are weak and may stay unset.
+library needs none. The build fails unless it names no shared library it needs, exports only the functions
+LIBRARY_EXPORT_PREFIXES names, and leaves to the process that loads it only the symbols in LIBRARY_UNDEFINED, which
+glibc provides or which are weak and may stay unset.
 
 Docker runs the arm64 image natively on an Apple silicon Mac or an arm64 Linux runner, and through emulation
 elsewhere. Crate downloads are kept in ~/.cache/valve-oil/cargo (`VO_CACHE_DIR` moves it), and the last KEEP builds in
 ~/.cache/valve-oil/vo-services-builds/, each in a folder named by `source_key()`, a hash of what it was built from.
 CI builds each source once and passes the folder between its jobs (.github/workflows/check-changed.yml).
+
+`library()` and `--library` build `vo_klippy.so` alone, in seconds, for the tests that run Klipper on the printers' Python
+(scripts/printer_python.py). Those builds are in ~/.cache/valve-oil/vo-klippy-builds/, each named by `library_key()`.
 """
 from __future__ import annotations
 
@@ -49,12 +52,14 @@ LIBRARY = "vo_klippy.so"
 KEEP = 10
 LIBRARY_PACKAGE = "vo-klippy"
 # The library's functions Klipper calls through cffi, and the only symbols it may export.
-LIBRARY_EXPORT_PREFIXES = ("vo_bulk_", "vo_sweep_", "vo_aht20_")
+LIBRARY_EXPORT_PREFIXES = ("vo_bulk_", "vo_sweep_", "vo_aht20_", "vo_mbus_", "vo_mup_", "vo_cld_", "vo_cuc_", "vo_lc_",
+                           "vo_zh_", "vo_tag_", "vo_box_", "vo_exact_")
 # What the library may leave to the process that loads it: the memory functions LLVM calls for copies, fills and
-# comparisons, and getauxval, which compiler-builtins' atomics read the CPU's features with, all of them glibc's in
-# Klipper's Python; and the weak hooks in gcc's crtbeginS.o, which stay unset where nothing provides them.
+# comparisons, strlen, which core reads a C string's length with, and getauxval, which compiler-builtins' atomics read
+# the CPU's features with, all of them glibc's in Klipper's Python; and the weak hooks in gcc's crtbeginS.o, which stay
+# unset where nothing provides them.
 LIBRARY_UNDEFINED = frozenset({
-    "memcpy", "memmove", "memset", "memcmp", "bcmp", "getauxval",
+    "memcpy", "memmove", "memset", "memcmp", "bcmp", "strlen", "getauxval",
     "__cxa_finalize", "_ITM_registerTMCloneTable", "_ITM_deregisterTMCloneTable",
     "__register_frame_info", "__deregister_frame_info",
 })
@@ -78,11 +83,11 @@ DOCKERFILE = f"""FROM {BUILD_IMAGE}
 RUN apk add --no-cache {' '.join(BUILD_PACKAGES)}
 """
 
-BUILD_SCRIPT = r"""
-set -eu
-cd /repo/rust
+PROGRAM_SCRIPT = r"""
 cargo build --release --locked --target "$TARGET" -p "$PACKAGE"
 cp "$CARGO_TARGET_DIR/$TARGET/release/$PACKAGE" "/out/$PACKAGE"
+"""
+LIBRARY_SCRIPT = r"""
 # The Klipper library: dynamically linked, in a target directory of its own, so its flags reach nothing above.
 # RUSTFLAGS takes the place of the target's flags for this build only.
 CARGO_TARGET_DIR=/tmp/library-target RUSTFLAGS="$LIBRARY_RUSTFLAGS" \
@@ -96,10 +101,18 @@ readelf --dyn-syms -W /out/vo_klippy.so > /out/vo_klippy.dyn-syms
 def source_key(repo: Path = REPO_ROOT) -> str:
     """A hash of every file the build reads: rust/'s files and VO UI's messages git doesn't ignore, the others from
     outside rust/, and this script, which names the image and how it builds."""
-    listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "rust",
-                             "ui/src/i18n/locales"],
+    return hash_of(repo, ("rust", "ui/src/i18n/locales"), OUTSIDE_SOURCES)
+
+
+def library_key(repo: Path = REPO_ROOT) -> str:
+    """A hash of every file the library's build reads. The crate has no dependencies, so the rest of rust/ doesn't count."""
+    return hash_of(repo, ("rust/crates/vo-klippy", "rust/Cargo.toml", "rust/rust-toolchain.toml"))
+
+
+def hash_of(repo: Path, folders: tuple[str, ...], files: tuple[str, ...] = ()) -> str:
+    listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *folders],
                             cwd=repo, check=True, capture_output=True).stdout.decode().split("\0")
-    names = sorted({*filter(None, listed), *OUTSIDE_SOURCES, str(Path(__file__).resolve().relative_to(repo))})
+    names = sorted({*filter(None, listed), *files, str(Path(__file__).resolve().relative_to(repo))})
     digest = hashlib.sha256()
     for name in names:
         path = repo / name
@@ -157,8 +170,8 @@ def library_problems(dynamic: str, symbols: str) -> list[str]:
     return problems
 
 
-def build(output_dir: Path, repo: Path = REPO_ROOT) -> None:
-    """Build the program and the Klipper library into output_dir."""
+def build(output_dir: Path, repo: Path = REPO_ROOT, script: str = PROGRAM_SCRIPT + LIBRARY_SCRIPT) -> None:
+    """Build the Klipper library into output_dir, and the program with it unless SCRIPT leaves it out."""
     if shutil.which("docker") is None:
         raise SystemExit("Building vo-services needs Docker (https://docs.docker.com/get-docker/).")
     if pinned_toolchain() != TOOLCHAIN:
@@ -199,7 +212,7 @@ def build(output_dir: Path, repo: Path = REPO_ROOT) -> None:
             "-e", "SOURCE_DATE_EPOCH=1764979200",
             "-e", "CARGO_INCREMENTAL=0",
             "-e", "CARGO_TERM_COLOR=never",
-            image, "sh", "-c", BUILD_SCRIPT,
+            image, "sh", "-c", "set -eu\ncd /repo/rust\n" + script,
         ],
         check=True,
     )
@@ -212,15 +225,26 @@ def build(output_dir: Path, repo: Path = REPO_ROOT) -> None:
 
 def builds(rebuild: bool = False) -> Path:
     """The folder with this source's PROGRAM and LIBRARY, built now when this machine doesn't have them."""
-    kept = cache_dir("vo-services-builds")
-    folder = kept / source_key()
-    if rebuild or not all((folder / name).is_file() for name in (PROGRAM, LIBRARY)):
-        print("Building vo-services and vo_klippy.so, which takes a few minutes", file=sys.stderr, flush=True)
+    return built("vo-services-builds", source_key(), (PROGRAM, LIBRARY), rebuild, PROGRAM_SCRIPT + LIBRARY_SCRIPT,
+                 "Building vo-services and vo_klippy.so, which takes a few minutes")
+
+
+def library(rebuild: bool = False) -> Path:
+    """This source's LIBRARY, built now when this machine doesn't have it."""
+    return built("vo-klippy-builds", library_key(), (LIBRARY,), rebuild, LIBRARY_SCRIPT, "Building vo_klippy.so") / LIBRARY
+
+
+def built(cache: str, key: str, names: tuple[str, ...], rebuild: bool, script: str, message: str) -> Path:
+    """The folder KEY of a cache with the builds NAMES in it, made by SCRIPT when one is missing."""
+    kept = cache_dir(cache)
+    folder = kept / key
+    if rebuild or not all((folder / name).is_file() for name in names):
+        print(message, file=sys.stderr, flush=True)
         folder.mkdir(parents=True, exist_ok=True)
         # On the same disk as the folder, so each file is renamed into place whole.
         with tempfile.TemporaryDirectory(prefix=".building-", dir=kept) as temporary:
-            build(Path(temporary))
-            for name in (PROGRAM, LIBRARY):
+            build(Path(temporary), script=script)
+            for name in names:
                 os.replace(Path(temporary) / name, folder / name)
     os.utime(folder)
     forget_old(kept)
@@ -239,12 +263,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output-dir", type=Path, help="also copy the builds here")
     parser.add_argument("--rebuild", action="store_true", help="build even when this source was built here before")
     parser.add_argument("--key", action="store_true", help="print the name of this source's folder and build nothing")
+    parser.add_argument("--library", action="store_true", help="build, or name with --key, vo_klippy.so alone")
     args = parser.parse_args(argv)
     if args.key:
-        print(source_key())
+        print(library_key() if args.library else source_key())
         return 0
-    folder = builds(args.rebuild)
-    for name in (PROGRAM, LIBRARY):
+    folder = library(args.rebuild).parent if args.library else builds(args.rebuild)
+    for name in (LIBRARY,) if args.library else (PROGRAM, LIBRARY):
         path = folder / name
         print(f"{path} {sha256(path)} ({path.stat().st_size} bytes)")
         if args.output_dir:

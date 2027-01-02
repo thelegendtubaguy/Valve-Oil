@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from . import messages, progress, touchscreen
 from .auto_update import auto_update_enrolled
 from .board_images import managed_boards
-from .errors import OperationCancelled
+from .errors import InstallerError, OperationCancelled
 from .fs_atomic import atomic_delete, atomic_write_text
 from .interaction import prompt_yes
 
@@ -191,6 +191,39 @@ def confirm_without_boxes(admission, *, reporter, input_stream) -> bool:
     return prompt_yes(reporter=reporter, input_stream=input_stream,
                       question=messages.WITHOUT_BOXES_PROMPT.format(boxes=_listed(unsupported_boxes(admission))),
                       instruction=messages.WITHOUT_BOXES_PROMPT_INSTRUCTION)
+
+
+def without_rs485_box_text() -> tuple[str, list[str]]:
+    """What a new install asks on a printer with QIDI's RS-485 Box: a heading, and what it means."""
+    return ("The RS-485 Box isn't supported",
+            ["Valve Oil can't use a QIDI Box that connects through an RS-485 adapter. The printer prints from the "
+             "external spool, or from a USB Box if you have one.",
+             "If filament from the RS-485 Box is in the toolhead, unload it before you install."])
+
+
+def confirm_without_rs485_box(*, reporter, input_stream) -> bool:
+    """Ask in the terminal whether to install without the RS-485 Box."""
+    _, text = without_rs485_box_text()
+    for paragraph in text:
+        reporter.line(paragraph)
+    return prompt_yes(reporter=reporter, input_stream=input_stream,
+                      question=messages.WITHOUT_BOXES_PROMPT.format(boxes="the RS-485 Box"),
+                      instruction=messages.WITHOUT_BOXES_PROMPT_INSTRUCTION)
+
+
+def refuse_rs485_box_on_new_install(paths, manifest, *, reporter, confirm, urlopen=urllib.request.urlopen) -> None:
+    """Before a new install reads a board or changes anything: on a printer with an RS-485 Box, `confirm()` asks
+    whether to install without it. Without `confirm`, the install can't ask, and stops. An update goes ahead, and the
+    printer warning says the Box isn't used."""
+    from .board_firmware import existing_installation
+    from .box_enablement import rs485_box_connected
+
+    if existing_installation(paths, manifest) or not rs485_box_connected(paths, urlopen=urlopen):
+        return
+    installs = confirm is not None and confirm()
+    reporter.debug(event="install.without_rs485_box", installs=installs)
+    if not installs:
+        raise InstallerError(messages.RS485_BOX_NOT_INSTALLED)
 
 
 def _box_state(paths, *, urlopen) -> tuple[int | None, bool | None]:

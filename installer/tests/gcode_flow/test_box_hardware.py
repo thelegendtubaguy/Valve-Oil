@@ -3,6 +3,7 @@ own motion queue to each of the Box's sensors and missing one, the Box MCU's fee
 switch, the load cell, and filament pushed into and pulled out of an inlet. The Q2C runs the Q2's profile."""
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 
 from installer.tests.gcode_flow import box_hardware, checks, hardware
@@ -14,8 +15,9 @@ from installer.tests.klipper_fakes import FEED_TIME
 PRINTERS = (*FIRMWARE, "q2")
 # QIDI's run to the hub: 85 mm/s at 50 mm/s^2 (hardware-and-protocols.md, the Plus 5's traced load).
 SPEED, ACCEL = 85., 50.
-# How far that goes in the 20 ms QIDI's timer takes, at most, to copy a sensor's change to its endstop's pin, mm.
+# How far that goes in the 20 ms Klipper takes, at most, to copy a sensor's change to its endstop's pin, mm.
 RELAY = SPEED * .02 + box_hardware.STEP_DIST
+COPIED = {"b_endstop": "hub", "e_endstop": "toolhead"}
 
 
 def klipper_homing():
@@ -132,19 +134,17 @@ class Homer:
     def home(self, toolhead, endstop, distance, triggered=False, relayed=True):
         # Every Box sensor reads 0 with filament: toward filament ends untriggered, back until clear triggered.
         self.toolhead, self.endstop, self.distance, self.triggered = toolhead, endstop, distance, triggered
-        self.result = self.error = None
-        reactor, extras = self.printer.reactor, self.printer.vendor.box_extras
-        relay = {"b_endstop": extras.b_endstop_timer, "e_endstop": extras.e_endstop_timer}.get(endstop.name) \
-            if relayed else None
-        if relay is not None:
-            reactor.update_timer(relay, reactor.NOW)
-            reactor.advance(reactor.monotonic() + 1.)
+        self.result = self.error = self.started = None
+        self.copied = COPIED.get(endstop.name) if relayed else None
         self.printer.command("TEST_HOME")
-        if relay is not None:
-            reactor.update_timer(relay, reactor.NEVER)
         return self.result
 
     def cmd_TEST_HOME(self, gcmd):
+        with self.printer.lookup_object("box_extras").relayed(self.copied) if self.copied else contextlib.nullcontext():
+            self.started = self.printer.reactor.monotonic()
+            self.move()
+
+    def move(self):
         hmove = self.module.HomingMove(self.printer, [(self.endstop, self.endstop.name)], self.toolhead)
         start = self.toolhead.get_position()[0]
         try:
@@ -173,14 +173,13 @@ class HomingTests(checks.FlowTestCase):
         toolhead = SlotToolhead(printer, "slot0")
         stepper = toolhead.stepper
 
-        # To the hub: the motor stops on the trigger, once QIDI's timer has copied the sensor to the endstop's pin.
-        start = reactor.monotonic()
+        # To the hub: the motor stops on the trigger, once Klipper has copied the sensor to the endstop's pin.
         moved = homer.home(toolhead, box.hub, 3000.)
         self.assertIsNone(homer.error)
         self.assertAlmostEqual(moved, path.hub - 100., delta=RELAY)
         self.assertAlmostEqual(box.filaments["slot0"].tip, path.hub, delta=RELAY)
         trigger = box.hub.homes[-1][2]
-        self.assertAlmostEqual(trigger - start - 1., reach_time(path.hub - 100., SPEED, ACCEL), delta=.05)
+        self.assertAlmostEqual(trigger - homer.started, reach_time(path.hub - 100., SPEED, ACCEL), delta=.05)
         self.assertLess(reactor.monotonic() - trigger, .05)
         self.assertEqual(box.hub.query_endstop(reactor.monotonic()), 0)
         self.assertEqual(printer.vendor.hub_slot, "slot0")
@@ -283,7 +282,7 @@ class FilamentTests(checks.FlowTestCase):
                 readings = []
 
                 def sample(eventtime):
-                    readings.append((box.filaments["slot0"].tip - path.toolhead, box.load_cell.read_mv(eventtime)))
+                    readings.append((box.filaments["slot0"].tip - path.toolhead, box.load_cell.reading(eventtime)))
                     return eventtime + .5 if eventtime < start + 12. else printer.reactor.NEVER
                 start = printer.reactor.monotonic()
                 printer.reactor.register_timer(sample, start + .25)
@@ -295,11 +294,11 @@ class FilamentTests(checks.FlowTestCase):
                 self.assertTrue(all(mv == baseline + box.load_cell.response_mv
                                     for pushed, mv in readings if 40. <= pushed < 59.))
                 # Not while nothing extrudes.
-                self.assertEqual(box.load_cell.read_mv(), baseline)
+                self.assertEqual(box.load_cell.reading(), baseline)
                 box.load_cell.respond_after = None
                 printer.command("G1 E10 F300")
-                self.assertEqual(box.load_cell.read_mv(), baseline)
-                self.assertIs(printer.lookup_object("probe_air").load_cell, box.load_cell)
+                self.assertEqual(box.load_cell.reading(), baseline)
+                self.assertIs(printer.lookup_object("probe_air").mcu_probe, box.load_cell)
 
     def test_the_extruder_pulls_a_geared_slot_back_and_caught_filament_stays(self):
         printer = build("smart5")
@@ -492,7 +491,7 @@ class FeedTests(checks.FlowTestCase):
         stepper = box.steppers["slot5"]
         mcu = stepper.get_mcu()
         self.assertEqual(mcu.get_name(), "mcu_box2")
-        oid = autofeed._dev_by_mcu[mcu]["oid"]
+        oid = autofeed.devices[1].oid
         answers = []
         for name in ("MCB_STATE", "MCB_DONE", "MCB_ABORT"):
             mcu.register_response(answers.append, name, oid)
@@ -544,7 +543,7 @@ class FeedTests(checks.FlowTestCase):
         autofeed = printer.lookup_object("box_autofeed")
         stepper = box.steppers["slot0"]
         mcu = stepper.get_mcu()
-        oid = autofeed._dev_by_mcu[mcu]["oid"]
+        oid = autofeed.devices[0].oid
         answers = []
         mcu.register_response(answers.append, "MCB_ABORT", oid)
         mcu.lookup_command("mcb_config_stepper oid=%c stepper_oid=%c").send([oid, stepper.get_oid()])
@@ -564,7 +563,7 @@ class FeedTests(checks.FlowTestCase):
         box, reactor = printer.vendor.hardware, printer.reactor
         stepper = box.steppers["slot0"]
         mcu = stepper.get_mcu()
-        oid = printer.lookup_object("box_autofeed")._dev_by_mcu[mcu]["oid"]
+        oid = printer.lookup_object("box_autofeed").devices[0].oid
         line = printer.lookup_object("stepper_enable").lookup_enable("slot0")
         config = mcu.lookup_command("mcb_config_stepper oid=%c stepper_oid=%c")
         limit = mcu.lookup_command("set_limit_a oid=%c state=%c")

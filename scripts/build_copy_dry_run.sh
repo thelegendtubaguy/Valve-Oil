@@ -122,12 +122,14 @@ for tool in python3 ssh scp; do
   command -v "$tool" >/dev/null 2>&1 || die "Missing required tool: $tool"
 done
 
-SSH_CMD=(ssh)
-SCP_CMD=(scp)
+# Ends a connection that has gone silent, which otherwise waits for INSTALL_TIMEOUT.
+KEEPALIVE=(-o ServerAliveInterval=15 -o ServerAliveCountMax=4)
+SSH_CMD=(ssh "${KEEPALIVE[@]}")
+SCP_CMD=(scp "${KEEPALIVE[@]}")
 if [ -n "$PRINTER_PASSWORD" ]; then
   command -v sshpass >/dev/null 2>&1 || die "sshpass is required when --password or PRINTER_PASSWORD is set."
-  SSH_CMD=(sshpass -p "$PRINTER_PASSWORD" ssh -o PreferredAuthentications=password,keyboard-interactive -o PubkeyAuthentication=no)
-  SCP_CMD=(sshpass -p "$PRINTER_PASSWORD" scp -o PreferredAuthentications=password,keyboard-interactive -o PubkeyAuthentication=no)
+  SSH_CMD=(sshpass -p "$PRINTER_PASSWORD" ssh "${KEEPALIVE[@]}" -o PreferredAuthentications=password,keyboard-interactive -o PubkeyAuthentication=no)
+  SCP_CMD=(sshpass -p "$PRINTER_PASSWORD" scp "${KEEPALIVE[@]}" -o PreferredAuthentications=password,keyboard-interactive -o PubkeyAuthentication=no)
 fi
 
 cd "$REPO_ROOT"

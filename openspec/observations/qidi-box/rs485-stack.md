@@ -21,10 +21,19 @@ Evidence qualifiers are defined in `openspec/observations/README.md`. Sources: t
 ## Frame format
 
 - **Harness-recovered:** a frame is `AA 55`, the device address, the command id, the payload length, the payload, and a CRC-16/ARC (polynomial `0xA001` reflected, initial value 0) of everything before it, big-endian. `box_protocol.CMD` maps command names to ids and `REV_SLAVE_CMD` maps them back. Device types are `multicolor` 1, `buffer` 2, and `rack` 3. Addresses `1`–`127` are leased to Boxes, `128` is the rack, and `129` the buffer.
-- **Harness-recovered:** discovery broadcasts `GET_UUID` (command 1) to address 0 with a 4-byte payload that changes between broadcasts. A device answers `UUID_ACK` (command 2) whose payload starts with its 12-byte chip id. The host then saves that id as `box0_mcu_id` through `box3_mcu_id` (`MAX_PERSIST_BOX_SLOTS` 4) and keeps address leases in `box485_leases` (24 h default lease).
-- **Static-recovered:** on `01.01.07.02`, `box485_multicolor.so` has `_set_persisted_slot_mcu_id` and `BOX_CLEAR_MCU_IDS`; the USB Box module `box_device.so` has no symbol that saves a Box id.
+- **Harness-recovered:** discovery broadcasts `GET_UUID` (command 1) to address 0 with a 4-byte payload that changes between broadcasts. A device answers `UUID_ACK` (command 2) with its 12-byte chip id and its type, and the host offers it an address with `SET_DEVICE_ADDR` (3), which the device confirms with `DEVICE_ADDR_ACK` (4). The Max 4, Plus 5, and Q2 builds send `SET_RFID_ENABLE` (45) with 0 to address 0 before the first broadcast, and the Smart 5's finds the same device without it. `installer/tests/gcode_flow/test_rs485_box.py` runs this against a simulated Box.
+- **Harness-recovered:** the host saves a chip id as `box0_mcu_id` through `box3_mcu_id` (`MAX_PERSIST_BOX_SLOTS` 4) as soon as the device answers discovery. Without a device, starting up, `BOX_SAVE`, and an adapter nothing answers on save no id. Address leases go to `box485_leases` (24 h default lease). `BOX_CLEAR_MCU_IDS` saves `0` for all four, with or without a device.
 - **Runtime-confirmed:** a test Max 4 on `01.01.07.02` with two USB Boxes and no RS-485 hardware had none of these variables (2026-12-03).
-- **Unresolved, user report (issue #479):** an operator Max 4 on `01.01.07.02` with one USB Box, treated as never having had RS-485 hardware, had `box0_mcu_id` through `box3_mcu_id` saved. How they were written is unknown, so saved ids are no evidence of RS-485 hardware.
+- **Unresolved, user report (issue #479):** an operator Max 4 on `01.01.07.02` with one USB Box had `box0_mcu_id` through `box3_mcu_id` saved. Their values weren't recorded. All four at once fits `BOX_CLEAR_MCU_IDS`, so a value that isn't a chip id is no evidence of RS-485 hardware.
+- **Harness-recovered:** `box_device.BoxDevice` pauses a print with `pause_resume.send_pause_command` and a `PAUSE` script when its Box goes away (`QDE_004_058`, `Detected BOX offline`), whether or not the print uses the Box. It does the same for a Box's error and tangle reports.
+
+## What the other modules use
+
+Harness-recovered on the Max 4, Plus 5, Smart 5, and Q2 builds (2026-12-31), by leaving out `[box2base]` and `[box485]` and by blocking each import. In the string tables of every firmware `installer/package.yaml` lists, only these six and `multi_color_controller` name one of the six or `toolhead`'s `feed_move` and `unload_move` (**static-recovered**). The Q2C's six modules and `multi_color_controller.so` are the Q2's files (`installer/package.yaml`).
+
+- `multi_color_controller`, `box_extras`, `box_stepper`, `box_autofeed`, and `box_rfid` import none of the six modules. `box485_multicolor` imports `box_device`, `box_protocol`, `box485_rack`, and `box485_buffer`, and `box_device` imports `box_protocol`. `box2base` imports none of them and looks up `box485`.
+- With a USB Box, `multi_color_controller` uses its first adapter (`box_v1`) and never looks up `box2base` or `box485`. Its status and every other command answer the same without them.
+- Without one it uses its second (`box_v2`). It looks up `box2base` for its status, which gives `loaded_slot` and the `box0_…` to `box3_…` fields, all empty with no Box. Without `box2base` these fields are missing and `loaded_slot` is null. Its `SET_ENABLE_RFID_READ` looks up `box485`, and without it Klipper shuts down.
 
 ## Misconfigured port
 
