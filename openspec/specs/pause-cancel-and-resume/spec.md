@@ -211,7 +211,7 @@ When parts were cancelled before a power loss, optimized configuration SHALL, af
 - **THEN** the toolhead lifts and goes to the chute before the rest of the filament change, which moves the toolhead and extruder, and the cancelled part's lines after `TOOL_CHANGE_END` are dropped
 
 ### Requirement: Power-loss resume starts from where the toolhead is
-When the resume record holds the toolhead's position, the vendor power-loss resume SHALL take the toolhead to be there, SHALL NOT move it toward the print before X and Y are homed, and SHALL then put it at the print's height as the vendor resume does. When the record says where in the file the nozzle was and is past the start G-code, the resume SHALL go on from exactly there, with the rest of the line it was in, and not from the vendor's 4 KiB before the record. A record without the position, or a vendor resume that differs from the version this was written for, SHALL resume unchanged.
+When the resume record holds the toolhead's position, the vendor power-loss resume SHALL take the toolhead to be there, SHALL NOT move it toward the print before X and Y are homed, and SHALL then put it at the print's height as the vendor resume does. A record without the position, or a vendor resume that differs from the version this was written for, SHALL resume unchanged.
 
 #### Scenario: Resumed after a pause
 - **WHEN** a print paused, its pause raised Z, and the print is resumed after a power cut or a Klipper stop
@@ -220,6 +220,9 @@ When the resume record holds the toolhead's position, the vendor power-loss resu
 #### Scenario: Resumed after a stop while printing
 - **WHEN** the print stopped while printing with a Z offset applied
 - **THEN** the first move after the resume is at the height the print stopped at, with the vendor's restored offset
+
+### Requirement: Power-loss resume goes on from where the nozzle was
+When the resume record says where in the file the nozzle was and is past the start G-code, the resume SHALL go on from exactly there, and not from the vendor's 4 KiB before the record.
 
 #### Scenario: Resumed inside a long line
 - **WHEN** the power went off partway through a line or an arc
