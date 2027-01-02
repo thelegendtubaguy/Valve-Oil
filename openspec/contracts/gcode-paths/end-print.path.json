@@ -339,14 +339,20 @@
         "start": "{% set th = printer.toolhead %}"
       },
       "must_include_order": [
-        "th.axis_maximum.z - th.position.z]|min",
+        "z_max - z]|min",
         "SAVE_GCODE_STATE NAME=vo_cancel_park_state",
-        "{% if 'z' in th.homed_axes and drop > 0 %}",
+        "{% if 'z' in th.homed_axes and clear > 0 %}",
         "G91",
-        "G1 Z{drop}",
+        "G1 Z{clear}",
         "{% endif %}",
         "{% if 'x' in th.homed_axes and 'y' in th.homed_axes %}",
         "_VO_CHUTE_APPROACH",
+        "{% endif %}",
+        "{% if 'z' in th.homed_axes and rest > 0 %}",
+        "G91",
+        "G1 Z{rest}",
+        "{% endif %}",
+        "{% if 'x' in th.homed_axes and 'y' in th.homed_axes %}",
         "_VO_PARK_CLEAR_OF_CHUTE",
         "{% endif %}",
         "RESTORE_GCODE_STATE NAME=vo_cancel_park_state"

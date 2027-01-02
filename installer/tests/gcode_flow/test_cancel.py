@@ -12,8 +12,10 @@ from installer.tests.gcode_flow.test_power_loss_resume import WALL_LINES, saved_
 
 PRINT_TEMPERATURE = 250.
 FAN_OFF_BELOW = 170.
-# How far a cancel drops the bed, mm, unless Z's travel ends sooner.
-BED_DROP = 20.
+# How far a cancel drops the bed before the toolhead leaves the print, mm, unless Z's travel ends sooner.
+CLEAR_DROP = 20.
+# Where a cancel of a low print leaves the bed, within 5 mm of where the slicer packs' end G-code leaves a finished one.
+LOWERED = {"max4": 181., "plus5": 165., "smart5": 101., "q2": 142.5}
 # How far a print error drops the bed, mm, unless Z's travel ends sooner.
 ERROR_DROP = 50.
 PRINT = "\n".join(["G1 X100 Y100 E1 F3000", "G1 X120 Y100 E1 F3000", "_TEST_STOP", "G1 X140 Y100 E1 F3000"])
@@ -22,6 +24,7 @@ PRINT = "\n".join(["G1 X100 Y100 E1 F3000", "G1 X120 Y100 E1 F3000", "_TEST_STOP
 class CancelTests(checks.FlowTestCase):
     error_printers = FIRMWARE
     box_unload_printers = FIRMWARE
+    height_printers = FIRMWARE
 
     def printer(self, printer_id):
         # QIDI's _HOME_STATE flag (Plus 5 and Smart 5), which only QIDI's Z homing sets, stays 0 as after a power-loss
@@ -51,25 +54,34 @@ class CancelTests(checks.FlowTestCase):
         printer.start_print(PRINT, nozzle=PRINT_TEMPERATURE, at=(150., 150., z))
         return stopped
 
-    def assert_parked(self, printer, stopped, *, drop, chute):
-        """The cancel's moves: the bed `drop` mm lower first, then, if `chute`, the toolhead into the waste chute at
-        that height, and on the Smart 5 straight forward out of it, within each printer's rear limits; never a home,
-        and no filament out of the nozzle."""
+    def assert_parked(self, printer, stopped, *, bed_to, chute):
+        """The cancel's moves: the bed 20 mm lower first, then, if `chute`, the toolhead into the waste chute at that
+        height, the bed down to Z `bed_to`, and on the Smart 5 the toolhead straight forward out of the chute, within
+        each printer's rear limits; never a home, and no filament out of the nozzle. The bed stays with `bed_to`
+        None."""
         moves = printer.toolhead.moves[stopped["moves"]:]
         commands = [command.name.upper() for command in printer.trace[stopped["trace"]:]]
         self.assertEqual([name for name in commands if name.startswith("G28")], [])
         self.assertEqual([move.extrude for move in moves if move.extrude], [])
         x, y, z = stopped["at"]
-        if drop:
+        drops = [move for move in moves if move.start[2] != move.end[2]]
+        travels = [move for move in moves if move not in drops]
+        self.assertTrue(all(move.start[:2] == move.end[:2] for move in drops))
+        if bed_to in (None, z):
+            self.assertEqual(drops, [])
+        else:
+            clear = min(z + CLEAR_DROP, bed_to)
             self.assertEqual(moves[0].start[:3], (x, y, z))
-            self.assertEqual(moves[0].end[:3], (x, y, z + drop))
-            moves = moves[1:]
-        self.assertTrue(all(move.end[2] == z + drop for move in moves))
+            self.assertEqual(moves[0].end[:2], (x, y))
+            self.assertAlmostEqual(moves[0].end[2], clear, places=2)
+            self.assertEqual(len(drops), 1 if clear == bed_to else 2)
+            self.assertAlmostEqual(drops[-1].end[2], bed_to, places=2)
+            if chute and len(drops) == 2:
+                self.assertTrue(checks.at_chute(printer, drops[1].start[:2]), drops[1].start)
         if chute:
-            self.assertTrue(all(move.xy_moved for move in moves))
             self.assertTrue(checks.at_park(printer, moves[-1].end[:2]), moves[-1].end)
         else:
-            self.assertEqual(moves, [])
+            self.assertEqual(travels, [])
         checks.assert_rear_moves_around_the_chute(self, printer)
 
     def assert_cools_with_the_fan_until(self, printer):
@@ -86,7 +98,7 @@ class CancelTests(checks.FlowTestCase):
     def test_stop_turns_the_nozzle_off_and_the_part_fan_on_before_it_parks(self):
         """A stopped print left the nozzle heating at the print's temperature over the print through QIDI's slow lift
         to Z200 (8 mm/s), and turned it off only in PRINT_END, after parking (operator report, 2026-11-24). The nozzle
-        has to go off, with the part fan at full to cool it, before the bed drops 20 mm and the toolhead goes to the
+        has to go off, with the part fan at full to cool it, before the bed drops and the toolhead goes to the
         waste chute, and the fan has to stay on until the nozzle is below 170°C, through PRINT_END's M107."""
         for printer_id in FIRMWARE:
             with self.subTest(printer=printer_id):
@@ -94,7 +106,7 @@ class CancelTests(checks.FlowTestCase):
                 stopped = self.stop_while_printing(printer)
                 checks.assert_no_errors(self, printer)
                 self.assertEqual(printer.status("print_stats")["state"], "cancelled")
-                self.assert_parked(printer, stopped, drop=BED_DROP, chute=True)
+                self.assert_parked(printer, stopped, bed_to=LOWERED[printer.printer_id], chute=True)
                 lines = [command.line for command in printer.trace[stopped["trace"]:]]
                 first_park = next(i for i, line in enumerate(lines) if line.startswith("G1 Z"))
                 self.assertLess(lines.index("M104 S0"), first_park)
@@ -134,7 +146,7 @@ class CancelTests(checks.FlowTestCase):
                     self.assertEqual((last.start[:2], last.end[:2]), ((x, y), (x, 169.)))
                 else:
                     self.assertEqual(last.end[:2], (x, y))
-                self.assert_parked(printer, stopped, drop=BED_DROP, chute=True)
+                self.assert_parked(printer, stopped, bed_to=LOWERED[printer.printer_id], chute=True)
         for name, box in (("no Box", BoxSetup()), ("Box", BoxSetup(**LOADED))):
             with self.subTest(printer="smart5", end="print end", box=name):
                 printer = FlowPrinter("smart5", box=box)
@@ -150,6 +162,17 @@ class CancelTests(checks.FlowTestCase):
                 self.assertEqual((last.start[:2], last.end[:2]), ((x, y), (x, 169.)))
                 checks.assert_rear_moves_around_the_chute(self, printer)
 
+    def test_stop_near_or_past_half_height_drops_the_bed_50_mm(self):
+        """A bed already near or below where a finished print leaves it still makes room to reach in (issue #914)."""
+        for printer_id in self.height_printers:
+            for past_half in (-30., 20.):
+                with self.subTest(printer=printer_id, past_half=past_half):
+                    printer = self.printer(printer_id)
+                    z = LOWERED[printer_id] + past_half
+                    stopped = self.stop_while_printing(printer, z=z)
+                    checks.assert_no_errors(self, printer)
+                    self.assert_parked(printer, stopped, bed_to=z + 50., chute=True)
+
     def test_stop_drops_the_bed_only_as_far_as_z_travels(self):
         """Near the top of Z's travel the bed drops only to its end, and at the end not at all, and the toolhead still
         goes to the chute."""
@@ -160,7 +183,7 @@ class CancelTests(checks.FlowTestCase):
                     z_max = printer.status("toolhead")["axis_maximum"].z
                     stopped = self.stop_while_printing(printer, z=z_max - below_max)
                     checks.assert_no_errors(self, printer)
-                    self.assert_parked(printer, stopped, drop=below_max, chute=True)
+                    self.assert_parked(printer, stopped, bed_to=z_max, chute=True)
                     self.assertEqual(printer.toolhead.get_position()[2], z_max)
 
     def test_stop_after_a_power_loss_resume_drops_the_bed_and_goes_to_the_chute(self):
@@ -187,21 +210,21 @@ class CancelTests(checks.FlowTestCase):
                 home_state = printer.lookup_object("gcode_macro _HOME_STATE", None)
                 if home_state is not None:
                     self.assertEqual(home_state.variables["is_homed"], 0)
-                self.assert_parked(printer, stopped, drop=BED_DROP, chute=True)
+                self.assert_parked(printer, stopped, bed_to=LOWERED[printer.printer_id], chute=True)
 
     def test_stop_never_homes_and_moves_only_homed_axes(self):
         """A cancel never homes. Without X and Y homed the toolhead stays where it is; without Z homed the bed stays
         and the toolhead goes to the chute at its height, over the print."""
-        cases = {"x and y not homed": ("z", BED_DROP, False), "nothing homed": ("", 0., False),
-                 "z not homed": ("xy", 0., True)}
+        cases = {"x and y not homed": ("z", False), "nothing homed": ("", False), "z not homed": ("xy", True)}
         for printer_id in FIRMWARE:
-            for case, (homed, drop, chute) in cases.items():
+            for case, (homed, chute) in cases.items():
                 with self.subTest(printer=printer_id, case=case):
                     printer = self.printer(printer_id)
                     stopped = self.stop_while_printing(printer, homed=set(homed))
                     checks.assert_no_errors(self, printer)
                     self.assertEqual(printer.status("print_stats")["state"], "cancelled")
-                    self.assert_parked(printer, stopped, drop=drop, chute=chute)
+                    bed_to = LOWERED[printer.printer_id] if "z" in homed else None
+                    self.assert_parked(printer, stopped, bed_to=bed_to, chute=chute)
 
     def fail_while_printing(self, printer, homed=None, z=2.):
         """A print that stops on an error partway, with the nozzle `z` above the bed and only the axes in `homed`
@@ -335,7 +358,7 @@ class CancelTests(checks.FlowTestCase):
                 self.assertEqual(printer.status("print_stats")["state"], "cancelled")
                 self.assertEqual(printer.status("extruder")["target"], 0.)
                 self.assertEqual(printer.status("heater_bed")["target"], 0.)
-                self.assert_parked(printer, stopped, drop=BED_DROP, chute=True)
+                self.assert_parked(printer, stopped, bed_to=LOWERED[printer.printer_id], chute=True)
 
     def test_a_cold_nozzle_and_a_new_print_keep_their_fan(self):
         """The cooldown is for a hot nozzle only, and must never turn the fan off during the next print or after the
@@ -448,7 +471,7 @@ class CancelTests(checks.FlowTestCase):
                 printer.command("G28")
                 stopped = self.stop_while_printing(printer)
                 checks.assert_no_errors(self, printer)
-                self.assert_parked(printer, stopped, drop=BED_DROP, chute=True)
+                self.assert_parked(printer, stopped, bed_to=LOWERED[printer.printer_id], chute=True)
             with self.subTest(printer=printer_id, home="X and Y, Z not homed"):
                 printer = self.printer(printer_id)
                 printer.command("M84")
@@ -456,7 +479,7 @@ class CancelTests(checks.FlowTestCase):
                 self.assertEqual(printer.status("toolhead")["homed_axes"], "xy")
                 stopped = self.stop_while_printing(printer, homed=set("xy"))
                 checks.assert_no_errors(self, printer)
-                self.assert_parked(printer, stopped, drop=0., chute=True)
+                self.assert_parked(printer, stopped, bed_to=None, chute=True)
 
 
 class Q2CancelTests(CancelTests):
@@ -466,6 +489,7 @@ class Q2CancelTests(CancelTests):
 
     error_printers = ("q2",)
     box_unload_printers = ("q2",)
+    height_printers = ("q2",)
 
     def single_axis(self, moves):
         """No move changes Z with X or Y, and none crosses the bed's rear edge at Y270 except straight along Y."""
@@ -484,9 +508,9 @@ class Q2CancelTests(CancelTests):
         stopped = self.stop_while_printing(printer)
         checks.assert_no_errors(self, printer)
         self.assertEqual(printer.status("print_stats")["state"], "cancelled")
-        self.assert_parked(printer, stopped, drop=BED_DROP, chute=True)
+        self.assert_parked(printer, stopped, bed_to=LOWERED[printer.printer_id], chute=True)
         self.assertEqual(self.cancel_moves(printer, stopped),
-                         [(120., 100., 22.), (85., 260., 22.), (85., 287.5, 22.)])
+                         [(120., 100., 22.), (85., 260., 22.), (85., 287.5, 22.), (85., 287.5, 142.5)])
         self.single_axis(printer.toolhead.moves[stopped["moves"]:])
         lines = [command.line for command in printer.trace[stopped["trace"]:]]
         first_park = next(i for i, line in enumerate(lines) if line.startswith("G1 Z"))
@@ -501,21 +525,21 @@ class Q2CancelTests(CancelTests):
         stopped = self.register_stop(printer)
         printer.start_print(stop_behind, nozzle=PRINT_TEMPERATURE, at=(150., 150., 2.))
         checks.assert_no_errors(self, printer)
-        self.assert_parked(printer, stopped, drop=BED_DROP, chute=True)
+        self.assert_parked(printer, stopped, bed_to=LOWERED[printer.printer_id], chute=True)
         self.assertEqual(self.cancel_moves(printer, stopped),
-                         [(130., 280., 22.), (130., 270., 22.), (85., 260., 22.), (85., 287.5, 22.)])
+                         [(130., 280., 22.), (130., 270., 22.), (85., 260., 22.), (85., 287.5, 22.), (85., 287.5, 142.5)])
         self.single_axis(printer.toolhead.moves[stopped["moves"]:])
 
     def test_stop_never_homes_and_moves_only_homed_axes(self):
-        cases = {"x and y not homed": ("z", BED_DROP, False), "nothing homed": ("", 0., False),
-                 "z not homed": ("xy", 0., True)}
-        for case, (homed, drop, chute) in cases.items():
+        cases = {"x and y not homed": ("z", False), "nothing homed": ("", False), "z not homed": ("xy", True)}
+        for case, (homed, chute) in cases.items():
             with self.subTest(case=case):
                 printer = self.printer("q2")
                 stopped = self.stop_while_printing(printer, homed=set(homed))
                 checks.assert_no_errors(self, printer)
                 self.assertEqual(printer.status("print_stats")["state"], "cancelled")
-                self.assert_parked(printer, stopped, drop=drop, chute=chute)
+                bed_to = LOWERED[printer.printer_id] if "z" in homed else None
+                self.assert_parked(printer, stopped, bed_to=bed_to, chute=chute)
                 self.single_axis(printer.toolhead.moves[stopped["moves"]:])
 
     def test_stop_while_paused_goes_to_the_chute(self):
