@@ -78,18 +78,26 @@ class PrintStartTests(checks.FlowTestCase):
             self.assertTrue(z <= .3 and y <= FIRST_LAYER_MIN_Y - 5,
                             f"{out:.1f} mm left the nozzle at X{x:g} Y{y:g} Z{z:g} ({' > '.join(move.stack)})")
 
-    def assert_z_homes_after_leveling(self, printer):
-        """Z_TILT_ADJUST moves the Z motors against each other, so Z=0 is no longer where Z homed, and Klipper's docs
-        home Z again before the mesh. Valve Oil's re-home never ran from March to November 2026: Klipper ran
-        _VO_G29_HOME_Z_OR_FULL as _VO_G29, and QIDI's Klipper ignores unknown commands without a word."""
+    def assert_z_homes_before_it_probes(self, printer):
+        """Z=0 is right for every probe. Filament under the nozzle at the start's first home left Z=0 2.7 mm above a
+        Q2's bed, and once the nozzle was clean the leveling probe stopped short of the bed (issue #1113), so Z homes
+        again once the nozzle is clean. Z_TILT_ADJUST moves the Z motors against each other, so Z=0 is no longer where Z
+        homed, and Klipper's docs home Z again before the mesh. Valve Oil's re-home never ran from March to November
+        2026: Klipper ran _VO_G29_HOME_Z_OR_FULL as _VO_G29, and QIDI's Klipper ignores unknown commands without a
+        word."""
         names = [command.name for command in printer.trace]
-        self.assertEqual("Z_TILT_ADJUST" in names, printer.lookup_object("z_tilt", None) is not None)
-        if "Z_TILT_ADJUST" not in names:
-            return
-        tilt = max(i for i, name in enumerate(names) if name == "Z_TILT_ADJUST")
-        mesh = next(i for i in range(tilt, len(names)) if names[i] in ("BED_MESH_CALIBRATE", "BED_MESH_PROFILE"))
-        self.assertTrue(any(command.name == "G28" and "Z" in command.line.upper().split()[1:]
-                            for command in printer.trace[tilt:mesh]))
+        levels = printer.lookup_object("z_tilt", None) is not None
+        self.assertEqual("Z_TILT_ADJUST" in names, levels)
+        clean = max(i for i, name in enumerate(names) if name in ("VO_WIPE_NOZZLE_DROP", "_VO_REAR_BED_SCRAPE"))
+        mesh = next(i for i in range(clean, len(names)) if names[i] in ("BED_MESH_CALIBRATE", "BED_MESH_PROFILE"))
+        steps = [clean, mesh]
+        if levels:
+            steps.insert(1, max(i for i, name in enumerate(names) if name == "Z_TILT_ADJUST"))
+        self.assertEqual(steps, sorted(steps))
+        for since, until in zip(steps, steps[1:]):
+            self.assertTrue(any(command.name == "G28" and "Z" in command.line.upper().split()[1:]
+                                for command in printer.trace[since:until]),
+                            f"no Z home between {names[since]} and {names[until]}")
 
     def test_a_print_starts_primes_in_front_and_prints(self):
         """Print start with no Box, and with the Box off, homes, heats the bed and nozzle, levels and meshes, draws
@@ -107,7 +115,7 @@ class PrintStartTests(checks.FlowTestCase):
                         self.assertEqual(printer.status("extruder")["target"], slicer.Filament().temperature)
                         self.assertEqual(printer.status("heater_bed")["target"], 60.)
                         self.assert_primes_only_on_the_prime_line(printer, job)
-                        self.assert_z_homes_after_leveling(printer)
+                        self.assert_z_homes_before_it_probes(printer)
                         checks.assert_rear_moves_around_the_chute(self, printer)
 
     def test_the_prime_line_ends_in_front_of_the_part_the_print_starts_on(self):
@@ -144,7 +152,7 @@ class PrintStartTests(checks.FlowTestCase):
     # The command that does each stage's work, and the stage Valve Oil UI must show while it runs.
     STAGE_WORK = (("OPTIMIZED_PRINT_START_HOME", None), ("BOX_PRINT_START", "load"),
                   ("VO_EXTRUSION_AND_FLUSH", "load"), ("_VO_REAR_BED_SCRAPE", "clean_nozzle"),
-                  ("Z_TILT_ADJUST", "level"), ("_VO_HOME_Z_FROM_SAFE_POINT", "home_z"),
+                  ("Z_TILT_ADJUST", "level"),
                   ("BED_MESH_CALIBRATE", "mesh"), ("BED_MESH_PROFILE", "mesh"), ("_VO_PRIME_RETRACT", "prime"))
 
     def assert_stages_follow_the_start(self, printer, trace, expected):
@@ -155,6 +163,10 @@ class PrintStartTests(checks.FlowTestCase):
         for name, stage in self.STAGE_WORK:
             for i in (i for i, n in enumerate(names) if n == name):
                 self.assertEqual(trace.current[i], stage, f"{lines[i]} ran during {trace.current[i]}")
+        # Leveling starts with the Z home after cleaning.
+        leveling = ["level"] if printer.lookup_object("z_tilt", None) else []
+        self.assertEqual([trace.current[i] for i, n in enumerate(names) if n == "_VO_HOME_Z_FROM_SAFE_POINT"],
+                         leveling + ["home_z"])
         homing = next(i for i, line in enumerate(lines) if line == "G28")
         self.assertEqual(trace.current[homing], "homing")
         prime = names.index("_VO_PRIME_RETRACT")
@@ -180,7 +192,7 @@ class PrintStartTests(checks.FlowTestCase):
     def test_the_start_reports_each_stage_as_it_runs(self):
         """Valve Oil UI lists the start's stages and marks the current one, whichever UI started the print, so the
         stages come from what the printer runs: Box loads, kept filament, heating before homing, a chamber, and the
-        Z home after leveling on a printer that levels, from the start G-code already shipped. QIDI's own sub status
+        Z homes after cleaning and leveling, from the start G-code already shipped. QIDI's own sub status
         takes 8 values in a start and refused the homing, heating, and mesh values Valve Oil's and QIDI's macros set,
         with a console line each time on every start."""
         one_slot = dict(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", current_tool=0)
@@ -209,7 +221,8 @@ class PrintStartTests(checks.FlowTestCase):
                         printer.print_file(job.text)
                         checks.assert_no_errors(self, printer)
                         self.assertEqual(printer.status("print_stats")["state"], "complete")
-                        leveling = ["level", "home_z"] if printer.lookup_object("z_tilt", None) else []
+                        self.assert_z_homes_before_it_probes(printer)
+                        leveling = (["level"] if printer.lookup_object("z_tilt", None) else []) + ["home_z"]
                         self.assert_stages_follow_the_start(printer, trace,
                                                             head + leveling + ["mesh", "prime"])
 
@@ -369,8 +382,9 @@ class PrintStartTests(checks.FlowTestCase):
                 job = slicer.print_from_start("orca", printer_id, filaments=[slicer.Filament()], tool=0)
                 printer.print_file(job.text)
                 self.assertEqual(failed_during, ["mesh"])
-                # virtual_sdcard's on_error_gcode cancels the failed print.
-                self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+                # virtual_sdcard's on_error_gcode cancels the failed print, and both screens show why it stopped.
+                stats = printer.status("print_stats")
+                self.assertEqual((stats["state"], stats["message"]), ("error", "Probe triggered prior to movement"))
                 self.assertIn("!! Probe triggered prior to movement", printer.responses.errors)
                 self.assertEqual(printer.status("vo_start_stages")["stages"], [])
 
@@ -578,7 +592,7 @@ class PrintStartTests(checks.FlowTestCase):
                     self.assertEqual(any(c.name == "BOX_PRINT_START" for c in printer.trace), not variables)
                     self.assertEqual(checks.cuts(printer), cuts)
                     self.assert_primes_only_on_the_prime_line(printer, job)
-                    self.assert_z_homes_after_leveling(printer)
+                    self.assert_z_homes_before_it_probes(printer)
                     checks.assert_rear_moves_around_the_chute(self, printer)
 
     def test_a_start_on_moisture_sensitive_filament_in_a_humid_box_warns_and_prints(self):
@@ -742,7 +756,7 @@ class PrintStartTests(checks.FlowTestCase):
                     self.assertTrue(printer.status("filament_switch_sensor filament_switch_sensor")
                                     ["filament_detected"])
                     self.assert_primes_only_on_the_prime_line(printer, job)
-                    self.assert_z_homes_after_leveling(printer)
+                    self.assert_z_homes_before_it_probes(printer)
                     checks.assert_rear_moves_around_the_chute(self, printer)
 
     def test_cancel_after_a_failed_box_load_clears_the_retry(self):

@@ -240,7 +240,7 @@ class Bench:
         sd.current_file, sd.file_position, sd.file_size = io.StringIO(text), 0, len(text)
         sd.must_pause_work = sd.cmd_from_sd = sd.gcode_adap = sd.rewound = False
         sd.next_file_position = sd.lines = 0
-        sd.work_timer = sd.print_hold = sd._printer_off_power_resume = None
+        sd.work_timer = sd.print_hold = sd._printer_off_power_resume = sd.failure = None
         sd.has_run_m4050 = True
         self.states = []
         sd.print_stats = types.SimpleNamespace(**{

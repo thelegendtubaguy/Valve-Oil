@@ -259,11 +259,14 @@ class LostPositionTests(checks.FlowTestCase):
     def settle(self, printer):
         printer.reactor.advance(printer.reactor.monotonic() + 60.)
 
-    def assert_ended(self, printer):
+    def assert_ended(self, printer, cancelled=False):
+        """The print ended with the heaters off and Z left alone, because the operator cancelled it or because of an
+        error that the print's status still gives."""
         self.settle(printer)
         self.assertNotIn(2, printer.homed_axes, "Z homed onto the part")
         self.assertFalse(printer.status("pause_resume")["is_paused"])
-        self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+        stats = printer.status("print_stats")
+        self.assertEqual((stats["state"], bool(stats["message"])), ("cancelled", False) if cancelled else ("error", True))
         for heater in ("extruder", "heater_bed"):
             self.assertEqual(printer.status(heater)["target"], 0.)
         self.assertFalse(printer.is_shutdown(), printer.shutdown_message)
@@ -312,7 +315,7 @@ class LostPositionTests(checks.FlowTestCase):
                     if ending == "CANCEL_PRINT":
                         # Nothing is left to retry.
                         printer.command(ending)
-                        self.assert_ended(printer)
+                        self.assert_ended(printer, cancelled=True)
                         continue
                     printer.vendor.caught = False
                     printer.command(ending)
@@ -348,7 +351,7 @@ class LostPositionTests(checks.FlowTestCase):
                         self.assertTrue(printer.status("pause_resume")["is_paused"])
                         self.assertNotIn(2, printer.homed_axes)
                     else:
-                        self.assert_ended(printer)
+                        self.assert_ended(printer, cancelled=script == "CANCEL_PRINT")
 
     def test_a_runout_after_the_motors_went_off_doesnt_pause(self):
         self.expect_errors("Script running error: CommandError: PAUSE not run: the motors turned off during this print",
@@ -422,7 +425,7 @@ class LostPositionTests(checks.FlowTestCase):
                         self.assertTrue(printer.status("pause_resume")["is_paused"])
                         self.assertNotIn(2, printer.homed_axes)
                     else:
-                        self.assert_ended(printer)
+                        self.assert_ended(printer, cancelled=script == "CANCEL_PRINT")
 
     def test_a_pause_in_on_error_gcode_still_runs(self):
         for printer_id in self.PRINTERS:

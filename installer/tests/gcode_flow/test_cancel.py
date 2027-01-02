@@ -298,7 +298,8 @@ class CancelTests(checks.FlowTestCase):
             raise gcmd.error("test print error")
         printer.gcode.register_command("_TEST_STOP", fail)
         printer.start_print(PRINT, nozzle=PRINT_TEMPERATURE, at=(150., 150., z))
-        self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+        stats = printer.status("print_stats")
+        self.assertEqual((stats["state"], stats["message"]), ("error", "test print error"))
         self.assertIn("!! test print error", printer.responses.errors)
         return stopped
 
