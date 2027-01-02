@@ -186,6 +186,64 @@ class CancelTests(checks.FlowTestCase):
                     self.assert_parked(printer, stopped, bed_to=z_max, chute=True)
                     self.assertEqual(printer.toolhead.get_position()[2], z_max)
 
+    def follow_mesh(self, printer, tilt):
+        """Puts Klipper's own bed mesh, with fade off, under the toolhead's moves: a bed `tilt` mm lower at the front
+        and higher at the rear, where the chute is."""
+        from extras import bed_mesh  # noqa: E402, Klipper's own, from klippy/ on sys.path
+        (min_x, min_y), (max_x, max_y) = (printer.lookup_object("bed_mesh").mesh_min,
+                                          printer.lookup_object("bed_mesh").mesh_max)
+        mesh = bed_mesh.ZMesh({"min_x": min_x, "max_x": max_x, "min_y": min_y, "max_y": max_y, "x_count": 3,
+                               "y_count": 3, "mesh_x_pps": 2, "mesh_y_pps": 2, "algo": "lagrange", "tension": .2},
+                              "test")
+        mesh.build_mesh([[-tilt] * 3, [0.] * 3, [tilt] * 3])
+        follower = object.__new__(bed_mesh.BedMesh)
+        follower.printer, follower.gcode = printer, printer.gcode
+        follower.fade_start = follower.fade_end = bed_mesh.BedMesh.FADE_DISABLE
+        follower.fade_target = follower.tool_offset = 0.
+        follower.log_fade_complete = False
+        follower.last_position = [0., 0., 0., 0.]
+        follower.splitter = bed_mesh.MoveSplitter(printer.config.getsection("bed_mesh"), printer.gcode)
+        follower.update_status = lambda: None
+        follower.toolhead = printer.lookup_object("gcode_move").set_move_transform(follower, force=True)
+        printer.gcode.register_command("BED_MESH_CLEAR", None)
+        printer.gcode.register_command("BED_MESH_CLEAR", follower.cmd_BED_MESH_CLEAR)
+        follower.set_mesh(mesh)
+        return follower
+
+    def test_stop_with_mesh_fade_off_stays_inside_z_travel(self):
+        """With vo_bed_mesh_fade_end 0 the mesh applies at every height. The drop is worked out over the print, and a
+        mesh higher at the chute took one that ends at the end of Z's travel past it. Klipper refused the move and
+        CANCEL_PRINT stopped there, with the print not cancelled and the bed and chamber still heating."""
+        for printer_id in self.height_printers:
+            for below_max in (40., 5.):
+                with self.subTest(printer=printer_id, below_max=below_max):
+                    printer = self.printer(printer_id)
+                    z_max = printer.status("toolhead")["axis_maximum"].z
+                    stopped = self.register_stop(printer)
+                    printer.toolhead.set_position([150., 150., z_max - below_max, 0.], homing_axes=(0, 1, 2))
+                    mesh = self.follow_mesh(printer, .3)
+                    printer.start_print(PRINT, nozzle=PRINT_TEMPERATURE, at=(150., 150., z_max - below_max))
+                    checks.assert_no_errors(self, printer)
+                    self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+                    self.assertEqual(printer.status("heater_bed")["target"], 0.)
+                    self.assertIsNone(mesh.z_mesh)
+                    self.assert_parked(printer, stopped, bed_to=z_max, chute=True)
+
+    def test_stop_lowers_the_bed_at_full_speed(self):
+        """A print slowed to 10 % with M220 lowered the bed at 1 mm/s, minutes on a low print, with the bed and
+        chamber heating until it was down."""
+        for printer_id in self.height_printers:
+            with self.subTest(printer=printer_id):
+                printer = self.printer(printer_id)
+                printer.command("M220 S10")
+                stopped = self.stop_while_printing(printer)
+                checks.assert_no_errors(self, printer)
+                drops = [move for move in printer.toolhead.moves[stopped["moves"]:] if move.start[2] != move.end[2]]
+                self.assertEqual(len(drops), 2)
+                for move in drops:
+                    self.assertAlmostEqual(move.speed, min(10., printer.toolhead.max_z_velocity))
+                self.assert_parked(printer, stopped, bed_to=LOWERED[printer.printer_id], chute=True)
+
     def test_stop_after_a_power_loss_resume_drops_the_bed_and_goes_to_the_chute(self):
         """Plus 5, 2026-11-27: a print resumed after a power loss was cancelled and the nozzle stayed on the print.
         QIDI's resume puts X, Y, and Z back with SET_KINEMATIC_POSITION, which Klipper counts as homed, and homes X
