@@ -253,7 +253,7 @@ SAVE_VARIABLE VARIABLE=vo_finish_light VALUE=0
 
 ## Stopping a print
 
-When you stop or cancel a print from Fluidd, the touchscreen, or the console (`CANCEL_PRINT`), the nozzle heater turns off and the part fan runs at 100% straight away. The bed then drops 20 mm, or to the bottom of its travel if that's closer, and the toolhead moves into the waste chute. On the Smart 5 it then comes straight forward to Y 169, clear of the rear window, as it does at the end of a print. The part fan keeps running until the nozzle is below 170°C. If you change the part fan's speed meanwhile, or a new print starts, it's left as set.
+When you stop or cancel a print from Fluidd, the touchscreen, or the console (`CANCEL_PRINT`), the nozzle heater turns off and the part fan runs at 100% straight away. The bed then drops 20 mm and the toolhead moves into the waste chute. Once it's there, the bed lowers to about half its travel, where a finished print leaves it, so you can reach the print. If the print was already near or past half height, the bed drops 50 mm in all, or to the bottom of its travel if that's closer. On the Smart 5 the toolhead then comes straight forward to Y 169, clear of the rear window, as it does at the end of a print. The part fan keeps running until the nozzle is below 170°C. If you change the part fan's speed meanwhile, or a new print starts, it's left as set.
 
 A cancel never homes. It moves only the axes Klipper has homed. If X and Y aren't homed the toolhead stays where it is, and if Z isn't homed the toolhead goes to the chute at its current height, which can take the nozzle across the top of the print. A print resumed after a power loss counts as homed.
 
@@ -261,7 +261,7 @@ When a print stops on an error, such as a failed probe during print start, the h
 
 Cancelling from Fluidd or Valve Oil UI while print start meshes the bed ends the mesh within a few seconds. `CANCEL_PRINT` typed in the console still waits for the command running to finish.
 
-On the Q2 the cancel also drops the bed 20 mm and goes into the waste chute, along QIDI's own Q2 path and one axis at a time, so it never cuts diagonally into or out of the chute's pocket behind the bed: from over the bed it goes to X85, then to Y260, then into the chute. From behind the bed, outside X85 to X112, it first comes straight forward to Y270. While a home has set positions it hasn't found yet, the cancel moves nothing.
+On the Q2 the toolhead goes into the waste chute along QIDI's own Q2 path and one axis at a time, so it never cuts diagonally into or out of the chute's pocket behind the bed: from over the bed it goes to X85, then to Y260, then into the chute. From behind the bed, outside X85 to X112, it first comes straight forward to Y270. While a home has set positions it hasn't found yet, the cancel moves nothing.
 
 ## A print that pauses on its own
 
