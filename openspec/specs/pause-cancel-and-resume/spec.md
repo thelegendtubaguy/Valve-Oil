@@ -83,8 +83,9 @@ Valve Oil's cut, purge, cooldown, cleaning, calibration, and cancel helpers MUST
 
 #### Scenario: Operator cancellation drops the bed and parks at the chute without homing
 - **WHEN** `CANCEL_PRINT` parks the toolhead, on every supported printer
-- **THEN** with Z homed in Klipper's toolhead, the bed first drops 20 mm, or less where Z's travel ends sooner
+- **THEN** with Z homed in Klipper's toolhead, the bed first drops 20 mm to clear the print, or less where Z's travel ends sooner
 - **AND** with X and Y homed in Klipper's toolhead, the toolhead then moves to the waste chute by the printer's chute approach, within its rear limits, at the height the drop left it
+- **AND** with Z homed, the bed then lowers to half of Z's travel plus 10 mm, about where a finished print leaves it, or when that is less than 50 mm below where the cancel found it, to 50 mm below there or the end of Z's travel
 - **AND** the park follows Klipper's homed axes, not the vendor's own homed flag, so a print resumed after a power loss, whose Z the vendor resume sets without homing, still drops and parks
 - **AND** an axis that isn't homed isn't moved, so without Z homed the toolhead goes to the chute at its height, and without X and Y homed it stays where it is
 - **AND** while a home has given any axis a made-up position it hasn't found yet, neither the bed nor the toolhead moves

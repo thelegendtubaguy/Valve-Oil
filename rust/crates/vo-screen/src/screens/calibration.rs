@@ -1,12 +1,13 @@
 //! Guided printer calibration: input shaper, chopper tuning and phase correction where the printer has them, a full bed
-//! mesh, then the print's existing Z offset controls. Valve Oil UI's Tune → Full calibration runs the same steps.
+//! mesh, the nozzle's temperature control, then the print's existing Z offset controls. Valve Oil UI's Tune → Full
+//! calibration runs the same steps.
 
 mod drawing;
 mod motion;
 pub use motion::Motion;
 
-use super::frame::content;
-use super::Action;
+use super::frame::{content, RAIL};
+use super::{scroll, Action};
 use crate::data::commands::Call;
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
@@ -21,6 +22,7 @@ pub enum Step {
     Chopper,
     Phase,
     Bed,
+    Nozzle,
     ZOffset,
 }
 
@@ -38,13 +40,17 @@ pub enum Phase {
 
 /// The calibration page's session-only progress. Klipper owns the saved calibration; the screen does not infer a
 /// completed command after a lost reply.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct CalibrationView {
     pub phase: Phase,
     pub shaper_done: bool,
     pub chopper_done: bool,
     pub phase_done: bool,
     pub bed_done: bool,
+    pub nozzle_done: bool,
+    /// How far the steps are scrolled in pixels where they don't all fit, once dragged. They follow the step the page
+    /// offers next until then.
+    pub scroll: Option<f32>,
     /// Local command generation: an old reply after an interrupted command cannot complete a later run.
     pub command_id: u64,
 }
@@ -64,6 +70,8 @@ pub enum Act {
 pub const INPUT_SHAPER_SCRIPT: &str = "AXES_SHAPER_CALIBRATION AXIS=ALL";
 pub const CHOPPER_SCRIPT: &str = "VO_CHOPPER_TUNING_CALIBRATE";
 pub const PHASE_SCRIPT: &str = "VO_PHASE_CORRECTION_CALIBRATE";
+/// The nozzle's calibration for model predictive control at the waste chute, saved without restarting Klipper.
+pub const NOZZLE_SCRIPT: &str = "_VO_CALIBRATE_NOZZLE";
 const PHASE_OBJECT: &str = "vo_phase_correction";
 pub(crate) const CHOPPER_OBJECT: &str = "vo_chopper_tuning";
 
@@ -81,6 +89,7 @@ fn script(s: &State, step: Step) -> Option<Call> {
         Step::Chopper => Some(Call::gcode(CHOPPER_SCRIPT.into())),
         Step::Phase => Some(Call::gcode(PHASE_SCRIPT.into())),
         Step::Bed => Some(Call::gcode(bed_script(s))),
+        Step::Nozzle => Some(Call::gcode(NOZZLE_SCRIPT.into())),
         Step::ZOffset => None,
     }
 }
@@ -185,6 +194,16 @@ fn bed_ready(s: &State, view: &CalibrationView) -> bool {
     view.bed_done || (saved_mesh(s) && view.phase != Phase::Interrupted(Step::Bed))
 }
 
+/// The nozzle's calibration is a step where Klipper has model predictive control.
+fn has_nozzle(s: &State) -> bool {
+    has_command(s, NOZZLE_SCRIPT)
+}
+
+/// Calibrated here, or the nozzle runs on a calibration already.
+fn nozzle_ready(s: &State, view: &CalibrationView) -> bool {
+    !has_nozzle(s) || view.nozzle_done || s.printer.on_mpc("extruder")
+}
+
 fn shaper_ready(s: &State, view: &CalibrationView) -> bool {
     view.shaper_done || !needs_shaper(s)
 }
@@ -222,6 +241,8 @@ pub fn step(s: &State, view: &CalibrationView) -> Step {
         Step::Phase
     } else if !bed_ready(s, view) {
         Step::Bed
+    } else if has_nozzle(s) && (view.phase == Phase::Interrupted(Step::Nozzle) || !nozzle_ready(s, view)) {
+        Step::Nozzle
     } else {
         Step::ZOffset
     }
@@ -289,7 +310,8 @@ fn order(step: Step) -> u8 {
         Step::Chopper => 1,
         Step::Phase => 2,
         Step::Bed => 3,
-        Step::ZOffset => 4,
+        Step::Nozzle => 4,
+        Step::ZOffset => 5,
     }
 }
 
@@ -299,6 +321,7 @@ pub fn can_run(s: &State, view: &CalibrationView, target: Step) -> bool {
     target != Step::ZOffset
         && (target != Step::Phase || has_phase(s))
         && (target != Step::Chopper || has_chopper(s))
+        && (target != Step::Nozzle || has_nozzle(s))
         && order(target) <= order(step(s, view))
         && blocked(s, target).is_none()
         && !busy(view)
@@ -316,8 +339,10 @@ pub fn run(s: &State, view: &mut CalibrationView, target: Step) -> Option<Call> 
         Step::Chopper => view.chopper_done = false,
         Step::Phase => view.phase_done = false,
         Step::Bed => view.bed_done = false,
+        Step::Nozzle => view.nozzle_done = false,
         Step::ZOffset => {}
     }
+    view.scroll = None;
     view.command_id = view.command_id.wrapping_add(1);
     if s.printer.text("toolhead", "homed_axes") != "xyz" {
         view.phase = Phase::Homing(target);
@@ -344,8 +369,10 @@ pub fn completed(s: &State, view: &mut CalibrationView) -> Option<Call> {
                 }
                 Step::Phase => view.phase_done = true,
                 Step::Bed => view.bed_done = true,
+                Step::Nozzle => view.nozzle_done = true,
                 Step::ZOffset => {}
             }
+            view.scroll = None;
             view.phase = Phase::Done(step);
             None
         }
@@ -387,6 +414,10 @@ pub fn question(step: Step) -> (&'static str, &'static str) {
             "Calibrate phase correction?",
             "The printer homes, then moves the toolhead fast and loud across the bed. Clear the bed first.",
         ),
+        Step::Nozzle => (
+            "Calibrate nozzle temperature?",
+            "The printer homes, then heats the nozzle to 220 °C at the waste chute. Clear the bed first.",
+        ),
         Step::Bed | Step::ZOffset => {
             ("Run full bed mesh?", "The printer homes, then probes the whole bed. Clear the bed first.")
         }
@@ -405,23 +436,147 @@ fn running(view: &CalibrationView, step: Step, measuring: &'static str) -> Optio
     }
 }
 
+/// The text under the steps: what the page's next step does, or how the last run failed.
+fn detail(ui: &Ui<Action>, s: &State, view: &CalibrationView) -> String {
+    let current = step(s, view);
+    let phase = has_phase(s);
+    let phase_stale = phase && has_chopper(s) && !phase_ready(s, view) && phase_stale_after_chopper(s);
+    let detail = match &view.phase {
+        Phase::Failed(message) => message.clone(),
+        Phase::Interrupted(Step::Bed) => {
+            ui.tr("Connection was lost. Check the saved mesh in Valve Oil UI before confirming the bed result.").to_owned()
+        }
+        Phase::Interrupted(_) => ui
+            .tr("The connection was interrupted, so the calibration wasn't confirmed. Check the printer before trying again.")
+            .to_owned(),
+        _ => ui
+            .tr(match current {
+                Step::InputShaper => "Shakes the toolhead along X and then Y, measures how the printer resonates, and saves the input shaper that cancels it. Takes about 5 minutes.",
+                Step::Chopper => "Runs each X and Y motor across a range of speeds, then tries the driver's chopper settings at its loudest speed and saves settings only when they measure quieter. Takes up to about 25 minutes a motor.",
+                Step::Phase if phase_stale => "Chopper tuning changed the motor settings, so calibrate phase correction again.",
+                Step::Phase => "Moves the toolhead along each X and Y motor's diagonal at a range of speeds, measures each motor's ripple, and saves a correction that cancels it. Takes about 15 minutes.",
+                Step::Bed => "",
+                Step::Nozzle => "Heats the nozzle to 220 °C at the waste chute, measures how it heats and cools with the part fan at several speeds, and holds its temperature with the result (MPC). Takes up to about 5 minutes.",
+                Step::ZOffset => "Start a print and watch the first layer. If it's too high or too low, adjust Z offset in Print → Tune while it prints. The printer keeps the new offset when the print ends.",
+            })
+            .to_owned(),
+    };
+    // The bed step's text is the web's, in parts: Z tilt only where the printer has it.
+    if current == Step::Bed
+        && matches!(view.phase, Phase::Ready | Phase::Homing(_) | Phase::Running(_) | Phase::Done(_))
+    {
+        let mut parts = Vec::new();
+        if s.printer.has("z_tilt") {
+            parts.push(ui.tr("Levels the bed with Z tilt."));
+        }
+        parts.push(say!(ui.locale(), "tune.full.bed_detail"));
+        parts.push(ui.tr(if phase {
+            "Run input shaper and phase correction first."
+        } else {
+            "Run input shaper first."
+        }));
+        parts.join(" ")
+    } else {
+        detail
+    }
+}
+
+/// A row's height and the next one's distance: tighter from five steps, so the text and button keep their room.
+fn row_size(steps: usize) -> (f32, f32) {
+    if steps > 4 {
+        (46.0, 50.0)
+    } else {
+        (50.0, 56.0)
+    }
+}
+
+/// The steps' part of the page, which scrolls where the text and button below leave too little room for every step.
+struct List {
+    y: f32,
+    h: f32,
+    steps: usize,
+    /// Where the text under the steps starts.
+    text: f32,
+    overflow: f32,
+}
+
+impl List {
+    fn viewport(&self) -> Rect {
+        // A card's border is half outside it.
+        Rect::new(content().x, self.y - 1.0, content().w, self.h + 1.0)
+    }
+}
+
+fn list(s: &State, view: &CalibrationView, steps: usize, text_lines: usize) -> List {
+    let area = content();
+    let (_, pitch) = row_size(steps);
+    let rows = steps as f32 * pitch;
+    // The text's lines, and the buttons with room above them, where why the step can't run may stand.
+    let buttons = if reason(s, view).is_some() && (bed_screws(s, view) || filament(s, view)) { 80.0 } else { 58.0 };
+    let room = area.h - text_lines as f32 * 18.0 - 4.0 - buttons;
+    // A step cut off at the end keeps clear of the text.
+    let h = if rows > room { room - 6.0 } else { rows };
+    List { y: area.y, h, steps, text: area.y + rows.min(room) + 4.0, overflow: scroll::overflow(rows, h) }
+}
+
+/// Bed screws, beside the step's button, between prints where the printer has a tool for them.
+fn bed_screws(s: &State, view: &CalibrationView) -> bool {
+    super::bed_screws::available(s) && !s.printer.job_active() && !busy(view)
+}
+
+fn filament(s: &State, view: &CalibrationView) -> bool {
+    super::filament_measure::available(s) && !s.printer.job_active() && !busy(view)
+}
+
+/// Why the step the page offers can't run now.
+fn reason(s: &State, view: &CalibrationView) -> Option<&'static str> {
+    let current = step(s, view);
+    blocked(s, current).filter(|_| !busy(view) && current != Step::ZOffset)
+}
+
+/// How far the steps are scrolled: where a drag left them, or as little as shows the step the page offers next.
+fn offset(s: &State, view: &CalibrationView, list: &List) -> f32 {
+    let (height, pitch) = row_size(list.steps);
+    let index = steps(s).iter().position(|&row| row == step(s, view)).unwrap_or(0) as f32;
+    view.scroll.unwrap_or(index * pitch + height - list.h).clamp(0.0, list.overflow)
+}
+
+/// The steps this printer has, in order.
+fn steps(s: &State) -> Vec<Step> {
+    let mut steps = vec![Step::InputShaper];
+    steps.extend(has_chopper(s).then_some(Step::Chopper));
+    steps.extend(has_phase(s).then_some(Step::Phase));
+    steps.push(Step::Bed);
+    steps.extend(has_nozzle(s).then_some(Step::Nozzle));
+    steps.push(Step::ZOffset);
+    steps
+}
+
+/// What a drag scrolls: the steps' part of the page, where they are now, and how far they go.
+pub fn scroll_area(ui: &Ui<Action>, s: &State, view: &CalibrationView) -> (Rect, f32, f32) {
+    let lines = widgets::wrap(ui, &detail(ui, s, view), &TextStyle::new(14.0, CONTROL), content().w, 4).len();
+    let list = list(s, view, steps(s).len(), lines);
+    (list.viewport(), offset(s, view, &list), list.overflow)
+}
+
 pub fn draw(ui: &mut Ui<Action>, s: &State, view: &CalibrationView, motion: &Motion) {
     let current = step(s, view);
     let phase = has_phase(s);
     let chopper = has_chopper(s);
+    let nozzle = has_nozzle(s);
     let extra = u8::from(phase) + u8::from(chopper);
     let area = content();
     // While input shaper sweeps or the mesh probes, the page shows the measurement in place of the steps.
     if let Some(step) = view.running().filter(|&step| match step {
         Step::InputShaper => true,
         Step::Bed => motion.grid.is_some(),
-        Step::Chopper | Step::Phase | Step::ZOffset => false,
+        Step::Chopper | Step::Phase | Step::Nozzle | Step::ZOffset => false,
     }) {
         let (title, status, number) = match step {
             Step::InputShaper => ("Input shaper", "Measuring resonance…", 1),
             _ => ("Full bed mesh", "Probing the bed…", 2 + extra),
         };
-        let counter = format!("{number} / {}", 3 + extra);
+        let counter = format!("{number} / {}", 3 + extra + u8::from(nozzle));
         widgets::text(ui, area.x, area.y, 36.0, ui.tr(title), TextStyle::new(26.0, BOLD), ui.theme.accent_ink);
         drawing::draw(ui, area, step, motion, ui.tr(status), &counter);
         return;
@@ -457,22 +612,36 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &CalibrationView, motion: &Mot
     } else {
         "Not run here"
     });
-    let offset_status =
-        if bed_ready(s, view) { "Adjust in Print → Tune during a print" } else { "Run full bed mesh first." };
-    let mut rows = vec![(Step::InputShaper, "Input shaper", shaper_status)];
-    if chopper {
-        rows.push((Step::Chopper, "Chopper tuning", chopper_status));
-    }
-    if phase {
-        rows.push((Step::Phase, "Phase correction", phase_status));
-    }
-    rows.push((Step::Bed, "Full bed mesh", bed_status));
-    rows.push((Step::ZOffset, "Print Z offset", offset_status));
-
-    // Five steps fit in tighter rows, so the step's text and button keep their room.
-    let (height, pitch) = if rows.len() > 4 { (46.0, 50.0) } else { (50.0, 56.0) };
-    let mut y = area.y;
-    for (index, (row, title, status)) in rows.into_iter().enumerate() {
+    let nozzle_status = running(view, Step::Nozzle, "Measuring the nozzle…").unwrap_or(if nozzle_ready(s, view) {
+        "Done"
+    } else {
+        "Not calibrated"
+    });
+    let offset_status = if !bed_ready(s, view) {
+        "Run full bed mesh first."
+    } else if !nozzle_ready(s, view) {
+        "Calibrate nozzle temperature first."
+    } else {
+        "Adjust in Print → Tune during a print"
+    };
+    let rows = steps(s);
+    let (height, pitch) = row_size(rows.len());
+    let detail = detail(ui, s, view);
+    let style = TextStyle::new(14.0, CONTROL);
+    let lines = widgets::wrap(ui, &detail, &style, area.w, 4);
+    let list = list(s, view, rows.len(), lines.len());
+    let hits = ui.hit_count();
+    let top = list.y - offset(s, view, &list);
+    let mut y = top;
+    for (index, row) in rows.into_iter().enumerate() {
+        let (title, status) = match row {
+            Step::InputShaper => ("Input shaper", shaper_status),
+            Step::Chopper => ("Chopper tuning", chopper_status),
+            Step::Phase => ("Phase correction", phase_status),
+            Step::Bed => ("Full bed mesh", bed_status),
+            Step::Nozzle => ("Nozzle temperature", nozzle_status),
+            Step::ZOffset => ("Print Z offset", offset_status),
+        };
         let r = Rect::new(area.x, y, area.w, height);
         widgets::card(ui, r);
         let title = if row == Step::Chopper {
@@ -514,47 +683,10 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &CalibrationView, motion: &Mot
         }
         y += pitch;
     }
-    y += 4.0;
-
-    let detail = match &view.phase {
-        Phase::Failed(message) => message.clone(),
-        Phase::Interrupted(Step::Bed) => {
-            ui.tr("Connection was lost. Check the saved mesh in Valve Oil UI before confirming the bed result.").to_owned()
-        }
-        Phase::Interrupted(_) => ui
-            .tr("The connection was interrupted, so the calibration wasn't confirmed. Check the printer before trying again.")
-            .to_owned(),
-        _ => ui
-            .tr(match current {
-                Step::InputShaper => "Shakes the toolhead along X and then Y, measures how the printer resonates, and saves the input shaper that cancels it. Takes about 5 minutes.",
-                Step::Chopper => "Runs each X and Y motor across a range of speeds, then tries the driver's chopper settings at its loudest speed and saves settings only when they measure quieter. Takes up to about 25 minutes a motor.",
-                Step::Phase if phase_stale => "Chopper tuning changed the motor settings, so calibrate phase correction again.",
-                Step::Phase => "Moves the toolhead along each X and Y motor's diagonal at a range of speeds, measures each motor's ripple, and saves a correction that cancels it. Takes about 15 minutes.",
-                Step::Bed => "",
-                Step::ZOffset => "Start a print and watch the first layer. If it's too high or too low, adjust Z offset in Print → Tune while it prints. The printer keeps the new offset when the print ends.",
-            })
-            .to_owned(),
-    };
-    // The bed step's text is the web's, in parts: Z tilt only where the printer has it.
-    let detail = if current == Step::Bed
-        && matches!(view.phase, Phase::Ready | Phase::Homing(_) | Phase::Running(_) | Phase::Done(_))
-    {
-        let mut parts = Vec::new();
-        if s.printer.has("z_tilt") {
-            parts.push(ui.tr("Levels the bed with Z tilt."));
-        }
-        parts.push(say!(ui.locale(), "tune.full.bed_detail"));
-        parts.push(ui.tr(if phase {
-            "Run input shaper and phase correction first."
-        } else {
-            "Run input shaper first."
-        }));
-        parts.join(" ")
-    } else {
-        detail
-    };
-    let style = TextStyle::new(14.0, CONTROL);
-    widgets::lines(ui, (area.x, y), 18.0, &widgets::wrap(ui, &detail, &style, area.w, 4), style, ui.theme.ink_2);
+    if list.overflow > 0.0 {
+        scroll::clip(ui, list.viewport(), hits, RAIL);
+    }
+    widgets::lines(ui, (area.x, list.text), 18.0, &lines, style, ui.theme.ink_2);
 
     let (act, button, enabled) = if view.phase == Phase::Interrupted(Step::Bed) {
         (Act::ConfirmBed, "I checked the saved mesh", s.connected && s.printer.ready())
@@ -565,6 +697,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &CalibrationView, motion: &Mot
             Step::InputShaper => "Calibrate input shaper",
             Step::Chopper => "Run chopper tuning",
             Step::Phase => "Calibrate phase correction",
+            Step::Nozzle => "Calibrate nozzle temperature",
             _ => "Run full bed mesh",
         };
         (Act::Run, label, !busy(view) && blocked(s, current).is_none())
@@ -579,17 +712,16 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &CalibrationView, motion: &Mot
             true,
         );
     }
-    // Bed screws, beside the step's button, between prints where the printer has a tool for them.
-    let bed_screws = super::bed_screws::available(s) && !s.printer.job_active() && !busy(view);
+    let bed_screws = bed_screws(s, view);
     let mut x = area.x;
     if bed_screws {
         x = super::bed_screws::entry(ui, x, area.bottom() - 6.0) + 10.0;
     }
-    let filament = super::filament_measure::available(s) && !s.printer.job_active() && !busy(view);
+    let filament = filament(s, view);
     if filament {
         super::filament_measure::entry(ui, x, area.bottom() - 6.0);
     }
-    if let Some(reason) = blocked(s, current).filter(|_| !busy(view) && current != Step::ZOffset) {
+    if let Some(reason) = reason(s, view) {
         widgets::text(
             ui,
             area.x,
@@ -608,6 +740,8 @@ pub fn from_fixture(v: &Value) -> CalibrationView {
         chopper_done: v["chopper_done"].as_bool().unwrap_or(false),
         phase_done: v["phase_done"].as_bool().unwrap_or(false),
         bed_done: v["bed_done"].as_bool().unwrap_or(false),
+        nozzle_done: v["nozzle_done"].as_bool().unwrap_or(false),
+        scroll: v["scroll"].as_f64().map(|y| y as f32),
         ..CalibrationView::default()
     };
     view.phase = match v["phase"].as_str() {
@@ -616,6 +750,7 @@ pub fn from_fixture(v: &Value) -> CalibrationView {
         Some("running-chopper") => Phase::Running(Step::Chopper),
         Some("running-phase") => Phase::Running(Step::Phase),
         Some("running-bed") => Phase::Running(Step::Bed),
+        Some("running-nozzle") => Phase::Running(Step::Nozzle),
         Some("done-shaper") => Phase::Done(Step::InputShaper),
         Some("done-bed") => Phase::Done(Step::Bed),
         Some("interrupted-bed") => Phase::Interrupted(Step::Bed),
@@ -797,6 +932,38 @@ mod tests {
         // A setup change with no tuned motor isn't chopper tuning's.
         s.printer.merge(&chopper("kept", "kept"));
         assert!(!phase_stale_after_chopper(&s));
+    }
+
+    fn with_mpc(extra: Value) -> State {
+        let mut s = idle(json!({"toolhead":{"homed_axes":"xyz"}, "bed_mesh":{"profiles":{"default":{}}}}));
+        s.commands.push(NOZZLE_SCRIPT.into());
+        s.printer.merge(&extra);
+        s
+    }
+
+    #[test]
+    fn the_nozzle_step_comes_after_the_mesh_and_print_z_offset_waits_for_it() {
+        let s = with_mpc(json!({"extruder":{"mpc":false}}));
+        let mut view = CalibrationView::default();
+        assert_eq!(step(&s, &view), Step::Nozzle);
+        assert_eq!(run(&s, &mut view, Step::Nozzle), Some(Call::gcode(NOZZLE_SCRIPT.into())));
+        assert_eq!(completed(&s, &mut view), None);
+        assert_eq!(step(&s, &view), Step::ZOffset);
+        // A nozzle already on MPC counts, and a failed run keeps it.
+        let s = with_mpc(json!({"extruder":{"mpc":true}}));
+        let mut view = CalibrationView::default();
+        assert_eq!(step(&s, &view), Step::ZOffset);
+        assert!(run(&s, &mut view, Step::Nozzle).is_some());
+        failed(&mut view, "MPC_CALIBRATE stopped");
+        assert_eq!(step(&s, &view), Step::ZOffset);
+        // The mesh probes with the nozzle, so it isn't heated before one.
+        let s = with_mpc(json!({"bed_mesh":{"profiles":{"default":null}}}));
+        let view = CalibrationView { phase: Phase::Interrupted(Step::Bed), ..CalibrationView::default() };
+        assert!(!can_run(&s, &view, Step::Nozzle));
+        // Klipper without MPC has no such step.
+        let s = idle(json!({"bed_mesh":{"profiles":{"default":{}}}}));
+        assert_eq!(step(&s, &CalibrationView::default()), Step::ZOffset);
+        assert!(!can_run(&s, &CalibrationView::default(), Step::Nozzle));
     }
 
     #[test]

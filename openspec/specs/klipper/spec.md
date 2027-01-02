@@ -96,17 +96,18 @@ Install and update SHALL place each bundled package-owned Klipper extra module, 
 - **AND** a modified module is left in place
 
 ### Requirement: The nozzle can run on a model of the hotend
-Valve Oil's Klipper SHALL offer model predictive control (MPC) of the nozzle's heater in place of PID, on every printer. PID SHALL stay the default until the operator saves a calibration. MPC SHALL set the heater's power from a model of the hotend, which each reading corrects, and SHALL count the heat the part fan and the filament being extruded take. It SHALL keep each printer's soft start, power limit, and heater checks.
+Valve Oil's Klipper SHALL offer model predictive control (MPC) of the nozzle's heater in place of PID, on every printer. PID SHALL stay the default until the operator calibrates MPC. MPC SHALL set the heater's power from a model of the hotend, which each reading corrects, and SHALL count the heat the part fan and the filament being extruded take. It SHALL keep each printer's soft start, power limit, and heater checks.
 
 #### Scenario: Calibrating
 - **WHEN** `MPC_CALIBRATE HEATER=extruder` runs on an idle printer
 - **THEN** it cools a hot nozzle to 80 °C, heats it to the target, turns the heater on and off around the target at several part fan speeds, and gives the results to `SAVE_CONFIG`
+- **AND** the nozzle runs on MPC from then on without a restart, and after one once the results are saved
 - **AND** it doesn't move the printer
 - **AND** the nozzle is off and the part fan is at its earlier speed when it ends, whether it finished, failed, or was stopped
 - **AND** a stray sensor reading doesn't spoil the result, and temperatures the model can't match save nothing
 
 #### Scenario: The nozzle runs on a saved calibration
-- **WHEN** Klipper starts with MPC chosen and its calibration complete
+- **WHEN** Klipper starts with MPC chosen and its calibration complete, or a calibration finishes
 - **THEN** Valve Oil UI shows **MPC** beside the nozzle's name on its temperature charts, Home's Temperatures card, and Control's heaters, and the VO screen shows it on Control's Temperatures
 
 #### Scenario: Calibrating during a print

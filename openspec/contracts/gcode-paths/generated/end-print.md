@@ -364,7 +364,7 @@ Forbidden patterns:
 
 Condition: `the operator stops the print from Fluidd, the touchscreen, or the console`
 
-Source: `installer/klipper/macros/cancel.cfg:74-103`
+Source: `installer/klipper/macros/cancel.cfg:74-106`
 
 Direct visible macro calls in branch slice:
 
@@ -397,7 +397,7 @@ Forbidden patterns:
 
 Condition: `every operator cancel; the bed drops only with Z homed in Klipper, and the toolhead goes to the chute only with X and Y homed`
 
-Source: `installer/klipper/macros/cancel.cfg:107-125`
+Source: `installer/klipper/macros/cancel.cfg:110-139`
 
 Direct visible macro calls in branch slice:
 
@@ -408,14 +408,20 @@ Direct visible macro calls in branch slice:
 
 Ordered invariants:
 
-- `th.axis_maximum.z - th.position.z]|min`
+- `z_max - z]|min`
 - `SAVE_GCODE_STATE NAME=vo_cancel_park_state`
-- `{% if 'z' in th.homed_axes and drop > 0 %}`
+- `{% if 'z' in th.homed_axes and clear > 0 %}`
 - `G91`
-- `G1 Z{drop}`
+- `G1 Z{clear}`
 - `{% endif %}`
 - `{% if 'x' in th.homed_axes and 'y' in th.homed_axes %}`
 - `_VO_CHUTE_APPROACH`
+- `{% endif %}`
+- `{% if 'z' in th.homed_axes and rest > 0 %}`
+- `G91`
+- `G1 Z{rest}`
+- `{% endif %}`
+- `{% if 'x' in th.homed_axes and 'y' in th.homed_axes %}`
 - `_VO_PARK_CLEAR_OF_CHUTE`
 - `{% endif %}`
 - `RESTORE_GCODE_STATE NAME=vo_cancel_park_state`
@@ -466,7 +472,7 @@ Forbidden patterns:
 
 Condition: `the nozzle is at or above 170C when the print is stopped`
 
-Source: `installer/klipper/macros/cancel.cfg:147-161`
+Source: `installer/klipper/macros/cancel.cfg:161-175`
 
 Direct visible macro calls in branch slice:
 
