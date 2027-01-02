@@ -697,6 +697,15 @@ class StateFileIntent:
 
 
 @dataclass(frozen=True)
+class RemovedSensor:
+    """An operator's [temperature_sensor] section an install takes out (duplicate_sensors.py)."""
+
+    file: str  # as config/printer.cfg
+    section: str
+    kept: str  # Valve Oil's sensor of the same chip
+
+
+@dataclass(frozen=True)
 class InstallPlan:
     backup_label: str
     file_changes: tuple[FileChange, ...]
@@ -706,6 +715,7 @@ class InstallPlan:
     managed_tree_drift: tuple[DriftRecord, ...]
     managed_tree_files: tuple[ManagedTreeFileRecord, ...]
     state_file_intent: StateFileIntent
+    removed_sensors: tuple[RemovedSensor, ...] = ()
 
 
 @dataclass(frozen=True)
