@@ -50,6 +50,11 @@
 - The [Tailscale](docs/addons.md#tailscale) add-on is now 1.106.6.
 - Notifications can go to 19 more services, such as Adafruit IO, GatewayAPI, and Todoist Comms.
 
+## 26.12.30.4
+- **Hotend fan pin** is now on every printer, where only the Max 4 had it. It moves the hotend fan to the toolhead board's `PB10`, as some fan mods do, and QIDI firmware updates no longer undo it. It's in Valve Oil UI's **Settings → Hardware** under **Advanced**.
+- A hotend fan with two wires, which can't report its speed, no longer has to shut Klipper down with `Code:QDE_002_002`. Turn off **Check the hotend fan's speed**, in the same place, for such a fan. It's on by default, and with it off nothing notices if the fan stops.
+- If you already changed the hotend fan to `PB10` or took its `tachometer_` lines out of `printer.cfg`, that is saved as these settings when Klipper next starts. See [Hotend fan](docs/tools.md#hotend-fan).
+
 ## 26.12.30.3
 - Cancelling a print while the printer homes no longer drives the toolhead into the frame. Homing starts by giving X and Y made-up positions, and a cancel before both were found moved to the waste chute from there, which ground both motors against the frame on a Max 4. The Plus 5 and Smart 5 had the same fault. The toolhead and bed now stay where they are, as they already did on the Q2, and the next print, load, or cut homes first. A print that fails while it homes no longer moves the bed either.
 - On the Max 4, homing only Y now leaves X not homed. It moves Klipper's X position to a made-up one, which the next move trusted.
