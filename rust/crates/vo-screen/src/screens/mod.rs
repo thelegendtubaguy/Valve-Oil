@@ -583,6 +583,28 @@ mod tests {
     }
 
     #[test]
+    fn the_emergency_stop_shows_while_any_motor_is_on() {
+        let mut s = State { connected: true, ..State::default() };
+        let stop = |s: &State, tab| testing::offered_in(s, &View { tab, ..View::default() }).contains(&Action::Stop);
+        s.printer.merge(&json!({"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}}));
+        assert!(!stop(&s, Tab::Home), "nothing says a motor is on");
+        s.printer.merge(&json!({"stepper_enable": {"steppers": {"stepper_x": false, "slot0": false}}}));
+        assert!(!stop(&s, Tab::Home));
+        for motor in ["stepper_x", "slot0"] {
+            s.printer.merge(&json!({"stepper_enable": {"steppers": {motor: true}}}));
+            for tab in [Tab::Home, Tab::Files, Tab::Box, Tab::Control, Tab::Settings] {
+                assert!(stop(&s, tab), "{motor}, {tab:?}");
+            }
+        }
+        s.printer.merge(&json!({"webhooks": {"state": "shutdown"}}));
+        assert!(!stop(&s, Tab::Home), "Klipper has stopped already");
+        s.printer.merge(&json!({"webhooks": {"state": "ready"}, "stepper_enable": {"steppers": {"stepper_x": false}}}));
+        assert!(!stop(&s, Tab::Home));
+        s.printer.merge(&json!({"print_stats": {"state": "paused"}}));
+        assert!(stop(&s, Tab::Home), "a paused print keeps it");
+    }
+
+    #[test]
     fn printers_icon_replaces_the_oil_can() {
         let plain = Look::new(&Identity::default());
         let logo = plain.logo.as_ref().unwrap();

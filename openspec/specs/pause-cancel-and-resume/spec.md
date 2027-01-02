@@ -299,7 +299,7 @@ A pause from Klipper's `pause_resume/pause` endpoint, or from a console script t
 - **THEN** no tune plays and no reason is reported
 
 ### Requirement: Pause reason
-While a print is paused without the operator asking, `vo_load_alert` SHALL report the reason, read once the pause settles and kept until the print resumes or is cancelled: `spool_choice`, `no_slot`, `tangled`, `external_runout`, `box_runout`, `reload_failed`, `box_step` with the Box step, `step_loss`, `z_offset` with why the Z offset wasn't measured, or `paused_by_print`.
+While a print is paused without the operator asking, `vo_load_alert` SHALL report the reason, read once the pause settles and kept until the print resumes or is cancelled: `spool_choice`, `no_slot`, `tangled`, `external_runout`, `box_runout`, `reload_failed`, `box_step` with the Box step, `step_loss`, `box_buffer` when the Box's buffer never asked for filament, `z_offset` with why the Z offset wasn't measured, or `paused_by_print`.
 
 #### Scenario: A Box step fails
 - **WHEN** QIDI's Box code pauses the print with its task paused on `EXT_CUT`
@@ -316,6 +316,10 @@ While a print is paused without the operator asking, `vo_load_alert` SHALL repor
 #### Scenario: A slicer pause
 - **WHEN** the print file's `M600` pauses the print
 - **THEN** the reason is `paused_by_print`
+
+#### Scenario: A Box buffer that never asks
+- **WHEN** the Box feed pauses the print because the buffer never asked for filament
+- **THEN** the reason is `box_buffer`
 
 #### Scenario: A tool with no Box slot
 - **WHEN** the print pauses to ask for a tool's slot

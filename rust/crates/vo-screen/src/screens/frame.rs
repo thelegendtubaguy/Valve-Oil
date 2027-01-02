@@ -3,8 +3,10 @@
 //! along its bottom edge during a print.
 
 use super::{control, qbox, Action, Look, Tab, View};
+use crate::data::control::motor_on;
 use crate::data::format;
 use crate::data::lights;
+use crate::data::printer::Klippy;
 use crate::data::state::State;
 use crate::gfx::geom::{screen_height, Rect};
 use crate::gfx::icons::Icon;
@@ -62,10 +64,10 @@ pub fn title_area(ui: &Ui<Action>, s: &State) -> Rect {
     Rect::new(title_x, 0.0, clock_right(ui, s) - clock_w - 12.0 - title_x, BAR - 1.0)
 }
 
-/// Stop sits in the top bar only while a print runs or is paused. Between prints there is nothing to stop, and a tap
-/// would only shut Klipper down.
+/// Stop sits in the top bar while a print runs or is paused, and whenever a motor is on, as in a home, a move, or a
+/// load. With every motor off there is nothing to stop, and a tap would only shut Klipper down.
 fn show_stop(s: &State) -> bool {
-    s.printer.job_active()
+    s.printer.job_active() || s.printer.klippy == Klippy::Ready && motor_on(&s.printer)
 }
 
 /// Where the clock's right edge goes, left of Stop when Stop shows.

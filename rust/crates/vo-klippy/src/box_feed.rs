@@ -33,6 +33,10 @@ const SWITCHED: &[u8] = b"0.2";
 const RETRIES: u32 = 10;
 /// Pushes in a row that end with the buffer still asking before a Box can't feed.
 const PUSHES: u32 = 8;
+/// How far the extruder pulls without the buffer asking before its switch counts as stuck on full, mm, with the default
+/// push of `SILENT_PUSH` mm.
+const SILENT_LENGTH: f64 = 50.;
+const SILENT_PUSH: i64 = 18;
 const TANGLED: &[u8] = b"Code:QDE_004_013; Message:Detected wrapping filament,please check the filament.";
 
 /// Why a Box isn't fed or loaded.
@@ -94,6 +98,13 @@ struct State {
     stopping: u8,
     /// How many Boxes there are.
     boxes: u8,
+    /// The slot a print is pausing or paused for because the buffer never asked, or -1.
+    silent: i32,
+    /// Where the extruder was when the buffer last asked or filled, or when the feed or a flow last changed, or None to
+    /// measure from the next check.
+    pulled_from: Option<f64>,
+    /// How far jogs have pushed the loaded slot since the buffer last asked, mm.
+    jogged: f64,
     push: Push,
     feeds: [Feed; BOXES],
 }
@@ -142,6 +153,10 @@ impl<'a> Facts<'a> {
 
     fn slot(self, name: &[u8]) -> i32 {
         number(self.0.get(name))
+    }
+
+    fn mm(self, name: &[u8]) -> Option<f64> {
+        decimal(self.0.get(name).text())
     }
 
     fn text(self, name: &[u8]) -> &'a [u8] {
@@ -308,6 +323,9 @@ impl State {
             polarity: 0,
             stopping: 0,
             boxes: 0,
+            silent: -1,
+            pulled_from: None,
+            jogged: 0.,
             push: Push {
                 speed: 0,
                 accel: 0,
@@ -339,8 +357,11 @@ impl State {
     /// The buffer's switch changed.
     fn buffer(&mut self, facts: Facts, to: &mut Steps) {
         self.wants = (facts.slot(b"reading") == self.polarity.into()).into();
+        self.pulled_from = None;
         if self.wants == 0 {
             (self.gave_up, self.stuck) = (-1, -1);
+        } else {
+            self.jogged = 0.;
         }
         if let Some(at) = Self::at(self.armed) {
             to.send(at, b"set_limit", &[self.wants.into()]);
@@ -529,6 +550,7 @@ impl State {
     /// paused, or between prints, since any extrusion draws from the buffer.
     fn check(&mut self, facts: Facts, to: &mut Steps) {
         let slot = self.loaded(facts);
+        self.check_silent(slot, facts, to);
         if slot != self.stuck {
             self.stuck = -1;
         }
@@ -542,6 +564,67 @@ impl State {
                 &[&label(self.armed), b" has left the toolhead; stopping its feed"],
             );
             self.stop(Some(self.armed), facts, to);
+        }
+    }
+
+    /// Pauses a print whose extruder has pulled more than the buffer and the tube hold while the buffer never asked.
+    /// `slot` is the one loaded.
+    fn check_silent(&mut self, slot: i32, facts: Facts, to: &mut Steps) {
+        if self.silent >= 0 {
+            return;
+        }
+        if facts.is(b"flow") {
+            self.jogged = 0.;
+        }
+        let is_measured =
+            slot >= 0 && self.armed == slot && self.wants == 0 && self.may_pause(facts) && facts.is_free(slot);
+        let Some(now) = facts.mm(b"extruder").filter(|_| is_measured) else {
+            self.pulled_from = None;
+            return;
+        };
+        let pulled = now - *self.pulled_from.get_or_insert(now);
+        let overfilled = (self.push.length - SILENT_PUSH).max(0) as f64;
+        if pulled <= SILENT_LENGTH + self.jogged + overfilled {
+            return;
+        }
+        if facts.0.get(b"inlet").text() == b"false" {
+            self.pulled_from = None;
+            return;
+        }
+        self.silent = slot;
+        to.out.put(b"[\"pause_silent\",");
+        to.out.int(slot.into());
+        for part in [
+            b",\"The Box isn't feeding ".as_slice(),
+            &label(slot),
+            b". Its buffer hasn't asked for filament while the extruder pulled ",
+            Text::of(pulled as i64).get(),
+            b" mm, so the nozzle has likely run dry. The buffer is the spring-loaded part after the Box's hub, where the \
+              slots' tubes join. Tight filament pulls it to the end of its travel, and the Box should push more there. \
+              If it's at that end now, its switch or wiring has failed, so cancel and print from the external spool \
+              until it's fixed. If it's stuck anywhere else, free it, check that the tubes are pushed all the way in, \
+              and resume.\"],",
+        ] {
+            to.out.put(part);
+        }
+    }
+
+    /// The pause for a buffer that never asked has run. A print that ended first, or a pause that failed, leaves it
+    /// printing or over, and a timelapse's pause may have cleared the slot meanwhile.
+    fn silent_paused(&mut self, facts: Facts) {
+        self.pulled_from = None;
+        self.silent = if facts.text(b"state") == b"paused" {
+            facts.slot(b"slot")
+        } else {
+            -1
+        };
+    }
+
+    /// A slot was moved by hand, back toward the spool when it's negative.
+    fn jog(&mut self, facts: Facts) {
+        let slot = facts.slot(b"slot");
+        if slot >= 0 && slot == self.loaded(facts) {
+            self.jogged = (self.jogged + facts.mm(b"moved").unwrap_or(0.)).max(0.);
         }
     }
 
@@ -617,6 +700,7 @@ impl State {
         (self.armed, self.push) = (slot, push);
         (self.pushes, self.rejected) = (0, 0);
         (self.gave_up, self.stuck) = (-1, -1);
+        self.pulled_from = None;
     }
 
     /// Stops the feed on a slot's Box, or on every Box, and waits until a stopped feed has put its slot's step clock
@@ -794,11 +878,15 @@ impl State {
         out.close(b"],");
     }
 
-    /// What the caller keeps: the slot that is fed, the one that is stuck, each Box's bound slot, and why each Box isn't
+    /// What the caller keeps: the slot that is fed, the one that is stuck, the one whose buffer never asked, each Box's bound slot, and why each Box isn't
     /// fed or loaded with what helps.
     fn view(&self, out: &mut Out) {
         out.put(b"\"view\":{");
-        for (name, slot) in [(b"armed".as_slice(), self.armed), (b"stuck", self.stuck)] {
+        for (name, slot) in [
+            (b"armed".as_slice(), self.armed),
+            (b"stuck", self.stuck),
+            (b"silent", self.silent),
+        ] {
             out.put(b"\"");
             out.put(name);
             out.put(b"\":");
@@ -846,6 +934,9 @@ impl State {
             }
             b"print_state" => {
                 self.stopping = 0;
+                if facts.text(b"state") != b"paused" {
+                    (self.silent, self.pulled_from) = (-1, None);
+                }
                 if facts.prints() {
                     (self.gave_up, self.stuck) = (-1, -1);
                 }
@@ -861,6 +952,8 @@ impl State {
                 // The next check arms it, once no Box move runs.
                 (self.gave_up, self.stuck) = (-1, -1);
             }
+            b"silent_paused" => self.silent_paused(facts),
+            b"jog" => self.jog(facts),
             b"retract" | b"warnings" | b"refusal" => {}
             _ => return None,
         }

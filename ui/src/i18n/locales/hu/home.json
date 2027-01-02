@@ -83,6 +83,10 @@
       "body": "{{step}}. Javítsd a Box kártyán, majd folytasd.",
       "raw": "{{step}}. lépés"
     },
+    "box_buffer": {
+      "title": "A Box nem adagol szálat",
+      "body": "A puffere nem kért szálat, ezért a fúvóka valószínűleg kiürült. A puffer a Box elosztója utáni rugós alkatrész, ahol a helyek csövei összefutnak. A megfeszült szál az útja végére húzza, és a Boxnak ott szálat kellene tolnia. Ha most ott áll, a kapcsolója vagy a vezetéke hibás, ezért szakítsd meg a nyomtatást, és a javításig nyomtass a külső tekercsről. Ha máshol akadt el, szabadítsd ki, nézd meg, hogy a csövek ütközésig be vannak-e tolva, majd folytasd."
+    },
     "step_loss": {
       "title": "Egy motor lépést vesztett",
       "body": "A fej elmozdulhatott. Folytatáskor először nullázza az X és Y tengelyt."

@@ -7,6 +7,10 @@ what the console said.
 """
 from __future__ import annotations
 
+import os
+import tempfile
+from pathlib import Path
+
 SCENARIOS = {}
 # What only Valve Oil's modules do, which test_stall_detector.py checks
 OWN = {}
@@ -314,6 +318,82 @@ def bus_upgrade_commands(run):
     run.status(*STATUSES)
 
 
+# The firmware of the Max 4's motor drivers
+
+def driver_image():
+    """A file of an image's size. What is in it is the driver's own business. run_all makes it before the printer's
+    process starts, since making it there moves when Klipper frees objects, and the commands around that by 0.1 ms."""
+    path = Path(tempfile.gettempdir()) / "vo_motor_driver.bin"
+    if not path.exists():
+        part = path.with_name(f"{path.name}.{os.getpid()}")
+        part.write_bytes(bytes(at * 7 + at // 1024 & 255 for at in range(116736)))
+        part.replace(path)
+    return path
+
+
+def _update(run, axis="x", seconds=75., **loader):
+    for name, value in loader.items():
+        setattr(run.board.loader, name, value)
+    run.wait(6.)
+    run.step("G28 X Y")
+    run.step(f"UPGRADE_MOTOR STEPPER={axis} FILE={driver_image()}")
+    run.status(*STATUSES)
+    run.wait(20.)
+    run.status(*STATUSES)
+    run.wait(seconds)
+    _updated(run)
+
+
+def _updated(run):
+    loader = run.board.loader
+    run.note(packets=loader.packets, damaged=loader.damaged, whole=bytes(loader.image) == driver_image().read_bytes(),
+             baud=run.board.baud, passing=run.board.upgrade_mode,
+             silenced=[driver.silenced for driver in run.board.drivers.values()])
+    run.status(*STATUSES)
+
+
+def _some_lost(packet, tries):
+    return None if packet % 40 == 3 and tries < 4 else 6
+
+
+for _name, _setup in {
+    "x": {}, "y": {"axis": "y"}, "loader_that_doesnt_ask": {"asks": False},
+    "silent_loader": {"asks": False, "answers": lambda packet, tries: None},
+    "loader_that_stops": {"answers": lambda packet, tries: 6 if packet < 50 else None},
+    "lost_answers": {"answers": _some_lost, "seconds": 120.},
+    "refused_packets": {"answers": lambda packet, tries: 0x15 if packet == 60 and tries < 3 else 6, "seconds": 90.},
+    "driver_that_stays_away": {"comes_back": False, "seconds": 110.},
+}.items():
+    on("max4", "update_" + _name)(lambda run, setup=_setup: _update(run, **setup))
+
+
+@max4
+def update_refused(run):
+    """What can't be a driver's image."""
+    small = driver_image().with_name("vo_motor_driver_small.bin")
+    small.write_bytes(bytes(1500))
+    for path in ("/nothing/here.bin", small):
+        run.step(f"UPGRADE_MOTOR STEPPER=x FILE={path}")
+        run.wait(1.)
+    run.wait(40.)
+    _updated(run)
+
+
+@max4
+def update_interrupted(run):
+    """Commands, a home and another update while one runs."""
+    run.wait(6.)
+    path = driver_image()
+    run.step(f"UPGRADE_MOTOR STEPPER=x FILE={path}")
+    for command in (f"UPGRADE_MOTOR STEPPER=y FILE={path}", "G28 X", "SET_HOMING_STATE STEPPER=y VALUE=1",
+                    "READ_MOTOR_STATUS STEPPER=x"):
+        run.step(command)
+        run.wait(1.)
+    run.wait(70.)
+    _updated(run)
+    run.step("G28 X Y")
+
+
 # The Smart 5's motors
 
 CUCS = "cuc x", "cuc y", "cuc z"
@@ -402,6 +482,16 @@ def stall_never_comes(run):
 def stall_comes_at_once(run):
     """The motor looks stalled from the first look on, in the middle of the bed."""
     run.board.stalled = lambda axis, when: True
+    run.step("G28 X")
+    run.wait(.1)
+    run.note(currents=run.board.currents)
+
+
+@smart5
+def stall_comes_soon(run):
+    """The motor looks stalled a tenth of a second into every touch, as QIDI's detector does when X and Y home faster."""
+    run.board.stalled = lambda axis, when: any(
+        home.axis == axis and when > home.begin + .1 for home in run.board.homes.values() if home.armed_at is not None)
     run.step("G28 X")
     run.wait(.1)
     run.note(currents=run.board.currents)

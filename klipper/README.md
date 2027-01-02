@@ -17,7 +17,7 @@ QIDI's closed modules (`klippy/extras/*.so`) aren't here, and the tree the insta
 | `box_stepper.so`, `box_extras.so`, `box_autofeed.so`, the Box's slots, its shared sensors and lights, and its own feed | `klippy/extras/box_config.py`, `box_extras.py`, `box_autofeed.py` |
 | `box2base.so` | `klippy/extras/box2base.py`, which does nothing. QIDI's printer.cfg has `[box2base]` on every printer. |
 | `box485_multicolor.so`, `box485_buffer.so`, `box485_rack.so`, `box_device.so`, `box_protocol.so`, QIDI's RS-485 Box, which Valve Oil doesn't support | `klippy/extras/box485.py`, which only says whether such a Box is connected |
-| `upgrade_motor.so`, which writes the Max 4's motor driver firmware | None. Only a QIDI firmware update writes it, and it runs QIDI's own Klipper for it. `UPGRADE_MOTOR` says so and sends nothing. |
+| `upgrade_motor.so`, which writes the Max 4's motor driver firmware | `klippy/motor_update.py` |
 | `box_detect.so`, `motion_accuracy_calibration.so`, `heater_air_core.so`, and `heater_air.py` and `heater_feng.py` with it | None. The installer refuses a config that has a section of one of these (`klipper_tree.UNUSED_SECTIONS`). |
 
 What moves a slot, and when, is Valve Oil's `vo_box_motion` (`installer/klipper/extras/box_motion.py` and its parts). The installer knows QIDI's modules by name, as the tree's own Python modules and `klipper_tree.UNUSED_MODULES`. It installs nothing on a printer whose `~/klipper` has another compiled module, since the printer's config may need it.

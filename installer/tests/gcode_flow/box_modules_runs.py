@@ -73,6 +73,8 @@ def started(printer_id, variables=None, boxes=1, filament_detected=False, instal
             watch.printer = FlowPrinter(printer_id, box=setup, variables=variables, filament_detected=filament_detected)
         else:
             watch.printer = stock_printer(printer_id, setup, variables, filament_detected=filament_detected)
+    # The recording of QIDI's modules has a buffer that never asks. Valve Oil pauses a print for one.
+    watch.printer.vendor.hardware.buffer_by_hand = not installed
     watch.printer.idle(at=(*CHUTES[printer_id], 20.))
     return watch
 

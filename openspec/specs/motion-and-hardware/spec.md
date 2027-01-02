@@ -243,12 +243,29 @@ On printers with closed-loop X/Y drivers, Valve Oil's Klipper SHALL have one req
 - **WHEN** a driver's reply comes after its time, while the other driver or another function is being asked
 - **THEN** it doesn't end that request, and whoever reads the reply it is still gets it
 
-### Requirement: Motor driver firmware isn't written
-Valve Oil's Klipper SHALL NOT send a closed-loop X/Y driver anything that starts its loader, whatever asks for it. QIDI's own Klipper, which stays on the printer, does that during a QIDI firmware update.
+### Requirement: Only UPGRADE_MOTOR writes a motor driver's firmware
+Valve Oil's Klipper SHALL write a closed-loop X/Y driver's firmware with `UPGRADE_MOTOR STEPPER=<x|y> FILE=<image>`, with the bytes and timing of QIDI's module. No other request SHALL start a driver's loader.
 
-#### Scenario: UPGRADE_MOTOR
-- **WHEN** `UPGRADE_MOTOR` or `UPGRADE_MOTOR_V13` is sent to Valve Oil's Klipper
-- **THEN** nothing is sent to the driver, and the console says so
+#### Scenario: A driver is written
+- **WHEN** `UPGRADE_MOTOR` runs with no print running and a file of an image's size
+- **THEN** the X and Y motors turn off and count as not homed, the command returns once the transfer runs, and `closed_loop <axis>.upgrade_status` follows it
+- **AND** afterwards the driver has no version until it reports one, and gets its settings again
+
+#### Scenario: Something else asks the drivers meanwhile
+- **WHEN** an X or Y home, another driver command, or a second `UPGRADE_MOTOR` comes while a driver is written
+- **THEN** nothing of it reaches the bus, and the console says why
+
+#### Scenario: Klipper is told to restart meanwhile
+- **WHEN** `RESTART` or `FIRMWARE_RESTART` comes while a driver is written
+- **THEN** Klipper restarts once the transfer is over
+
+#### Scenario: A driver stops answering
+- **WHEN** a packet goes unanswered four times, or the driver says nothing for a minute after the last one
+- **THEN** the mainboard and the other driver are back to normal, `upgrade_status` says `timeout`, and `UPGRADE_MOTOR` can run again at once
+
+#### Scenario: A file or a printer that can't be used
+- **WHEN** the file can't be read or has another size, a print is running or paused, or the command is `UPGRADE_MOTOR_V13`
+- **THEN** nothing is sent to the driver, and the console says why
 
 ### Requirement: Closed-loop drivers report their temperature and stored faults
 On printers with closed-loop X/Y drivers, Klipper's status SHALL give each driver's temperature in °C, with the motor on or off, and the faults stored in the driver. A driver that doesn't answer SHALL have neither, and SHALL NOT be shown with its last temperature or as having no faults. Reading them SHALL NOT delay a home or stop a print.
@@ -547,6 +564,16 @@ On the Smart 5, an X or Y touch SHALL end where the mainboard saw the motor stal
 - **THEN** the home fails after the second one, with an error that says the motor looks stalled as soon as it turns
 - **AND** the toolhead isn't moved away for another try
 
+#### Scenario: Touches keep ending in the middle of the bed
+- **WHEN** the touch that checks another, on the Smart 5 or the Max 4, ends less than halfway back to where that one ended, twice in one home
+- **THEN** the home fails with an error that says the motor looked stalled before the toolhead was back at the end of the axis
+- **AND** the toolhead isn't moved away after either of them
+
+#### Scenario: Something soft is in the toolhead's way
+- **WHEN** on the Max 4 three touches in a row each end 2 to 15 mm past where the one before ended, as against a towel that pushes the toolhead back
+- **THEN** the home fails with an error that says something in the toolhead's way keeps pushing it back
+- **AND** the Smart 5 goes on trying, since QIDI's stall detector there can let the motor slip that far at the frame itself
+
 #### Scenario: The mainboard's connection is lost during a touch
 - **WHEN** the mainboard hears nothing from Klipper during a touch
 - **THEN** it stops the motors by itself
@@ -697,20 +724,24 @@ A job SHALL be due once its time has passed since it was last done or skipped, a
 - **WHEN** the clock reads earlier than a job's last date, as before the printer has set its time after a power cut
 - **THEN** the job isn't due, and its date stays
 
-### Requirement: Max 4 hotend fan pin
-On the Max 4, Valve Oil's configuration SHALL let the saved variable `vo_hotend_fan_pin` choose the hotend fan's toolhead board pin, `THR:PA15` (QIDI's) or `THR:PB10`, in any letter case, taking effect when Klipper next starts. Without the variable `printer.cfg`'s pin SHALL be used as written, and `THR:PB10` there SHALL be saved as the variable once Klipper is ready. Any other value SHALL be ignored with a `klippy.log` warning. Valve Oil UI SHALL show the setting on the Max 4 only.
+### Requirement: Hotend fan pin
+On every printer, the saved variable `vo_hotend_fan_pin` SHALL choose the hotend fan's toolhead board pin, QIDI's (`THR:PA15` on the Max 4, `THR:PA11` on the others) or `THR:PB10`, in any letter case, from Klipper's next start. Unset, `printer.cfg`'s pin SHALL be used. A value that can't be used SHALL be ignored with a `klippy.log` warning. Valve Oil UI SHALL offer only the printer's own two pins.
 
 #### Scenario: Fan wired to PB10
 - **WHEN** `vo_hotend_fan_pin` is `thr:pb10` and Klipper starts
-- **THEN** the hotend fan runs on `THR:PB10`, and its speed is still checked on QIDI's tachometer pin
+- **THEN** the hotend fan runs on `THR:PB10`, and its speed is still checked on QIDI's tachometer pin unless the speed check is off
 
 #### Scenario: Unset or QIDI's pin
-- **WHEN** `vo_hotend_fan_pin` is unset, or `thr:pa15`
-- **THEN** the hotend fan uses `printer.cfg`'s pin when unset, and `THR:PA15` when set to it
+- **WHEN** `vo_hotend_fan_pin` is unset, or the printer's own QIDI pin
+- **THEN** the hotend fan uses `printer.cfg`'s pin when unset, and QIDI's when set to it
 
 #### Scenario: Unusable value
-- **WHEN** `vo_hotend_fan_pin` is any other value
+- **WHEN** `vo_hotend_fan_pin` is any other value, another printer's QIDI pin included
 - **THEN** the hotend fan uses `printer.cfg`'s pin and `klippy.log` says the value was ignored
+
+#### Scenario: Another fan on the pin
+- **WHEN** `vo_hotend_fan_pin` is `thr:pb10` and another section of the config uses `THR:PB10`
+- **THEN** Klipper starts with the hotend fan on `printer.cfg`'s pin and its speed checked, and `klippy.log` names the section
 
 #### Scenario: Hand-edited pin
 - **WHEN** `vo_hotend_fan_pin` is unset and `printer.cfg` has `THR:PB10` when Klipper starts
@@ -719,6 +750,25 @@ On the Max 4, Valve Oil's configuration SHALL let the saved variable `vo_hotend_
 #### Scenario: Survives updates
 - **WHEN** Valve Oil updates, or a QIDI firmware update resets `printer.cfg` and `saved_variables.cfg`
 - **THEN** the saved choice is still in effect after the next Klipper start
+
+### Requirement: Hotend fan speed check
+On every printer, the saved variable `vo_hotend_fan_speed_check` set to `0` SHALL run the hotend fan with no speed check from Klipper's next start, for a fan that can't report its speed. Unset, or with a value that doesn't say off, the check SHALL stay as `printer.cfg` has it. Valve Oil UI SHALL say that nothing notices a stopped fan with the check off.
+
+#### Scenario: Fan with two wires
+- **WHEN** `vo_hotend_fan_speed_check` is `0` and the nozzle stays hot
+- **THEN** the hotend fan runs, and Klipper doesn't shut down for its speed
+
+#### Scenario: Default
+- **WHEN** nothing is saved, `printer.cfg` is QIDI's, and the fan reports no speed while the nozzle is hot
+- **THEN** Klipper shuts down with `QDE_002_002`
+
+#### Scenario: Saved pin not in use
+- **WHEN** `vo_hotend_fan_speed_check` is `0` and `vo_hotend_fan_pin` is a pin that can't be set
+- **THEN** the fan's speed is still checked
+
+#### Scenario: Tachometer taken out by hand
+- **WHEN** `vo_hotend_fan_speed_check` is unset and `printer.cfg` has no `tachometer_pin` for the hotend fan when Klipper starts
+- **THEN** it is saved as `0` once Klipper is ready, and the fan still runs with no speed check after a QIDI firmware update puts the option back
 
 ### Requirement: Max 4 mainboard fan speed
 On the Max 4, Valve Oil's configuration SHALL let the saved variable `vo_board_fan_speed` set the mainboard fan (`controller_fan board_fan`) speed in %, from 60 to 100, within about a second of the variable changing and without a restart. Where `printer.cfg` leaves the fan's idle speed to follow its speed, the idle speed SHALL follow too. Without the variable, or with any other value, the fan SHALL keep `printer.cfg`'s speeds. Valve Oil UI SHALL show the setting on the Max 4 only.
@@ -837,6 +887,12 @@ A home ends where the motor's stall is noticed, up to 0.1 mm early or late, whil
 - **THEN** where it stands is read in its whole turn, 39 mm of belt, from its driver's encoder, without the cycles the driver's position error keeps
 - **AND** X and Y are corrected for the lost cycles too
 
+#### Scenario: A power cut moves where a Max 4's encoders count from
+- **WHEN** X and Y home for the first time after the printer was off, or after `UPGRADE_MOTOR` wrote a driver, which moves each encoder's count by some whole cycles
+- **THEN** each motor's place is taken to be the whole cycle nearest to the one learned, with X within 0.2 mm
+- **AND** every home of a print uses the same one
+- **AND** with no print running, the middle of the homes since then decides after three of them, and for good after five
+
 #### Scenario: The first homes
 - **WHEN** fewer than five homes since Valve Oil first ran, or since the axes' end positions or the motors' steps changed, agree on where the motors stand
 - **THEN** a home stays as it ended, and where the motors stand is saved with Klipper's variables
@@ -851,7 +907,7 @@ A home ends where the motor's stall is noticed, up to 0.1 mm early or late, whil
 - **THEN** the home stays as it ended, and both logs say so
 
 #### Scenario: The belts were tightened
-- **WHEN** the last 20 homes agree on a place further than 0.2 of a cycle from the one learned, or 0.4 mm of belt on the Max 4
+- **WHEN** the last 20 homes agree on a place further than 0.2 of a cycle from the one learned, or 0.6 mm of belt on the Max 4
 - **THEN** the homes after them are corrected to the new one
 
 #### Scenario: A motor's angle can't be read

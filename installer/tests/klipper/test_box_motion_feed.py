@@ -136,6 +136,8 @@ class Printer:
             "save_variables": types.SimpleNamespace(allVariables=self.variables),
             "vo_box_runout_continue": types.SimpleNamespace(inlet_filament=lambda slot: self.inlet.get(slot, True),
                                                             spool_tangled=self.tangled.append),
+            "mcu": types.SimpleNamespace(estimated_print_time=lambda eventtime: eventtime),
+            "extruder": types.SimpleNamespace(find_past_position=lambda print_time: 0.),
         }
         self.enables = {"slot%d" % slot: Enable() for slot in slots}
         self.objects["stepper_enable"] = types.SimpleNamespace(lookup_enable=self.enables.__getitem__)

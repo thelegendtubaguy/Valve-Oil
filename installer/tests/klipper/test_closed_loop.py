@@ -10,6 +10,7 @@ import hashlib
 import json
 import logging
 import re
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -126,7 +127,6 @@ class LoadTest(unittest.TestCase):
 
     def test_the_status_is_whole_before_klipper_connects(self) -> None:
         recorded = dict(FRAMES["start"]["both_answer"]["status"])
-        del recorded["upgrade_status"]
         self.assertEqual(status(load()), {**recorded, "stepper_state": "not ready", "stepper_version": None,
                                           "stepper_hd_version": None, "version_ok": False, "temperature": None,
                                           "stored_faults": None})
@@ -312,15 +312,215 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(printer.drivers["x"].live["stall"], 500)
         self.assertFalse(printer.objects["closed_loop x"].is_set_up())
 
-    def test_driver_firmware_isnt_written(self) -> None:
-        """A driver with half an image can't be got back without its loader, and nothing Valve Oil supports needs one
-        written from its own Klipper."""
+    def test_firmware_of_hardware_1_3_isnt_written(self) -> None:
         printer = started()
         since = printer.reactor.now
-        for command in ("UPGRADE_MOTOR", "UPGRADE_MOTOR_V13"):
-            printer.gcode(command + " STEPPER=x FILE=/home/qidi/update/fw.bin")
-            self.assertIn("doesn't write motor driver firmware", printer.console[-1])
+        printer.gcode("UPGRADE_MOTOR_V13 STEPPER=x FILE=/home/qidi/update/fw.bin")
+        self.assertIn("doesn't write this driver's firmware", printer.console[-1])
         self.assertEqual(printer.bus.functions(since=since), [])
+
+
+class Api:
+    """closed_loop_firmware's KlipperAPI on the simulated printer."""
+
+    def __init__(self, printer):
+        self.printer, self.output, self.restarts = printer, printer.console, 0
+
+    def state(self):
+        return self.printer.state
+
+    def firmware_restart(self, **_):
+        self.restarts += 1
+        return True
+
+    def call(self, method, params=None, **_):
+        return {"status": {"configfile": {"settings": {"closed_loop x": {"query_cycle": 10}}}}}
+
+    def gcode(self, script, **_):
+        self.printer.gcode(script)
+
+    def query(self, *names):
+        return json.loads(json.dumps({name: self.printer.objects[name].get_status(0.) for name in names}))
+
+
+class UpdateTest(unittest.TestCase):
+    """UPGRADE_MOTOR. The motor tests (installer/tests/motors) hold what it sends against QIDI's module."""
+
+    SIZE = 116736
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.image = self.folder / "driver.bin"
+        self.image.write_bytes(bytes(at * 7 & 255 for at in range(self.SIZE)))
+
+    def printer(self, *args):
+        printer = started(*args)
+        self.cleared, self.stopped = [], []
+        printer.objects["toolhead"] = types.SimpleNamespace(
+            wait_moves=lambda: None,
+            get_kinematics=lambda: types.SimpleNamespace(clear_homing_state=self.cleared.append))
+        enable = printer.objects["stepper_enable"]
+        enable.set_motors_enable = lambda names, on: (self.stopped.extend(names), [
+            enable.lines[name].set(on) for name in names])
+        received, packets = bytearray(), []
+
+        def loader(data):
+            received.extend(data)
+            size = {1: 133, 2: 1029}.get(received[0], 1)
+            if len(received) < size:
+                return b""
+            packets.append(bytes(received[:size]))
+            del received[:size]
+            if len(packets) % 117 == 0:
+                driver = next(each for each in printer.drivers.values() if each.in_loader)
+                printer.bus._at(.01, lambda: driver.boot(after=3.))
+            return b"\x06"
+        printer.bus.loader, self.packets = loader, packets
+        return printer
+
+    def line(self, path=None, axis="x"):
+        return "UPGRADE_MOTOR STEPPER=%s FILE=%s" % (axis, path or self.image)
+
+    def status(self, printer, axis="x"):
+        return printer.objects["closed_loop " + axis].get_status(printer.reactor.monotonic())
+
+    def test_the_installer_updates_both_drivers(self) -> None:
+        printer = self.printer(drivers(version=VERSION_13)).run(20.)
+        for driver in printer.drivers.values():
+            boot = driver.boot
+            driver.boot = lambda after=0., driver=driver, boot=boot: (setattr(driver, "version", VERSION_15), boot(after))
+        api, said = Api(printer), []
+        result = closed_loop_firmware.update_drivers(
+            api=api, image=self.image, size=self.SIZE, sha256=hashlib.sha256(self.image.read_bytes()).hexdigest(),
+            target="03.01.10.15", previous=("03.01.10.13",), state={}, attempt="1", save=lambda: None,
+            reporter=types.SimpleNamespace(line=said.append), sleep=printer.run, clock=printer.reactor.monotonic)
+        self.assertEqual((result.outcome, result.flashed, api.restarts), ("flashed", ["x", "y"], 0), said)
+        self.assertEqual({status(printer, axis)["stepper_version"] for axis in ADDRS}, {"03.01.10.15"})
+        self.assertEqual((len(self.packets), [line for line in said if "didn't finish" in line]), (2 * 117, []))
+
+    def test_a_driver_is_written_and_set_up_again(self) -> None:
+        printer = self.printer()
+        printer.drivers["x"].saved["run_current"] = 700
+        driver, restarted = printer.drivers["x"], []
+        printer.register_event_handler("closed_loop:driver_restart", restarted.append)
+        printer.gcode(self.line())
+        self.assertEqual((self.stopped, self.cleared, restarted), (["stepper_x", "stepper_y"], ["xy"], ["x"]))
+        said = self.status(printer)
+        self.assertEqual((said["stepper_state"], said["upgrade_status"]["is_upgrading"],
+                          said["upgrade_status"]["status"]), ("upgrading", True, "in_progress"))
+        self.assertEqual(printer.bus.module.get_status(0), {"upgrading_addrs": [1]})
+        self.assertFalse(self.status(printer, "y")["upgrade_status"]["is_upgrading"])
+        seen = []
+        while self.status(printer)["upgrade_status"]["is_upgrading"]:
+            seen.append(self.status(printer)["upgrade_status"]["percentage"])
+            printer.run(.5)
+            self.assertLess(len(seen), 200)
+        # The version it had before doesn't stand for the one it has now
+        said = self.status(printer)
+        self.assertEqual(said["upgrade_status"], {"is_upgrading": False, "percentage": 100., "status": "success"})
+        self.assertEqual(seen, sorted(seen))
+        self.assertGreater(len(set(seen)), 20)
+        printer.run(20.)
+        said = self.status(printer)
+        self.assertEqual((said["stepper_state"], said["stepper_version"], said["version_ok"]),
+                         ("idle", "03.01.10.15", True))
+        self.assertEqual(driver.live["run_current"], 1500)
+        self.assertEqual(b"".join(packet[3:-2] for packet in self.packets if len(packet) == 1029),
+                         self.image.read_bytes())
+        self.assertEqual((printer.bus.passing, printer.bus.baud), (0, 38400))
+        self.assertFalse(any(each.silenced for each in printer.drivers.values()))
+        self.assertEqual(printer.bus.module.get_status(0), {"upgrading_addrs": []})
+        self.assertIn("firmware was written", "\n".join(printer.console))
+        printer.call(printer.objects["closed_loop x"].check_before_home)
+
+    def test_the_version_is_gone_as_soon_as_it_is_over(self) -> None:
+        printer = self.printer()
+        seen = []
+        closed_loop = printer.objects["closed_loop x"]
+        tell = closed_loop._tell
+        closed_loop._tell = lambda *args: (tell(*args), seen.append(dict(closed_loop.get_status())))
+        printer.gcode(self.line()).run(60.)
+        over = next(each for each in seen if each["upgrade_status"]["status"] == "success")
+        self.assertEqual((over["stepper_version"], over["version_ok"]), (None, False))
+
+    def test_nobody_else_gets_on_the_bus_meanwhile(self) -> None:
+        printer = self.printer()
+        printer.gcode(self.line()).run(2.)
+        self.assertTrue(printer.bus.passing)
+        for axis in ADDRS:
+            with self.assertRaisesRegex(printer.command_error, "being written"):
+                printer.call(printer.objects["closed_loop " + axis].check_before_home)
+        with self.assertRaisesRegex(printer.command_error, "being written"):
+            printer.gcode("SET_HOMING_STATE STEPPER=y VALUE=1")
+        printer.gcode(self.line(axis="y"))
+        self.assertIn("already", printer.console[-1])
+        module = printer.bus.module
+        self.assertIsNone(printer.call(lambda: module.request(module.frame(3, 0x37)).wait()))
+        printer.run(60.)
+        self.assertEqual(self.status(printer)["upgrade_status"]["status"], "success")
+        self.assertNotIn(b"\xfa\x03", bytes(printer.bus.passed[:200]))
+
+    def test_a_restart_waits_until_it_is_over(self) -> None:
+        printer = self.printer()
+        printer.gcode(self.line()).run(2.)
+        printer.call(printer.send_event, "gcode:request_restart", 0.)
+        self.assertEqual((printer.bus.passing, self.status(printer)["upgrade_status"]["status"]), (0, "success"))
+
+    def test_a_loader_that_says_nothing_ends_it_and_it_can_run_again(self) -> None:
+        printer = self.printer()
+        answers, printer.bus.loader = printer.bus.loader, lambda data: b""
+        printer.gcode(self.line()).run(40.)
+        self.assertEqual(self.status(printer)["upgrade_status"]["status"], "timeout")
+        self.assertEqual((printer.bus.passing, printer.bus.baud, self.status(printer)["stepper_version"]),
+                         (0, 38400, None))
+        self.assertIn("nothing was written", "\n".join(printer.console))
+        self.assertEqual((self.status(printer, "y")["stepper_state"], printer.state), ("idle", "ready"))
+        printer.bus.loader = answers
+        printer.gcode(self.line()).run(60.)
+        self.assertEqual(self.status(printer)["upgrade_status"]["status"], "success")
+        self.assertEqual(self.status(printer)["stepper_version"], "03.01.10.15")
+
+    def test_a_shutdown_ends_it(self) -> None:
+        printer = self.printer()
+        printer.gcode(self.line()).run(2.)
+        printer.call(printer.invoke_shutdown, "M112")
+        printer.run(5.)
+        self.assertEqual(self.status(printer)["upgrade_status"]["status"], "timeout")
+        self.assertEqual(printer.shutdowns, ["M112"])
+
+    def test_what_cant_be_used_is_refused_and_nothing_sent(self) -> None:
+        small = self.folder / "small.bin"
+        small.write_bytes(bytes(self.SIZE - 1))
+        printer = self.printer()
+        since = printer.reactor.now
+        for path, why in ((self.folder, "can't be read"), (self.folder / "none.bin", "can't be read"),
+                          (small, "isn't a motor driver's firmware")):
+            with self.subTest(path=path.name):
+                printer.gcode(self.line(path))
+                self.assertIn(why, printer.console[-1])
+        for state in ("printing", "paused"):
+            printer.objects["print_stats"] = types.SimpleNamespace(get_status=lambda eventtime: {"state": state})
+            printer.gcode(self.line())
+            self.assertIn("A print is running", printer.console[-1])
+        self.assertEqual((printer.bus.functions(since=since), self.stopped), ([], []))
+
+    def test_a_mainboard_that_cant_pass_it_on_stops_no_start(self) -> None:
+        printer = self.printer()
+        module = printer.bus.module
+        printer.bus.messages.discard("clu c=%u")
+        module.update.set_pass = None
+        module.update.build_config(printer.bus)
+        printer.gcode(self.line())
+        self.assertIn("mainboard's firmware can't", printer.console[-1])
+
+    def test_hardware_1_3_is_refused(self) -> None:
+        printer = self.printer({axis: Driver(axis, HARDWARE_1_3) for axis in ADDRS})
+        since = printer.reactor.now
+        printer.gcode(self.line())
+        self.assertIn("other firmware", printer.console[-1])
+        self.assertNotIn(0x50, printer.bus.functions(since=since))
 
 
 class StartTest(unittest.TestCase):
@@ -876,47 +1076,6 @@ class StoredFaultsTest(unittest.TestCase):
         self.assertEqual(printer.bus.functions("x").count(0x4a), 3)
         self.assertEqual((status(printer)["stepper_state"], status(printer)["temperature"]), ("idle", 49))
         self.assertTrue(printer.objects["closed_loop x"].is_set_up())
-
-
-class Api:
-    """closed_loop_firmware's KlipperAPI on the simulated printer."""
-
-    def __init__(self, printer):
-        self.printer, self.output, self.restarts = printer, printer.console, 0
-
-    def state(self):
-        return self.printer.state
-
-    def firmware_restart(self, **_):
-        self.restarts += 1
-        return True
-
-    def call(self, method, params=None, **_):
-        return {"status": {"configfile": {"settings": {"closed_loop x": {"query_cycle": 10}}}}}
-
-    def gcode(self, script, **_):
-        self.printer.gcode(script)
-
-    def query(self, *names):
-        return json.loads(json.dumps({name: self.printer.objects[name].get_status(0.) for name in names}))
-
-
-class UpdateTest(unittest.TestCase):
-    def test_an_installers_driver_update_is_refused_before_anything_is_sent(self) -> None:
-        """The installer updates the drivers on QIDI's Klipper, before Valve Oil's is there. A release that forgets that
-        leaves them as they are and says so."""
-        printer = started(drivers(version=VERSION_13)).run(20.)
-        image = temp_path("vo-closed-loop-") / "fw.bin"
-        image.write_bytes(b"firmware")
-        api, state, since = Api(printer), {}, printer.reactor.now
-        result = closed_loop_firmware.update_drivers(
-            api=api, image=image, size=8, sha256=hashlib.sha256(b"firmware").hexdigest(), target="03.01.10.15",
-            previous=("03.01.10.13",), state=state, attempt="1", save=lambda: None,
-            reporter=types.SimpleNamespace(line=lambda text: None), sleep=printer.run, clock=printer.reactor.monotonic)
-        self.assertEqual((result.outcome, result.flashed, api.restarts, state["sent"]), ("not_admitted", [], 0, False))
-        self.assertIn("doesn't write motor driver firmware", result.detail)
-        self.assertEqual(set(printer.bus.functions(since=since)) - {0x37, 0x3b}, set())
-        self.assertEqual(status(printer)["stepper_version"], "03.01.10.13")
 
 
 if __name__ == "__main__":

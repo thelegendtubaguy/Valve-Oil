@@ -538,6 +538,9 @@ class _Command:
 
 
 # Box firmware 02.03.01.21's auto-feed commands, from its data dictionary.
+# How far the extruder pulls a slot's filament before the buffer asks, mm: the Max 4's and Plus 5's asked about every
+# 20 mm (flow records, 2026-12-31).
+BUFFER_HOLDS = 20.
 FEED_COMMANDS = ("mcb_config", "mcb_config_stepper", "mcb_query", "mcb_auto_start", "mcb_auto_abort", "set_limit_a")
 
 
@@ -926,7 +929,9 @@ class BoxHardware:
       as "hub", or mm from the inlet sensor) without any sensor callback running; insert(slot) pushes filament into
       the inlet as an operator does and remove(slot) pulls it out, each pressing the inlet sensor's button.
     - paths[slot] = Path(...) sets one slot's path, and default_path every other slot's.
-    - set_buffer(asking=True) has the buffer switch ask for filament, and set_buffer(asking=False) stop asking.
+    - The buffer switch asks for filament each BUFFER_HOLDS mm the extruder pulls of a slot's filament, until the Box
+      has pushed, as a working one does. set_buffer(asking=True) has it ask, and set_buffer(asking=False) stop
+      asking, and it then only does as told, as it does once buffer_by_hand is set.
     - card_reader = Reader(...) (installer/tests/klipper/box_reader.py) is every reader. The one here at first has no tag.
     - load_cell.respond_after sets how far past the toolhead sensor the load cell responds, or None for never.
     - place_external(tip) puts the external spool's filament tip TIP mm past the toolhead sensor, or takes it away with
@@ -954,7 +959,10 @@ class BoxHardware:
         self.tail = False
         self.extruder = None
         self.load_cell = LoadCell(self)
-        self.buffer_asks = False
+        self.buffer_asks = self.buffer_by_hand = False
+        # mm the extruder has pulled out of the buffer since it was full, and how many pushes there had been when it
+        # asked.
+        self._drawn, self._asked_at = 0., 0
         self._read_pins(config)
         printer.step_generation.on_move = self._moving
         # Keeps the clock from passing a homing move's trigger while something waits for the move to end.
@@ -1262,9 +1270,31 @@ class BoxHardware:
         """The buffer switch asks for filament, or stops asking."""
         if self.buffer_pin is None:
             raise HarnessGap("box.cfg lists no [box_autofeed], whose limit_pin is the buffer switch")
+        self.buffer_by_hand = True
+        self._press_buffer(asking)
+        self.settle()
+
+    def _press_buffer(self, asking):
         self.buffer_asks = asking
         hardware.press_button(self.printer, self.buffer_pin, self.level(self.buffer_pin), self.reactor.monotonic())
-        self.settle()
+
+    def _draw_buffer(self, now, step_to):
+        """The extruder pulls a slot's filament out of the buffer, which asks until the Box has pushed. Filament it
+        doesn't grip, which the load cell never responds to, stays where it is."""
+        if self.buffer_by_hand or self.buffer_pin is None or self.load_cell.respond_after is None:
+            return
+        slot = next((slot for slot, filament in self.filaments.items() if filament.sensed["gears"]), None)
+        if slot is None or self.geared(slot):
+            self._drawn = 0.
+        else:
+            self._drawn = max(0., self._drawn + self._extruded(now, step_to))
+        asks = self._drawn >= BUFFER_HOLDS
+        if asks and self.buffer_asks and self.feeds.feeds > self._asked_at:
+            asks, self._drawn = False, 0.
+        if asks != self.buffer_asks:
+            self.buffer_asks, self._asked_at = asks, self.feeds.feeds
+            self.reactor.register_callback(
+                lambda eventtime: None if self.buffer_by_hand else self._press_buffer(asks), step_to)
 
     def level(self, pin):
         """What a Box sensor's button pin reads: high with no filament at the inlet or the hub, and high while the buffer
@@ -1346,6 +1376,7 @@ class BoxHardware:
     def _clock_moved(self, now, step_to):
         if self.filaments:
             self._run(now, step_to, commit=True)
+            self._draw_buffer(now, step_to)
         if self.external is not None:
             self._move_external(now, step_to)
 

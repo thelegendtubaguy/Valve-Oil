@@ -182,7 +182,7 @@ Uninstall gives the touchscreen back to QIDI's app, which does all of it again. 
 ## Slicer start G-code
 
 > [!TIP]
-> In OrcaSlicer 2.4.0 or later, subscribe to the [OrcaCloud bundle](https://cloud.orcaslicer.com/b/49f26b9c2101), which covers the Max 4 and the Plus 5. Your slicer then gets updates by itself, with nothing to copy and paste.
+> In OrcaSlicer 2.4.0 or later, subscribe to the [OrcaCloud bundle](https://cloud.orcaslicer.com/b/49f26b9c2101), which covers every supported printer. To send prints from Orca, [save your printer's IP address in a copy](#the-orcacloud-bundle-and-your-printers-ip-address).
 
 Otherwise, copy the machine G-code into your slicer by hand from the folder for your slicer and printer:
 
@@ -192,6 +192,18 @@ Otherwise, copy the machine G-code into your slicer by hand from the folder for 
 | QIDI Studio | [`qidistudio_gcode/max4/`](../qidistudio_gcode/max4/) | [`qidistudio_gcode/plus5/`](../qidistudio_gcode/plus5/) | [`qidistudio_gcode/smart5/`](../qidistudio_gcode/smart5/) | [`qidistudio_gcode/q2/`](../qidistudio_gcode/q2/) |
 
 The two do the same thing. Only their placeholder syntax differs. On a Q2C, use the Q2's folder.
+
+### The OrcaCloud bundle and your printer's IP address
+
+Orca doesn't let you change a bundle's printer, so your printer's IP address goes in a copy. Select the bundle's printer, click the **Connection** icon, enter the address, and save it under the name Orca suggests. If Orca rejects that name, update Orca to 2.5.4 or later, or take everything up to the last `/` out of the name.
+
+**A copy doesn't get the bundle's updates.** It keeps the G-code it was saved with. When Orca says an update is available:
+
+1. Open **Preset Bundle** from Orca's menu and press **Update** next to Valve Oil.
+2. Select the bundle's printer, not your copy.
+3. Click the **Connection** icon, enter the address again, and save it under your copy's name, which replaces the copy.
+
+Replacing the copy resets anything else you changed in it, so note those settings first. To see how old a copy's G-code is, look for the date after `Valve Oil GCode` in the printer's machine G-code, and compare it with the bundle's printer.
 
 ## Updating
 

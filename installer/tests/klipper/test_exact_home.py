@@ -23,7 +23,7 @@ class Motor:
         self.steps = 0
         self.stepper = self
         self.fails = None
-        self.cycles = 1
+        self.cycles, self.counts_from = 1, 0
         toolhead.motors[name] = self
 
     def get_name(self):
@@ -54,7 +54,7 @@ class Motor:
         return self.steps, self.sign * self.steps * 8 % 1024
 
     def read_place(self):
-        return self.steps, self.sign * self.steps * 8 % (1024 * self.cycles)
+        return self.steps, (self.sign * self.steps * 8 + self.counts_from) % (1024 * self.cycles)
 
 
 class Toolhead:
@@ -107,11 +107,15 @@ class Printer:
         self.objects = {"toolhead": self.toolhead, "save_variables": self.variables, "vo_phase_correction": self.phase,
                         "gcode": types.SimpleNamespace(
                             create_gcode_command=lambda name, line, params: params)}
-        self.shift = Shift()
+        self.shift, self.handlers = Shift(), {}
         self.start()
 
-    def start(self):
+    def start(self, boot="before"):
         self.module = exact_home.ExactHome(self, self.shift)
+        self.module.boot = boot
+
+    def register_event_handler(self, event, handler):
+        self.handlers[event] = handler
 
     def _save(self, params):
         self.saves.append(params)
@@ -170,6 +174,36 @@ class ExactHomeTests(unittest.TestCase):
         self.assertEqual(printer.toolhead.sets, 56)
         for axis in zip(*spots[4:]):
             self.assertLess(max(axis) - min(axis), 1.5 * STEP)
+        # A power cut, after which the drivers count from another cycle
+        for motor, cycles in zip(printer.toolhead.motors.values(), (3, -23)):
+            motor.counts_from = 1024 * cycles
+        printer.objects["print_stats"] = types.SimpleNamespace(state="printing")
+        printer.start(boot="after")
+        again = [printer.home([self.random.uniform(-.2, .2), self.random.uniform(-.35, .35)]) for _ in range(5)]
+        for axis, before in zip(zip(*again), zip(*spots[4:])):
+            self.assertLess(max(axis) - min(axis), 1.5 * STEP)
+            self.assertLess(abs(axis[0] - before[0]), 1.5 * STEP)
+        self.assertEqual(printer.variables.allVariables[exact_home.VARIABLE]["whole"], [-3, 23])
+        self.assertEqual(printer.variables.allVariables[exact_home.VARIABLE]["since"], 5)
+
+    def test_a_driver_that_was_written_is_learned_at_the_next_home(self):
+        """It counts from a cycle away, and nothing else says so. On a Max 4 three homes after one were 0.39 mm off."""
+        printer = Printer(signs=(1, 1))
+        for motor in printer.toolhead.motors.values():
+            motor.cycles = 50
+        before = [printer.home([0., 0.]) for _ in range(6)][-1]
+        printer.handlers["closed_loop:driver_restart"]("x")
+        printer.toolhead.motors["stepper_x"].counts_from = 1024
+        # Its installer restarts Klipper before the home
+        printer.start()
+        for off in ([.05, .1], [-.1, .2]):
+            for now, then in zip(printer.home(off), before):
+                self.assertLess(abs(now - then), 1.5 * STEP)
+        # Nothing learned yet, or damaged, has nothing to find again
+        for saved in (None, 3):
+            printer.variables.allVariables[exact_home.VARIABLE] = saved
+            printer.handlers["closed_loop:driver_restart"]("x")
+            self.assertEqual(printer.variables.allVariables[exact_home.VARIABLE], saved)
 
     def test_the_first_homes_stay_as_they_are(self):
         printer = Printer()

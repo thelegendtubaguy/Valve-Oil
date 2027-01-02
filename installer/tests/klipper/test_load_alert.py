@@ -461,6 +461,16 @@ class PauseAlertTest(unittest.TestCase):
             printer.run(103.)
             self.assertEqual(printer.module.get_status(103.)["pause"]["reason"], "step_loss")
 
+        with self.subTest("box_buffer"):
+            printer = Printer()
+            printer.printing()
+            lookup = printer.lookup_object
+            motion = lookup("vo_box_motion")
+            motion.feed = type("BoxFeed", (), {"silent": 0})()
+            printer.gcode.command("PAUSE")
+            printer.run(103.)
+            self.assertEqual(printer.module.get_status(103.)["pause"]["reason"], "box_buffer")
+
     def test_the_reason_is_kept_while_the_operator_fixes_things(self):
         printer = self.paused(lambda p: p.status_manager.status.update(sub_status="box_filament_exhausted"))
         printer.run(103.)

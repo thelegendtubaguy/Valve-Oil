@@ -22,6 +22,8 @@ DONE, ASK, SEND, PAUSE, SAY, TELL, LOG, WARN, FAULT = range(9)
 MAX_CURRENT = 3000     # mA, QIDI's limit for the options
 NO_LIBRARY = ("The %s motor can't home because vo_klippy.so, a part of Valve"
               " Oil, can't be loaded. Reinstall Valve Oil.")
+UPDATING = ("A motor driver's firmware is being written. Try again once that"
+            " is done.")
 
 class ClosedLoop:
     def __init__(self, config):
@@ -57,8 +59,9 @@ class ClosedLoop:
         if loaded is not None:
             self.ffi, self.lib = ffi, lib = loaded
             self.driver = self._memory(lib.vo_cld_bytes())
+            self.options = ffi.new("struct vo_cld_config *", options)
             lib.vo_cld_init(self.driver, ffi.sizeof(self.driver),
-                            ffi.new("struct vo_cld_config *", options))
+                            self.options)
             self.heard = ffi.new("struct vo_cld_action *")
             self.said = ffi.new("struct vo_cld_status *")
         self.ready = False
@@ -71,7 +74,8 @@ class ClosedLoop:
             "stepper_name": self.name, "stepper_addr": self.addr,
             "stepper_state": "not ready", "stepper_version": None,
             "stepper_hd_version": None, "version_ok": False,
-            "temperature": None, "stored_faults": None}
+            "temperature": None, "stored_faults": None,
+            "upgrade_status": self.cl.update.status(self.addr)}
         if self.lib is None:
             return
         self._register_commands()
@@ -104,6 +108,9 @@ class ClosedLoop:
             stored_faults=((faults.split(",") if faults else [])
                            if said.has_faults else None))
     def get_status(self, eventtime=None):
+        update = self.cl.update.status(self.addr)
+        if update is not self.status["upgrade_status"]:
+            self.status = dict(self.status, upgrade_status=update)
         return self.status
     def is_set_up(self):
         """Whether the driver has its settings, or said it won't take them."""
@@ -218,6 +225,8 @@ class ClosedLoop:
         # or Y home and ends at a shutdown.
         self.poll_timer = self.reactor.register_timer(self._poll, first)
     def _poll(self, eventtime):
+        if self.cl.is_updating():
+            return eventtime + 1.
         try:
             until = self._run(POLL)[1]
         except Exception:
@@ -242,6 +251,8 @@ class ClosedLoop:
             return
         if self.lib is None:
             raise self.printer.command_error(NO_LIBRARY % self.name.upper())
+        if self.cl.is_updating():
+            raise self.printer.command_error(UPDATING)
         self.printer.lookup_object("toolhead").wait_moves()
         error, _ = self._run(CHECK)
         if error:
@@ -268,12 +279,63 @@ class ClosedLoop:
                 self.name, functools.partial(self._command, command, values),
                 desc=self._string(lib.vo_cld_command_help(command)))
             command += 1
+        self.gcode.register_mux_command(
+            "UPGRADE_MOTOR", "STEPPER", self.name, self.cmd_UPGRADE_MOTOR,
+            desc="Write the firmware in FILE to the driver")
     def _command(self, command, names, gcmd):
+        if self.cl.is_updating():
+            raise gcmd.error(UPDATING)
         values = [gcmd.get_int(name, minval=0, maxval=highest) if highest
                   else gcmd.get_float(name) for name, highest in names]
         error, _ = self._run(COMMAND, gcmd.respond_info, command, values)
         if error:
             raise gcmd.error(error)
+
+    # Its firmware, which motor_update.py writes
+    def cmd_UPGRADE_MOTOR(self, gcmd):
+        path = gcmd.get("FILE")
+        # Not an error, so that an installer that sends it sees it refused and
+        # not a transfer that failed
+        why = self.cl.update.prepare(self.addr, path)
+        if why is None and self.status["stepper_hd_version"] == "1.3":
+            why = "Its hardware takes other firmware."
+        if why is not None:
+            gcmd.respond_info("The %s motor's driver was sent nothing. %s"
+                              % (self.name.upper(), why))
+            return
+        # The driver drops the motor, and comes back with it anywhere within a
+        # cycle
+        toolhead = self.printer.lookup_object("toolhead")
+        toolhead.wait_moves()
+        self.printer.lookup_object("stepper_enable").set_motors_enable(
+            ["stepper_x", "stepper_y"], False)
+        toolhead.wait_moves()
+        toolhead.get_kinematics().clear_homing_state("xy")
+        # Its encoder will count from elsewhere, for vo_exact_home
+        self.printer.send_event("closed_loop:driver_restart", self.name)
+        gcmd.respond_info("Writing the %s motor driver's firmware from %s."
+                          " Don't turn the printer off." % (
+                              self.name.upper(), path))
+        self.status = dict(self.status, stepper_state="upgrading")
+        self.cl.update.run(self.addr, self._updated)
+    def _updated(self, message):
+        # Whatever it was told and said before is gone
+        self.lib.vo_cld_init(self.driver, self.ffi.sizeof(self.driver),
+                             self.options)
+        self.status = dict(self.status, stepper_state="not ready",
+                           stepper_version=None, stepper_hd_version=None,
+                           version_ok=False, temperature=None,
+                           stored_faults=None)
+        self.reactor.update_timer(self.poll_timer, self.reactor.NEVER)
+        self._tell(SAY, "The %s %s." % (self.name.upper(), message))
+        self.reactor.register_callback(self._set_up_again)
+    def _set_up_again(self, eventtime):
+        try:
+            self._run(SET_UP)
+        except Exception:
+            logging.exception("closed_loop %s: setup failed", self.name)
+        self.reactor.update_timer(self.poll_timer, self.lib.vo_cld_ready(
+            self.driver, self.reactor.monotonic()))
 
 
 def load_config_prefix(config):

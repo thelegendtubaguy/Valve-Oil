@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 
 EVERYWHERE = {
-    # Of QIDI's bus, and nothing reads them. The first two are of driver firmware updates, which Valve Oil's doesn't do
-    "status": ("upgrade_status", "upgrading_addrs", "hd_version"),
+    # Of QIDI's bus, and nothing reads it
+    "status": ("hd_version",),
     # What a current is set to, in QIDI's Chinese and in Valve Oil's words, and QIDI's account of its options. The
     # scenarios note what the mainboard was told. Which stall detector X and Y home with, which Valve Oil's says
     "lines": re.compile(r"(// )?([^\x00-\x7f]|[XYZ] motor: [\d.]+ A$|CUC init |cuc [xy]: homes with )"),
@@ -38,8 +38,8 @@ THRESHOLD = (
 ACCOUNT = (
     "QIDI's takes the touch for good when the mainboard's account of it can't be true. Valve Oil's fails the home.")
 AT_ONCE = (
-    "QIDI's pushes the toolhead away for every one of ten retries, a meter in all. Valve Oil's ends the home after the "
-    "second touch in a row that ended as it began.")
+    "QIDI's pushes the toolhead away once more before homing.py ends the home. Valve Oil's ends it after the second touch "
+    "in a row that ended as it began.")
 
 REASONS = {
     "The reset waits until the queued moves are done, and then until the drivers have it, since a driver drops its "
@@ -63,8 +63,15 @@ REASONS = {
         ("bus_listener_that_fails",),
     STARTS: ("bus_config_no_addr", "bus_config_no_mcu", "bus_config_no_section"),
     "The error names the section and the option.": ("bus_config_two_drivers_at_one_address",),
-    "Valve Oil's Klipper doesn't write driver firmware (openspec/specs/motion-and-hardware/spec.md).":
+    "QIDI's refuses UPGRADE_MOTOR_V13 for these drivers in klippy.log alone. Valve Oil's console says so too.":
         ("bus_upgrade_commands",),
+    "The driver gets the same bytes, 30 ms later from the loader's start on. Valve Oil's turns the motors off first, and "
+    "gives the driver its settings as soon as it's back, or forgets its version when it isn't.":
+        ("update_x", "update_y", "update_loader_that_doesnt_ask", "update_silent_loader", "update_loader_that_stops",
+         "update_lost_answers", "update_refused_packets", "update_driver_that_stays_away"),
+    "QIDI's sends a driver any file. Valve Oil's sends only one of an image's size.": ("update_refused",),
+    "While a driver is written, QIDI's drops a command for either without a word, and Valve Oil's says why.":
+        ("update_interrupted",),
 
     "No stock config homes Z by its stall, which the mainboard never sees, so the home fails with both after every retry. "
     "As a touch ends, the same commands go out within 1 ms in another order.": ("stall_home_z",),

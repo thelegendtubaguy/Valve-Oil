@@ -514,6 +514,9 @@ install:
     - id: motors_off
       source: "klipper/extras/motors_off.py"
       destination: "klippy/extras/vo_motors_off.py"
+    - id: hotend_fan
+      source: "klipper/extras/hotend_fan.py"
+      destination: "klippy/extras/vo_hotend_fan.py"
     # Its section is only in the Max 4's own macros (printers/max4/fans.cfg).
     - id: max4_fans
       source: "klipper/extras/max4_fans.py"

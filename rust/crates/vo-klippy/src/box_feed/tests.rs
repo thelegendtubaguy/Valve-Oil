@@ -142,6 +142,116 @@ fn a_buffer_that_stays_empty_is_a_tangle_only_in_a_print_with_filament_at_the_in
     }
 }
 
+/// A check of slot 1, loaded and printing, with the extruder's motor at `at` mm.
+fn pulled(at: f64) -> String {
+    format!(
+        r#"{{"do":"check","state":"printing","last":"slot1","toolhead":true,"hub":true,"uses_box":true,"busy":false,"flow":false,"geared":[],"inlet":true,"on":[],"extruder":{at}}}"#
+    )
+}
+
+fn pauses(steps: &[String]) -> usize {
+    steps.iter().filter(|step| step.contains("pause_silent")).count()
+}
+
+#[test]
+fn a_buffer_that_never_asks_pauses_the_print_once_and_again_after_a_resume() {
+    let mut feed = Box::one();
+    feed.arm(1);
+    assert_eq!(pauses(&feed.steps(&pulled(-10.5))), 0);
+    assert_eq!(pauses(&feed.steps(&pulled(39.5))), 0);
+    let steps = feed.steps(&pulled(41.25));
+    assert_eq!(pauses(&steps), 1);
+    assert!(steps[0].starts_with(
+        r#"["pause_silent",1,"The Box isn't feeding 1B. Its buffer hasn't asked for filament while the extruder pulled 51 mm, so"#
+    ));
+    assert!(steps[0].ends_with(r#"pushed all the way in, and resume."]"#));
+    assert!(!steps[0].contains("  "));
+    // Until the pause has run, and while it lasts
+    assert_eq!(pauses(&feed.steps(&pulled(200.))), 0);
+    feed.say(r#"{"do":"print_state","state":"paused"}"#);
+    assert!(feed
+        .say(r#"{"do":"silent_paused","slot":1,"state":"paused"}"#)
+        .contains(r#""armed":1,"stuck":null,"silent":1"#));
+    assert!(feed
+        .say(r#"{"do":"print_state","state":"printing"}"#)
+        .contains(r#""silent":null"#));
+    assert_eq!(pauses(&feed.steps(&pulled(300.))), 0);
+    assert_eq!(pauses(&feed.steps(&pulled(350.))), 0);
+    assert_eq!(pauses(&feed.steps(&pulled(351.))), 1);
+    // A pause that failed
+    assert!(feed
+        .say(r#"{"do":"silent_paused","slot":1,"state":"printing"}"#)
+        .contains(r#""silent":null"#));
+    assert_eq!(pauses(&feed.steps(&pulled(500.))), 0);
+}
+
+#[test]
+fn the_pull_is_measured_again_after_whatever_fills_or_empties_the_buffer() {
+    let changed = |from: &str, to: &str| pulled(45.).replace(from, to);
+    let between = [
+        r#"{"do":"buffer","reading":0}"#.to_string(),
+        r#"{"do":"buffer","reading":1}"#.to_string(),
+        r#"{"do":"arm","slot":1,"speed":20,"accel":40,"length":18,"on":[],"geared":[]}"#.to_string(),
+        r#"{"do":"print_state","state":"printing"}"#.to_string(),
+        changed(r#""busy":false"#, r#""busy":true"#),
+        changed(r#""geared":[]"#, r#""geared":[1]"#),
+        changed("slot1", "slot2"),
+        changed("printing", "paused"),
+        changed(r#""extruder":45"#, r#""extruder":null"#),
+        // Past what the buffer holds, with the tail in the tube
+        pulled(60.).replace(r#""inlet":true"#, r#""inlet":false"#),
+    ];
+    for what in between {
+        let mut feed = Box::one();
+        feed.arm(1);
+        feed.say(&pulled(0.));
+        assert_eq!(pauses(&feed.steps(&what)), 0, "{what}");
+        // One that asks is measured once it has filled.
+        feed.say(r#"{"do":"buffer","reading":1}"#);
+        assert_eq!(pauses(&feed.steps(&pulled(70.))), 0, "{what}");
+        assert_eq!(pauses(&feed.steps(&pulled(121.))), 1, "{what}");
+    }
+    let mut feed = Box::one();
+    feed.arm(1);
+    feed.say(r#"{"do":"buffer","reading":0}"#);
+    feed.say(&pulled(0.));
+    assert_eq!(pauses(&feed.steps(&pulled(100.))), 0);
+}
+
+#[test]
+fn a_long_push_and_a_jog_let_the_extruder_pull_further() {
+    let jog = |slot: i32, moved: &str| {
+        format!(
+            r#"{{"do":"jog","slot":{slot},"moved":{moved},"state":"standby","last":"slot1","toolhead":true,"hub":true}}"#
+        )
+    };
+    let flow = pulled(0.).replace(r#""flow":false"#, r#""flow":true"#);
+    for (length, says, most) in [
+        (100, vec![], 132.),
+        (10, vec![], 50.),
+        (18, vec![jog(1, "30.0"), jog(1, "-10.0"), jog(2, "40.0")], 70.),
+        (18, vec![jog(1, "-30.0"), jog(1, "5.0")], 55.),
+        (18, vec![jog(1, "30.0"), flow], 50.),
+        (
+            18,
+            vec![jog(1, "30.0"), r#"{"do":"buffer","reading":0}"#.to_string()],
+            50.,
+        ),
+    ] {
+        let mut feed = Box::one();
+        feed.steps(&format!(
+            r#"{{"do":"arm","slot":1,"speed":26,"accel":40,"length":{length},"on":[],"geared":[]}}"#
+        ));
+        for say in &says {
+            feed.say(say);
+        }
+        feed.say(r#"{"do":"buffer","reading":1}"#);
+        feed.say(&pulled(0.));
+        assert_eq!(pauses(&feed.steps(&pulled(most))), 0, "{says:?}");
+        assert_eq!(pauses(&feed.steps(&pulled(most + 0.5))), 1, "{says:?}");
+    }
+}
+
 #[test]
 fn nothing_pauses_a_print_that_is_pausing_or_ending() {
     for status in ["pausing", "print_completing", "cancelling"] {
@@ -153,6 +263,9 @@ fn nothing_pauses_a_print_that_is_pausing_or_ending() {
             steps = feed.steps(r#"{"do":"pushed","box":0,"asks":true,"state":"printing","inlet":true,"on":[]}"#);
         }
         assert!(!steps.iter().any(|step| step.contains("pause\"")), "{steps:?}");
+        feed.arm(1);
+        feed.say(&pulled(0.));
+        assert_eq!(pauses(&feed.steps(&pulled(60.))), 0);
     }
 }
 
@@ -243,6 +356,8 @@ fn any_call_gives_json_or_nothing() {
         "arm",
         "stop",
         "print_state",
+        "silent_paused",
+        "jog",
         "retry",
         "warnings",
         "start",

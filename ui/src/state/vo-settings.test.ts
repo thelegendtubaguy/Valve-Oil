@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { HOTEND_FAN_PINS, LOAD_ALERT_TUNES, VO_SETTINGS, boxFansSlowed, meshGridCommand, meshGridRange, meshGridStatus, meshGridValues, voSettingCommand, voSettingSave, voSettingValue, voWindowCommand, voWindowValid, voWindowValue, type MeshGridStatus, type VoHourWindow, type VoNumber, type VoSettingContext, type VoValueSetting } from './vo-settings'
+import { HOTEND_FAN_SECOND_PIN, HOTEND_FAN_STOCK_PINS, LOAD_ALERT_TUNES, VO_SETTINGS, boxFansSlowed, meshGridCommand, meshGridRange, meshGridStatus, meshGridValues, voSettingCommand, voSettingSave, voSettingValue, voWindowCommand, voWindowValid, voWindowValue, type MeshGridStatus, type VoHourWindow, type VoNumber, type VoSettingContext, type VoValueSetting } from './vo-settings'
 
 const setting = (name: string) => {
   const s = VO_SETTINGS.find((x) => x.name === name)
@@ -58,7 +58,7 @@ describe('Valve Oil settings', () => {
     expect(voSettingValue(setting('vo_load_alert_tune'), { vo_load_alert_tune: 'kazoo' })).toBe('fanfare')
   })
 
-  it("reads the Max 4's fan settings as vo_max4_fans does", () => {
+  it("reads the fan settings as vo_hotend_fan and vo_max4_fans do", () => {
     const pin = setting('vo_hotend_fan_pin')
     expect(voSettingValue(pin, {})).toBe('thr:pa15')
     expect(voSettingValue(pin, { vo_hotend_fan_pin: 'thr:pb10' })).toBe('thr:pb10')
@@ -75,13 +75,17 @@ describe('Valve Oil settings', () => {
 
   it('shows the hotend fan pin printer.cfg sets while none is saved, which the module then saves', () => {
     const pin = setting('vo_hotend_fan_pin')
-    const pb10 = { vo_max4_fans: { hotend_fan_pin: 'THR:PB10' } }
+    const pb10 = { vo_hotend_fan: { pin: 'THR:PB10', speed_check: false } }
     expect(voSettingValue(pin, {}, pb10)).toBe('thr:pb10')
     // Saved wins; the module reports the saved pin once Klipper restarts.
     expect(voSettingValue(pin, { vo_hotend_fan_pin: 'thr:pa15' }, pb10)).toBe('thr:pa15')
     // A pin it can't set reads as QIDI's.
-    expect(voSettingValue(pin, {}, { vo_max4_fans: { hotend_fan_pin: 'THR:PA0' } })).toBe('thr:pa15')
+    expect(voSettingValue(pin, {}, { vo_hotend_fan: { pin: 'THR:PA0' } })).toBe('thr:pa15')
     expect(voSettingValue(pin, {}, {})).toBe('thr:pa15')
+    const check = setting('vo_hotend_fan_speed_check')
+    expect(voSettingValue(check, {})).toBe(true)
+    expect(voSettingValue(check, {}, pb10)).toBe(false)
+    expect(voSettingValue(check, { vo_hotend_fan_speed_check: 1 }, pb10)).toBe(true)
   })
 
   it('turns the step-loss monitor on with recovery', () => {
@@ -144,11 +148,16 @@ describe('Valve Oil settings', () => {
     for (const option of ['mesh_min', 'mesh_max', 'probe_count'] as const) expect(meshGridCommand(option, null)).toContain(names[['mesh_min', 'mesh_max', 'probe_count'].indexOf(option)])
   })
 
-  it("offers vo_max4_fans' pins", async () => {
+  it("offers each printer its own hotend fan pin and vo_hotend_fan's second one", async () => {
     const { readFileSync } = await import('node:fs')
-    const source = readFileSync(new URL('../../../installer/klipper/extras/max4_fans.py', import.meta.url), 'utf8')
-    const pins = [...(source.match(/^PINS = \(([^)]*)\)/m)?.[1] ?? '').matchAll(/"([^"]+)"/g)].map((m) => m[1].toLowerCase())
-    expect(pins).toEqual(HOTEND_FAN_PINS)
+    const read = (path: string) => readFileSync(new URL(`../../../installer/klipper/${path}`, import.meta.url), 'utf8')
+    expect(read('extras/hotend_fan.py').match(/^SECOND_PIN = "([^"]+)"/m)?.[1].toLowerCase()).toBe(HOTEND_FAN_SECOND_PIN)
+    const stock = ['max4', 'plus5', 'q2', 'smart5'].map((printer) => read(`printers/${printer}/printer_profile.cfg`).match(/^stock_pin: (\S+)/m)?.[1] ?? '')
+    expect(new Set(stock.map((pin) => pin.toLowerCase()))).toEqual(new Set(HOTEND_FAN_STOCK_PINS))
+    for (const pin of stock) {
+      const offered = VO_SETTINGS.filter((s) => s.name === 'vo_hotend_fan_pin' && s.when?.({ closedLoop: false, box: false, objects: [], hotendFanStockPin: pin }))
+      expect(offered.map((s) => s.kind === 'choice' && [s.default, s.options])).toEqual([[pin.toLowerCase(), [pin.toLowerCase(), 'thr:pb10']]])
+    }
   })
 
   it('asks only for modules Klipper lists, which are the ones with a status', async () => {
@@ -167,8 +176,9 @@ describe('Valve Oil settings', () => {
   it('leaves out settings the printer has no use for', () => {
     const shown = (c: VoSettingContext) => VO_SETTINGS.filter((s) => !s.when || s.when(c)).map((s) => s.name)
     // With four Boxes.
-    const max4 = shown({ closedLoop: true, box: true, meshGrid: true, measuresFilament: true, boxFanSlowed: true, objects: [...[1, 2, 3, 4].flatMap((n) => [`box_heater_fan heater_fan_a_box${n}`, `box_heater_fan heater_fan_b_box${n}`]), 'heater_generic chamber', 'fan_generic auxiliary_cooling_fan', 'fan_generic chamber_circulation_fan', 'output_pin caselight', 'output_pin polar_cooler', 'vo_pause_timeout', 'vo_bed_mesh_fade', 'vo_box_humidity', 'vo_resonance_sweep', 'vo_box_link_monitor', 'vo_load_alert', 'vo_finish_light', 'neopixel RGB', 'vo_motors_off', 'vo_max4_fans', 'vo_box_runout_continue', 'vo_quiet_hours', 'vo_beeper', 'vo_measure_z_offset'] })
-    expect(max4).toHaveLength(VO_SETTINGS.length)
+    const max4 = shown({ closedLoop: true, box: true, meshGrid: true, measuresFilament: true, boxFanSlowed: true, hotendFanStockPin: 'THR:PA15', objects: [...[1, 2, 3, 4].flatMap((n) => [`box_heater_fan heater_fan_a_box${n}`, `box_heater_fan heater_fan_b_box${n}`]), 'heater_generic chamber', 'fan_generic auxiliary_cooling_fan', 'fan_generic chamber_circulation_fan', 'output_pin caselight', 'output_pin polar_cooler', 'vo_pause_timeout', 'vo_bed_mesh_fade', 'vo_box_humidity', 'vo_resonance_sweep', 'vo_box_link_monitor', 'vo_load_alert', 'vo_finish_light', 'neopixel RGB', 'vo_motors_off', 'vo_hotend_fan', 'vo_max4_fans', 'vo_box_runout_continue', 'vo_quiet_hours', 'vo_beeper', 'vo_measure_z_offset'] })
+    // Every setting, with the hotend fan's pin once, as the Max 4's.
+    expect(max4).toEqual([...new Set(VO_SETTINGS.map((s) => s.name))])
     // Without a USB Box, Klipper has no fans or heater for the USB Box settings to change.
     expect(shown({ closedLoop: false, box: true, objects: [] }).filter((name) => /^vo_box_(fan|heater)_/.test(name))).toEqual([])
     const plus5NoBox = shown({ closedLoop: false, box: false, objects: ['heater_generic chamber', 'fan_generic auxiliary_cooling_fan', 'vo_pause_timeout', 'vo_bed_mesh_fade', 'vo_resonance_sweep', 'vo_motors_off'] })
@@ -179,10 +189,11 @@ describe('Valve Oil settings', () => {
     expect(shown({ closedLoop: false, box: false, objects: ['fan_generic auxiliary_cooling_fan'] })).not.toContain('vo_chamber_heat_aux_fan')
     // The step-loss settings follow what the motors can tell, not the closed-loop drivers alone.
     expect(shown({ closedLoop: false, stepLoss: true, box: false, objects: [] }).filter((name) => name.startsWith('vo_step_loss'))).toEqual(['vo_step_loss_monitor', 'vo_step_loss_recovery'])
-    // The fan settings follow vo_max4_fans, which only the Max 4's config loads, not the closed-loop drivers.
-    const fans = (c: VoSettingContext) => shown(c).filter((name) => name === 'vo_hotend_fan_pin' || name === 'vo_board_fan_speed')
+    // The hotend fan's settings follow vo_hotend_fan, and the mainboard fan's vo_max4_fans, which only the Max 4 has.
+    const fans = (c: VoSettingContext) => shown(c).filter((name) => name.startsWith('vo_hotend_fan_') || name === 'vo_board_fan_speed')
     expect(fans({ closedLoop: true, box: false, objects: [] })).toEqual([])
-    expect(fans({ closedLoop: false, box: false, objects: ['vo_max4_fans'] })).toEqual(['vo_hotend_fan_pin', 'vo_board_fan_speed'])
+    expect(fans({ closedLoop: false, box: false, objects: ['vo_max4_fans'] })).toEqual(['vo_board_fan_speed'])
+    expect(fans({ closedLoop: false, box: false, hotendFanStockPin: 'THR:PA11', objects: ['vo_hotend_fan'] })).toEqual(['vo_hotend_fan_pin', 'vo_hotend_fan_speed_check'])
   })
 
   it("offers each USB Box's two fan speeds, and the ramp once one of them is below full speed", () => {

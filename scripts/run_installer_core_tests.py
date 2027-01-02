@@ -189,9 +189,11 @@ def split(module: str) -> list[str]:
 
 def plan(modules: list[str], took_before: dict[str, float], shards: int) -> dict[str, int]:
     """Each part to run, with the shard (1 to `shards`) that runs it. A module that took SPLIT_SECONDS or more last
-    time is split into parts. Slowest first, each part goes to the shard with the least time so far, so the shards
-    take about as long. Shards that plan from the same times plan alike, so together they run each part once."""
-    parts = {module: split(module) if took_before.get(module, 0) >= SPLIT_SECONDS else [module] for module in modules}
+    time, or has no time yet, is split into parts. Slowest first, each part goes to the shard with the least time so
+    far, so the shards take about as long. Shards that plan from the same times plan alike, so together they run each
+    part once."""
+    parts = {module: split(module) if took_before.get(module, SPLIT_SECONDS) >= SPLIT_SECONDS else [module]
+             for module in modules}
 
     def estimate(part: str, module: str) -> float:
         if part in took_before:

@@ -204,7 +204,10 @@ def _virtual_serial(links):
 
         def set_clock_est(self, freq, conv_time, conv_clock):
             self.link.set_clock(freq, conv_time, conv_clock)
-            super().set_clock_est(freq, conv_time, conv_clock)
+            # The C serialqueue's thread has the computer's clock, which counts from its start. One that started less than
+            # 1000 s ago is behind the virtual clock, and the thread then fills the memory. This puts it ahead. Not through
+            # super(), which after a restart is this class again.
+            self.ffi_lib.serialqueue_set_clock_est(self.serialqueue, freq, conv_time - 1e6, conv_clock)
 
         def stats(self, eventtime):
             return ""

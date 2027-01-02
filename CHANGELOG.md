@@ -1,6 +1,7 @@
 # Changelog
 
 ## 26.12.31.1
+- A print from a QIDI Box now pauses when the Box's buffer doesn't ask for filament for about 50 mm. Before, the print ran dry with no error. The pause says where the buffer is, what to check, and what to do. See [When the Box isn't feeding filament](docs/qidi-box.md#when-the-box-isnt-feeding-filament).
 - Box slots, the external spool, and spools can now have several colors, for dual color, tricolor, and gradient filaments. Valve Oil UI and the VO screen show all of them, side by side or blending. Before, a black and red silk showed as black. Colors read from a tag show by themselves. Set them yourself for any other spool, up to eight. The spool library keeps them for when the spool's tag is read again. See [Filaments with several colors](docs/qidi-box.md#filaments-with-several-colors) and [issue #1063](https://github.com/thelegendtubaguy/valve-oil/issues/1063).
 - With **When a spool runs out** set to **Same type and color**, a print no longer carries on from a spool that shares only its first color, such as from a black spool to a black and red one.
 - After a Klipper error, a print no longer resumes by itself. That happened when a board dropped off the printer's USB, the nozzle didn't heat as expected, or Klipper's move queue overflowed. Klipper restarts, the heaters stay off, and Valve Oil UI and the VO screen offer to resume the print.
@@ -17,6 +18,7 @@
 - Bed drying, bed soaks, lubrication, and the motors-off timer now wait while a 3MF is being unpacked.
 - The VO screen now shows the right layer number, the measured pressure advance and max flow, the fitted hotend, and **Don't limit** in **Tune**.
 - The VO screen's heater targets stop at the highest temperatures QIDI gives for the printer. The heater keypads on Control and the heater chart now have the same wording and limits.
+- The VO screen now shows **E-stop** whenever a motor is on, such as while homing, moving, or loading. Before, it was there only during a print.
 - A tap on the VO screen no longer presses a button that appeared under your finger.
 - On the VO screen, moving Z up or down for the Z offset before Z is homed no longer tries to move, and a spare Box slot waiting to eject no longer offers **Eject**.
 - When a print is refused after you leave its options, the VO screen now says why.
@@ -34,10 +36,9 @@
 - On the Max 4, a garbled reply from an X or Y motor driver no longer shuts Klipper down and ends the print.
 - A home that fails with no print running no longer leaves Klipper with positions it never found. The next load, cut, or move to the waste chute homes first. Before, it moved from the wrong place and could push the toolhead into the frame.
 - X and Y now end at the same spot after every home. Homing notices the frame up to 0.1 mm early or late, and on the Max 4 the motors also slip against the frame, which left Y up to about 1 mm off from one home to the next. Klipper now corrects its position for both by where the motors stand. The first five homes teach it where that is on your printer. `vo_homes.log` has each correction.
-- On the Smart 5, homing now stops with an error when X or Y looks stalled as soon as it moves. Before, it pushed the toolhead away up to ten times first. A home also fails when the mainboard's answer about it is missing or can't be right.
+- On the Smart 5, homing now stops with an error when X or Y looks stalled as soon as it moves. On the Smart 5 and the Max 4, it also stops when its touches end twice in the middle of the bed. Before, it pushed the toolhead away up to ten times first, also against the other end of the axis. On the Max 4, homing also stops when something soft in the toolhead's way, like a towel, keeps pushing it back. A home also fails when the mainboard's answer about it is missing or can't be right.
 - On the Smart 5, an X or Y home that fails no longer leaves both motors on about a third of their current until the next good home, so moves without homing don't skip steps.
 - `SET_CUC_CURRENT` on the Smart 5 now refuses a current outside 0.1 to 2.0625 A, and its messages are in English.
-- `UPGRADE_MOTOR` on the Max 4 no longer writes the X and Y motor drivers' firmware. QIDI's firmware updates do that.
 - A blank spool tag, or one Valve Oil doesn't know, no longer keeps the slot beside it from being read. With the Valve Oil Box firmware, a slot's read ended at any tag at the reader, even the one on the other slot's spool.
 - A QIDI Box that stops answering while it reads a spool's tag no longer shuts Klipper down. The slot keeps the filament it had.
 - A saved QIDI Box setting that can't be read, such as a Box count that isn't a number, no longer shuts Klipper down every time it starts.
@@ -64,6 +65,11 @@
 - The [Obico](docs/addons.md#obico) add-on is now 2.2.10. It reconnects on its own after the network drops its connection, where the printer used to show as offline until the add-on restarted. Moving the toolhead from Obico no longer leaves the printer in relative mode when the move is refused.
 - The [Tailscale](docs/addons.md#tailscale) add-on is now 1.106.6.
 - Notifications can go to 19 more services, such as Adafruit IO, GatewayAPI, and Todoist Comms.
+
+## 26.12.30.4
+- **Hotend fan pin** is now on every printer, where only the Max 4 had it. It moves the hotend fan to the toolhead board's `PB10`, as some fan mods do, and QIDI firmware updates no longer undo it. It's in Valve Oil UI's **Settings → Hardware** under **Advanced**.
+- A hotend fan with two wires, which can't report its speed, no longer has to shut Klipper down with `Code:QDE_002_002`. Turn off **Check the hotend fan's speed**, in the same place, for such a fan. It's on by default, and with it off nothing notices if the fan stops.
+- If you already changed the hotend fan to `PB10` or took its `tachometer_` lines out of `printer.cfg`, that is saved as these settings when Klipper next starts. See [Hotend fan](docs/tools.md#hotend-fan).
 
 ## 26.12.30.3
 - Cancelling a print while the printer homes no longer drives the toolhead into the frame. Homing starts by giving X and Y made-up positions, and a cancel before both were found moved to the waste chute from there, which ground both motors against the frame on a Max 4. The Plus 5 and Smart 5 had the same fault. The toolhead and bed now stay where they are, as they already did on the Q2, and the next print, load, or cut homes first. A print that fails while it homes no longer moves the bed either.

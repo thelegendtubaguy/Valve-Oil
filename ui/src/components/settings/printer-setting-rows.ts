@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { t, type MessageKey } from '../../i18n'
-import { record } from '../../lib/json'
+import { optionalText, record } from '../../lib/json'
 import { useBoxPresent } from '../../state/box'
 import { usePrinter } from '../../state/printer'
 import { boxFansSlowed, meshGridStatus, voSettingPage, voSettingValue, VO_SETTINGS, type VoSetting, type VoSettingContext } from '../../state/vo-settings'
@@ -22,7 +22,8 @@ export function usePrinterSettingRows() {
   const gridStatus = usePrinter((s) => s.status.vo_bed_mesh_grid)
   const grid = useMemo(() => meshGridStatus(gridStatus), [gridStatus])
   const measuresFilament = usePrinter((s) => s.status.vo_pressure_curve?.supported === true)
-  const context: VoSettingContext = { objects, closedLoop, stepLoss, box, meshGrid: !!grid, measuresFilament }
+  const hotendFanStockPin = usePrinter((s) => optionalText(s.status.vo_hotend_fan?.stock_pin))
+  const context: VoSettingContext = { objects, closedLoop, stepLoss, box, meshGrid: !!grid, measuresFilament, hotendFanStockPin }
   context.boxFanSlowed = boxFansSlowed(context, variables)
   const shown = VO_SETTINGS.filter((s) => !s.when || s.when(context))
   return { shown, grid, variables }

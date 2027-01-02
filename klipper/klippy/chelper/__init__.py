@@ -568,6 +568,23 @@ defs_vo_klippy = """
     void vo_mbus_stop(void *state);
     const char *vo_mbus_message(int32_t code);
 
+    struct vo_mup_step {
+        int32_t kind, status;
+        uint32_t value, len;
+        uint8_t data[56];
+        double wait, percent;
+    };
+    size_t vo_mup_bytes(void);
+    int32_t vo_mup_init(void *state, size_t bytes, uint32_t address
+        , const uint8_t *name, size_t len, size_t size);
+    int32_t vo_mup_next(void *state, double now, const uint8_t *image
+        , size_t len, struct vo_mup_step *step);
+    int32_t vo_mup_hear(void *state, double now, uint32_t byte
+        , const uint8_t *image, size_t len);
+    int32_t vo_mup_reply(void *state, double now, const uint8_t *data
+        , size_t len);
+    const char *vo_mup_message(int32_t status);
+
     struct vo_cld_config {
         uint32_t address;
         uint32_t run_current;
@@ -711,9 +728,13 @@ defs_vo_klippy = """
 
     struct vo_exact_home {
         double cycle[2];
+        double turn[2];
         double at[2];
         double learned[2];
         double seen[20][2];
+        int32_t whole[2];
+        uint32_t since;
+        uint32_t held;
         uint32_t known;
         uint32_t count;
         int32_t action;

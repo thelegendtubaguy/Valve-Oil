@@ -13,7 +13,7 @@
 # Klipper. Without the library nothing is sent, so closed_loop.py finds both
 # drivers silent and refuses to home.
 import logging
-import mcu, vo_klippy
+import mcu, motor_update, vo_klippy
 
 SEND = "cl_send oid=%c write=%*s"
 RECEIVE = "cl_idx_rx rx_data=%*s"
@@ -50,6 +50,9 @@ class ClosedLoopInterface:
             self.step = ffi.new("struct vo_mbus_step *")
             self.heard = ffi.new("struct vo_mbus_heard *")
             self.frame_out = ffi.new("uint8_t[]", 48)
+        self.quiet = True
+        self.update = motor_update.MotorUpdate(self)
+        self.status = {"upgrading_addrs": []}
         self.oid = self.mcu.create_oid()
         self.mcu.register_config_callback(self._build_config)
         self.timer = self.reactor.register_timer(self._pump)
@@ -62,6 +65,7 @@ class ClosedLoopInterface:
                                 % (self.oid, self.addr))
         self.send_cmd = self.mcu.lookup_command(SEND)
         self.mcu.register_serial_response(self._receive, RECEIVE)
+        self.update.build_config(self.mcu)
     def _message(self, code):
         return self.ffi.string(self.lib.vo_mbus_message(code)).decode()
     def register_driver(self, config, addr, name):
@@ -99,7 +103,7 @@ class ClosedLoopInterface:
             completion.complete(None)
         return completion
     def _add(self, msg, expects_response):
-        if self.lib is None or self.send_cmd is None:
+        if self.lib is None or self.send_cmd is None or self.is_updating():
             return 0
         number = self.lib.vo_mbus_add(self.state, msg, len(msg),
                                       expects_response)
@@ -109,6 +113,13 @@ class ClosedLoopInterface:
             return 0
         self.reactor.update_timer(self.timer, self._pump(None))
         return number
+    def is_updating(self):
+        """Whether a driver's firmware is being written, which has the bus to
+        itself."""
+        return self.update.addr is not None
+    def is_quiet(self):
+        """Whether nothing waits to go out or for a reply."""
+        return self.quiet
     def _pump(self, eventtime):
         step = self.step
         while 1:
@@ -119,7 +130,8 @@ class ClosedLoopInterface:
             if not step.len:
                 break
             self.send_cmd.send([self.oid, list(step.data[0:step.len])])
-        return now + step.wait if step.wait >= 0. else self.reactor.NEVER
+        self.quiet = step.wait < 0.
+        return self.reactor.NEVER if self.quiet else now + step.wait
     def _end(self, number, reply):
         completion = self.completions.pop(number, None)
         if completion is not None:
@@ -130,6 +142,9 @@ class ClosedLoopInterface:
         self.reactor.register_async_callback(
             lambda eventtime: self._hear(data))
     def _hear(self, data):
+        if self.is_updating() and self.quiet:
+            self.update.reply(data)
+            return
         heard = self.heard
         self.lib.vo_mbus_hear(self.state, self.reactor.monotonic(), data,
                               len(data), heard)
@@ -148,6 +163,7 @@ class ClosedLoopInterface:
     def _stop(self):
         if self.lib is None:
             return
+        self.update.stop()
         self.lib.vo_mbus_stop(self.state)
         completions, self.completions = self.completions, {}
         for completion in completions.values():
@@ -160,7 +176,10 @@ class ClosedLoopInterface:
             self.request(self.frame(ALL, RESET_POSITION_ERROR,
                                     b"\x01")).wait()
     def get_status(self, eventtime=None):
-        return {}
+        addrs = [self.update.addr] if self.is_updating() else []
+        if addrs != self.status["upgrading_addrs"]:
+            self.status = {"upgrading_addrs": addrs}
+        return self.status
 
 def load_config(config):
     return ClosedLoopInterface(config)
