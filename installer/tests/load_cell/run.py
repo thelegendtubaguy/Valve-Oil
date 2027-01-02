@@ -208,10 +208,12 @@ def run(tree, name) -> dict:
 
 def run_all(modules, printer, names, environ=None) -> dict:
     """{scenario: what it did}, from a process of its own."""
-    result = subprocess.run([sys.executable, "-m", __spec__.name, modules, printer, *names], cwd=boards.REPO_ROOT,
-                            capture_output=True, text=True, timeout=LIMIT, env={**os.environ, **(environ or {})})
+    result = subprocess.run([sys.executable, "-X", "faulthandler", "-m", __spec__.name, modules, printer, *names],
+                            cwd=boards.REPO_ROOT, capture_output=True, text=True, timeout=LIMIT, env={**os.environ, **(environ or {})})
     if result.returncode:
-        raise AssertionError(f"{modules} on {printer}, {', '.join(names)}:\n{result.stderr[-6000:]}")
+        # A negative number is the signal that ended it, as when the emulator crashes
+        raise AssertionError(f"{modules} on {printer}, {', '.join(names)}, ended with {result.returncode}:\n"
+                             f"{result.stderr[-6000:]}")
     return json.loads(result.stdout)
 
 

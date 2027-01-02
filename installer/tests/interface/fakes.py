@@ -185,7 +185,8 @@ def addons_sh(args):
         print(line, flush=True)
     while state("addons.sh").get("hold"):
         time.sleep(0.02)
-    return data.get("status", 0)
+    # As it is when a test lets go, not as it was when this began
+    return state("addons.sh").get("status", 0)
 
 
 def tailscale(args):
