@@ -18,6 +18,7 @@
 - Bed drying, bed soaks, lubrication, and the motors-off timer now wait while a 3MF is being unpacked.
 - The VO screen now shows the right layer number, the measured pressure advance and max flow, the fitted hotend, and **Don't limit** in **Tune**.
 - The VO screen's heater targets stop at the highest temperatures QIDI gives for the printer. The heater keypads on Control and the heater chart now have the same wording and limits.
+- The VO screen now shows **E-stop** whenever a motor is on, such as while homing, moving, or loading. Before, it was there only during a print.
 - A tap on the VO screen no longer presses a button that appeared under your finger.
 - On the VO screen, moving Z up or down for the Z offset before Z is homed no longer tries to move, and a spare Box slot waiting to eject no longer offers **Eject**.
 - When a print is refused after you leave its options, the VO screen now says why.

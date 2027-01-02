@@ -176,10 +176,13 @@ pub fn unhomed_move(th: &Toolhead, axis: char, distance: f64) -> Option<String> 
 
 /// Whether any stepper is powered (VO UI's `useSteppersOn`). Printers without `stepper_enable` status count as on.
 pub fn steppers_on(p: &Printer) -> bool {
-    match p.get("stepper_enable", "steppers").as_object() {
-        Some(steppers) => steppers.values().any(|v| v.as_bool() == Some(true)),
-        None => true,
-    }
+    p.get("stepper_enable", "steppers").is_null() || motor_on(p)
+}
+
+/// Whether Klipper says any motor is on, a Box slot's among them.
+pub fn motor_on(p: &Printer) -> bool {
+    let steppers = p.get("stepper_enable", "steppers").as_object();
+    steppers.is_some_and(|all| all.values().any(|on| on.as_bool() == Some(true)))
 }
 
 // ---- temperature presets ----

@@ -93,7 +93,7 @@ pub struct Printer {
     /// Objects (and their fields, or null for all) a screen on show needs besides [`SUBSCRIBE`], such as the
     /// toolhead's position while Objects shows it.
     pub extra: Map<String, Value>,
-    /// Control's Move tab or a lubrication job is showing, so the toolhead's position and steppers are subscribed.
+    /// Control's Move tab or a lubrication job is showing, so the toolhead's position is subscribed.
     pub watch_moves: bool,
     /// Files is showing with a network share set up, so `idle_timeout` says whether the share can copy.
     pub watch_share: bool,
@@ -190,6 +190,8 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     ("gcode_move", &["speed_factor", "extrude_factor", "homing_origin"]),
     // Whether Z is homed, for Tune's Z offset, not the position that changes with every move.
     ("toolhead", &["homed_axes"]),
+    // Whether any motor is on, which shows the top bar's emergency stop.
+    ("stepper_enable", &["steppers"]),
     // Whether a file prints and how far through it is, not the file position that changes with every line.
     ("virtual_sdcard", &["is_active", "progress"]),
     ("display_status", &["progress"]),
@@ -239,6 +241,7 @@ const ASLEEP: &[(&str, Option<&[&str]>)] = &[
     ("virtual_sdcard", Some(&["is_active", "progress"])),
     ("display_status", Some(&["progress"])),
     ("vo_load_alert", Some(&["pause"])),
+    ("stepper_enable", Some(&["steppers"])),
     ("bed_screws", Some(&["is_active"])),
     // The build plate question is the first thing a touch shows, so the queue is current then, but for the timelapse's
     // progress, which changes every few seconds.
@@ -259,11 +262,8 @@ const SETTINGS: &[&str] = &[
 ];
 /// Objects subscribed only while Control's Move tab or a lubrication job shows them, since the toolhead's position changes with every move.
 /// `idle_timeout` says whether Klipper is busy, which a move without homing waits out.
-const SUBSCRIBE_MOVES: &[(&str, &[&str])] = &[
-    ("toolhead", &["position", "homed_axes", "axis_minimum", "axis_maximum"]),
-    ("stepper_enable", &["steppers"]),
-    ("idle_timeout", &["state"]),
-];
+const SUBSCRIBE_MOVES: &[(&str, &[&str])] =
+    &[("toolhead", &["position", "homed_axes", "axis_minimum", "axis_maximum"]), ("idle_timeout", &["state"])];
 
 /// Objects subscribed only while Calibration shows: whether Klipper is busy or homed, a pending save, what says a
 /// calibration is saved or needed (with `vo_printer_warnings`, subscribed always), the saved mesh profiles among them,
@@ -731,7 +731,7 @@ mod tests {
 
     fn max4() -> Printer {
         let mut p = Printer::default();
-        p.set_objects(&json!({"objects": ["webhooks", "heater_generic heater_box1", "extruder", "heater_bed", "heater_generic chamber", "fan_generic auxiliary_cooling_fan", "motion_report", "gcode_move", "virtual_sdcard", "box_stepper slot0", "gcode_macro T0", "toolhead", "idle_timeout"]}));
+        p.set_objects(&json!({"objects": ["webhooks", "heater_generic heater_box1", "extruder", "heater_bed", "heater_generic chamber", "fan_generic auxiliary_cooling_fan", "motion_report", "gcode_move", "virtual_sdcard", "box_stepper slot0", "gcode_macro T0", "toolhead", "stepper_enable", "idle_timeout"]}));
         p
     }
 
@@ -789,6 +789,7 @@ mod tests {
         assert_eq!(objects["virtual_sdcard"], json!(["is_active", "progress"]));
         assert!(!objects.contains_key("gcode_macro T0"));
         assert_eq!(objects["toolhead"], json!(["homed_axes"]), "not the position");
+        assert_eq!(objects["stepper_enable"], json!(["steppers"]), "for the emergency stop");
         assert!(!objects.contains_key("idle_timeout"));
         assert!(!objects.contains_key("print_stats"), "only objects the printer has");
         let mut moving = max4();
@@ -968,6 +969,7 @@ mod tests {
                 "heater_generic chamber",
                 "heater_generic heater_box1",
                 "print_stats",
+                "stepper_enable",
                 "virtual_sdcard",
                 "webhooks"
             ]
