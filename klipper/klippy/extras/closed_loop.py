@@ -311,6 +311,8 @@ class ClosedLoop:
             ["stepper_x", "stepper_y"], False)
         toolhead.wait_moves()
         toolhead.get_kinematics().clear_homing_state("xy")
+        # Its encoder will count from elsewhere, for vo_exact_home
+        self.printer.send_event("closed_loop:driver_restart", self.name)
         gcmd.respond_info("Writing the %s motor driver's firmware from %s."
                           " Don't turn the printer off." % (
                               self.name.upper(), path))

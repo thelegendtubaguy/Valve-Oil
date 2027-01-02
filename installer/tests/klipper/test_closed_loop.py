@@ -403,9 +403,10 @@ class UpdateTest(unittest.TestCase):
     def test_a_driver_is_written_and_set_up_again(self) -> None:
         printer = self.printer()
         printer.drivers["x"].saved["run_current"] = 700
-        driver = printer.drivers["x"]
+        driver, restarted = printer.drivers["x"], []
+        printer.register_event_handler("closed_loop:driver_restart", restarted.append)
         printer.gcode(self.line())
-        self.assertEqual((self.stopped, self.cleared), (["stepper_x", "stepper_y"], ["xy"]))
+        self.assertEqual((self.stopped, self.cleared, restarted), (["stepper_x", "stepper_y"], ["xy"], ["x"]))
         said = self.status(printer)
         self.assertEqual((said["stepper_state"], said["upgrade_status"]["is_upgrading"],
                           said["upgrade_status"]["status"]), ("upgrading", True, "in_progress"))

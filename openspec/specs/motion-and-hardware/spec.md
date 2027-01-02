@@ -865,7 +865,7 @@ A home ends where the motor's stall is noticed, up to 0.1 mm early or late, whil
 - **AND** X and Y are corrected for the lost cycles too
 
 #### Scenario: A power cut moves where a Max 4's encoders count from
-- **WHEN** X and Y home for the first time after the printer was off, which moves each encoder's count by some whole cycles
+- **WHEN** X and Y home for the first time after the printer was off, or after `UPGRADE_MOTOR` wrote a driver, which moves each encoder's count by some whole cycles
 - **THEN** each motor's place is taken to be the whole cycle nearest to the one learned, with X within 0.2 mm
 - **AND** every home of a print uses the same one
 - **AND** with no print running, the middle of the homes since then decides after three of them, and for good after five

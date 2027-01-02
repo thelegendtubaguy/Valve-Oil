@@ -43,6 +43,15 @@ class ExactHome:
                 self.boot = f.read().strip()
         except OSError:
             self.boot = ""
+        printer.register_event_handler("closed_loop:driver_restart",
+                                       self._driver_restart)
+
+    def _driver_restart(self, name):
+        """A driver starts again without a power cut, so the next home finds
+        where its encoder counts from, also after Klipper has restarted."""
+        saved = saved_variables(self.printer).get(VARIABLE)
+        if isinstance(saved, dict):
+            save_variable(self.printer, VARIABLE, dict(saved, boot=""))
 
     def cmd_EXACT_HOME(self, gcmd):
         if not {"x", "y"} <= self.shift.homed:
