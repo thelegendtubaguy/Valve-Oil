@@ -220,6 +220,9 @@ class PrimeHandoff:
             "G1 X%.3f E%.4f" % (self.line[0], e))
 
     def cmd_VO_PRIME_RETRACT(self, gcmd):
+        alert = self.printer.lookup_object("vo_load_alert", None)
+        if alert is not None:
+            alert.print_ready()
         length = gcmd.get_float("LENGTH", DEFAULT_LENGTH, minval=0.,
                                 maxval=MAX_LENGTH)
         self.line = None

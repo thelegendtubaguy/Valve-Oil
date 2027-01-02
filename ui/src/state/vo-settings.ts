@@ -150,6 +150,10 @@ export const VO_SETTINGS: VoSetting[] = [
   { name: 'vo_box_fan_frequency', group: 'box_advanced', kind: 'number', default: 100, min: 30, max: 1000, step: 10, digits: 0, unit: 'Hz', restart: true, when: usbBox, doc: 'tools.md#fan-pwm-frequency' },
   { name: 'vo_box_heater_pwm_cycle_time', group: 'box_advanced', kind: 'number', default: 0.1, min: 0.01, max: 0.1, step: 0.01, digits: 2, unit: 's', restart: true, when: usbBox, doc: 'qidi-box.md#box-heater-switching-speed' },
 
+  { name: 'vo_printer_ready_tune', group: 'alerts', kind: 'choice', default: 'off', options: LOAD_ALERT_TUNES, test: 'VO_LOAD_ALERT_TEST', when: has('vo_beeper'), doc: 'settings.md#print-tunes' },
+  { name: 'vo_print_start_tune', group: 'alerts', kind: 'choice', default: 'off', options: LOAD_ALERT_TUNES, test: 'VO_LOAD_ALERT_TEST', when: has('vo_beeper'), doc: 'settings.md#print-tunes' },
+  { name: 'vo_print_ready_tune', group: 'alerts', kind: 'choice', default: 'off', options: LOAD_ALERT_TUNES, test: 'VO_LOAD_ALERT_TEST', when: has('vo_beeper'), doc: 'settings.md#print-tunes' },
+  { name: 'vo_print_finish_tune', group: 'alerts', kind: 'choice', default: 'default_beep', options: [...LOAD_ALERT_TUNES, 'default_beep'], test: 'VO_LOAD_ALERT_TEST', when: has('vo_beeper'), doc: 'settings.md#print-tunes' },
   { name: 'vo_load_alert_tune', group: 'alerts', kind: 'choice', default: 'fanfare', options: LOAD_ALERT_TUNES, test: 'VO_LOAD_ALERT_TEST', when: has('vo_load_alert'), doc: 'qidi-box.md#load-alert' },
   { name: 'vo_load_alert_light', group: 'alerts', kind: 'switch', default: true, when: (c) => c.objects.includes('vo_load_alert') && c.objects.includes('neopixel RGB'), doc: 'qidi-box.md#load-alert' },
   { name: 'vo_finish_light', group: 'alerts', kind: 'switch', default: true, when: (c) => c.objects.includes('vo_finish_light') && c.objects.includes('neopixel RGB'), doc: 'print-start.md#finished-print-light' },
@@ -211,6 +215,7 @@ function read(setting: VoValueSetting, raw: unknown): boolean | number | string 
   }
   if (setting.kind === 'choice') {
     const option = setting.numeric && raw !== '' && Number.isFinite(Number(raw)) ? String(Number(raw)) : String(raw).trim().toLowerCase()
+    if (setting.test === 'VO_LOAD_ALERT_TEST' && /^custom_[a-z0-9_]{1,25}$/.test(option)) return option
     return setting.options.includes(option) ? option : undefined
   }
   return String(raw)

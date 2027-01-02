@@ -211,10 +211,14 @@ function WindowRow({ setting, variables, disabled }: { setting: VoHourWindow; va
 
 function Choice({ setting, value, disabled, onChange, label }: { setting: VoChoice; value: string; disabled: boolean; onChange: (v: string) => void; label: string }) {
   const test = setting.test
+  const names = usePrinter((s) => s.status.vo_load_alert?.tune_names)
+  const options = test === 'VO_LOAD_ALERT_TEST' && Array.isArray(names)
+    ? [...names.filter((n): n is string => typeof n === 'string'), 'off', ...setting.options.filter((n) => n === 'default_beep')]
+    : setting.options
   return (
     <div className="flex gap-2">
       <select className="field min-w-0 flex-1" aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
-        {setting.options.map((option) => (
+        {options.map((option) => (
           <option key={option} value={option}>
             {choiceLabel(setting, option)}
           </option>
@@ -229,7 +233,15 @@ function Choice({ setting, value, disabled, onChange, label }: { setting: VoChoi
   )
 }
 
-const choiceLabel = (setting: VoChoice, option: string) => t(`settings.printer.${setting.name}_${option}` as MessageKey)
+const choiceLabel = (setting: VoChoice, option: string) => {
+  if (option === 'default_beep') return t('settings.printer.vo_print_finish_tune_default_beep')
+  if (setting.test === 'VO_LOAD_ALERT_TEST') {
+    return ['fanfare', 'chime', 'cuckoo', 'arcade', 'robot', 'waltz', 'off'].includes(option)
+      ? t(`settings.printer.vo_load_alert_tune_${option}` as MessageKey)
+      : option
+  }
+  return t(`settings.printer.${setting.name}_${option}` as MessageKey)
+}
 
 function MeshProfile({ value, disabled, onChange, label }: { value: string; disabled: boolean; onChange: (v: string) => void; label: string }) {
   const profiles = usePrinter((s) => Object.keys(s.status.bed_mesh?.profiles ?? {}))

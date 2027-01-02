@@ -81,6 +81,19 @@ pub const TUNES: [(&str, &str); 7] = [
 ];
 const TUNE_DEFAULT: &str = "fanfare";
 
+/// The optional tune played when a print starts or completes.
+pub fn print_tune(p: &Printer, start: bool) -> &'static str {
+    let name = if start { "vo_print_start_tune" } else { "vo_print_finish_tune" };
+    let saved = p.variable(name).as_str().map(|s| s.trim().to_lowercase());
+    if !start && (saved.is_none() || saved.as_deref() == Some("default_beep")) {
+        return "default_beep";
+    }
+    TUNES.iter().map(|(id, _)| *id).find(|id| saved.as_deref() == Some(*id)).unwrap_or("off")
+}
+
+const START_TUNE_TITLE: &str = "Print start tune";
+const FINISH_TUNE_TITLE: &str = "Print finish tune";
+
 /// The saved tune as VO UI reads it: one of the choices, or the default for anything else.
 pub fn tune(p: &Printer) -> &'static str {
     let v = p.variable("vo_load_alert_tune");
@@ -659,7 +672,9 @@ impl Section {
 
     fn cards(self) -> &'static [Card] {
         match self {
-            Section::Alerts => &[Card::LoadAlert, Card::FinishLight, Card::QuietHours],
+            Section::Alerts => {
+                &[Card::LoadAlert, Card::StartTune, Card::FinishTune, Card::FinishLight, Card::QuietHours]
+            }
             Section::Camera => &[Card::Timelapse],
             Section::Filament => &[Card::Runout, Card::MeasureNewFilaments],
             Section::Hardware => {
@@ -673,6 +688,8 @@ impl Section {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Card {
     LoadAlert,
+    StartTune,
+    FinishTune,
     FinishLight,
     QuietHours,
     Timelapse,
@@ -694,6 +711,7 @@ fn shows(s: &State, card: Card) -> bool {
     let p = &s.printer;
     match card {
         Card::LoadAlert => alert_rows(p).0,
+        Card::StartTune | Card::FinishTune => p.has("vo_beeper"),
         Card::FinishLight => finish_light_row(p),
         Card::QuietHours => p.has(QUIET_HOURS),
         Card::Timelapse => s.timelapse.present,
@@ -716,6 +734,7 @@ fn card_height(ui: &Ui<Action>, s: &State, card: Card, quiet: Option<[u32; 2]>) 
     let p = &s.printer;
     match card {
         Card::LoadAlert => tune_row_height(ui, s) + if alert_rows(p).1 { ROW } else { 0.0 },
+        Card::StartTune | Card::FinishTune => tune_row_height(ui, s),
         Card::QuietHours => quiet_card_height(ui, s, quiet),
         Card::Runout => choice_row_height(ui, RUNOUT_TITLE, &runout_choices(ui)),
         Card::Cutter => cutter_text(s).map_or(ROW, |text| cutter_row_height(ui, &text)),
@@ -814,6 +833,36 @@ fn draw_card(ui: &mut Ui<Action>, s: &State, card: Card, y: f32, h: f32, quiet: 
     let ready = p.ready();
     let at = Rect::new(c.x, y, c.w, h);
     match card {
+        Card::StartTune | Card::FinishTune => {
+            let start = card == Card::StartTune;
+            let chosen = print_tune(p, start);
+            let name = if chosen == "default_beep" {
+                "Default beep"
+            } else {
+                TUNES.iter().find(|(id, _)| *id == chosen).map_or("", |(_, n)| *n)
+            };
+            widgets::card(ui, at);
+            let title = if start { START_TUNE_TITLE } else { FINISH_TUNE_TITLE };
+            let r = control_row(ui, at, title);
+            let play = Rect::new(r.right() - 70.0, r.center_y() - 22.0, 70.0, 44.0);
+            widgets::button(
+                ui,
+                play,
+                ButtonKind::Plain,
+                Label::new(ui.tr("Play"), 17.0),
+                Action::Settings(Act::PlayPrintTune(start)),
+                ready && chosen != "off",
+            );
+            open_button(
+                ui,
+                play.x - 8.0,
+                r.center_y(),
+                ui.tr(name),
+                Action::Settings(Act::Choose(Some(Choose::PrintTune(start)))),
+                ready,
+            );
+            return;
+        }
         Card::QuietHours => return quiet_card(ui, s, quiet, y),
         Card::Runout => {
             let modes = runout_choices(ui);
@@ -920,6 +969,27 @@ fn draw_card(ui: &mut Ui<Action>, s: &State, card: Card, y: f32, h: f32, quiet: 
 
 /// The tune's list, the skew profiles, or the day's hours for Quiet hours' start or end, over the pane.
 pub fn choices(ui: &mut Ui<Action>, s: &State, choose: Option<Choose>, quiet: Option<[u32; 2]>) {
+    if let Some(Choose::PrintTune(start)) = choose {
+        let chosen = print_tune(&s.printer, start);
+        let mut list: Vec<Choice<Action>> = TUNES
+            .iter()
+            .map(|(id, name)| Choice {
+                label: ui.tr(name),
+                action: Action::Settings(Act::PrintTune(start, id.to_string())),
+                chosen: *id == chosen,
+            })
+            .collect();
+        if !start {
+            list.push(Choice {
+                label: "Default beep",
+                action: Action::Settings(Act::PrintTune(false, "default_beep".to_string())),
+                chosen: chosen == "default_beep",
+            });
+        }
+        let title = if start { START_TUNE_TITLE } else { FINISH_TUNE_TITLE };
+        picker::picker(ui, crate::screens::frame::screen(), ui.tr(title), &list, Action::Settings(Act::Choose(None)));
+        return;
+    }
     if let Some(Choose::QuietHour(end)) = choose {
         quiet_hour_picker(ui, s, end.min(1), quiet);
         return;

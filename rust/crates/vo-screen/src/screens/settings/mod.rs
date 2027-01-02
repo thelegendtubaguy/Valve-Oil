@@ -95,6 +95,8 @@ pub enum Choose {
     Language,
     /// The load alert's tune.
     Tune,
+    /// The print start (true) or finish (false) tune.
+    PrintTune(bool),
     /// The skew profile prints use.
     Skew,
     /// The timelapse's camera.
@@ -321,6 +323,10 @@ pub enum Act {
     ChamberAuxFan(u32),
     /// Save the load alert's tune.
     Tune(String),
+    /// Save the selected print start or finish tune.
+    PrintTune(bool, String),
+    /// Preview the selected print start or finish tune.
+    PlayPrintTune(bool),
     /// Choose the skew profile prints use, "" for Off.
     Skew(String),
     /// Play the load alert's tune.

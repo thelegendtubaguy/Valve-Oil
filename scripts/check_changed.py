@@ -57,7 +57,7 @@ CHECKS = (
     Check("changelog", (PY, "scripts/check_changelog.py"), always=True,
           paths=("CHANGELOG.md", "scripts/check_changelog.py")),
     Check("core-tests", (PY, "scripts/run_installer_core_tests.py"),
-          paths=("installer/", "klipper/", "chelper/", "config/", "orcaslicer_gcode/", "qidistudio_gcode/",
+          paths=("docs/vo_print_tunes.example.json", "installer/", "klipper/", "chelper/", "config/", "orcaslicer_gcode/", "qidistudio_gcode/",
                  "openspec/contracts/", "scripts/box_trace/", "scripts/xy_lag_trace/", "scripts/check_gcode_paths.py",
                  "scripts/run_installer_core_tests.py", "scripts/printer_python.py",
                  # vo_klippy.so, which Klipper has in the tests on the printers' Python

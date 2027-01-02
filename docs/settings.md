@@ -1,5 +1,17 @@
 # Settings and commands
 
+## Print tunes
+
+In Settings → Alerts → Sounds and lights, choose a print start tune and a
+print finish tune independently. Print start defaults to Off and print finish defaults to the original beep. Play previews the
+selected tune on the printer's beeper. The start tune plays when the print
+enters the printing state. The finish tune plays on successful completion.
+Resuming, cancelling or failing a print does not trigger either tune.
+Quiet hours can mute the beeper as usual.
+
+The choices use the built-in load alert tunes. MIDI files cannot be uploaded
+from this menu.
+
 [← Back to the README](../README.md)
 
 Every setting this project adds, in one place. Run these from Fluidd's console. Valve Oil UI's [Settings](valve-oil-ui.md#printer-settings) sets the saved settings too.
@@ -49,7 +61,11 @@ Set with `SAVE_VARIABLE VARIABLE=<name> VALUE=<value>`. They survive restarts an
 | [`vo_box_heater_pwm_cycle_time`](qidi-box.md#box-heater-switching-speed) | `0.1` | Seconds per on-off cycle of each USB QIDI Box heater, from `0.01` to `0.1`. Shorter can stop lights flickering. Takes effect when Klipper next restarts. |
 | [`vo_load_alert_tune`](qidi-box.md#load-alert) | `"fanfare"` | The tune the beeper plays while an external spool load waits for filament, and when a print pauses on its own: `fanfare`, `chime`, `cuckoo`, `arcade`, `robot`, `waltz`, or `off`. Quote it: `VALUE='"robot"'`. |
 | [`vo_load_alert_light`](qidi-box.md#load-alert) | `1` | `0` stops the RGB light breathing amber while an external spool load waits for filament or a print has paused on its own. Max 4, Plus 5, and Smart 5. |
+| [`vo_print_ready_tune`](print-tune-custom.md) | `"off"` | Plays after the Valve Oil prime line. |
+| [`vo_printer_ready_tune`](print-tune-custom.md) | `"off"` | Plays once after printer boot when Klipper is ready. |
 | [`vo_finish_light`](print-start.md#finished-print-light) | `1` | `0` stops the RGB light breathing in the printer's color when a print finishes. Max 4, Plus 5, and Smart 5. |
+| [`vo_print_start_tune`](settings.md#print-tunes) | `"off"` | Plays the selected beeper tune when a print starts. Uses the same choices as the external spool load tune. |
+| [`vo_print_finish_tune`](settings.md#print-tunes) | `"off"` | Plays the selected beeper tune when a print completes successfully. Uses the same choices as the external spool load tune. |
 | [`vo_quiet_hours`](#quiet-hours) | `0` | `1` turns on [quiet hours](#quiet-hours). |
 | [`vo_quiet_hours_start`](#quiet-hours) | `22` | The hour quiet hours start, from `0` to `23`, on the printer's clock. |
 | [`vo_quiet_hours_end`](#quiet-hours) | `8` | The hour quiet hours end, from `0` to `23`. The same hour as the start turns them off. |

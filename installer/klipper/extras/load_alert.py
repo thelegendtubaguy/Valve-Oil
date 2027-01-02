@@ -44,12 +44,20 @@
 #
 # VO_LOAD_ALERT_TEST [TUNE=] [PART=call|answer|both] plays a tune.
 
+import json
 import logging
+import os
+import re
 import time
 
-from .vo_printer_state import status_of, printing, paused, saved_variables
+from .vo_printer_state import status_of, printing, paused, saved_variables, print_state
 
+PRINT_STATES = ("printing", "paused")
 TUNE_VARIABLE = "vo_load_alert_tune"
+START_TUNE_VARIABLE = "vo_print_start_tune"
+FINISH_TUNE_VARIABLE = "vo_print_finish_tune"
+READY_TUNE_VARIABLE = "vo_print_ready_tune"
+BOOT_TUNE_VARIABLE = "vo_printer_ready_tune"
 LIGHT_VARIABLE = "vo_load_alert_light"
 DEFAULT_TUNE = "fanfare"
 OFF = "off"
@@ -108,6 +116,63 @@ TUNES = {
     },
 }
 
+def load_custom_tunes(config_file):
+    """Read optional user tunes from beside printer.cfg. Invalid files are ignored."""
+    path = os.path.join(os.path.dirname(os.path.abspath(config_file)), "vo_print_tunes.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        if not isinstance(data, dict):
+            raise ValueError("expected an object")
+        result = {}
+        for name, parts in data.items():
+            if not re.fullmatch(r"custom_[a-z0-9_]{1,25}", name) or name in TUNES:
+                raise ValueError("invalid or reserved tune name: " + str(name))
+            if not isinstance(parts, dict) or set(parts) != set(PARTS[:2]):
+                raise ValueError("each tune needs call and answer")
+            tune = {}
+            for part in PARTS[:2]:
+                notes = parts[part]
+                if not isinstance(notes, list) or not 1 <= len(notes) <= 256:
+                    raise ValueError("each part needs 1 to 256 notes")
+                end = -100
+                for note in notes:
+                    if not isinstance(note, list) or len(note) != 3 or not all(type(n) is int for n in note):
+                        raise ValueError("notes must be [start_ms, length_ms, hz]")
+                    start, length, hz = note
+                    if start < end + 100 or length < 100 or start + length > 60000 or not 20 <= hz <= 5000:
+                        raise ValueError("invalid note timing or frequency")
+                    end = start + length
+                tune[part] = tuple(tuple(note) for note in notes)
+            result[name] = tune
+        return result
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, TypeError):
+        logging.exception("vo_load_alert: could not read %s", path)
+        return {}
+
+
+def first_boot_ready():
+    """True once per OS boot, including across Klipper restarts."""
+    try:
+        with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as handle:
+            boot = handle.read().strip()
+        marker = "/tmp/vo-printer-ready-boot"
+        try:
+            with open(marker, encoding="ascii") as handle:
+                if handle.read().strip() == boot:
+                    return False
+        except FileNotFoundError:
+            pass
+        with open(marker, "w", encoding="ascii") as handle:
+            handle.write(boot)
+        return bool(boot)
+    except OSError:
+        logging.exception("vo_load_alert: could not record boot readiness")
+        return False
+
+
 WAIT_STEPS = ("EXT_BITE", "EXT_LOAD")
 SENSOR = "filament_switch_sensor filament_switch_sensor"
 BEEPER = "vo_beeper"
@@ -157,19 +222,19 @@ LIGHT_COMMANDS = ("NEOPIXEL_ENABLE", "NEOPIXEL_MODE", "VO_LIGHT_EFFECT")
 TRUE_WORDS = ("1", "true", "yes", "on", "enable", "enabled")
 
 
-def tune_events(tune, part, start=0.):
+def tune_events(tune, part, start=0., tunes=None):
     """The beeper's (time, pitch) changes for a tune's part, from start, with
     0 for off."""
     events = []
-    for on_ms, length_ms, hz in TUNES[tune][part]:
+    for on_ms, length_ms, hz in (tunes or TUNES)[tune][part]:
         on = start + on_ms / 1000.
         events.append([on, hz])
         events.append([on + length_ms / 1000., 0])
     return events
 
 
-def part_length(tune, part):
-    return max(on + length for on, length, _ in TUNES[tune][part]) / 1000.
+def part_length(tune, part, tunes=None):
+    return max(on + length for on, length, _ in (tunes or TUNES)[tune][part]) / 1000.
 
 
 class LoadAlert:
@@ -198,6 +263,11 @@ class LoadAlert:
         # PAUSE commands so far, also ones sent while paused. Print start
         # compares it across the Box load, whose failure only sends PAUSE.
         self.pauses = 0
+        # Initialize from the current state on connect to avoid replaying a
+        # tune when Klipper reconnects during a print.
+        self.last_print_state = None
+        self.in_print_end = False
+        self.finish_hook = False
         self.gcode.register_command("VO_LOAD_ALERT_TEST",
                                     self.cmd_VO_LOAD_ALERT_TEST,
                                     desc=self.cmd_VO_LOAD_ALERT_TEST_help)
@@ -218,9 +288,21 @@ class LoadAlert:
                 macro.variables = dict(macro.variables, pending=0)
 
     def _ready(self):
+        config_file = getattr(self.printer, "get_start_args", lambda: {})().get("config_file", "")
+        self.tunes = dict(TUNES)
+        if config_file:
+            self.tunes.update(load_custom_tunes(config_file))
+        self.has_config_file = bool(config_file)
         beeper = self.printer.lookup_object(BEEPER, None)
         if beeper is not None and beeper.ready():
             self.beeper = beeper
+            self.last_print_state = self._print_state(self.reactor.monotonic())
+            self._wake()
+            if self.has_config_file and first_boot_ready() and self.last_print_state not in PRINT_STATES:
+                try:
+                    self.play_setting(BOOT_TUNE_VARIABLE, self.reactor.monotonic())
+                except Exception:
+                    logging.exception("vo_load_alert: startup tune failed")
         handlers = getattr(self.gcode, "ready_gcode_handlers", None) or \
             getattr(self.gcode, "base_gcode_handlers", {})
         self.has_light = all(cmd in handlers for cmd in LIGHT_COMMANDS)
@@ -236,6 +318,48 @@ class LoadAlert:
                          "found" if self.has_light else "missing")
         self._wrap_pause()
         self._wrap_retry()
+        self._wrap_finish()
+
+    def _wrap_finish(self):
+        # Intercept only the stock beep inside PRINT_END. Other uses of the
+        # stock beep macro, including cancellation, retain their behavior.
+        end = self.gcode.register_command("PRINT_END", None)
+        if end is None:
+            return
+        beep = self.gcode.register_command("_KM_BEEP_IF_AVAILABLE", None)
+        if beep is None:
+            self.gcode.register_command("PRINT_END", end)
+            return
+
+        def print_end(gcmd):
+            macro = self.printer.lookup_object("gcode_macro _print_end_inner", None)
+            cancelled = bool(getattr(macro, "variables", {}).get("cancelled", False))
+            previous = self.in_print_end
+            self.in_print_end = not cancelled
+            try:
+                return end(gcmd)
+            finally:
+                self.in_print_end = previous
+
+        def end_beep(gcmd):
+            tune = str(saved_variables(self.printer).get(FINISH_TUNE_VARIABLE, "default_beep")).strip().lower()
+            if not self.in_print_end or tune == "default_beep":
+                return beep(gcmd)
+            if tune == OFF:
+                return
+            if tune not in self.tunes or self.beeper is None:
+                return beep(gcmd)
+            try:
+                self.play_setting(FINISH_TUNE_VARIABLE, self.reactor.monotonic())
+            except Exception:
+                logging.exception("vo_load_alert: finish tune failed")
+                return beep(gcmd)
+
+        self.gcode.register_command("PRINT_END", print_end,
+                                    desc=getattr(self.gcode, "gcode_help", {}).get("PRINT_END"))
+        self.gcode.register_command("_KM_BEEP_IF_AVAILABLE", end_beep,
+                                    desc=getattr(self.gcode, "gcode_help", {}).get("_KM_BEEP_IF_AVAILABLE"))
+        self.finish_hook = True
 
     def _wrap_pause(self):
         # QIDI's PAUSE macro takes the PAUSE name at klippy:connect, and
@@ -316,7 +440,7 @@ class LoadAlert:
     def _tune(self):
         tune = str(saved_variables(self.printer).get(
             TUNE_VARIABLE, DEFAULT_TUNE)).strip().lower()
-        return tune if tune in TUNES else None
+        return tune if tune in self.tunes else None
 
     def _light_on(self):
         quiet = self.printer.lookup_object("vo_quiet_hours", None)
@@ -340,12 +464,17 @@ class LoadAlert:
         return hasattr(task, "get") and task.get("current_step") in WAIT_STEPS
 
     # ----------------------------------------------------------------- timer
+    def _print_state(self, eventtime):
+        return print_state(self.printer)
+
     def _tick(self, eventtime):
         if self.printer.is_shutdown():
             return self.reactor.NEVER
         try:
             if self.queue:
                 self._pump(eventtime)
+            if self.beeper is not None:
+                self._watch_print_tunes(eventtime)
             if self.watching:
                 self._watch(eventtime)
             if self.pause_wait is not None:
@@ -363,7 +492,41 @@ class LoadAlert:
                 or self.restore_at is not None or self.pause_wait is not None:
             return min(eventtime + WAIT_CHECK, self.restore_at or
                        self.reactor.NEVER)
-        return eventtime + IDLE_CHECK if self.watching else self.reactor.NEVER
+        return eventtime + IDLE_CHECK if self.watching or self.beeper else self.reactor.NEVER
+
+    def play_setting(self, variable, eventtime):
+        if self.beeper is None:
+            return
+        tune = str(saved_variables(self.printer).get(variable, OFF)).strip().lower()
+        if tune in self.tunes:
+            self._cancel()
+            self._play(tune, "both", eventtime)
+
+    def print_ready(self):
+        """Called after the Valve Oil prime line, before travel to the part."""
+        try:
+            self.play_setting(READY_TUNE_VARIABLE, self.reactor.monotonic())
+        except Exception:
+            logging.exception("vo_load_alert: print ready tune failed")
+
+    def _watch_print_tunes(self, eventtime):
+        """Play once on a new print or successful completion, never on resume."""
+        state = self._print_state(eventtime)
+        previous = self.last_print_state
+        self.last_print_state = state
+        if state == previous or previous is None:
+            return
+        variable = None
+        if state == "printing" and previous not in PRINT_STATES:
+            variable = START_TUNE_VARIABLE
+        elif state == "complete" and previous in PRINT_STATES and not self.finish_hook:
+            variable = FINISH_TUNE_VARIABLE
+        if variable is None:
+            return
+        tune = str(saved_variables(self.printer).get(variable, OFF)).strip().lower()
+        if tune in self.tunes:
+            self._cancel()
+            self._play(tune, "both", eventtime)
 
     def _wake(self):
         if self.timer is None:
@@ -572,8 +735,8 @@ class LoadAlert:
                                                  else MIN_GAP))
         parts = ("call", "answer") if part == "both" else (part,)
         for name in parts:
-            self.queue.extend(tune_events(tune, name, start))
-            start += part_length(tune, name) + TEST_GAP
+            self.queue.extend(tune_events(tune, name, start, self.tunes))
+            start += part_length(tune, name, self.tunes) + TEST_GAP
         self._pump(eventtime)
         self._wake()
         return True
@@ -622,9 +785,13 @@ class LoadAlert:
         tune = str(gcmd.get("TUNE", self._tune() or DEFAULT_TUNE)
                    ).strip().lower()
         part = str(gcmd.get("PART", "both")).strip().lower()
-        if tune not in TUNES:
+        if tune == "default_beep":
+            self.gcode.run_script_from_command("_KM_BEEP_IF_AVAILABLE BEEPS=10")
+            gcmd.respond_info("VO_LOAD_ALERT_TEST: playing default beep")
+            return
+        if tune not in self.tunes:
             raise gcmd.error("VO_LOAD_ALERT_TEST: TUNE must be one of %s"
-                             % ", ".join(TUNES))
+                             % ", ".join(self.tunes))
         if part not in PARTS:
             raise gcmd.error("VO_LOAD_ALERT_TEST: PART must be call, answer,"
                              " or both")
@@ -643,7 +810,7 @@ class LoadAlert:
             pause = {"reason": wait["reason"], "step": wait["step"],
                      "error": wait["error"], "since": wait["since"]}
         return {"waiting": self.episode is not None, "pause": pause,
-                "pauses": self.pauses}
+                "pauses": self.pauses, "tune_names": list(getattr(self, "tunes", TUNES))}
 
 
 def _truthy(value):
