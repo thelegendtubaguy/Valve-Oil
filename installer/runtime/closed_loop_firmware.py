@@ -644,6 +644,7 @@ def restore_driver_firmware(*, paths, reporter, printer, run, urlopen, sleep, cl
     if not any(reported) and not _unfinished(paths):
         if None in reported:
             reporter.line("The X and Y motor drivers didn't report their firmware to Klipper, so it was not checked.")
+        forget_unfinished(paths)
         return
     try:
         _write_both(False, build, paths=paths, reporter=reporter, run=run, urlopen=urlopen, sleep=sleep, clock=clock)
@@ -668,9 +669,21 @@ def _build_for(printer) -> dict | None:
     return build if pin is not None and pin.sha256 == build["stock_sha256"] else None
 
 
-def _write_both(ours: bool, build: dict, *, paths, reporter, run, urlopen, sleep, clock) -> bool:
+def _write_both(ours: bool, build: dict, **options) -> bool:
     """Both drivers to Valve Oil's image or QIDI's. Returns whether one needed it. Raises DriverUpdateFailed as
     update_drivers does, and anything else when no driver was left on part of an image by this run."""
+    wrote = _write_needed(ours, build, **options)
+    forget_unfinished(options["paths"])
+    return wrote
+
+
+def forget_unfinished(paths) -> None:
+    """Both drivers run one whole image: nothing is left of this run, or of one a power cut ended after its last write."""
+    for name in (UNFINISHED_FILE, IMAGE_FILE):
+        atomic_delete(paths.printer_data_root / name)
+
+
+def _write_needed(ours: bool, build: dict, *, paths, reporter, run, urlopen, sleep, clock) -> bool:
     from scripts.build_max4_driver_firmware import patch_driver
 
     from .thr_firmware import wait_for_thr_printer_ready
@@ -679,7 +692,6 @@ def _write_both(ours: bool, build: dict, *, paths, reporter, run, urlopen, sleep
     record, image = paths.printer_data_root / UNFINISHED_FILE, paths.printer_data_root / IMAGE_FILE
     if all(driver.get("stepper_version") == version and driver.get("valve_oil_firmware") is ours
            for driver in _reported(paths, urlopen)):
-        atomic_delete(record)
         return False
     stopped = wait_for_thr_printer_ready(paths, urlopen=urlopen, sleep=sleep, clock=clock, reporter=reporter,
                                          subject="Motor driver firmware", stopped_ok=True)
@@ -694,7 +706,6 @@ def _write_both(ours: bool, build: dict, *, paths, reporter, run, urlopen, sleep
             raise InstallerError("Klipper didn't answer.")
         drivers, _ = _settled(api, AXES, sleep=sleep, clock=clock)
         if all(driver.runs(version, ours) for driver in drivers.values()):
-            atomic_delete(record)
             return False
         stock = _stock_image(paths, build)
         if stock is None:
@@ -716,7 +727,6 @@ def _write_both(ours: bool, build: dict, *, paths, reporter, run, urlopen, sleep
                                                + "\n", mode=0o600))
             if not all(driver["version"] == version and driver["ours"] is ours for driver in result.drivers):
                 raise InstallerError(result.detail)
-            atomic_delete(record)
             reporter.line("The X and Y motor drivers are done. Home the printer before you move it.")
             return True
     finally:

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from installer.tests.helpers import REPO_ROOT
+from installer.tests.safety import motor_drivers
 from installer.tests.safety.start_states import KLIPPER, PRINTER_DATA, Printer
 
 PROPERTIES_FILE = REPO_ROOT / "openspec/contracts/safety/properties.yaml"
@@ -359,6 +360,8 @@ def S1_5(checked: Checked) -> list[str]:
     if bundle.exists() and bundle_swap.leftovers(bundle):
         problems.append("the next run left " + ", ".join(path.name for path in bundle_swap.leftovers(bundle))
                         + " beside ~/valve-oil")
+    problems += [f"the next run left the {axis.upper()} motor driver without a whole image"
+                 for axis in motor_drivers.silent(checked.printer.root)]
     for sudoers in ("etc/sudoers",):
         if checked.baseline.start.get(sudoers) and not (checked.printer.root / sudoers).read_bytes().strip():
             problems.append(f"/{sudoers} is empty, so nothing can run as root")
@@ -465,12 +468,16 @@ def S1_6(checked: Checked) -> list[str]:
 
 
 def S1_7(checked: Checked) -> list[str]:
-    """Boards. Only for scenarios that flash a board."""
-    from installer.runtime import thr_firmware
+    """Boards: the Max 4's motor drivers, and the other boards in a scenario that flashes one."""
+    from installer.runtime import closed_loop_firmware, thr_firmware
 
-    if not checked.scenario.flashes_boards or checked.stage != "boot":
+    if checked.stage != "boot":
         return []
-    problems = []
+    unfinished = closed_loop_firmware._unfinished(checked.printer.paths)
+    problems = [f"the {axis.upper()} motor driver was erased and not yet verified, and no record names it"
+                for axis in motor_drivers.silent(checked.printer.root) if axis not in unfinished]
+    if not checked.scenario.flashes_boards:
+        return problems
     record = checked.printer.printer_data / thr_firmware.THR_RECOVERY_MARKER
     window = getattr(checked.scenario, "in_flash_window", None)
     if window is not None and window(checked) and not record.exists():
