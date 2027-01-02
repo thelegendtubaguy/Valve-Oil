@@ -87,12 +87,14 @@ class OperatorMoveTests(checks.FlowTestCase):
                               printer.responses.lines)
 
     def test_a_paused_print_refuses_homing_but_lets_the_operator_jog_and_resumes_where_it_paused(self):
-        """Paused, the operator may move the nozzle aside to clean it, with a jog's G91 or by setting a position with
-        G92, and even leave relative moves on. RESUME puts the print's frame back, so its moves to the chute and
-        back to the print go where they should. Homing, probing, and QIDI's Z moves stay refused."""
+        """Paused, the operator may move the nozzle aside to clean it or lower the bed to reach in (issue #1075), with a
+        jog's G91 or by setting a position with G92, and even leave relative moves on. RESUME puts the print's frame
+        back, so its moves to the chute and back to the print go where they should. Homing, probing, and QIDI's Z
+        moves stay refused."""
         for printer_id in PRINTERS:
             for case, box in (("no Box", BoxSetup()), ("Box", BoxSetup(**LOADED))):
-                for left in ("G91\nG1 X-20 Y-20 F6000\nG90", "G92 X0 Y0 Z0", "G91", "PARK", "CUT_FILAMENT_1"):
+                for left in ("G91\nG1 X-20 Y-20 F6000\nG90", "G91\nG1 Z60 F600\nG90",
+                             "G92 X0 Y0 Z0", "G91", "PARK", "CUT_FILAMENT_1"):
                     with self.subTest(printer=printer_id, box=case, left=left):
                         printer = FlowPrinter(printer_id, box=box)
                         if left.split()[0] not in printer.gcode.ready_gcode_handlers:
