@@ -39,6 +39,8 @@ use vo_moonraker::rpc::{self, Connection, RpcError};
 
 const FIRMWARE_MANIFEST: &str = "/home/qidi/update/firmware_manifest.json";
 const PRINTER_DATA: &str = "/home/qidi/printer_data";
+/// Moonraker's, in printer_data.
+const DATABASE: &str = "database/moonraker-sql.db";
 const SERIAL_BY_ID: &str = "/dev/serial/by-id";
 const CPUINFO: &str = "/proc/cpuinfo";
 const RECONNECT_SECONDS: f64 = 2.0;
@@ -515,9 +517,13 @@ fn saved(answer: Result<Value, String>) -> Result<(), String> {
 /// once a second, of three or four rows, and each transaction flushes the database to the eMMC. A Moonraker without
 /// that call gets them one at a time. Rows that fail are written again with the next, as a print sends most of them once.
 /// Nothing is written while an earlier print's record can't be deleted.
+///
+/// SQLite ends a transaction by deleting its journal and doesn't flush that, so a power cut brought the journal back and
+/// took the last save away. The folder is flushed after each one.
 fn writer(agent: Arc<Agent>) {
     let mut batches = true;
     let mut failing = false;
+    let mut unflushed = false;
     loop {
         let (print, mut delete, mut rows) = agent.writes.take();
         let item = |(key, value): &Row| json!({"section": "print_state", "key": key, "value": value});
@@ -550,6 +556,14 @@ fn writer(agent: Arc<Agent>) {
             );
         }
         let failed = failure.is_some();
+        if !failed {
+            if let Err(error) = vo_common::files::sync_folder(&agent.printer_data.join(DATABASE)) {
+                if !unflushed {
+                    log(&format!("flushing print_state to the disk failed: {error}"));
+                }
+                unflushed = true;
+            }
+        }
         if let Some(error) = failure {
             if !failing {
                 log(&format!("writing print_state failed, trying again: {error}"));

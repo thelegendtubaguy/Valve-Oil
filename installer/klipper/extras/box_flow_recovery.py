@@ -195,9 +195,17 @@ SCAN_CHUNK = 64 * 1024
 # G-code.
 LAYER_LINE = re.compile(
     rb"^[ \t]*SET_PRINT_STATS_INFO\b[^\n;]*\bCURRENT_LAYER=", re.M | re.I)
+# What a file sets once and a restarted Klipper, or the resume's own home, has
+# changed. The last of each before the place a resume goes on from holds there.
+ADVANCE_LINE = re.compile(rb"^[ \t]*SET_PRESSURE_ADVANCE\b[^\n;]*", re.M | re.I)
+ACCEL_LINE = re.compile(
+    rb"^[ \t]*(?:SET_VELOCITY_LIMIT\b[^\n;]*\bACCEL=|M204[ \t]+[PST])[^\n;]*",
+    re.M | re.I)
 # While a command holding the G-code lock runs, how often the resume looks
 # again, in seconds; the print loop's own wait is 0.05 to 0.1 s.
 LOCK_POLL = .05
+# mm/s from where QIDI's restore leaves the nozzle to the print's own place.
+RESTORE_SPEED = 5.
 
 
 def marks_before(fd, pos, pause):
@@ -282,6 +290,28 @@ def first_layer(fd, recorded, pause):
         carry, lo = data[end:], lo + len(chunk)
         pause()
     return None
+
+
+def last_lines(fd, pos, patterns, pause):
+    """The last line before byte POS of the print file FD that each of
+    PATTERNS matches, in the file's order. POS starts a line."""
+    found, carry, hi = {}, b"", pos
+    while hi > 0 and len(found) < len(patterns):
+        lo = max(0, hi - SCAN_CHUNK)
+        data = os.pread(fd, hi - lo, lo) + carry
+        # The chunk's first line may start in the one before it.
+        cut = data.find(b"\n") + 1 if lo else 0
+        carry, hi = data[:cut], lo
+        if lo and not cut:
+            carry = data
+            continue
+        for pattern in patterns:
+            if pattern not in found:
+                for match in pattern.finditer(data, cut):
+                    found[pattern] = lo + match.start(), match.group(0)
+        pause()
+    return [line.strip().decode("utf-8", "replace")
+            for _, line in sorted(found.values())]
 
 
 def _mm(value):
@@ -656,10 +686,10 @@ class BoxFlowRecovery:
     def _resume_after_power_loss(self, sdcard, restore, recorded=None,
                                  params=None):
         """Run QIDI's restore under the G-code lock, from the first layer's
-        start at the earliest once the record is past it, then put back the
-        print's skew correction and the part and filament change its file
-        restarts in. A restore that fails runs on_error_gcode before QIDI's
-        error path."""
+        start at the earliest once the record is past it, then put back what
+        it leaves out of the print's settings, the print's skew correction,
+        and the part and filament change its file restarts in. A restore that
+        fails runs on_error_gcode before QIDI's error path."""
         mutex = self.gcode.get_mutex()
         # As the print loop does between lines: wait while a command holds
         # the lock, unless that command waits for the print to stop.
@@ -672,10 +702,13 @@ class BoxFlowRecovery:
                          "waits for the print to stop")
         with lock:
             try:
-                if not self._restart_where_it_stopped(sdcard, recorded,
-                                                      params):
+                goes_on = self._restart_where_it_stopped(sdcard, recorded,
+                                                         params)
+                if not goes_on:
                     self._restart_after_start_gcode(sdcard, recorded)
                 restore()
+                if goes_on:
+                    self._restore_settings(sdcard, recorded, params)
                 self._restore_skew(sdcard, recorded, params)
                 self._restore_cancelled_part(sdcard)
             except Exception:
@@ -734,6 +767,49 @@ class BoxFlowRecovery:
         sdcard.file_position = recorded
         hold.set_points_left(recorded, left)
         return True
+
+    def _restore_settings(self, sdcard, recorded, params):
+        """Put back what the print had set that QIDI's restore leaves out.
+        M1006 in the start G-code raises the print for a hot nozzle with G92,
+        which is in the record's base position only, and the rest of the print
+        was that much lower. The X/Y home sets the speed to 100 %. Pressure
+        advance and acceleration are the file's own last lines."""
+        gcode_move = self.printer.lookup_object("gcode_move")
+        try:
+            base, homing, place = (
+                [float(value) for value in params[key][:3]] for key in
+                ("base_position", "homing_position", "gcode_position"))
+            speed_factor = float(params["speed_factor"])
+            if not all(map(math.isfinite, [*base, *homing, *place,
+                                           speed_factor])) \
+                    or min(map(len, (base, homing, place))) < 3 \
+                    or speed_factor <= 0.:
+                raise ValueError("not a position and a speed")
+            lines = last_lines(
+                sdcard.current_file.fileno(), recorded,
+                (ADVANCE_LINE, ACCEL_LINE),
+                lambda: self.reactor.pause(self.reactor.monotonic()))
+        except (AttributeError, KeyError, OSError, TypeError, ValueError):
+            logging.exception("vo_box_flow_recovery: a power-loss resume "
+                              "can't tell what the print had set")
+            return
+        # The offset itself is QIDI's to restore.
+        shift = [b - h for b, h in zip(base, homing)]
+        if any(abs(each) > 1e-6 for each in shift):
+            gcode_move.base_position[:3] = [
+                each + offset for each, offset
+                in zip(shift, gcode_move.homing_position)]
+            gcode_move.last_position[:3] = [
+                each + at for each, at in zip(gcode_move.base_position, place)]
+            gcode_move.move_with_transform(gcode_move.last_position,
+                                           RESTORE_SPEED)
+        # The restored speed already has the factor in it.
+        gcode_move.speed_factor = speed_factor
+        if lines:
+            self.gcode.run_script_from_command("\n".join(lines))
+        logging.info("vo_box_flow_recovery: power-loss resume puts back a "
+                     "shift of X%.3f Y%.3f Z%.3f, %.0f %% speed, and %s",
+                     *shift, speed_factor * 6000., lines or "no settings")
 
     def _restart_after_start_gcode(self, sdcard, recorded):
         """Move QIDI's restart point up to the first layer's start when it is

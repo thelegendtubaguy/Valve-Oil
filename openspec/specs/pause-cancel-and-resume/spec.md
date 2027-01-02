@@ -232,6 +232,17 @@ When the resume record says where in the file the nozzle was and is past the sta
 - **WHEN** a print interrupted under an earlier release is resumed
 - **THEN** the file restarts where the vendor resume does, 4 KiB before the record
 
+### Requirement: Power-loss resume keeps the print's settings
+A resume that goes on from where the nozzle was SHALL keep the shift the print's coordinates had from `G92`, as `M1006` in the start G-code makes for a hot nozzle, its speed override, and the pressure advance and acceleration its file last set before that place.
+
+#### Scenario: Start G-code raised the print
+- **WHEN** the start G-code raised the print by 0.03 mm and the power goes off on a later layer
+- **THEN** the rest of the print is at the height the layers before it were
+
+#### Scenario: Homing for the resume
+- **WHEN** a print at 50 % speed is resumed, whose file set pressure advance once at its start
+- **THEN** it goes on at 50 % with that pressure advance
+
 ### Requirement: Power-loss resume waits for filament at the toolhead
 The vendor power-loss resume SHALL NOT start while the toolhead's filament switch reports no filament, from any app or command, and the touchscreen and VO UI SHALL say to load filament first instead of offering to resume. A printer without the switch SHALL resume as before.
 

@@ -94,6 +94,10 @@ While a print runs, Valve Oil SHALL record the print state QIDI's Moonraker resu
 ### Requirement: The power-loss record is of where the nozzle is
 The record SHALL be of the last extrusion the nozzle made, inside a line too, not of what Klipper has read or planned, and SHALL be no more than about 1 s old while the print prints. During a filament change it SHALL stay at the last extrusion before the change.
 
+#### Scenario: Power cut right after a save
+- **WHEN** the power goes off once a save has ended
+- **THEN** that save is the one the resume reads, not the one before it
+
 #### Scenario: Power cut during a filament change
 - **WHEN** the power goes off between `TOOL_CHANGE_START` and `TOOL_CHANGE_END`, with the nozzle raised off the part
 - **THEN** the resume starts from the nozzle's raised height, goes back to where the part was left, and runs the whole change again

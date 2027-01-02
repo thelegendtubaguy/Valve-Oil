@@ -4,6 +4,7 @@
 - Prints with very fine detail, such as fuzzy skin sliced at a **Resolution** of 0.001 mm, no longer leave the toolhead standing still on the part while Klipper reads the next moves. Klipper now reads a print 5 seconds ahead. Where that isn't enough, it slows down instead of stopping, and Valve Oil UI, the VO screen, and the console say so. If the toolhead ever stops for this, Diagnostics says where and for how long.
 - A print resumed after a power cut now goes on from where the nozzle was. Klipper reads a print seconds ahead, and the resume went by what it had read, so it could leave out part of a layer, or print a hundred lines twice.
 - A power cut during a filament change now starts the change over, and one while the nozzle is raised for it no longer resumes the print 3 mm up in the air.
+- A resume after a power cut keeps the height QIDI's start G-code adds for a hot nozzle. The rest of the print was 0.03 mm lower in PETG. It also keeps the print's speed override, acceleration, and pressure advance.
 - A pause or cancel during a long, slow line, such as first layer infill, no longer waits for the end of the line.
 - A Z offset change during a print reaches the nozzle sooner and no longer stops it for a moment. A fan or light you change during a print now responds at once, where it took a few seconds. A speed or flow change now takes up to 5 seconds.
 - Adaptive pressure advance no longer fills `klippy.log` with a line for every change.
