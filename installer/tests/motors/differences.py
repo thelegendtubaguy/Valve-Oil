@@ -63,8 +63,15 @@ REASONS = {
         ("bus_listener_that_fails",),
     STARTS: ("bus_config_no_addr", "bus_config_no_mcu", "bus_config_no_section"),
     "The error names the section and the option.": ("bus_config_two_drivers_at_one_address",),
-    "Valve Oil's Klipper doesn't write driver firmware (openspec/specs/motion-and-hardware/spec.md).":
+    "QIDI's refuses UPGRADE_MOTOR_V13 for these drivers in klippy.log alone. Valve Oil's console says so too.":
         ("bus_upgrade_commands",),
+    "The driver gets the same bytes, 30 ms later from the loader's start on. Valve Oil's turns the motors off first, and "
+    "gives the driver its settings as soon as it's back, or forgets its version when it isn't.":
+        ("update_x", "update_y", "update_loader_that_doesnt_ask", "update_silent_loader", "update_loader_that_stops",
+         "update_lost_answers", "update_refused_packets", "update_driver_that_stays_away"),
+    "QIDI's sends a driver any file. Valve Oil's sends only one of an image's size.": ("update_refused",),
+    "While a driver is written, QIDI's drops a command for either without a word, and Valve Oil's says why.":
+        ("update_interrupted",),
 
     "No stock config homes Z by its stall, which the mainboard never sees, so the home fails with both after every retry. "
     "As a touch ends, the same commands go out within 1 ms in another order.": ("stall_home_z",),

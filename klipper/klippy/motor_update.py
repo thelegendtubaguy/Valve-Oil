@@ -19,7 +19,7 @@ PREPARING, SENDING, STARTING, DONE, NO_LOADER, STOPPED, NOT_BACK = range(7)
 WORDS = {PREPARING: "idle", SENDING: "in_progress",
          STARTING: "await_motor_status", DONE: "success"}
 IDLE = {"is_upgrading": False, "percentage": 0., "status": "idle"}
-HEARD = "clu c=%c"
+HEARD = "clu c=%u"
 QUIET_TIME = 10.       # For what the bus has before it, s
 MAX_NAME = 100
 
@@ -38,8 +38,11 @@ class MotorUpdate:
     def build_config(self, mcu):
         self.set_baud = mcu.try_lookup_command(
             "cl_set_baudrate oid=%c baud=%u")
-        self.set_pass = mcu.try_lookup_command("cl_set_upgrade oid=%c enable=%c")
-        mcu.register_serial_response(self._heard, HEARD)
+        # A mainboard that says it another way can't stop Klipper starting
+        if mcu.check_valid_response(HEARD):
+            self.set_pass = mcu.try_lookup_command(
+                "cl_set_upgrade oid=%c enable=%c")
+            mcu.register_serial_response(self._heard, HEARD)
     def status(self, addr):
         """closed_loop's upgrade_status, a new dict for each change."""
         return self.statuses.get(addr, IDLE)

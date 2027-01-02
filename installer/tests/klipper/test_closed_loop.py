@@ -505,6 +505,15 @@ class UpdateTest(unittest.TestCase):
             self.assertIn("A print is running", printer.console[-1])
         self.assertEqual((printer.bus.functions(since=since), self.stopped), ([], []))
 
+    def test_a_mainboard_that_cant_pass_it_on_stops_no_start(self) -> None:
+        printer = self.printer()
+        module = printer.bus.module
+        printer.bus.messages.discard("clu c=%u")
+        module.update.set_pass = None
+        module.update.build_config(printer.bus)
+        printer.gcode(self.line())
+        self.assertIn("mainboard's firmware can't", printer.console[-1])
+
     def test_hardware_1_3_is_refused(self) -> None:
         printer = self.printer({axis: Driver(axis, HARDWARE_1_3) for axis in ADDRS})
         since = printer.reactor.now

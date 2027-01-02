@@ -66,9 +66,10 @@ class Loader:
 
 
 class Max4Board(MainBoard):
-    COMMANDS = ("config_clmotor oid=%c addr=%c", "cl_send oid=%c write=%*s", "cl_receive oid=%c",
+    # As 02.01.01.12's dictionary has them
+    COMMANDS = ("config_clmotor oid=%c addr=%u", "cl_send oid=%c write=%*s", "cl_receive oid=%c",
                 "cl_set_baudrate oid=%c baud=%u", "cl_set_upgrade oid=%c enable=%c", "endstop_sync_reset oid=%c")
-    RESPONSES = ("cl_idx_rx rx_data=%*s", "clu c=%c")
+    RESPONSES = ("cl_idx_rx rx_data=%*s", "clu c=%u")
 
     def __init__(self, world, pins):
         self.drivers = {axis: drivers.Driver(axis) for axis in drivers.ADDRS}

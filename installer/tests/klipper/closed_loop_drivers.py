@@ -426,6 +426,7 @@ class Bus:
         printer.bus_mcu = self
         printer.bus_config = _BusConfig(printer)
         self._handlers, self._responses = [], {}
+        self.messages = {"cl_idx_rx rx_data=%*s", "clu c=%u"}   # what the mainboard's firmware can say
         self.passing, self.baud = 0, 38400      # whether the mainboard passes bytes on, and the bus's speed
         self.passed = bytearray()               # what it passed on
         self.loader = lambda data: b""          # what a driver's loader answers to some of it
@@ -454,6 +455,9 @@ class Bus:
             "cl_set_baudrate": lambda data: setattr(self, "baud", data[1])}[command.split()[0]])
 
     try_lookup_command = lookup_command
+
+    def check_valid_response(self, message):
+        return message in self.messages
 
     def register_serial_response(self, callback, message, oid=None):
         self._responses[message.split()[0]] = callback
