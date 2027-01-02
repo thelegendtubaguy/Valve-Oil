@@ -569,6 +569,11 @@ On the Smart 5, an X or Y touch SHALL end where the mainboard saw the motor stal
 - **THEN** the home fails with an error that says the motor looked stalled before the toolhead was back at the end of the axis
 - **AND** the toolhead isn't moved away after either of them
 
+#### Scenario: Something soft is in the toolhead's way
+- **WHEN** on the Max 4 three touches in a row each end 2 to 15 mm past where the one before ended, as against a towel that pushes the toolhead back
+- **THEN** the home fails with an error that says something in the toolhead's way keeps pushing it back
+- **AND** the Smart 5 goes on trying, since QIDI's stall detector there can let the motor slip that far at the frame itself
+
 #### Scenario: The mainboard's connection is lost during a touch
 - **WHEN** the mainboard hears nothing from Klipper during a touch
 - **THEN** it stops the motors by itself

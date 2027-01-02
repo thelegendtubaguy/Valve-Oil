@@ -727,6 +727,20 @@ class GuardedHomingTest(unittest.TestCase):
         # One that ends a little short at the end is backed off from and homed again, as before.
         self.assertEqual(len(home([200, 15] * 4 + [200, 20]).touches), 10)
 
+    def test_something_soft_in_the_way_stops_homing(self) -> None:
+        # A folded towel in front of a Max 4's Y. It pushed the toolhead back after each of nine touches, 45 mm before the
+        # end, and homing went on until it fell away.
+        towel = [156.15, 26.31, 26.19, 22.21, 27.45, 29.15, 25.93, 22.59, 19.90, 72.08, 20.51, 20.62]
+        with self.assertRaisesRegex(CommandError, "Error during homing stepper_y: something in the toolhead's way keeps "
+                                                  "pushing it back, so homing stopped"):
+            home(towel, axis="y")
+        self.assertEqual(len(HomingMove.touches), 4)
+        # Two touches that agree after one that was pushed back are still the end of the axis.
+        self.assertEqual(len(home([156, 26, 26, 20.5]).touches), 4)
+        # A stall seen twice in the middle of the bed is followed by the rest of the axis, and the motors slip up to a cycle
+        # at the frame.
+        self.assertEqual(len(home([25, 369, 20.8, 20.8]).touches), 4)
+
     def test_stopped_touch_backs_off_and_homes_again(self) -> None:
         printer = home(["guard", 20, 20])
         self.assertEqual(len(printer.touches), 3)

@@ -10,6 +10,12 @@ ENDSTOP_SAMPLE_TIME = .000015
 ENDSTOP_SAMPLE_COUNT = 4
 # Valve Oil: how far past the end of the axis an X/Y homing touch may drive.
 VO_TOUCH_MARGIN = 6.
+# Valve Oil: how far past the last touch, in mm, one ends when something soft
+# in the way pushed the toolhead back after it, and how many of those in a row
+# end the home. At the frame it is under 1, and after a stall seen in the
+# middle of the bed it is the rest of the axis.
+VO_PUSHED_BACK = (2., 15.)
+VO_PUSHES = 3
 
 # Return a completion that completes when all completions in a list complete
 def multi_complete(printer, completions):
@@ -467,6 +473,23 @@ class Homing:
             for driver in drivers:
                 driver.homes -= 1
 
+    # Valve Oil: how many touches in a row something pushed the toolhead back
+    # after, with the last one, which went `distance` from a back-off of
+    # `retract_dist`. Too many end the home. QIDI's homing goes on up to
+    # homing_retries times, and takes the place for the end of the axis when
+    # two touches happen to agree.
+    def _vo_pushed_back(self, pushes, distance, retract_dist, rail):
+        least, most = VO_PUSHED_BACK
+        if not least < abs(distance) - abs(retract_dist) < most:
+            return 0
+        pushes += 1
+        if pushes >= VO_PUSHES:
+            raise self.printer.command_error(
+                "Error during homing %s: something in the toolhead's way keeps"
+                " pushing it back, so homing stopped. Clear its way, then home"
+                " again." % (rail.get_name(),))
+        return pushes
+
     # 闭环电机-XY二次回零/回零校准
     def _vo_xy_home(self, rails, forcepos, movepos, hi, endstops, mcu_endstop):
         # logging.info("Test: custom_second_home: V2.1.4")
@@ -515,7 +538,8 @@ class Homing:
         touch_startpos[axis] = homepos[axis] - home_dir * min(
             full_d, position_max - position_min + VO_TOUCH_MARGIN)
 
-        retry_count = short_touches = 0
+        retry_count = short_touches = pushes = 0
+        backed_off = False
         while True:
             retry_count += 1
             self.toolhead.set_position(touch_startpos)
@@ -545,8 +569,13 @@ class Homing:
             for mcu_endstop1, _ in endstops:
                 mcu_endstop1.home_zero()
 
-            # 抬起
             retract_dist = lift_dir * hi.retract_dist
+            if backed_off:
+                pushes = self._vo_pushed_back(
+                    pushes, touch_startpos[axis] - epos[axis], retract_dist,
+                    rails[0])
+
+            # 抬起
             lift = self._fill_coord(homepos_axis)
             lift[axis] += retract_dist
             self.toolhead.manual_move(lift, hi.retract_speed)
@@ -580,6 +609,8 @@ class Homing:
             second_homing_dist = touch_startpos[axis] - epos1[axis]
             axis_diff = abs(retract_dist - second_homing_dist)
             logging.info("SECOND_HOME[%d]: axis=%d retract_dist=%.4f second_homing_dist=%.4f diff=%.4f", retry_count, axis, retract_dist, second_homing_dist, axis_diff)
+            pushes = self._vo_pushed_back(
+                pushes, second_homing_dist, retract_dist, rails[0])
             if axis_diff <= hi.tolerance:
                 logging.info(f"SECOND_HOME[{retry_count}]: axis_diff[{axis_diff}] < second_homing_tolerance[{hi.tolerance}], success")
                 break
@@ -600,7 +631,8 @@ class Homing:
                         " way." % (rails[0].get_name(),))
 
             # 再次抬起
-            if not stopped_short:
+            backed_off = not stopped_short
+            if backed_off:
                 lift = self._fill_coord(homepos_axis)
                 lift[axis] += retract_dist
                 self.toolhead.manual_move(lift, hi.retract_speed)
