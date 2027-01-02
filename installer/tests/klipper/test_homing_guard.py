@@ -588,6 +588,9 @@ class Guard:
     def confirms_arm(self):
         return self.confirms
 
+    def leave_homing(self, run_recover):
+        run_recover()
+
     def arm(self, name, run_arm):
         run_arm()
         self.arms.append(name)

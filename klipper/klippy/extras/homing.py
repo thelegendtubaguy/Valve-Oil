@@ -367,7 +367,12 @@ class Homing:
         away = self._fill_coord(homepos_axis)
         away[axis] += lift_dir * min(VO_BACK_OFF, hi.retract_dist)
         self.toolhead.manual_move(away, hi.second_homing_speed)
-        self.gcode.run_script_from_command(recover_script)
+        recover = lambda: self.gcode.run_script_from_command(recover_script)
+        guard = self.printer.lookup_object('vo_homing_guard', None)
+        if guard is None:
+            recover()
+        else:
+            guard.leave_homing(recover)
 
     # Valve Oil: one closed-loop X/Y touch. The driver decides when the
     # toolhead reaches the end of the axis; when it misses, vo_homing_guard
@@ -537,8 +542,8 @@ class Homing:
             script = ""
 
         # Valve Oil: QIDI's scripts give the drivers time to take each frame.
-        # Where the homing guard waits for their answers before a touch, that
-        # is 2 s a home for nothing.
+        # Where the homing guard waits for their answers, that is 2 s a home
+        # for nothing.
         guard = self.printer.lookup_object('vo_homing_guard', None)
         if axis != 2 and guard is not None and guard.confirms_arm():
             script, recover_script = [

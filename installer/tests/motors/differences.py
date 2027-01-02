@@ -56,9 +56,6 @@ REASONS = {
              "bus_silent_in_a_touch"),
     "QIDI's bus sends one more request after Klipper has shut down.":
         (*(f"bus_fault_{code}" for code in range(2, 10)), "bus_fault_in_a_touch"),
-    "A request falls due at the very moment of the stop or the reset. Valve Oil's goes out 0.2 ms before it, and QIDI's "
-    "after it. So what follows comes 0.2 ms later, up to two steps elsewhere.":
-        ("bus_firmware_restart",),
     "An error in another module's handler for a reply shuts Klipper down with QIDI's. Valve Oil's logs it and goes on.":
         ("bus_listener_that_fails",),
     STARTS: ("bus_config_no_addr", "bus_config_no_mcu", "bus_config_no_section"),
