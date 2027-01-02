@@ -529,6 +529,8 @@ pub struct Status {
     pub temperature: i32,
     /// Whether the driver has said which faults it stored, whose names `faults` has between commas.
     pub has_faults: i32,
+    /// Whether the firmware is Valve Oil's.
+    pub ours: i32,
     pub faults: [u8; 96],
 }
 
@@ -1501,6 +1503,7 @@ impl Driver {
             has_temperature: i32::from(self.temperature.get().is_some()),
             temperature: self.temperature.get().unwrap_or(0),
             has_faults: i32::from(self.stored_faults.get().is_some()),
+            ours: i32::from(self.ours.get()),
             faults: [0; 96],
         };
         if let Some(version) = self.version.get() {

@@ -614,6 +614,7 @@ defs_vo_klippy = """
         int32_t has_temperature;
         int32_t temperature;
         int32_t has_faults;
+        int32_t ours;
         char faults[96];
     };
     size_t vo_cld_bytes(void);

@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 
 EVERYWHERE = {
-    # Of QIDI's bus, and nothing reads it
-    "status": ("hd_version",),
+    # Of QIDI's bus, and nothing reads it. And whether a driver's firmware is Valve Oil's, which QIDI's can't tell
+    "status": ("hd_version", "valve_oil_firmware"),
     # What a current is set to, in QIDI's Chinese and in Valve Oil's words, and QIDI's account of its options. The
     # scenarios note what the mainboard was told. Which stall detector X and Y home with, which Valve Oil's says
     "lines": re.compile(r"(// )?([^\x00-\x7f]|[XYZ] motor: [\d.]+ A$|CUC init |cuc [xy]: homes with )"),

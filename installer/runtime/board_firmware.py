@@ -41,6 +41,7 @@ from .box_firmware import (
 )
 from . import progress
 from . import printer_disruption
+from .closed_loop_firmware import deliver_driver_firmware
 from .errors import InstallerError
 from .fs_atomic import atomic_delete, atomic_write_text
 from .mainboard_firmware import BACKUP_DIRECTORY as MAINBOARD_BACKUP_DIRECTORY, mainboard_serial, run_mainboard_firmware
@@ -1084,6 +1085,7 @@ def deliver_board_firmware(
             results.append(BoardResult(status.board, "dry_run", action))
         if "box" not in managed and discover_boxes(paths, resolve_usb=resolve_usb):
             reporter.line(f"Board firmware dry-run: {not_managed(printer, 'Box')} No board or service was touched.")
+        deliver_driver_firmware(paths=paths, reporter=reporter, printer=printer, dry_run=True, **seams)
         return BoardDelivery(tuple(results), admission)
 
     clear_stale_holds(paths, manifest.package.version)
@@ -1183,6 +1185,9 @@ def deliver_board_firmware(
                                      detail=waiting.get(name))
     admission = replace(admission, boards=tuple(statuses[status.board] for status in admission.boards))
     record_board_admission(paths, admission, printer=printer)
+    if not services_stopped and admission.delivery_admitted:
+        # Klipper writes the motor drivers, so a firmware update, which stops it here, leaves them to its install step.
+        deliver_driver_firmware(paths=paths, reporter=reporter, printer=printer, **seams)
     return BoardDelivery(tuple(results), admission)
 
 

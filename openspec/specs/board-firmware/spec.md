@@ -205,6 +205,35 @@ The Max 4 mainboard image SHALL be generated only from the pinned stock `02.01.0
 - **WHEN** a reply with any other function code, malformed bytes, or noise arrives
 - **THEN** the patched mainboard forwards exactly what stock forwards, at the same time
 
+### Requirement: The Max 4's motor drivers get Valve Oil's firmware
+After the other boards, an install or update on a Max 4 SHALL put Valve Oil's firmware on each X and Y motor driver that reports QIDI's version of it, without a question, while Klipper runs. The image SHALL be made on the printer from QIDI's, and both SHALL match the hashes the manifest pins. The bundle MUST NOT contain a QIDI driver image.
+
+#### Scenario: A driver has QIDI's firmware
+- **WHEN** the printer is idle and a driver reports the version QIDI's pinned image has
+- **THEN** QIDI's image is found by its SHA-256 in QIDI's update folder or Valve Oil's copy of it, and the motors are turned off
+- **AND** the driver gets Valve Oil's through Klipper's `UPGRADE_MOTOR`, and counts as done once Klipper reports that firmware and idle
+
+#### Scenario: Both drivers have it
+- **WHEN** Klipper reports Valve Oil's firmware on both drivers
+- **THEN** nothing is sent, and QIDI's image isn't needed
+
+#### Scenario: Something stands in the way
+- **WHEN** a print runs or is paused, a heater is on, Klipper isn't ready or isn't Valve Oil's, QIDI's image isn't found, or a driver reports another version or hardware
+- **THEN** neither driver is sent anything, and the install finishes, says why, and leaves it to the next install or update
+
+#### Scenario: A driver isn't verified
+- **WHEN** a driver doesn't report Valve Oil's firmware and idle after three transfers
+- **THEN** Klipper gets a `FIRMWARE_RESTART`, the install finishes and says what to do, and the Valve Oil section shows it
+
+#### Scenario: A driver was left waiting for an image
+- **WHEN** a transfer was cut short, also by a power cut, and the driver reports no version at the next install, update, or uninstall
+- **THEN** that run sends it a whole image, since an earlier run recorded what the driver was before it sent anything
+- **AND** a driver that reports no version and that no run recorded is sent nothing
+
+#### Scenario: A QIDI firmware update
+- **WHEN** a QIDI firmware update brings another driver version and the drivers have Valve Oil's firmware
+- **THEN** they are admitted by the version they report, as with QIDI's, and are left alone when they report the target's
+
 ### Requirement: The Smart 5 mainboard counts the steps its motors lose
 The Smart 5 mainboard image SHALL be generated only from QIDI's pinned `02.01.01.110` application and SHALL differ from it only in two detectors that run after QIDI's control step of the X and Y motors, in how often it sends `stats`, in how often it looks for a stall during a touch, and in the dictionary version `02.01.01.110-valve-oil.3`. The step loss detector SHALL write nothing but its own counts, which the host reads with Klipper's `debug_read`.
 

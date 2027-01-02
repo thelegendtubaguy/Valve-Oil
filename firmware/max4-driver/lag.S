@@ -12,7 +12,7 @@
 @
 @ The last four data bytes of 0xF2, which QIDI's firmware always sends as 0, tell about the last touch: two that aren't 0
 @ when the limit ended it, and the furthest the motor was behind. That works without a limit too. The third byte of the
-@ version (0x40), which Klipper doesn't show, is 1 instead of 0.
+@ version (0x40) is 1 instead of 0, which Klipper shows as valve_oil_firmware.
 @
 @ scripts/generate_max4_driver_manifest.py builds it into firmware/max4-driver-valve-oil-v1.json, into the 116 blank bytes
 @ behind QIDI's firmware. The driver writes the 32 after those itself.

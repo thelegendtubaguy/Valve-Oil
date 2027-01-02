@@ -47,7 +47,7 @@ The Q2C is a Q2 without the chamber heater. Where these pages say Q2, they mean 
 4. In OrcaSlicer 2.4.0 or later, subscribe to the [OrcaCloud bundle](https://cloud.orcaslicer.com/b/49f26b9c2101). For QIDI Studio or older Orca, [copy the start G-code by hand](docs/install.md#slicer-start-g-code).
 5. Slice using your printer's Valve Oil profile, such as `Qidi X-Max 4 0.4 nozzle - Valve Oil`. To send prints from Orca or customize the profile, [make a copy](docs/install.md#the-orcacloud-bundle-and-your-printers-ip-address).
 
-Before changing anything, the installer reads the printer's boards, which stops Klipper and the touchscreen for a few minutes, and refuses a new install on a board it doesn't support yet. At the end, without asking, it flashes [Valve Oil's board firmware](docs/firmware.md) to the toolhead board, the Max 4's mainboard, and each USB QIDI Box. **After the toolhead board is flashed, run input shaper calibration before bed leveling or printing.** On an older QIDI firmware, it offers to [update the QIDI firmware](docs/install.md#qidi-firmware-updates) first. While Valve Oil is installed, the touchscreen doesn't offer QIDI's firmware updates. Valve Oil delivers them.
+Before changing anything, the installer reads the printer's boards, which stops Klipper and the touchscreen for a few minutes, and refuses a new install on a board it doesn't support yet. At the end, without asking, it flashes [Valve Oil's board firmware](docs/firmware.md) to the toolhead board, the Max 4's mainboard and X and Y motor drivers, and each USB QIDI Box. **After the toolhead board is flashed, run input shaper calibration before bed leveling or printing.** On an older QIDI firmware, it offers to [update the QIDI firmware](docs/install.md#qidi-firmware-updates) first. While Valve Oil is installed, the touchscreen doesn't offer QIDI's firmware updates. Valve Oil delivers them.
 
 No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb-drive) on the printer's touchscreen instead.
 
@@ -156,7 +156,7 @@ No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb
 
 - [Every setting and command in one table](docs/settings.md)
 - [If something goes wrong](docs/troubleshooting.md): Diagnostics, restoring backups, and reporting problems
-- [Board firmware](docs/firmware.md): fixes for the toolhead board, the QIDI Box, and the Max 4 mainboard, which the installer flashes
+- [Board firmware](docs/firmware.md): fixes for the toolhead board, the QIDI Box, and the Max 4's mainboard and motor drivers, which the installer flashes
 - [What the installer changes on your printer](docs/under-the-hood.md)
 - [Changelog](CHANGELOG.md)
 - [Run the dev branch and help test releases](DEVELOPMENT.md)

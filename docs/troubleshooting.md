@@ -104,6 +104,13 @@ The board may hold part of an image. Klipper and the touchscreen stay stopped, a
 
 If this happened during a QIDI firmware update, run `./install.sh` after the rescue to finish the update.
 
+### The motor drivers didn't get their firmware
+
+On the Max 4, an install or update that couldn't put [Valve Oil's firmware](firmware.md#closed-loop-motor-drivers) on the X and Y motor drivers says why and finishes.
+
+- **`Valve Oil's firmware isn't on both the X and Y motor drivers.`** The drivers work as before. Turn the heaters off, wait for the printer to be idle, and run `./install.sh` again. If QIDI's firmware for them isn't in the update folder, the next [QIDI firmware update](install.md#qidi-firmware-updates) brings it.
+- **`The Y motor driver could not be updated`,** or X. That driver may be waiting for its firmware, and X and Y then don't home. Run `./install.sh` again. If it also says to turn the printer off and on, do that first. If it keeps failing, [report it](#reporting-a-problem) with the support bundle.
+
 ### The closed-loop motor drivers weren't updated
 
 On the Max 4, a QIDI firmware update updates the closed-loop motor drivers only when both report exactly the firmware and hardware Valve Oil expects. The update's result and the **Valve Oil** section say which driver didn't and what it reported. Valve Oil leaves them on their firmware. If they should have been updated, use **Report this board** to open a support issue. See [Closed-loop motor drivers](firmware.md#closed-loop-motor-drivers).

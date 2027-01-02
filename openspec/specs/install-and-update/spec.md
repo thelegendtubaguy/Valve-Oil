@@ -330,6 +330,12 @@ Uninstall, from SSH or Valve Oil UI, SHALL put QIDI's stock firmware back on eac
 - **WHEN** Klipper isn't ready or doesn't report a board, no copy of QIDI's image is found, or the board isn't recognized
 - **THEN** that board keeps its firmware, and the uninstall carries on and names the board and the command that restores it
 
+#### Scenario: Motor drivers on Valve Oil's firmware
+- **WHEN** the operator uninstalls and a Max 4's X or Y motor driver has Valve Oil's firmware, or an earlier run left it waiting for an image
+- **THEN** it has QIDI's image, and reports it, before the uninstall removes anything, while Valve Oil's Klipper runs
+- **AND** when nothing can be sent, a driver that works keeps its firmware and the uninstall carries on and says so
+- **AND** when a driver is left waiting for an image, or isn't verified after it was sent one, the uninstall stops with nothing else changed, and the next run tries again
+
 #### Scenario: A write isn't verified
 - **WHEN** a board's restore leaves its unverified-write record
 - **THEN** the uninstall stops with nothing else changed, until that board's rescue has run

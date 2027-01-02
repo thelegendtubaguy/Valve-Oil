@@ -309,9 +309,16 @@ fn only_valve_oils_firmware_gets_the_homing_end_limit() {
                     memory.hear(&answer);
                 }
                 VO_CLD_PAUSE => now = memory.action.until,
-                _ => assert!(!text(&memory.action).contains("didn't take"), "{}", text(&memory.action)),
+                _ => assert!(
+                    !text(&memory.action).contains("didn't take"),
+                    "{}",
+                    text(&memory.action)
+                ),
             }
         }
         assert_eq!(sent, vec![vec![0, 180]; limits], "revision {revision}");
+        // SAFETY: set up.
+        let driver = unsafe { driver(memory.driver.as_mut_ptr().cast()) }.expect("a driver");
+        assert_eq!(driver.status().ours, i32::from(revision), "revision {revision}");
     }
 }

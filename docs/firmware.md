@@ -2,16 +2,16 @@
 
 [← Back to the README](../README.md)
 
-Valve Oil puts its own firmware on the printer's boards, with fixes for QIDI's: the toolhead board (THR) on every printer, the mainboard on the Max 4 and Smart 5, and each USB QIDI Box. Every install and update, automatic ones included, flashes each board that doesn't have it yet, without asking. A board that already has it is left alone.
+Valve Oil puts its own firmware on the printer's boards, with fixes for QIDI's: the toolhead board (THR) on every printer, the mainboard on the Max 4 and Smart 5, the Max 4's X and Y motor drivers, and each USB QIDI Box. Every install and update, automatic ones included, flashes each board that doesn't have it yet, without asking. A board that already has it is left alone.
 
 | Board | QIDI Max 4 | QIDI Plus 5 | QIDI Smart 5 | QIDI Q2 |
 |---|---|---|---|---|
 | Toolhead board (THR) | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.8` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.8` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.8` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.8` |
 | Mainboard | [Valve Oil's](#mainboard-firmware), `02.01.01.12-valve-oil.1` | QIDI's, `02.01.01.12` | [Valve Oil's](#mainboard-firmware), `02.01.01.110-valve-oil.3` | QIDI's, `02.01.01.09`, [left alone](#mainboard-firmware) |
 | USB QIDI Box | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` |
-| Closed-loop X/Y motor drivers | [QIDI's, updated with a QIDI firmware update](#closed-loop-motor-drivers) | none | none | none |
+| Closed-loop X/Y motor drivers | [Valve Oil's](#closed-loop-motor-drivers), `03.01.10.15` | none | none | none |
 
-The versions are what each board reports in Fluidd and `klippy.log`. Valve Oil's mainboard and Box firmware have QIDI's version followed by `-valve-oil.` and a revision number that goes up with each new build. Its toolhead board firmware is the same on every printer, and has `open` in place of QIDI's version.
+The versions are what each board reports in Fluidd and `klippy.log`. Valve Oil's mainboard and Box firmware have QIDI's version followed by `-valve-oil.` and a revision number that goes up with each new build. Its toolhead board firmware is the same on every printer, and has `open` in place of QIDI's version. Its motor driver firmware reports the same version as QIDI's.
 
 ## How boards are flashed
 
@@ -131,8 +131,18 @@ The script asks you to type `FLASH`. After `restore` on the Max 4 or Smart 5, th
 
 ## Closed-loop motor drivers
 
-The Max 4's closed-loop X and Y motor drivers have their own firmware. Valve Oil has no build of its own for them. When a [QIDI firmware update](install.md#qidi-firmware-updates) changes their version, Valve Oil updates them with QIDI's driver firmware from that package, as QIDI's update does. It does them first, one at a time, about a minute each, and turns the X and Y motors off, so home the printer afterwards.
+The Max 4's closed-loop X and Y motor drivers have their own firmware. With QIDI's, a motor often slips against the frame at the end of a home. Valve Oil's stops pushing sooner, and holds the motor in place until the toolhead has backed off.
+
+**When it's written:** after the other boards, by every install and update, to drivers on QIDI's `03.01.10.15`. It takes about a minute for each driver, and Klipper keeps running. X and Y are turned off for it, so home the printer afterwards. Valve Oil makes the firmware from QIDI's, which it finds in QIDI's update folder on the printer or in its own copy of that folder.
+
+- **Drivers that can't get it keep the firmware they have,** for example because a heater is on or QIDI's firmware isn't on the printer. The install still finishes and says why, and the next install or update tries again.
+- **Keep the printer powered on.** A driver that loses power partway waits for its firmware, and X and Y don't home until it has it. Run `./install.sh` again, which writes it. See [The motor drivers didn't get their firmware](troubleshooting.md#the-motor-drivers-didnt-get-their-firmware).
+- **Uninstalling** writes QIDI's firmware back first. If a driver doesn't take it, the uninstall stops before it removes anything. Run it again.
+
+### With a QIDI firmware update
+
+When a [QIDI firmware update](install.md#qidi-firmware-updates) changes the drivers' version, Valve Oil first updates them with QIDI's driver firmware from that package, as QIDI's update does, one at a time. The install at the end of the update then writes Valve Oil's.
 
 - **A driver is updated only when it reports exactly what Valve Oil expects.** If either driver reports anything else, neither is touched and the rest of the update goes ahead. The update's result and the **Valve Oil** section in Fluidd and Valve Oil UI name the driver, with a **Report this board** link. Open it if they should have been updated.
 - **A driver that doesn't take its firmware after three tries stops the update** before QIDI's package is installed. See [The closed-loop motor driver update failed](troubleshooting.md#the-closed-loop-motor-driver-update-failed).
-- **Keep the printer powered on.** If the power goes off during a driver update, the update tries that driver again when the printer starts.
+- **If the power goes off during a driver update,** the update tries that driver again when the printer starts.
