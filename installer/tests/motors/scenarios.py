@@ -320,8 +320,9 @@ def bus_upgrade_commands(run):
 
 # The firmware of the Max 4's motor drivers
 
-def _image():
-    """A file of an image's size. What is in it is the driver's own business."""
+def driver_image():
+    """A file of an image's size. What is in it is the driver's own business. run_all makes it before the printer's
+    process starts, since making it there moves when Klipper frees objects, and the commands around that by 0.1 ms."""
     path = Path(tempfile.gettempdir()) / "vo_motor_driver.bin"
     if not path.exists():
         part = path.with_name(f"{path.name}.{os.getpid()}")
@@ -335,7 +336,7 @@ def _update(run, axis="x", seconds=75., **loader):
         setattr(run.board.loader, name, value)
     run.wait(6.)
     run.step("G28 X Y")
-    run.step(f"UPGRADE_MOTOR STEPPER={axis} FILE={_image()}")
+    run.step(f"UPGRADE_MOTOR STEPPER={axis} FILE={driver_image()}")
     run.status(*STATUSES)
     run.wait(20.)
     run.status(*STATUSES)
@@ -345,7 +346,7 @@ def _update(run, axis="x", seconds=75., **loader):
 
 def _updated(run):
     loader = run.board.loader
-    run.note(packets=loader.packets, damaged=loader.damaged, whole=bytes(loader.image) == _image().read_bytes(),
+    run.note(packets=loader.packets, damaged=loader.damaged, whole=bytes(loader.image) == driver_image().read_bytes(),
              baud=run.board.baud, passing=run.board.upgrade_mode,
              silenced=[driver.silenced for driver in run.board.drivers.values()])
     run.status(*STATUSES)
@@ -369,7 +370,7 @@ for _name, _setup in {
 @max4
 def update_refused(run):
     """What can't be a driver's image."""
-    small = _image().with_name("vo_motor_driver_small.bin")
+    small = driver_image().with_name("vo_motor_driver_small.bin")
     small.write_bytes(bytes(1500))
     for path in ("/nothing/here.bin", small):
         run.step(f"UPGRADE_MOTOR STEPPER=x FILE={path}")
@@ -382,7 +383,7 @@ def update_refused(run):
 def update_interrupted(run):
     """Commands, a home and another update while one runs."""
     run.wait(6.)
-    path = _image()
+    path = driver_image()
     run.step(f"UPGRADE_MOTOR STEPPER=x FILE={path}")
     for command in (f"UPGRADE_MOTOR STEPPER=y FILE={path}", "G28 X", "SET_HOMING_STATE STEPPER=y VALUE=1",
                     "READ_MOTOR_STATUS STEPPER=x"):

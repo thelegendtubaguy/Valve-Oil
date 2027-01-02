@@ -164,6 +164,7 @@ def run(tree, name) -> dict:
 
 def run_all(modules, printer, names, environ=None) -> dict:
     """{scenario: what it did}, from a process of its own."""
+    scenarios.driver_image()
     result = subprocess.run([sys.executable, "-m", __spec__.name, modules, printer, *names], cwd=board.REPO_ROOT,
                             capture_output=True, text=True, timeout=LIMIT, env={**os.environ, **(environ or {})})
     if result.returncode:
