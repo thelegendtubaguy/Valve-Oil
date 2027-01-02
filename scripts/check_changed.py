@@ -154,7 +154,7 @@ CHECKS = (
           paths=("firmware/", "scripts/build_*_firmware.py", "scripts/check_*_firmware.py",
                  "scripts/flash_*_firmware.py", "scripts/check_thr_flashing.py", "scripts/thr_bootloaders.py",
                  "scripts/generate_box_firmware_manifest.py", "scripts/generate_smart5_mcu_manifest.py",
-                 "scripts/check_firmware.py", "scripts/vo_cache.py"),
+                 "scripts/generate_max4_driver_manifest.py", "scripts/check_firmware.py", "scripts/vo_cache.py"),
           needs=("firmware",)),
 )
 

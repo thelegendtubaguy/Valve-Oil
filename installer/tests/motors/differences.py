@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 
 EVERYWHERE = {
-    # Of QIDI's bus, and nothing reads it
-    "status": ("hd_version",),
+    # Of QIDI's bus, and nothing reads it. And whether a driver's firmware is Valve Oil's, which QIDI's can't tell
+    "status": ("hd_version", "valve_oil_firmware"),
     # What a current is set to, in QIDI's Chinese and in Valve Oil's words, and QIDI's account of its options. The
     # scenarios note what the mainboard was told. Which stall detector X and Y home with, which Valve Oil's says
     "lines": re.compile(r"(// )?([^\x00-\x7f]|[XYZ] motor: [\d.]+ A$|CUC init |cuc [xy]: homes with )"),
@@ -56,9 +56,6 @@ REASONS = {
              "bus_silent_in_a_touch"),
     "QIDI's bus sends one more request after Klipper has shut down.":
         (*(f"bus_fault_{code}" for code in range(2, 10)), "bus_fault_in_a_touch"),
-    "A request falls due at the very moment of the stop or the reset. Valve Oil's goes out 0.2 ms before it, and QIDI's "
-    "after it. So what follows comes 0.2 ms later, up to two steps elsewhere.":
-        ("bus_emergency_stop_in_a_touch", "bus_firmware_restart"),
     "An error in another module's handler for a reply shuts Klipper down with QIDI's. Valve Oil's logs it and goes on.":
         ("bus_listener_that_fails",),
     STARTS: ("bus_config_no_addr", "bus_config_no_mcu", "bus_config_no_section"),

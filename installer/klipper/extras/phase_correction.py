@@ -108,6 +108,8 @@ NOT_COMPARED = ("dedge",)
 # 1024 counts an electrical cycle, so 128 steps a cycle.
 CL_DRIVER = "qidi-closed-loop"
 CL_VERSION = bytes((0x91, 0x0a, 0x00, 0x0f))
+# The same with Valve Oil's stall detector (firmware/max4-driver)
+CL_VERSION_VALVE_OIL = bytes((0x91, 0x0a, 0x01, 0x0f))
 CL_WORK_MODE = 1
 CL_STEP_FILTER = 0
 CL_FILTER_HZ = (1500, 250, 50, 25)
@@ -404,7 +406,7 @@ class ClosedLoopAngle:
         self.addr = addr
         name = self.name()
         version = self._payload([0x40])
-        if CL_VERSION not in version:
+        if CL_VERSION not in version and CL_VERSION_VALVE_OIL not in version:
             raise DriverError(
                 "%s's closed-loop driver reports version %s. Phase correction"
                 " knows only hardware 9.1 with firmware 03.01.10.15 (%s)."

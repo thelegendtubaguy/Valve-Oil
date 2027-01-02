@@ -8,7 +8,9 @@ Python. The check runs when:
 - there is no file, as after a check that failed, found another run going, or installed something,
 - the printer has started since, Valve Oil was installed since, or a setting of the updates changed since, or
 - automatic updates are on and the last check left something to do: an update that waits for the update window or an idle
-  printer, or a reboot. It then runs every hour inside the window while no print runs, as every check did before.
+  printer, or a reboot. It then runs every hour inside the window while no print runs, as every check did before, or
+- a Max 4's motor driver waits for its firmware (closed_loop_firmware.finish_driver_firmware) and wasn't sent it in this
+  boot. It then runs every hour while no print runs, with automatic updates on or off.
 
 A check someone asks for runs whenever they ask. The file is one line, which auto-update.sh reads: the boot it was written
 in, whether automatic updates were on, whether experimental ones were, when the check began, when the next one is due,

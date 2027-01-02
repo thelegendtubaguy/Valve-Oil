@@ -583,6 +583,13 @@ class Guard:
         self.arms = []
         # The arm (counting from 1) whose drivers don't confirm homing mode.
         self.fail_arm = None
+        self.confirms = True
+
+    def confirms_arm(self):
+        return self.confirms
+
+    def leave_homing(self, run_recover):
+        run_recover()
 
     def arm(self, name, run_arm):
         run_arm()
@@ -721,7 +728,8 @@ class GuardedHomingTest(unittest.TestCase):
         with self.assertRaisesRegex(CommandError, "stalled twice before the toolhead was back at the end of the axis"):
             home([5, 5] * 20)
         self.assertEqual(len(HomingMove.touches), 4)
-        self.assertEqual(len(HomingMove.printer.toolhead.moves), 2)
+        lifts = [move for move in HomingMove.printer.toolhead.moves if abs(move[1] - move[0]) > 1.]
+        self.assertEqual(len(lifts), 2)
         # One that reaches the end in between is homed on.
         self.assertEqual(len(home([5, 5, 200, 20]).touches), 4)
         # One that ends a little short at the end is backed off from and homed again, as before.
@@ -745,12 +753,50 @@ class GuardedHomingTest(unittest.TestCase):
         printer = home(["guard", 20, 20])
         self.assertEqual(len(printer.touches), 3)
         # Backed off 20 mm from the end of the axis, then touched again.
-        self.assertEqual(printer.toolhead.moves[0], (392., 372.))
+        self.assertEqual(printer.toolhead.moves[:2],
+                         [(392., 391.), (391., 372.)])
         self.assertEqual(
             sum("SET_HOMING_MODE STEPPER=x VALUE=1" in script
                 for script in printer.gcode.scripts), 3)
         self.assertTrue(any("Backing off and homing X again" in line
                             for line in printer.gcode.console))
+
+    def test_the_run_current_comes_back_off_the_frame(self) -> None:
+        # Seen on a Max 4: the first motor to get its run current back pushed
+        # the other one a whole step cycle off, so X or Y was 0.8 mm out.
+        for axis, outcomes in (("x", [150, 20]), ("y", [150, 20]),
+                               ("x", ["guard", 20, 20])):
+            with self.subTest(axis=axis, outcomes=outcomes):
+                back = []
+
+                def watch(printer):
+                    run = printer.gcode.run_script_from_command
+
+                    def script(text):
+                        if RECOVER in text:
+                            back.append(
+                                printer.toolhead.position[HomingMove.axis])
+                        run(text)
+                    printer.gcode.run_script_from_command = script
+                printer = home(outcomes, axis=axis, setup=watch)
+                off = 391. if axis == "x" else 0.
+                self.assertEqual(back, [off] * len(outcomes))
+                # It stays there, which is where Klipper has it.
+                self.assertEqual(
+                    printer.toolhead.position[HomingMove.axis], off)
+
+    def test_pauses_stay_only_where_nothing_waits_for_the_drivers(self) -> None:
+        def off(printer):
+            printer.guard.confirms = False
+        for label, kwargs, pauses in (("guard on", {}, 0), ("guard off", {"setup": off}, 16), ("no guard", {"guard": False}, 16)):
+            with self.subTest(label):
+                printer = home([150, 20], **kwargs)
+                scripts = [script for script in printer.gcode.scripts if "SET_HOMING" in script]
+                self.assertEqual(len(scripts), 4)
+                self.assertEqual(sum(script.count("G4 P") for script in scripts), pauses)
+                # Every frame still goes out, after the last move.
+                self.assertEqual(sum(script.count("SET_HOMING") for script in scripts), 14)
+                self.assertTrue(all(script.startswith("M400") for script in scripts))
 
     def test_silent_drivers_fail_homing_without_another_touch(self) -> None:
         with self.assertRaisesRegex(CommandError, "because silent"):
@@ -774,7 +820,7 @@ class GuardedHomingTest(unittest.TestCase):
         # position homing X gave it.
         start, end = printer.touches[2]
         self.assertEqual(start - end, 421.)
-        self.assertEqual(printer.toolhead.position[:2], [392., -1.])
+        self.assertEqual(printer.toolhead.position[:2], [392., 0.])
         self.assertTrue(any("homing X" in line
                             for line in printer.gcode.console))
 

@@ -4,7 +4,8 @@
 Downloads the release the THR manifest pins, kept between runs in the cache scripts/vo_cache.py names, checks the THR
 image the bundle carries and its transfer safety, checks the Box and mainboard patches against the stock images the
 release holds, and checks each Box image a printer's package carries in place of the stock image (read from that
-package's restore set), and the Smart 5's mainboard image and its transfers. scripts/build_open_thr_firmware.py builds the THR image from source, which needs Docker. Needs
+package's restore set), the Smart 5's mainboard image and its transfers, and the Max 4's X/Y motor driver image.
+scripts/build_open_thr_firmware.py builds the THR image from source, which needs Docker. Needs
 firmware/check-requirements.txt.
 """
 from __future__ import annotations
@@ -115,6 +116,10 @@ def main() -> int:
     run("scripts/build_mcu_firmware.py", "--stock-image", stock_mcu, "--output", patched_mcu)
     run("scripts/check_thr_flashing.py", "--manifest", smart5.name, "--stock-image", stock_mcu, "--patched-image",
         patched_mcu)
+
+    driver, stock_driver = REPO_ROOT / "firmware/max4-driver-valve-oil-v1.json", BUILD / "stock-max4-driver.bin"
+    stock_driver.write_bytes(packaged_image(json.loads(driver.read_text())["driver"]["stock_sha256"]))
+    run("scripts/check_max4_driver_firmware.py", "--stock-image", stock_driver)
 
     print("Firmware checks passed.")
     return 0

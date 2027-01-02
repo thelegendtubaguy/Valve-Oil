@@ -7,13 +7,14 @@ import sys
 import threading
 import time
 import traceback
+import urllib.request
 import uuid
 from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from functools import partial
 from dataclasses import replace
 from pathlib import Path
 
-from . import addons_cli, boot_path, earlier_names, firmware_update, install_flow, install_screen, messages, moonruster, progress, release_notes, safety, startup_rfid_skip, thr_firmware, touchscreen, update_due, update_folder, update_window, valve_oil_status, vo_screen_service
+from . import addons_cli, boot_path, closed_loop_firmware, earlier_names, firmware_update, install_flow, install_screen, messages, moonruster, progress, release_notes, safety, startup_rfid_skip, thr_firmware, touchscreen, update_due, update_folder, update_window, valve_oil_status, vo_screen_service
 from .auto_update import (
     KIND_ENV,
     LOCK_HELD_ENV,
@@ -91,6 +92,19 @@ AUTO_UPDATE_SWITCH_MODES = {"enable-auto-updates", "disable-auto-updates", "auto
 _UNCHANGED = object()
 # Runs that keep a log in printer_data/logs (run_log.py).
 LOGGED_MODES = {"install", "uninstall", "restore-backup", "usb"}
+
+
+def _finish_motor_drivers(paths, reporter) -> None:
+    """A motor driver left waiting for its firmware gets it, whether automatic updates are on or off. It comes before the
+    release is fetched, so it needs no network."""
+    if not (paths.printer_data_root / closed_loop_firmware.UNFINISHED_FILE).exists():
+        return
+    try:
+        with acquire(paths.lock_path):
+            closed_loop_firmware.finish_driver_firmware(paths=paths, reporter=reporter, urlopen=urllib.request.urlopen,
+                                                        sleep=time.sleep, clock=time.monotonic)
+    except InstallerError as exc:  # another run has the printer, or its firmware isn't one this release knows
+        reporter.line(exc.message)
 
 
 def main(
@@ -371,6 +385,7 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             if not args.check_only:
                 # Until this run is through, the timer's next one is a whole check, too.
                 update_due.forget(paths)
+                _finish_motor_drivers(paths, reporter)
             channel = selected_update_channel(paths)
             cached = None if args.check_only or release_check_due(
                 paths, channel, enrolled=auto_update_enrolled(paths)) else cached_latest_release(paths, channel)

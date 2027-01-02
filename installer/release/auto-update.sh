@@ -27,6 +27,12 @@ check_due() {
   for file in .vo_auto_update_settings.json config/vo_state.yaml config/vo_state.json; do
     [ ! "$data/$file" -nt "$last" ] || return 0
   done
+  # A motor driver an install or update left without its firmware (closed_loop_firmware.py), which waits for an idle
+  # printer at any hour. Not one that was sent it in this boot already.
+  if [ -f "$data/.vo_motor_driver_firmware.json" ] \
+    && ! grep -qF "\"boot\": \"$boot\"" "$data/.vo_motor_driver_firmware.json" 2>/dev/null; then
+    left=1 start=any
+  fi
   [ "$left" = 1 ] || return 1
   if [ "$start" != any ]; then
     hour=$(date +%H)

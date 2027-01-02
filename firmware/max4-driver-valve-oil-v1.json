@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "patch_id": "max4-driver-valve-oil-v1",
+  "driver": {
+    "size": 116736,
+    "load_address": "0x8003000",
+    "stock_version": "03.01.10.15",
+    "stock_sha256": "d670e9104f4844d38669312104355837d4a92a06b03ed8157d487e87286b1be4",
+    "patched_sha256": "fa48c912880fa2790927d0e1bf7969ff84747f8145167a0f3b860f7807551b03",
+    "changes": [
+      {
+        "offset": "0x10bfc",
+        "xor": "f5070006",
+        "description": "The detector's start also forgets the last touch."
+      },
+      {
+        "offset": "0x10c16",
+        "xor": "f5070102",
+        "description": "While it waits for the motor to move, the limit ends the touch."
+      },
+      {
+        "offset": "0x10c46",
+        "xor": "f5070102",
+        "description": "While it waits for the motor to be fast enough, too."
+      },
+      {
+        "offset": "0xedf0",
+        "xor": "f2075107",
+        "description": "While it waits for the motor to slow down, too."
+      },
+      {
+        "offset": "0x10f64",
+        "xor": "01",
+        "description": "The version's third byte is 1."
+      },
+      {
+        "offset": "0x15a52",
+        "xor": "01",
+        "description": "The version's third byte is 1."
+      },
+      {
+        "offset": "0x138bc",
+        "xor": "65009807d3421ed34caf543500000000",
+        "description": "A motor that stands still in homing state keeps its whole current."
+      },
+      {
+        "offset": "0x1c76c",
+        "xor": "e5b6ffdff79f0d0804420bb9ff0ff00719b90b0b8f550c080646fe4aff0ff8074217febf4e0b3751b67fffdf8fb8efb66e12fff52012f3f5df11dff542113ff5ef11efd56dfa6deab740adbdf8b6f47765bd7740f57f4e07b1cf5c0e5fffa4d7c7406cbd8fb8ff407c06ddbccb97ffdf9bc7ffdf",
+        "description": "firmware/max4-driver/lag.S, in blank bytes."
+      }
+    ]
+  }
+}
