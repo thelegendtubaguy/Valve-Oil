@@ -724,20 +724,24 @@ A job SHALL be due once its time has passed since it was last done or skipped, a
 - **WHEN** the clock reads earlier than a job's last date, as before the printer has set its time after a power cut
 - **THEN** the job isn't due, and its date stays
 
-### Requirement: Max 4 hotend fan pin
-On the Max 4, Valve Oil's configuration SHALL let the saved variable `vo_hotend_fan_pin` choose the hotend fan's toolhead board pin, `THR:PA15` (QIDI's) or `THR:PB10`, in any letter case, taking effect when Klipper next starts. Without the variable `printer.cfg`'s pin SHALL be used as written, and `THR:PB10` there SHALL be saved as the variable once Klipper is ready. Any other value SHALL be ignored with a `klippy.log` warning. Valve Oil UI SHALL show the setting on the Max 4 only.
+### Requirement: Hotend fan pin
+On every printer, the saved variable `vo_hotend_fan_pin` SHALL choose the hotend fan's toolhead board pin, QIDI's (`THR:PA15` on the Max 4, `THR:PA11` on the others) or `THR:PB10`, in any letter case, from Klipper's next start. Unset, `printer.cfg`'s pin SHALL be used. A value that can't be used SHALL be ignored with a `klippy.log` warning. Valve Oil UI SHALL offer only the printer's own two pins.
 
 #### Scenario: Fan wired to PB10
 - **WHEN** `vo_hotend_fan_pin` is `thr:pb10` and Klipper starts
-- **THEN** the hotend fan runs on `THR:PB10`, and its speed is still checked on QIDI's tachometer pin
+- **THEN** the hotend fan runs on `THR:PB10`, and its speed is still checked on QIDI's tachometer pin unless the speed check is off
 
 #### Scenario: Unset or QIDI's pin
-- **WHEN** `vo_hotend_fan_pin` is unset, or `thr:pa15`
-- **THEN** the hotend fan uses `printer.cfg`'s pin when unset, and `THR:PA15` when set to it
+- **WHEN** `vo_hotend_fan_pin` is unset, or the printer's own QIDI pin
+- **THEN** the hotend fan uses `printer.cfg`'s pin when unset, and QIDI's when set to it
 
 #### Scenario: Unusable value
-- **WHEN** `vo_hotend_fan_pin` is any other value
+- **WHEN** `vo_hotend_fan_pin` is any other value, another printer's QIDI pin included
 - **THEN** the hotend fan uses `printer.cfg`'s pin and `klippy.log` says the value was ignored
+
+#### Scenario: Another fan on the pin
+- **WHEN** `vo_hotend_fan_pin` is `thr:pb10` and another section of the config uses `THR:PB10`
+- **THEN** Klipper starts with the hotend fan on `printer.cfg`'s pin and its speed checked, and `klippy.log` names the section
 
 #### Scenario: Hand-edited pin
 - **WHEN** `vo_hotend_fan_pin` is unset and `printer.cfg` has `THR:PB10` when Klipper starts
@@ -746,6 +750,25 @@ On the Max 4, Valve Oil's configuration SHALL let the saved variable `vo_hotend_
 #### Scenario: Survives updates
 - **WHEN** Valve Oil updates, or a QIDI firmware update resets `printer.cfg` and `saved_variables.cfg`
 - **THEN** the saved choice is still in effect after the next Klipper start
+
+### Requirement: Hotend fan speed check
+On every printer, the saved variable `vo_hotend_fan_speed_check` set to `0` SHALL run the hotend fan with no speed check from Klipper's next start, for a fan that can't report its speed. Unset, or with a value that doesn't say off, the check SHALL stay as `printer.cfg` has it. Valve Oil UI SHALL say that nothing notices a stopped fan with the check off.
+
+#### Scenario: Fan with two wires
+- **WHEN** `vo_hotend_fan_speed_check` is `0` and the nozzle stays hot
+- **THEN** the hotend fan runs, and Klipper doesn't shut down for its speed
+
+#### Scenario: Default
+- **WHEN** nothing is saved, `printer.cfg` is QIDI's, and the fan reports no speed while the nozzle is hot
+- **THEN** Klipper shuts down with `QDE_002_002`
+
+#### Scenario: Saved pin not in use
+- **WHEN** `vo_hotend_fan_speed_check` is `0` and `vo_hotend_fan_pin` is a pin that can't be set
+- **THEN** the fan's speed is still checked
+
+#### Scenario: Tachometer taken out by hand
+- **WHEN** `vo_hotend_fan_speed_check` is unset and `printer.cfg` has no `tachometer_pin` for the hotend fan when Klipper starts
+- **THEN** it is saved as `0` once Klipper is ready, and the fan still runs with no speed check after a QIDI firmware update puts the option back
 
 ### Requirement: Max 4 mainboard fan speed
 On the Max 4, Valve Oil's configuration SHALL let the saved variable `vo_board_fan_speed` set the mainboard fan (`controller_fan board_fan`) speed in %, from 60 to 100, within about a second of the variable changing and without a restart. Where `printer.cfg` leaves the fan's idle speed to follow its speed, the idle speed SHALL follow too. Without the variable, or with any other value, the fan SHALL keep `printer.cfg`'s speeds. Valve Oil UI SHALL show the setting on the Max 4 only.
