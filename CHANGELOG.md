@@ -24,6 +24,7 @@
 - Bed drying, bed soaks, lubrication, and the motors-off timer now wait while a 3MF is being unpacked.
 - The VO screen now shows the right layer number, the measured pressure advance and max flow, the fitted hotend, and **Don't limit** in **Tune**.
 - The VO screen's heater targets stop at the highest temperatures QIDI gives for the printer. The heater keypads on Control and the heater chart now have the same wording and limits.
+- The VO screen now shows **E-stop** whenever a motor is on, such as while homing, moving, or loading. Before, it was there only during a print.
 - A tap on the VO screen no longer presses a button that appeared under your finger.
 - On the VO screen, moving Z up or down for the Z offset before Z is homed no longer tries to move, and a spare Box slot waiting to eject no longer offers **Eject**.
 - When a print is refused after you leave its options, the VO screen now says why.
@@ -54,6 +55,11 @@
 - The [Obico](docs/addons.md#obico) add-on is now 2.2.10. It reconnects on its own after the network drops its connection, where the printer used to show as offline until the add-on restarted. Moving the toolhead from Obico no longer leaves the printer in relative mode when the move is refused.
 - The [Tailscale](docs/addons.md#tailscale) add-on is now 1.106.6.
 - Notifications can go to 19 more services, such as Adafruit IO, GatewayAPI, and Todoist Comms.
+
+## 26.12.30.4
+- **Hotend fan pin** is now on every printer, where only the Max 4 had it. It moves the hotend fan to the toolhead board's `PB10`, as some fan mods do, and QIDI firmware updates no longer undo it. It's in Valve Oil UI's **Settings → Hardware** under **Advanced**.
+- A hotend fan with two wires, which can't report its speed, no longer has to shut Klipper down with `Code:QDE_002_002`. Turn off **Check the hotend fan's speed**, in the same place, for such a fan. It's on by default, and with it off nothing notices if the fan stops.
+- If you already changed the hotend fan to `PB10` or took its `tachometer_` lines out of `printer.cfg`, that is saved as these settings when Klipper next starts. See [Hotend fan](docs/tools.md#hotend-fan).
 
 ## 26.12.30.3
 - Cancelling a print while the printer homes no longer drives the toolhead into the frame. Homing starts by giving X and Y made-up positions, and a cancel before both were found moved to the waste chute from there, which ground both motors against the frame on a Max 4. The Plus 5 and Smart 5 had the same fault. The toolhead and bed now stay where they are, as they already did on the Q2, and the next print, load, or cut homes first. A print that fails while it homes no longer moves the bed either.
