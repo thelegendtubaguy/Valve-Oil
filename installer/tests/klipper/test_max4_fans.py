@@ -1,17 +1,11 @@
-"""vo_max4_fans: the Max 4's hotend fan pin and mainboard fan speed from saved variables.
-
-Some Max 4s have the hotend fan wired to THR:PB10, and each QIDI package puts printer.cfg back to THR:PA15, after
-which QIDI's speed check shuts Klipper down (QDE_002_002) once the nozzle passes 50 C. The mainboard fan runs at
-QIDI's 60%, which owners may raise but never lower.
-"""
+"""vo_max4_fans: the Max 4's mainboard fan speed from a saved variable. QIDI runs it at 60%, which owners may raise but
+never lower."""
 from __future__ import annotations
 
 import configparser
 import types
 import unittest
 
-from installer.tests.gcode_flow.printer import FlowPrinter
-from installer.tests.gcode_flow.qidi import BoxSetup
 from installer.tests.helpers import REPO_ROOT, load_source
 from installer.tests.klipper_fakes import Reactor, load_extra
 
@@ -96,7 +90,7 @@ class Printer:
         self.handlers = {}
         self.save_variables = types.SimpleNamespace(allVariables=dict(variables or {}))
         self.scripts = []
-        self.objects = {"stepper_enable": Steppers(),
+        self.objects = {"stepper_enable": Steppers(), "save_variables": self.save_variables,
                         "heaters": types.SimpleNamespace(lookup_heater=lambda name: Heater()),
                         "gcode": types.SimpleNamespace(run_script=self.scripts.append)}
 
@@ -111,8 +105,6 @@ class Printer:
             callback()
 
     def load_object(self, config, name):
-        if name == "save_variables":
-            self.objects.setdefault(name, self.save_variables)
         return self.objects[name]
 
     def lookup_object(self, name, default=None):
@@ -183,84 +175,6 @@ def run_for(printer, seconds):
     reactor.now = end
 
 
-class HotendFanPinTests(unittest.TestCase):
-    """The pin the hotend fan is built on, set before [heater_fan hotend_fan] loads."""
-
-    def pin(self, variables, text=STOCK):
-        _, fileconfig, fans, _ = start(variables, text)
-        return fileconfig.get("heater_fan hotend_fan", "pin"), fans.get_status()["hotend_fan_pin"]
-
-    def test_pb10_moves_the_fan_and_keeps_its_tachometer(self):
-        _, fileconfig, fans, _ = start({"vo_hotend_fan_pin": "thr:pb10"})
-        self.assertEqual(fileconfig.get("heater_fan hotend_fan", "pin"), "THR:PB10")
-        self.assertEqual(fans.get_status()["hotend_fan_pin"], "THR:PB10")
-        stock = klipper_config()
-        for option in stock.options("heater_fan hotend_fan"):
-            if option != "pin":
-                self.assertEqual(fileconfig.get("heater_fan hotend_fan", option),
-                                 stock.get("heater_fan hotend_fan", option), option)
-
-    def test_pa15_and_hand_typed_case(self):
-        edited = STOCK.replace("pin:THR:PA15", "pin:THR:PB10")
-        self.assertEqual(self.pin({"vo_hotend_fan_pin": "thr:pa15"}, edited), ("THR:PA15", "THR:PA15"))
-        self.assertEqual(self.pin({"vo_hotend_fan_pin": " THR:PB10 "}), ("THR:PB10", "THR:PB10"))
-
-    def test_unset_leaves_the_configured_pin(self):
-        # An owner who edited printer.cfg by hand keeps that edit, which a firmware update carries over.
-        self.assertEqual(self.pin({}), ("THR:PA15", "THR:PA15"))
-        edited = STOCK.replace("pin:THR:PA15", "pin:THR:PB10")
-        self.assertEqual(self.pin({}, edited), ("THR:PB10", "THR:PB10"))
-
-    def test_a_hand_edited_pb10_is_saved_once_ready(self):
-        # QIDI's next package puts printer.cfg back to PA15, so the edit is saved where the package can't reach it.
-        edited = STOCK.replace("pin:THR:PA15", "pin: thr:pb10")
-        printer, _, _, _ = start({}, edited)
-        for callback in printer.reactor.callbacks:
-            callback(printer.reactor.now)
-        self.assertEqual(printer.scripts, ["SAVE_VARIABLE VARIABLE=vo_hotend_fan_pin VALUE='\"thr:pb10\"'"])
-        for variables, text in (({}, STOCK), ({"vo_hotend_fan_pin": "thr:pa15"}, edited), ({"vo_hotend_fan_pin": "x"}, edited)):
-            with self.subTest(variables=variables, pb10=text is edited):
-                printer, _, _, _ = start(variables, text)
-                self.assertEqual(printer.reactor.callbacks, [])
-
-    def test_other_values_are_ignored_and_logged(self):
-        for value in ("thr:pa0", "PB10", "thr:pb10!", 1, None, ["thr:pb10"]):
-            with self.subTest(value=value), self.assertLogs(level="WARNING") as logs:
-                pin = self.pin({"vo_hotend_fan_pin": value})
-            self.assertEqual(pin, ("THR:PA15", "THR:PA15"))
-            self.assertIn("vo_hotend_fan_pin", logs.output[0])
-
-    def test_a_fan_built_first_is_left_alone(self):
-        printer = Printer({"vo_hotend_fan_pin": "thr:pb10"})
-        printer.objects["heater_fan hotend_fan"] = object()
-        fileconfig = klipper_config()
-        with self.assertLogs(level="WARNING"):
-            max4_fans.load_config(Config(printer, fileconfig, "vo_max4_fans"))
-        self.assertEqual(fileconfig.get("heater_fan hotend_fan", "pin"), "THR:PA15")
-
-
-class InstalledConfigTests(unittest.TestCase):
-    """Valve Oil installed on QIDI's newest stock config, read with Klipper's own config reader and loaded in
-    Klipper's section order. QIDI's Klipper reads includes and orders sections the same way."""
-
-    def test_the_pin_is_set_before_the_hotend_fan_loads(self):
-        printer = FlowPrinter("max4", box=BoxSetup(), variables={"vo_hotend_fan_pin": "thr:pb10"})
-        order = list(printer.objects)
-        self.assertLess(order.index("vo_max4_fans"), order.index("heater_fan hotend_fan"))
-        fan = printer.config.getsection("heater_fan hotend_fan")
-        self.assertEqual(fan.get("pin"), "THR:PB10")
-        self.assertEqual(fan.get("tachometer_pin"), "THR:PB5")
-
-    def test_unset_keeps_qidis_pin(self):
-        printer = FlowPrinter("max4", box=BoxSetup())
-        self.assertEqual(printer.config.getsection("heater_fan hotend_fan").get("pin"), "THR:PA15")
-
-    def test_only_the_max4_has_it(self):
-        printer = FlowPrinter("plus5", box=BoxSetup(), variables={"vo_hotend_fan_pin": "thr:pb10"})
-        self.assertNotIn("vo_max4_fans", printer.objects)
-        self.assertEqual(printer.config.getsection("heater_fan hotend_fan").get("pin"), "THR:PA11")
-
-
 class BoardFanSpeedTests(unittest.TestCase):
     """The mainboard fan's speed, applied through Klipper's own controller_fan within a second."""
 
@@ -326,7 +240,7 @@ class BoardFanSpeedTests(unittest.TestCase):
                                             "vo_max4_fans"))
         printer.send_event("klippy:ready")
         self.assertEqual(printer.reactor.timers, [])
-        self.assertEqual(fans.get_status(), {"hotend_fan_pin": None, "board_fan_speed": None})
+        self.assertEqual(fans.get_status(), {"board_fan_speed": None})
 
 
 if __name__ == "__main__":
