@@ -550,13 +550,6 @@ pub fn during_start(ui: &mut Ui<Action>, r: Rect, s: &State, skipping: bool) {
     widgets::button(ui, button, ButtonKind::Plain, label, action(Act::Stop), !skipping);
 }
 
-/// Calibration's way in, beside Bed screws at the foot of its page.
-pub fn entry(ui: &mut Ui<Action>, x: f32, bottom: f32) {
-    let label = Label::new(ui.tr("Filament"), 16.0);
-    let r = Rect::new(x, bottom - 48.0, label.width(ui) + 32.0, 48.0);
-    widgets::button(ui, r, ButtonKind::Plain, label, action(Act::Open), true);
-}
-
 /// From a state file's `view.filament_measure`: `{"open": true, "stopping": false}`.
 pub fn from_fixture(v: &Value) -> MeasureView {
     MeasureView {

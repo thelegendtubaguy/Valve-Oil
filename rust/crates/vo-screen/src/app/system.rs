@@ -480,6 +480,7 @@ impl App {
         if self.view.tab != Tab::Settings {
             self.view.settings.bed_screws.open = false;
             self.view.settings.filament_measure.open = false;
+            self.view.settings.bed_pid.open = false;
         }
         // Out of Settings, its zone list and the zones' clocks go; About reads them again when it shows.
         if self.view.tab != Tab::Settings {
@@ -560,6 +561,7 @@ impl App {
         ) && !self.probe_notice_shown()
             && !self.view.settings.calibration.active()
             && !crate::screens::filament_measure::running(&self.state)
+            && !crate::screens::bed_pid::running(&self.state)
             && !self.bed_screws_awake();
         if !can_sleep {
             self.sys.active_at = now;
@@ -1008,6 +1010,7 @@ impl App {
                 local.quiet_hours = None;
                 local.bed_screws.open = false;
                 local.filament_measure.open = false;
+                local.bed_pid.open = false;
             }
             Act::TimeZone => {
                 let Some(info) = &self.state.system.time_zone.info else { return };
@@ -1295,6 +1298,7 @@ impl App {
             Act::Back => {
                 local.bed_screws.open = false;
                 local.filament_measure.open = false;
+                local.bed_pid.open = false;
                 if local.edit.is_none() {
                     // From the items that look the same to the printers, and from those to Network.
                     local.peers = local.peers.take().filter(|page| page.same.is_some());

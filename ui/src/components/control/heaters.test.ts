@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { advertisedMax, targetError, targetRange, targetSteps } from './heaters'
+import { advertisedMax, calibrateGcode, targetError, targetRange, targetSteps } from './heaters'
 
 describe('targetRange', () => {
   it('keeps the nozzle within max_temp when QIDI reports a looser target_max_temp', () => {
@@ -119,5 +119,13 @@ describe('targetSteps', () => {
 
   it('goes up to the lowest target from below it', () => {
     expect(steps(20)).toEqual({ down: 0, up: 30 })
+  })
+})
+
+describe('calibrateGcode', () => {
+  it('calibrates and saves without a restart, as the VO screen does', () => {
+    expect(calibrateGcode('PID_CALIBRATE', 'heater_bed', 60)).toBe('PID_CALIBRATE HEATER=heater_bed TARGET=60\nSAVE_CONFIG RESTART=0')
+    expect(calibrateGcode('MPC_CALIBRATE', 'extruder', 280, 5)).toBe('MPC_CALIBRATE HEATER=extruder TARGET=280 FAN_BREAKPOINTS=5\nSAVE_CONFIG RESTART=0')
+    expect(calibrateGcode('PID_CALIBRATE', 'heater_generic chamber', 50)).toBe('PID_CALIBRATE HEATER=chamber TARGET=50\nSAVE_CONFIG RESTART=0')
   })
 })

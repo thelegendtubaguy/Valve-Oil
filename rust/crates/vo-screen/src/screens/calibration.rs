@@ -512,20 +512,30 @@ fn list(s: &State, view: &CalibrationView, steps: usize, text_lines: usize) -> L
     let (_, pitch) = row_size(steps);
     let rows = steps as f32 * pitch;
     // The text's lines, and the buttons with room above them, where why the step can't run may stand.
-    let buttons = if reason(s, view).is_some() && (bed_screws(s, view) || filament(s, view)) { 80.0 } else { 58.0 };
+    let buttons = if reason(s, view).is_some() && !tools(s, view).is_empty() { 80.0 } else { 58.0 };
     let room = area.h - text_lines as f32 * 18.0 - 4.0 - buttons;
     // A step cut off at the end keeps clear of the text.
     let h = if rows > room { room - 6.0 } else { rows };
     List { y: area.y, h, steps, text: area.y + rows.min(room) + 4.0, overflow: scroll::overflow(rows, h) }
 }
 
-/// Bed screws, beside the step's button, between prints where the printer has a tool for them.
-fn bed_screws(s: &State, view: &CalibrationView) -> bool {
-    super::bed_screws::available(s) && !s.printer.job_active() && !busy(view)
-}
-
-fn filament(s: &State, view: &CalibrationView) -> bool {
-    super::filament_measure::available(s) && !s.printer.job_active() && !busy(view)
+/// The printer's other calibrations, beside the step's button between prints: each one's name and what opens its page.
+fn tools(s: &State, view: &CalibrationView) -> Vec<(&'static str, Action)> {
+    if s.printer.job_active() || busy(view) {
+        return Vec::new();
+    }
+    [
+        (super::bed_screws::available(s), "Bed screws", Action::BedScrews(super::bed_screws::Act::Open)),
+        (
+            super::filament_measure::available(s),
+            "Filament",
+            Action::FilamentMeasure(super::filament_measure::Act::Open),
+        ),
+        (super::bed_pid::available(s), "Bed PID", Action::BedPid(super::bed_pid::Act::Open)),
+    ]
+    .into_iter()
+    .filter_map(|(available, name, open)| available.then_some((name, open)))
+    .collect()
 }
 
 /// Why the step the page offers can't run now.
@@ -712,20 +722,21 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &CalibrationView, motion: &Mot
             true,
         );
     }
-    let bed_screws = bed_screws(s, view);
+    let tools = tools(s, view);
     let mut x = area.x;
-    if bed_screws {
-        x = super::bed_screws::entry(ui, x, area.bottom() - 6.0) + 10.0;
-    }
-    let filament = filament(s, view);
-    if filament {
-        super::filament_measure::entry(ui, x, area.bottom() - 6.0);
+    for (name, open) in &tools {
+        // Three of them stand beside the step's button in every language.
+        let label = Label::new(ui.tr(name), 16.0);
+        let w = ui.measure(ui.tr(name), &TextStyle::new(16.0, CONTROL)) + 32.0;
+        let r = Rect::new(x, area.bottom() - 54.0, w, 48.0);
+        widgets::button(ui, r, ButtonKind::Plain, label, open.clone(), true);
+        x = r.right() + 8.0;
     }
     if let Some(reason) = reason(s, view) {
         widgets::text(
             ui,
             area.x,
-            area.bottom() - if bed_screws || filament { 76.0 } else { 28.0 },
+            area.bottom() - if tools.is_empty() { 28.0 } else { 76.0 },
             16.0,
             ui.tr(reason),
             TextStyle::new(13.5, CONTROL),

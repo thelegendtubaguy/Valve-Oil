@@ -364,7 +364,7 @@ Forbidden patterns:
 
 Condition: `the operator stops the print from Fluidd, the touchscreen, or the console`
 
-Source: `installer/klipper/macros/cancel.cfg:74-106`
+Source: `installer/klipper/macros/cancel.cfg:74-109`
 
 Direct visible macro calls in branch slice:
 
@@ -382,6 +382,7 @@ Ordered invariants:
 - `_KM_CHECK_IS_PRINTING`
 - `SET_PRINT_MAIN_STATUS MAIN_STATUS=cancelling`
 - `_VO_CANCEL_COOLDOWN`
+- `BED_MESH_CLEAR`
 - `_VO_CANCEL_PARK`
 - `PRINT_END`
 - `SET_GCODE_VARIABLE MACRO=_VO_CANCEL_COOLDOWN VARIABLE=holding VALUE=0`
@@ -397,7 +398,7 @@ Forbidden patterns:
 
 Condition: `every operator cancel; the bed drops only with Z homed in Klipper, and the toolhead goes to the chute only with X and Y homed`
 
-Source: `installer/klipper/macros/cancel.cfg:110-139`
+Source: `installer/klipper/macros/cancel.cfg:113-144`
 
 Direct visible macro calls in branch slice:
 
@@ -410,6 +411,7 @@ Ordered invariants:
 
 - `z_max - z]|min`
 - `SAVE_GCODE_STATE NAME=vo_cancel_park_state`
+- `M220 S100`
 - `{% if 'z' in th.homed_axes and clear > 0 %}`
 - `G91`
 - `G1 Z{clear}`
@@ -472,7 +474,7 @@ Forbidden patterns:
 
 Condition: `the nozzle is at or above 170C when the print is stopped`
 
-Source: `installer/klipper/macros/cancel.cfg:161-175`
+Source: `installer/klipper/macros/cancel.cfg:166-180`
 
 Direct visible macro calls in branch slice:
 

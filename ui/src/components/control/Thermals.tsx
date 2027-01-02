@@ -6,11 +6,11 @@ import { Note, RowsCard, pickObjects, send } from './common'
 import { prettyName } from '../../lib/format'
 import { isActive, useJobActive, usePrinting } from '../../state/job'
 import { TargetStepper, startTarget } from './TargetStepper'
-import { advertisedMax, boxHeaterNumber, heaterGcode, heaterLabel, heaterParam, targetError, targetRange, type HeaterConfig } from './heaters'
+import { advertisedMax, boxHeaterNumber, calibrateGcode, PID_STOP_METHOD, heaterGcode, heaterLabel, targetError, targetRange, type HeaterConfig } from './heaters'
 import { MpcBadge } from './MpcBadge'
 import { encodeGcodeParamValue, gcode } from './gcode'
 import { attempt } from '../toast'
-import { printer, useHasCommand, useKlippyReady, usePrinter } from '../../state/printer'
+import { client, printer, useHasCommand, useKlippyReady, useObject, usePrinter } from '../../state/printer'
 import { applyPreset, usePresets } from '../../state/presets'
 import { boxHeaterMax } from '../../state/box'
 import { useBoxSelect } from '../box/use-box-select'
@@ -103,6 +103,8 @@ function HeaterRow({ obj }: { obj: string }) {
   const power = (st.power as number | undefined) ?? 0
   const range = useHeaterRange(obj, target)
   const label = heaterName(obj)
+  const pid = useObject('pid_calibrate')
+  const calibrating = ready && pid.heater === obj
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 rounded-lg px-1 py-1.5 @[25rem]:grid-cols-[minmax(0,1fr)_minmax(150px,190px)_auto]">
       <div className="min-w-0">
@@ -122,7 +124,11 @@ function HeaterRow({ obj }: { obj: string }) {
         </div>
       </div>
       <div className="col-span-2 row-start-2 @[25rem]:col-span-1 @[25rem]:col-start-2 @[25rem]:row-start-1">
-        <TargetStepper label={label} start={startTarget(obj)} target={target} range={range} disabled={!ready} onSet={(v) => send(heaterGcode(obj, v))} />
+        {calibrating ? (
+          <PidProgress progress={Number(pid.progress) || 0} />
+        ) : (
+          <TargetStepper label={label} start={startTarget(obj)} target={target} range={range} disabled={!ready} onSet={(v) => send(heaterGcode(obj, v))} />
+        )}
       </div>
       <div className="col-start-2 row-start-1 @[25rem]:col-start-3">
         <MenuButton
@@ -141,12 +147,31 @@ function HeaterRow({ obj }: { obj: string }) {
   )
 }
 
+/** A PID calibration's progress and Stop, in place of the heater's target, which the calibration sets itself. */
+function PidProgress({ progress }: { progress: number }) {
+  const [stopping, setStopping] = useState(false)
+  const stop = () => {
+    setStopping(true)
+    void attempt(() => client.call(PID_STOP_METHOD))
+  }
+  return (
+    <div className="flex items-center gap-2">
+      <div className="bar h-1.5! min-w-0 flex-1" role="progressbar" aria-label={t('control.temps.calibrating')} aria-valuenow={Math.round(progress * 100)} aria-valuemin={0} aria-valuemax={100}>
+        <i style={{ width: `${Math.round(progress * 100)}%` }} />
+      </div>
+      <button type="button" className="btn btn-danger" disabled={stopping} onClick={stop}>{t('common.stop')}</button>
+    </div>
+  )
+}
+
 function CalibrateDialog({ obj, kind, onClose }: { obj: string; kind: 'pid' | 'mpc'; onClose: () => void }) {
   const cfg = usePrinter((s) => s.settings[obj.toLowerCase()] as HeaterConfig | undefined)
   const advertised = usePrinter((s) => advertisedMax(s.settings, obj))
   const printing = useJobActive()
   const ready = useKlippyReady()
-  const [target, setTarget] = useState(kind === 'mpc' ? '200' : '100')
+  // The save writes every pending value, so one from elsewhere is the operator's to keep or discard first.
+  const pending = !!useObject('configfile').save_config_pending
+  const [target, setTarget] = useState(String(startTarget(obj)))
   const [breakpoints, setBreakpoints] = useState('')
   const range = targetRange(cfg, advertised)
   const value = Number(target)
@@ -156,8 +181,8 @@ function CalibrateDialog({ obj, kind, onClose }: { obj: string; kind: 'pid' | 'm
   const name = heaterName(obj)
   const command = kind === 'pid' ? 'PID_CALIBRATE' : 'MPC_CALIBRATE'
   const run = () => {
-    if (error || bpError || !ready || isActive(printer.get().status.print_stats?.state)) return
-    send(gcode`${command} HEATER=${heaterParam(obj)} TARGET=${value}${kind === 'mpc' && bp != null ? gcode` FAN_BREAKPOINTS=${bp}` : ''}`)
+    if (error || bpError || !ready || pending || isActive(printer.get().status.print_stats?.state)) return
+    send(calibrateGcode(command, obj, value, kind === 'mpc' ? bp : null))
     onClose()
   }
   return (
@@ -165,7 +190,7 @@ function CalibrateDialog({ obj, kind, onClose }: { obj: string; kind: 'pid' | 'm
       open
       onClose={onClose}
       title={t('control.temps.calibrate_title', { kind: kind === 'pid' ? 'PID' : 'MPC', name })}
-      footer={<DialogActions onCancel={onClose} onConfirm={run} disabled={!!error || !!bpError || printing || !ready} label={t('control.temps.calibrate')} />}
+      footer={<DialogActions onCancel={onClose} onConfirm={run} disabled={!!error || !!bpError || printing || pending || !ready} label={t('control.temps.calibrate')} />}
     >
       <div className="grid gap-3">
         <Field label={t('control.temps.target_temperature')}>
@@ -182,6 +207,7 @@ function CalibrateDialog({ obj, kind, onClose }: { obj: string; kind: 'pid' | 'm
           {tr('control.temps.calibrate_note', { command: <span className="code">{command}</span>, name: name.toLowerCase() })}
         </div>
         {printing && <Note tone="warn">{t('control.temps.calibrate_locked')}</Note>}
+        {!printing && pending && <Note tone="warn">{t('tune.full.block_pending')}</Note>}
       </div>
     </Dialog>
   )

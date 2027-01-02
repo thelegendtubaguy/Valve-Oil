@@ -6,6 +6,7 @@
 //! each on a timer of its own; otherwise, with nothing changing, the loop sleeps until the next second's temperature
 //! sample.
 
+mod bed_pid;
 mod bed_screws;
 mod blank_tag;
 mod dry;
@@ -140,6 +141,8 @@ enum Req {
     Lubricate,
     /// One full-calibration command, whose reply alone confirms the saved step.
     Calibration(u64),
+    /// Bed PID's calibration, which answers once it has ended.
+    BedPid,
     /// One of Bed screws' commands, by the page's command generation.
     BedScrews(u64),
     /// A home or a move without homing from Control, counted until Klipper finishes it.
@@ -1159,6 +1162,7 @@ impl App {
             }
             Action::Calibration(calibration::Act::OpenPrintTune) if self.state.printer.job_active() => self.open_tune(),
             Action::Calibration(_) => {}
+            Action::BedPid(a) => self.bed_pid_act(a),
             Action::BedScrews(a) => self.bed_screws_act(a),
             Action::FilamentMeasure(a) => self.filament_measure_act(a),
             Action::Hotend(a) => self.hotend_act(a),
@@ -1753,6 +1757,7 @@ impl App {
                 self.dirty = true;
             }
             Req::Calibration(_) => {}
+            Req::BedPid => self.bed_pid_answered(None),
             Req::BedScrews(id) => self.bed_screws_answered(id, None),
             Req::TagWrite(slot, filament, format, after) => self.tag_ended((slot, filament, format, after), None),
             Req::TagFormat => {
@@ -1888,6 +1893,7 @@ impl App {
                 self.dirty = true;
             }
             Req::Calibration(_) => {}
+            Req::BedPid => self.bed_pid_answered(Some(message)),
             Req::BedScrews(id) => self.bed_screws_answered(id, Some(message)),
             Req::Files(r) => self.files_refused(r, message),
             Req::Queue(id) => self.queue_refused(&id, message),
