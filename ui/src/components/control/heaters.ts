@@ -81,16 +81,6 @@ export const heaterParam = (obj: string) => encodeGcodeParamValue(obj.replace(/^
 /** Sets a heater's target; 0 turns it off. */
 export const heaterGcode = (obj: string, target: number) => gcode`SET_HEATER_TEMPERATURE HEATER=${heaterParam(obj)} TARGET=${target}`
 
-// What MPC_CALIBRATE saves (OPTIONS in klipper/klippy/extras/control_mpc.py). Klipper runs the nozzle on PID while one
-// is missing, whatever `control` says.
-const MPC_OPTIONS = ['heater_power_drop', 'block_heat_capacity', 'metal_heat_capacity', 'metal_transfer', 'sensor_responsiveness', 'ambient_transfer']
-
-/** Whether Klipper runs a heater on model predictive control: MPC is chosen and its calibration is complete. */
-export function onMpc(settings: Record<string, Record<string, unknown>>, obj: string): boolean {
-  const cfg = settings[obj.toLowerCase()]
-  return cfg?.control === 'mpc' && MPC_OPTIONS.every((o) => cfg[o] != null)
-}
-
 /** The Box number of a QIDI Box heater object, or null. */
 export function boxHeaterNumber(obj: string): number | null {
   const m = /^heater_generic heater_box(\d+)$/.exec(obj)

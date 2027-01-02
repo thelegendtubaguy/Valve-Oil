@@ -485,6 +485,11 @@ impl Printer {
         self.status.get(object).and_then(|o| o.get(field)).unwrap_or(&Value::Null)
     }
 
+    /// Whether Klipper runs a heater on model predictive control now, as VO UI's MPC tag reads it.
+    pub fn on_mpc(&self, object: &str) -> bool {
+        self.get(object, "mpc").as_bool() == Some(true)
+    }
+
     pub fn num(&self, object: &str, field: &str) -> Option<f64> {
         self.get(object, field).as_f64().filter(|v| v.is_finite())
     }

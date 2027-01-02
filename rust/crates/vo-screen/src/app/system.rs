@@ -871,23 +871,41 @@ impl App {
         let local = &self.view.settings;
         self.view.tab == Tab::Settings
             && local.scrolls()
+            && self.view.dialog.is_none()
             && (local.pane != Pane::Updates || self.state.system.updates.usb(self.state.now).is_none())
     }
 
-    /// A finger went down: where a drag of Settings → Screen, Printer, or Updates starts from.
+    /// A finger went down: where a drag of Settings → Screen, Printer, Updates, or Calibration starts from.
     pub(super) fn screen_press(&mut self) {
-        let scrolls = self.pane_scrolls();
-        let local = &mut self.view.settings;
-        local.pane_drag_from = scrolls.then_some(local.pane_scroll);
+        let from = self.pane_scrolls().then(|| match self.view.settings.pane {
+            Pane::Calibration => self.calibration_scroll().1,
+            _ => self.view.settings.pane_scroll,
+        });
+        self.view.settings.pane_drag_from = from;
     }
 
-    /// Dragging Settings → Screen, Printer, or Updates scrolls only its overflowing rows.
+    /// Calibration's steps: where they show, how far they are scrolled, and how far they go.
+    fn calibration_scroll(&self) -> (Rect, f32, f32) {
+        let ui =
+            crate::ui::frame::Ui::new(&self.renderer.fonts, &self.look.theme, None).language(self.state.language());
+        crate::screens::calibration::scroll_area(&ui, &self.state, &self.view.settings.calibration)
+    }
+
+    /// Dragging Settings → Screen, Printer, Updates, or Calibration scrolls only its overflowing rows.
     pub(super) fn screen_drag(&mut self, from: (f32, f32), to: (f32, f32)) {
         if !self.pane_scrolls() {
             return;
         }
+        let Some(base) = self.view.settings.pane_drag_from else { return };
+        if self.view.settings.pane == Pane::Calibration {
+            let (viewport, mut at, max) = self.calibration_scroll();
+            if viewport.contains(from.0, from.1) && scroll::pixels(&mut at, base, from.1, to.1, max) {
+                self.view.settings.calibration.scroll = Some(at);
+                self.dirty = true;
+            }
+            return;
+        }
         let local = &mut self.view.settings;
-        let Some(base) = local.pane_drag_from else { return };
         let ui =
             crate::ui::frame::Ui::new(&self.renderer.fonts, &self.look.theme, None).language(self.state.language());
         let (viewport, max) = match local.pane {
@@ -978,6 +996,7 @@ impl App {
                 local.pane = p;
                 local.picker = false;
                 local.pane_scroll = 0.0;
+                local.calibration.scroll = None;
                 local.pane_drag_from = None;
                 local.ask = None;
                 local.page = 0;
@@ -2180,6 +2199,31 @@ mod tests {
         app.timelapse_press();
         app.timelapse_drag((400.0, 100.0), (400.0, 470.0));
         assert_eq!(app.view.settings.timelapse.as_ref().unwrap().top, 0);
+    }
+
+    #[test]
+    fn six_calibration_steps_scroll_and_then_follow_the_step_that_runs() {
+        let mut app = app("tests/fixtures/calibration-nozzle.json");
+        let (viewport, _, max) = app.calibration_scroll();
+        assert!(max > 0.0, "six steps don't all fit");
+        app.screen_press();
+        app.screen_drag((400.0, 300.0), (400.0, 0.0));
+        assert_eq!(app.calibration_scroll().1, max);
+        app.screen_press();
+        app.screen_drag((400.0, viewport.bottom() + 20.0), (400.0, 480.0));
+        assert_eq!(app.calibration_scroll().1, max, "a drag below the steps leaves them");
+        app.screen_press();
+        app.screen_drag((400.0, 100.0), (400.0, 480.0));
+        assert_eq!(app.calibration_scroll().1, 0.0);
+        app.act(Action::Calibration(crate::screens::calibration::Act::Run));
+        app.screen_press();
+        assert_eq!(app.view.settings.pane_drag_from, None, "the question holds the steps still");
+        app.view.dialog = None;
+        app.settings_act(Act::Pane(Pane::Calibration));
+        assert_eq!(app.view.settings.calibration.scroll, None);
+        // Five steps fit, as on a Max 4.
+        let app = self::app("tests/fixtures/calibration-chopper-saved.json");
+        assert_eq!(app.calibration_scroll().2, 0.0);
     }
 
     #[test]

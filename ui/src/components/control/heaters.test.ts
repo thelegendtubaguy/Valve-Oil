@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { advertisedMax, onMpc, targetError, targetRange, targetSteps } from './heaters'
+import { advertisedMax, targetError, targetRange, targetSteps } from './heaters'
 
 describe('targetRange', () => {
   it('keeps the nozzle within max_temp when QIDI reports a looser target_max_temp', () => {
@@ -119,16 +119,5 @@ describe('targetSteps', () => {
 
   it('goes up to the lowest target from below it', () => {
     expect(steps(20)).toEqual({ down: 0, up: 30 })
-  })
-})
-
-describe('onMpc', () => {
-  const calibrated = { control: 'mpc', heater_power_drop: 0, block_heat_capacity: 9.5, metal_heat_capacity: 6.1, metal_transfer: 0.21, sensor_responsiveness: 0.9, ambient_transfer: 0.09 }
-
-  it('needs MPC chosen and its whole calibration, as Klipper runs the nozzle on PID without it', () => {
-    expect(onMpc({ extruder: calibrated }, 'extruder')).toBe(true)
-    for (const option of Object.keys(calibrated)) expect(onMpc({ extruder: { ...calibrated, [option]: undefined } }, 'extruder'), option).toBe(false)
-    expect(onMpc({ extruder: { ...calibrated, control: 'pid' } }, 'extruder')).toBe(false)
-    expect(onMpc({}, 'extruder')).toBe(false)
   })
 })

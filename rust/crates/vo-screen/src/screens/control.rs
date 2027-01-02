@@ -1160,7 +1160,7 @@ fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
         let x0 = row.x + 16.0;
         ui.push(Step::Icon { icon, x: x0, y: mid - 10.0, size: 20.0, color: if on { accent_ink } else { ink_3 } });
         let name_x = x0 + 20.0 + 16.0;
-        let mpc = heaters::on_mpc(&p.settings, object);
+        let mpc = p.on_mpc(object);
         let chip = if mpc { 6.0 + widgets::chip_width(ui, "MPC") } else { 0.0 };
         let name_w = widgets::text_fit(
             ui,
