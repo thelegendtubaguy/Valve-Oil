@@ -249,6 +249,15 @@ BLOCK_REPEAT = 10.
 EVENT_HISTORY_COUNT = 100
 # Step underruns are reported at most this often; the next report counts
 # the ones between.
+# A print that stops because Klipper fell behind reading it is logged each
+# time, and said in the console at most this often, in seconds.
+PRINT_STOP_REPEAT = 60.
+# How long before a stop main-loop blocks count toward it, in seconds.
+PRINT_STOP_BLOCKS = 10.
+# Seconds of moves slowed for reading before the console says so, and how long
+# the status shows it after the last one.
+SLOWING_TOLD = 5.
+SLOWING_SHOWN = 10.
 UNDERRUN_REPEAT = 10.
 # Trapq move direction ratios below this are no motion on that axis.
 AXIS_RATIO_MIN = 1e-9
@@ -1553,6 +1562,9 @@ class KlipperHealth:
         self.underruns = collections.deque(maxlen=EVENT_HISTORY_COUNT)
         self.last_underrun_report = None
         self.underruns_skipped = 0
+        self.last_stop_said = None
+        self.slowed_time, self.slowed_at = 0., None
+        self.slowing_told = False
         _current[0] = self
         lock_memory()
         try:
@@ -1578,6 +1590,10 @@ class KlipperHealth:
                                             self._disconnect)
         self.printer.register_event_handler(
             "vo_motion_queuing:late_step_gen", self._late_step_gen)
+        self.printer.register_event_handler(
+            "toolhead:print_stopped", self._print_stopped)
+        self.printer.register_event_handler(
+            "print_stats:printer_stats_changed", self._print_changed)
 
     def _connect(self):
         probe_air = sys.modules.get("extras.probe_air")
@@ -1784,6 +1800,69 @@ class KlipperHealth:
                      if since <= event[0] <= until]
         return blocks, underruns
 
+    # ----------------------------------------------- print files read slowly
+    def _pace(self):
+        """What the toolhead keeps of how fast it reads the print file
+        (toolhead.py's PrintFilePace), or None."""
+        toolhead = self.printer.lookup_object("toolhead", None)
+        return getattr(toolhead, "print_pace", None)
+
+    def _print_stopped(self, report):
+        """The toolhead stopped in a print because its moves ran out before
+        Klipper had read the next ones."""
+        now = self.reactor.monotonic()
+        blocks, _ = self.recent_events(
+            report["since"] - PRINT_STOP_BLOCKS, now)
+        held = max([duration for _, duration in blocks or ()], default=0.)
+        message = (
+            "The toolhead stopped for %.1f s during the print because Klipper"
+            " fell behind reading it, at Z %.2f, file position %d. Klipper"
+            " took %.1f ms to read a move%s."
+            % (report["still_time"], report["z"], report["file_position"],
+               report["read_time"] * 1000.,
+               ", and its main loop was held for %.2f s" % (held,)
+               if held else ""))
+        if self.last_stop_said is not None \
+                and now - self.last_stop_said < PRINT_STOP_REPEAT:
+            logging.warning("vo_klipper_health: %s", message)
+            return
+        self.last_stop_said = now
+        self._say(message)
+
+    def _check_slowing(self, eventtime):
+        pace = self._pace()
+        if pace is None:
+            return
+        if pace.slowed_time > self.slowed_time:
+            self.slowed_at = eventtime
+        self.slowed_time = pace.slowed_time
+        if self.slowed_time >= SLOWING_TOLD and not self.slowing_told:
+            self.slowing_told = True
+            self._say("Parts of this print have more detail than Klipper can"
+                      " read at full speed, so they print slower to keep the"
+                      " toolhead moving. To print them at full speed, slice"
+                      " again with a higher Resolution, such as 0.01 mm.")
+
+    def _slowing(self, eventtime):
+        return (self.slowed_at is not None and eventtime is not None
+                and eventtime < self.slowed_at + SLOWING_SHOWN)
+
+    def _print_changed(self, old_state, new_state):
+        pace = self._pace()
+        if pace is None:
+            return
+        if new_state == "printing" and old_state != "paused":
+            pace.reset_totals()
+            self.slowed_time, self.slowed_at = 0., None
+            self.slowing_told, self.last_stop_said = False, None
+        elif new_state in ("complete", "cancelled", "error") and pace.moves:
+            logging.info(
+                "vo_klipper_health: print file reading: %d moves, %d slowed"
+                " over %.0f s, %d stops for %.1f s, at least %.1f s of moves"
+                " planned", pace.moves, pace.slowed, pace.slowed_time,
+                pace.stops, pace.still_time, pace.lowest_queue or 0.)
+            self.slowed_at = None
+
     def _say(self, message):
         logging.warning("vo_klipper_health: %s", message)
         self.gcode.respond_info(message)
@@ -1801,6 +1880,10 @@ class KlipperHealth:
             self._check_lost_boards(eventtime)
         except Exception:
             logging.exception("vo_klipper_health: lost board check")
+        try:
+            self._check_slowing(eventtime)
+        except Exception:
+            logging.exception("vo_klipper_health: print reading check")
         for stall in self.command_stalls:
             try:
                 messages = stall.update(eventtime, wall)
@@ -2014,6 +2097,9 @@ class KlipperHealth:
             "timers": self.timer_count(),
             "main_thread_load": load,
             "timer_delay": delay,
+            # Whether the print is slowed so that Klipper keeps up with
+            # reading it (toolhead.py's PrintFilePace)
+            "print_slowing": self._slowing(eventtime),
         }
 
 

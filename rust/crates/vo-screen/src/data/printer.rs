@@ -211,6 +211,8 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     (crate::screens::bed_pid::OBJECT, &["heater", "progress"]),
     // Tune's notice while quiet hours slow the print, not whether they're active between prints.
     (crate::screens::print_flow::tune::QUIET_HOURS, &["slowing", "speed"]),
+    // Tune's notice while the print is slowed for Klipper to read it, not the load figures, which change every second.
+    (crate::screens::print_flow::tune::KLIPPER_HEALTH, &["print_slowing"]),
     // Valve Oil's setup warnings: Calibration's input shaper warning, and the Box tab's Boxes left out of box.cfg.
     // They change only when a warning comes or goes.
     ("vo_printer_warnings", &["warnings"]),
