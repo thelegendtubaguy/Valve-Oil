@@ -29,9 +29,9 @@ Serial\t\t: {SERIAL.lower()}
 # Every object the agent follows, with the fields it asks for.
 SUBSCRIBED = {
     "print_stats": ["filename", "info", "state"],
-    "virtual_sdcard": ["file_position", "plate_index"],
-    "gcode_move": ["absolute_coordinates", "absolute_extrude", "base_position", "extrude_factor", "gcode_position",
-                   "homing_position", "speed_2", "speed_factor_2"],
+    "virtual_sdcard": ["plate_index"],
+    "vo_print_place": ["absolute_coordinates", "absolute_extrude", "base_position", "extrude_factor", "file_position",
+                       "gcode_position", "homing_position", "line_left", "speed", "speed_factor", "toolhead_position"],
     "extruder": ["target"],
     "heater_bed": ["target"],
     "heater_generic chamber": ["target"],
@@ -39,7 +39,7 @@ SUBSCRIBED = {
     "fan_generic chamber_circulation_fan": ["speed"],
     "fan_generic auxiliary_cooling_fan": ["speed"],
     "exclude_object": ["excluded_objects", "objects"],
-    "toolhead": ["homed_axes", "position"],
+    "toolhead": ["homed_axes"],
     "vo_skew": ["print_factors"],
     "webhooks": ["state", "state_message"],
     "save_variables": ["variables"],

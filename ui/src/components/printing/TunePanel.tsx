@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { ArrowDownToLine, Droplet, Fan, Gauge, Moon, Spline } from 'lucide-react'
+import { ArrowDownToLine, Droplet, Fan, Gauge, Info, Moon, Spline } from 'lucide-react'
 import { Choices, Dialog, Notice, Stepper } from '../ui'
 import { send, useHomedAxes, usePercent, useZOffset } from '../control/common'
 import { fanLabel } from '../control/Outputs'
@@ -37,12 +37,18 @@ export function TuneDialog({ onClose }: { onClose: () => void }) {
     return qidi.length ? qidi : s.objects.includes('fan') ? PART_FAN_ONLY : NO_FANS
   })
   const quietSpeed = usePrinter((s) => (s.status.vo_quiet_hours?.slowing === true ? Number(s.status.vo_quiet_hours.speed) : null))
+  const readingSlowed = usePrinter((s) => s.status.vo_klipper_health?.print_slowing === true)
   return (
     <Dialog open onClose={onClose} title={t('home.tune.title')} size="wide">
       <div className="grid gap-3 @container">
         {quietSpeed != null && Number.isFinite(quietSpeed) && (
           <Notice tone="info" icon={<Moon size={15} />}>
             {t('home.tune.quiet_hours', { speed: quietSpeed })}
+          </Notice>
+        )}
+        {readingSlowed && (
+          <Notice tone="info" icon={<Info size={15} />}>
+            {t('home.tune.reading_slowed')}
           </Notice>
         )}
         <div className={`grid gap-2.5 ${hasPa ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'}`}>

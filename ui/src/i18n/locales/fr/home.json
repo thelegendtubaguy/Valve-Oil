@@ -185,7 +185,8 @@
     "z_offset": "Offset Z",
     "aux_fan": "Ventilateur aux.",
     "exhaust_fan": "Extraction",
-    "quiet_hours": "Les heures calmes ralentissent cette impression à {{speed}} %."
+    "quiet_hours": "Les heures calmes ralentissent cette impression à {{speed}} %.",
+    "reading_slowed": "Certaines parties de cette impression sont ralenties pour que Klipper ait le temps de les lire."
   },
   "deck": {
     "fine": "Fin",

@@ -251,6 +251,20 @@ SIGNATURES = {
             docs="a-boards-connection-keeps-losing-klippers-commands",
         ),
         Signature(
+            id="print_stopped_reading",
+            title="The toolhead stopped because Klipper fell behind",
+            meaning=(
+                "The print's moves ran out before Klipper had read the next ones, so the toolhead stood still on the "
+                "part until it caught up. That can leave a blob. Klipper slows a print down before it gets that far, "
+                "so something also held it up, or the file has far more detail than the printer can read."
+            ),
+            action=(
+                "Slice the print again with a higher Resolution, such as 0.01 mm. If it still happens, report it with "
+                "the support bundle and the print file."
+            ),
+            docs="the-toolhead-stopped-because-klipper-fell-behind",
+        ),
+        Signature(
             id="board_connection_lost",
             title="Klipper lost its connection to a board",
             meaning=(
@@ -314,6 +328,7 @@ MARKERS = re.compile(
     rb"|vo_box_motion: |ENABLE delay: stepper=slot|Status changed: |^variable_package_version = |Data error, discard the data value=999"
     rb"|no commands from Klipper|had to resend commands to|Lost the connection to |vo_closed_loop_watch: "
     rb"|vo_toolhead_supply: "
+    rb"|vo_klipper_health: The toolhead stopped for "
 )
 VERSION = re.compile(r'^variable_package_version = "([\d.]+)"')
 START = "Start printer at"
@@ -354,6 +369,10 @@ CLOSED_LOOP_SILENT = re.compile(
     r"vo_closed_loop_watch: (\S+) closed-loop driver not answering for (\d+) s: version (\S+), state (.+)$"
 )
 # Valve Oil's toolhead supply check (installer/klipper/extras/toolhead_supply.py) writes this at each Klipper start.
+PRINT_STOPPED = re.compile(
+    r"vo_klipper_health: The toolhead stopped for ([\d.]+) s during the print because Klipper fell behind reading it, "
+    r"at Z (-?[\d.]+)"
+)
 SUPPLY_HIGH = re.compile(r"vo_toolhead_supply: the toolhead board's 3\.3 V supply reads high, ([\d.]+) V")
 WATCHING = re.compile(WATCH + r"watching ")
 WATCH_CLOCK = re.compile(
@@ -590,6 +609,10 @@ class Checker:
             axis, _seconds, version, state = match.groups()
             self._note("closed_loop_driver_not_answering", when, lines=[line],
                        detail=f"{axis}: version {version}, state {state}")
+            return
+        match = PRINT_STOPPED.search(line)
+        if match:
+            self._note("print_stopped_reading", when, lines=[line], detail=f"{match.group(1)} s at Z {match.group(2)}")
             return
         match = SUPPLY_HIGH.search(line)
         if match:

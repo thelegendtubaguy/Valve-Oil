@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import configparser
 import contextlib
+import gc
 import logging
 import os
 import re
@@ -116,6 +117,10 @@ def configuration(printer, changes=()) -> str:
 
 def _virtual_reactor(world):
     import reactor
+
+    # Klipper frees unused objects once it has made so many, which every change to its code moves, and what it sends around
+    # that by 0.1 ms. It never frees any here.
+    gc.get_count = lambda: (0, 0, 0)
 
     class VirtualReactor(reactor.PollReactor):
         """Klipper's reactor, whose clock is the world's and which runs the board while it sleeps."""
