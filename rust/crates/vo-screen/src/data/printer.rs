@@ -207,6 +207,8 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     // last poll.
     ("vo_box_rfid", &["job", "slot_tags", "blank_tags"]),
     ("vo_load_alert", &["pause"]),
+    // A PID calibration under way, which keeps the screen awake; it changes about twelve times in one.
+    (crate::screens::bed_pid::OBJECT, &["heater", "progress"]),
     // Tune's notice while quiet hours slow the print, not whether they're active between prints.
     (crate::screens::print_flow::tune::QUIET_HOURS, &["slowing", "speed"]),
     // Valve Oil's setup warnings: Calibration's input shaper warning, and the Box tab's Boxes left out of box.cfg.

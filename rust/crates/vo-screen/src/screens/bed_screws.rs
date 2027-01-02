@@ -916,22 +916,6 @@ fn by_hand_side(ui: &mut Ui<Action>, s: &State, side: Rect, list: &[Screw], curr
     widgets::button(ui, abort, ButtonKind::Danger, label, action(Act::Abort), ready);
 }
 
-/// Calibration's way in, at the foot of its page on the left: "Bed screws" and a chevron. Gives its right edge.
-pub fn entry(ui: &mut Ui<Action>, x: f32, bottom: f32) -> f32 {
-    let t = ui.theme;
-    let (ink, ink_3) = (t.ink, t.ink_3);
-    let text = ui.tr("Bed screws");
-    let style = TextStyle::new(16.0, CONTROL);
-    let w = 16.0 + 18.0 + 8.0 + ui.measure(text, &style) + 8.0 + 18.0 + 14.0;
-    let r = Rect::new(x, bottom - 48.0, w, 48.0);
-    widgets::blank_button(ui, r, ButtonKind::Plain, action(Act::Open), true);
-    ui.push(Step::Icon { icon: Icon::Scale, x: r.x + 16.0, y: r.center_y() - 9.0, size: 18.0, color: ink });
-    let tx = r.x + 16.0 + 18.0 + 8.0;
-    widgets::text(ui, tx, r.center_y() - lh(16.0) / 2.0, lh(16.0), text, style, ink);
-    widgets::icon(ui, Icon::ChevronRight, (r.right() - 14.0 - 18.0, r.center_y()), 18.0, ink_3);
-    r.right()
-}
-
 /// From a state file's `view.bed_screws`: `{"open": true, "phase": "probing", "probed": 1}` (see
 /// [`crate::fixture`]). Phases: `homing`, `z_tilt`, `probing`, `again` (probing a homed printer with Z tilt applied),
 /// `failed` (with `message`), `interrupted`.

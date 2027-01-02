@@ -81,6 +81,13 @@ export const heaterParam = (obj: string) => encodeGcodeParamValue(obj.replace(/^
 /** Sets a heater's target; 0 turns it off. */
 export const heaterGcode = (obj: string, target: number) => gcode`SET_HEATER_TEMPERATURE HEATER=${heaterParam(obj)} TARGET=${target}`
 
+/** A heater's calibration at a target, used as soon as it ends and saved without restarting Klipper, as the VO screen sends it. */
+export const calibrateGcode = (command: 'PID_CALIBRATE' | 'MPC_CALIBRATE', obj: string, target: number, fanBreakpoints: number | null = null) =>
+  `${gcode`${command} HEATER=${heaterParam(obj)} TARGET=${target}${fanBreakpoints != null ? gcode` FAN_BREAKPOINTS=${fanBreakpoints}` : ''}`}\nSAVE_CONFIG RESTART=0`
+
+/** Ends a PID calibration. A command would wait for it, since it holds Klipper's G-code queue. */
+export const PID_STOP_METHOD = 'printer.pid_calibrate.stop'
+
 /** The Box number of a QIDI Box heater object, or null. */
 export function boxHeaterNumber(obj: string): number | null {
   const m = /^heater_generic heater_box(\d+)$/.exec(obj)

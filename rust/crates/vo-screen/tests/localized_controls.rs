@@ -85,6 +85,22 @@ fn full_calibration_actions_fit_in_every_language() {
 }
 
 #[test]
+fn calibrations_other_tools_stand_clear_of_the_steps_button_in_every_language() {
+    let renderer = Renderer::new();
+    for language in Language::ALL {
+        let (mut state, view) = fixture::load(&path("calibration-entries-ru")).expect("fixture");
+        state.system.prefs.language = language;
+        let look = Look::new(&state.identity);
+        let frame = screens::build(&state, &look, &view, &renderer.fonts, None);
+        let buttons = ["Bed screws", "Filament", "Bed PID", "Calibrate nozzle temperature"]
+            .map(|label| button(&frame, language.text(label), &renderer));
+        for pair in buttons.windows(2) {
+            assert!(pair[0].right() + 6.0 <= pair[1].x, "{language:?}: {pair:?}");
+        }
+    }
+}
+
+#[test]
 fn tag_homing_and_repeat_buttons_keep_full_labels() {
     let renderer = Renderer::new();
     for language in Language::ALL {

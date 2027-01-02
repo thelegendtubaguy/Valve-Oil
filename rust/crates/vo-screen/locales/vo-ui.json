@@ -187,6 +187,7 @@
   "control.outputs.fans",
   "control.outputs.lights",
   "control.screen.tab_move",
+  "control.temps.calibrate",
   "control.temps.cool_down",
   "control.temps.cool_down_body",
   "control.temps.cool_down_title",

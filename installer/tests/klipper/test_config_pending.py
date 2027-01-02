@@ -332,8 +332,8 @@ class PendingConfigTest(unittest.TestCase):
         self.assertEqual(self.pending(), {})
         self.assertEqual(self.printer.restarts, [])
         replies = [message for _thread, message in self.printer.console]
-        self.assertIn("// Saved without restarting. Values Klipper reads only when it starts, such as PID values and"
-                      " the probe's z_offset, take effect at the next restart.", replies)
+        self.assertIn("// Saved without restarting. Values Klipper reads only when it starts, such as the"
+                      " probe's z_offset, take effect at the next restart.", replies)
 
     def test_save_without_restart_with_nothing_pending_writes_nothing(self):
         before = self.path.read_text()

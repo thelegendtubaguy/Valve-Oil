@@ -119,8 +119,8 @@ Valve Oil's Klipper SHALL offer model predictive control (MPC) of the nozzle's h
 - **THEN** the heater's power rises with the flow rather than after the temperature has dropped
 
 #### Scenario: Going back to PID
-- **WHEN** `PID_CALIBRATE HEATER=extruder` finishes and `SAVE_CONFIG` runs while the nozzle is on MPC
-- **THEN** the nozzle runs on PID from the next start
+- **WHEN** `PID_CALIBRATE HEATER=extruder` finishes while the nozzle is on MPC
+- **THEN** the nozzle runs on PID from then on, and after a restart once `SAVE_CONFIG` ran
 
 #### Scenario: An incomplete calibration
 - **WHEN** Klipper starts with MPC chosen and one of the calibrated values missing
@@ -130,6 +130,21 @@ Valve Oil's Klipper SHALL offer model predictive control (MPC) of the nozzle's h
 #### Scenario: Uninstalling with MPC in use
 - **WHEN** Valve Oil is uninstalled while the nozzle runs on MPC
 - **THEN** `printer.cfg` has the nozzle on its PID values, with none of MPC's options, so QIDI's Klipper starts
+
+### Requirement: A PID calibration takes effect at once and can be stopped
+`PID_CALIBRATE` SHALL switch its heater to the values it measured when it finishes, without a restart. While it runs, Klipper's status SHALL say which heater it measures and how far it is, and a request outside the G-code queue SHALL stop it.
+
+#### Scenario: Calibrating the bed
+- **WHEN** the operator calibrates the bed from Settings → Calibration → Bed PID on the VO screen, or from the bed's menu in Valve Oil UI
+- **THEN** both show its progress with Stop, and the bed runs on the result, which is saved without restarting Klipper
+
+#### Scenario: Stopped
+- **WHEN** the operator stops it
+- **THEN** the heater is off, keeps the values it had, and nothing is saved
+
+#### Scenario: A change from elsewhere waits to be saved
+- **WHEN** the configuration has a pending change
+- **THEN** neither UI starts a calibration until the operator saves or discards it, since its save would write that change too
 
 ### Requirement: Klipper C helper library carries upstream fixes
 Normal install and update SHALL replace a reviewed build of QIDI's Klipper C helper library, `klippy/chelper/c_helper.so`, with the package's build of the same Klipper sources with upstream's later fixes for expired pressure advance entries, trsync timeout extension, step queue appends far in the future, and serial queue pipe descriptors, independently of optional OS optimization policy, with the same preservation and restoration as the other guarded host patches.

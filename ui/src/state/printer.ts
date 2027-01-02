@@ -174,6 +174,7 @@ const SUBSCRIBE = [
   'manual_probe',
   'bed_screws',
   'firmware_retraction',
+  'pid_calibrate',
   'input_shaper',
   'neopixel ',
   'led ',
