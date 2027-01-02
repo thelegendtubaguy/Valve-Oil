@@ -541,7 +541,7 @@ Tune SHALL use the page's full width. Full calibration, Bed, Probe and Motion SH
 - **THEN** the ordered steps explain their effects and risks without requiring the operator to open a separate help panel
 
 ### Requirement: Guided full calibration follows the printer's safe sequence
-Valve Oil UI and the VO screen SHALL offer a full calibration path, including after installation, in the order input shaper, optional chopper tuning and phase correction where supported, a full bed mesh, and print Z offset. Input shaper SHALL run Shake&Tune's two-axis calibration. The bed step SHALL run Z tilt where the printer has it, then a full mesh saved as the `default` profile, and SHALL NOT run QIDI's `M4029` or change the print Z offset. Existing individual tools SHALL remain available.
+Valve Oil UI and the VO screen SHALL offer a full calibration path in the order input shaper, optional chopper tuning and phase correction where supported, a full bed mesh, the nozzle's MPC calibration, and print Z offset. Input shaper SHALL run Shake&Tune's two-axis calibration. The bed step SHALL run Z tilt where the printer has it, then save a full mesh as `default`, without QIDI's `M4029` or a change to the print Z offset. Individual tools SHALL remain available.
 
 #### Scenario: Finding and following calibration
 - **WHEN** an operator opens Settings → Calibration on the VO screen or Tune → Full calibration in the browser
@@ -553,13 +553,27 @@ Valve Oil UI and the VO screen SHALL offer a full calibration path, including af
 - **THEN** its warning opens the full calibration path, where input shaper runs before the bed mesh and print Z offset is last
 
 #### Scenario: Existing calibrated printer
-- **WHEN** the printer has a saved input shaper with no recalibration warning, motors whose chopper was tuned or kept for their current setup, motors that need no phase correction, and a saved `default` mesh
+- **WHEN** the printer has a saved input shaper with no recalibration warning, motors whose chopper was tuned or kept for their current setup, motors that need no phase correction, a saved `default` mesh, and a nozzle on MPC
 - **THEN** those steps show as done, each with a way to run it again, and the path leads to print Z offset
 
 #### Scenario: Chopper tuning is optional
 - **WHEN** the printer supports chopper tuning and it hasn't run for the motors' current setup
 - **THEN** the guide marks it optional and says a save means calibrating phase correction again, and phase correction and the bed mesh can run without it
 - **AND** after chopper tuning saves new registers, phase correction shows as needing a run, says chopper tuning changed the motor settings, and the bed mesh waits for it
+
+#### Scenario: The nozzle step waits for the bed mesh
+- **WHEN** the bed mesh isn't done
+- **THEN** the nozzle step can't start, since the mesh probes with the nozzle and filament oozes from a heated one
+- **AND** print Z offset waits for the nozzle step
+
+#### Scenario: The nozzle is measured at the waste chute
+- **WHEN** the operator starts the nozzle step
+- **THEN** the bed lowers and the nozzle heats at the waste chute, and its calibration for model predictive control (MPC) is in use and saved without restarting Klipper
+- **AND** the nozzle is wiped at the chute before anything touches the bed with it
+
+#### Scenario: More steps than fit on the touchscreen
+- **WHEN** the printer has more steps than the VO screen's page has room for
+- **THEN** the steps scroll, and the one offered next or running shows without scrolling, while its text and button stay in place
 
 #### Scenario: Following measurements
 - **WHEN** input shaper sweeps, chopper tuning measures, or the bed mesh probes during full calibration

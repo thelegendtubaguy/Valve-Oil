@@ -1,13 +1,14 @@
 import { useMemo, type ReactNode } from 'react'
-import { ArrowDownToLine, AudioWaveform, CircleCheck, Grid3x3, LoaderCircle, SlidersHorizontal, Waves } from 'lucide-react'
+import { ArrowDownToLine, AudioWaveform, CircleCheck, Grid3x3, LoaderCircle, SlidersHorizontal, Thermometer, Waves } from 'lucide-react'
 import { Card, confirm, Notice } from '../ui'
 import { t } from '../../i18n'
 import { href } from '../../lib/router'
 import { errorText } from '../../lib/browser'
 import { createStore, useStore } from '../../lib/store'
-import { printer, runGcode, useObject, usePrinter } from '../../state/printer'
+import { printer, runGcode, useHasCommand, useObject, usePrinter } from '../../state/printer'
 import { toast } from '../toast'
 import { whileHoming } from '../control/common'
+import { useOnMpc } from '../control/MpcBadge'
 import { phaseStatus } from './phase-correction'
 import { chopperStatus } from './chopper-tuning'
 import { progressLine } from './motion/chopper-text'
@@ -15,7 +16,7 @@ import { resultRuns, shakeTuneStatus } from './shaketune'
 import { useResults, useRunResults } from './motion/results'
 import { consoleLines } from './calibrate'
 import { meshColor } from './mesh'
-import { bedScript, calibrationBlock, CHOPPER_SCRIPT, meshLayout, meshPoints, motorSteps, PHASE_SCRIPT, phaseStaleAfterChopper, savedMesh, savedShaper, SHAPER_SCRIPT, shaperSweep, shaperTiles, shaperWarningActive, stepDone, type CalibrationStep } from './full-calibration'
+import { bedScript, calibrationBlock, CHOPPER_SCRIPT, meshLayout, meshPoints, motorSteps, NOZZLE_SCRIPT, PHASE_SCRIPT, phaseStaleAfterChopper, savedMesh, savedShaper, SHAPER_SCRIPT, shaperSweep, shaperTiles, shaperWarningActive, stepDone, type CalibrationStep } from './full-calibration'
 
 type Operation = CalibrationStep
 type BedResult = 'not-run' | 'confirmed' | 'unconfirmed'
@@ -23,6 +24,7 @@ type Progress = {
   shaperDone: boolean
   chopperDone: boolean
   phaseDone: boolean
+  nozzleDone: boolean
   bedResult: BedResult
   active: Operation | 'confirming' | null
   homing: boolean
@@ -34,7 +36,7 @@ type Progress = {
 }
 
 // The command survives navigating between Tune tabs. Only a browser reload loses this transient state.
-const progress = createStore<Progress>({ shaperDone: false, chopperDone: false, phaseDone: false, bedResult: 'not-run', active: null, homing: false, shaperFrom: null, bedFrom: null, error: null })
+const progress = createStore<Progress>({ shaperDone: false, chopperDone: false, phaseDone: false, nozzleDone: false, bedResult: 'not-run', active: null, homing: false, shaperFrom: null, bedFrom: null, error: null })
 let interrupted = false
 printer.subscribe(() => {
   const state = printer.get()
@@ -42,7 +44,7 @@ printer.subscribe(() => {
   if (active && active !== 'confirming' && (state.conn !== 'open' || state.klippy !== 'ready')) interrupted = true
 })
 
-const script = (step: Operation) => (step === 'shaper' ? SHAPER_SCRIPT : step === 'chopper' ? CHOPPER_SCRIPT : step === 'phase' ? PHASE_SCRIPT : bedScript(printer.get().commands, 'z_tilt' in printer.get().status))
+const script = (step: Operation) => (step === 'shaper' ? SHAPER_SCRIPT : step === 'chopper' ? CHOPPER_SCRIPT : step === 'phase' ? PHASE_SCRIPT : step === 'nozzle' ? NOZZLE_SCRIPT : bedScript(printer.get().commands, 'z_tilt' in printer.get().status))
 const homed = () => printer.get().status.toolhead?.homed_axes === 'xyz'
 
 async function run(step: Operation, allowed: () => boolean) {
@@ -183,7 +185,7 @@ function MeshPoints({ from }: { from: number }) {
 
 const Note = ({ text }: { text: string | null }) => (text ? <p className="m-0 text-[12.5px] text-ink-3">{text}</p> : null)
 
-/** Input shaper, chopper tuning and phase correction where the printer has them, a full bed mesh, then the print Z offset. */
+/** Input shaper, chopper tuning and phase correction where the printer has them, a full bed mesh, the nozzle's temperature control, then the print Z offset. */
 export function FullCalibration({ phase, chopper = false }: { phase: boolean; chopper?: boolean }) {
   const saved = usePrinter(savedShaper)
   const shaperBlock = usePrinter((state) => calibrationBlock(state, true))
@@ -192,13 +194,15 @@ export function FullCalibration({ phase, chopper = false }: { phase: boolean; ch
   const phaseState = phaseStatus(useObject('vo_phase_correction'))
   const chopperState = chopperStatus(useObject('vo_chopper_tuning'))
   const zTilt = usePrinter((state) => 'z_tilt' in state.status)
-  const { shaperDone, chopperDone, phaseDone, bedResult, active, homing, shaperFrom, bedFrom, error } = useStore(progress, (state) => state)
+  const { shaperDone, chopperDone, phaseDone, nozzleDone, bedResult, active, homing, shaperFrom, bedFrom, error } = useStore(progress, (state) => state)
   const shaperReady = shaperDone || saved
-  const { chopperReady, phaseReady } = motorSteps({ chopper, phase, done: { shaperDone, chopperDone, phaseDone }, chopperStatus: chopperState, phaseStatus: phaseState })
+  const { chopperReady, phaseReady } = motorSteps({ chopper, phase, done: { shaperDone, chopperDone, phaseDone, nozzleDone }, chopperStatus: chopperState, phaseStatus: phaseState })
   const phaseStale = phase && chopper && !phaseReady && phaseStaleAfterChopper(phaseState, chopperState)
   // A saved "default" mesh counts, as a saved shaper does. One this page couldn't confirm still asks for a check.
   const meshSaved = usePrinter(savedMesh)
   const bedReady = bedResult === 'confirmed' || (bedResult === 'not-run' && meshSaved)
+  const nozzle = useHasCommand('_VO_CALIBRATE_NOZZLE')
+  const nozzleReady = useOnMpc('extruder') || nozzleDone || !nozzle
   const busy = active !== null || phaseState.active || chopperState.active
   const blockText = (reason: ReturnType<typeof calibrationBlock>) => (!busy && reason ? t(`tune.full.block_${reason}`) : null)
   const running = (step: Operation): StepState | null => (active === step ? { tone: 'running', label: homing ? t('tune.full.homing') : t(`tune.full.${step}_running`) } : null)
@@ -269,9 +273,21 @@ export function FullCalibration({ phase, chopper = false }: { phase: boolean; ch
             button(bedReady ? t('tune.full.bed_again') : t('tune.full.bed_start'), () => run('bed', () => !shaperWarningActive(printer.get())))}
           <Note text={shaperReady && phaseReady ? blockText(block) : null} />
         </Step>
+        {nozzle && (
+          <Step
+            n={++n}
+            title={t('tune.full.nozzle')}
+            icon={<Thermometer size={14} />}
+            detail={t('tune.full.nozzle_detail')}
+            state={running('nozzle') ?? (nozzleReady ? done : todo(t('tune.full.not_calibrated')))}
+          >
+            {!busy && shaperReady && phaseReady && bedReady && !block && button(nozzleReady ? t('tune.full.again') : t('tune.full.nozzle_start'), () => run('nozzle', () => true))}
+            <Note text={!shaperReady ? t('tune.full.shaper_first') : bedReady ? blockText(block) : t('tune.full.bed_first')} />
+          </Step>
+        )}
         <Step n={++n} title={t('tune.full.offset')} icon={<ArrowDownToLine size={14} />} detail={t('tune.full.offset_detail')} state={{ tone: 'todo', label: '' }}>
-          {!bedReady && <Note text={t('tune.full.bed_first')} />}
-          {bedReady && <a className="btn btn-primary justify-self-start" href={href('home')}>{t('tune.full.offset_open')}</a>}
+          {!(bedReady && nozzleReady) && <Note text={bedReady ? t('tune.full.nozzle_first') : t('tune.full.bed_first')} />}
+          {bedReady && nozzleReady && <a className="btn btn-primary justify-self-start" href={href('home')}>{t('tune.full.offset_open')}</a>}
         </Step>
         {error && <Notice tone="warn" icon={false} role="alert">{error}</Notice>}
     </div>

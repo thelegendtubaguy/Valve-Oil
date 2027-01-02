@@ -444,9 +444,13 @@ SAVE_VARIABLE VARIABLE=vo_box_fan_frequency VALUE=250
 
 ## Nozzle temperature control
 
-The nozzle runs on PID, as QIDI ships it. Model predictive control (MPC) is an alternative that works out the power the nozzle needs from the part fan's speed and the filament being printed, instead of waiting for the temperature to move. It holds the temperature about as closely as PID with a much steadier heater, and a stray sensor reading doesn't swing the heater between off and full power. The nozzle stays on PID until you calibrate MPC and save.
+The nozzle runs on PID, as QIDI ships it. Model predictive control (MPC) is an alternative that works out the power the nozzle needs from the part fan's speed and the filament being printed, instead of waiting for the temperature to move. It holds the temperature about as closely as PID with a much steadier heater, and a stray sensor reading doesn't swing the heater between off and full power. The nozzle stays on PID until you calibrate MPC.
 
-To switch to MPC, run `MPC_CALIBRATE HEATER=extruder TARGET=200` with the printer idle and nothing touching the nozzle, or choose **MPC_CALIBRATE** in the nozzle's menu in Valve Oil UI. Use a target close to what you print at. It cools a hot nozzle to 80 °C, heats it, and measures it at several part fan speeds, which takes 2 to 5 minutes. Then run `SAVE_CONFIG`. **MPC** then shows beside the nozzle's name in Valve Oil UI's temperatures and under **Control → Temperatures** on the VO screen. Calibrate again after changing the hotend, its heater, its silicone sock, or the part fan.
+To switch to MPC, run **Nozzle temperature** in **Tune → Full calibration** in Valve Oil UI or **Settings → Calibration** on the VO screen. It calibrates at 220 °C and saves the result, without restarting Klipper.
+
+For another temperature, such as for filaments you print much hotter, choose **MPC_CALIBRATE** in the nozzle's menu under **Control → Temperatures** in Valve Oil UI, or run `MPC_CALIBRATE HEATER=extruder TARGET=280` with the printer idle and nothing touching the nozzle. It cools a hot nozzle to 80 °C, heats it, and measures it at several part fan speeds, which takes 2 to 5 minutes. The nozzle then runs on MPC, and `SAVE_CONFIG` keeps it that way after a restart.
+
+**MPC** shows beside the nozzle's name in Valve Oil UI's temperatures and under **Control → Temperatures** on the VO screen. Calibrate again after changing the hotend, its heater, its silicone sock, or the part fan.
 
 To go back to PID, run `PID_CALIBRATE HEATER=extruder TARGET=200` and then `SAVE_CONFIG`.
 
@@ -458,7 +462,7 @@ heater_power: 60
 
 ## Saving without a restart
 
-`SAVE_CONFIG RESTART=0` saves calibration results to `printer.cfg`, as `SAVE_CONFIG` does, without restarting Klipper. Input shaper and bed mesh results are already in use. Values Klipper reads only when it starts, such as PID values from `PID_CALIBRATE`, take effect at the next restart, and the console says so. With nothing to save, it says `Nothing to save.`
+`SAVE_CONFIG RESTART=0` saves calibration results to `printer.cfg`, as `SAVE_CONFIG` does, without restarting Klipper. Input shaper, bed mesh, and MPC results are already in use. Values Klipper reads only when it starts, such as PID values from `PID_CALIBRATE`, take effect at the next restart, and the console says so. With nothing to save, it says `Nothing to save.`
 
 ## Reloading macros
 

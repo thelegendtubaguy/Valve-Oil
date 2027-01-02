@@ -218,8 +218,12 @@ class Heater:
             target_temp = self.target_temp
             smoothed_temp = self.smoothed_temp
             last_pwm_value = self.last_pwm_value
-        return {'temperature': round(smoothed_temp, 2), 'target': target_temp,
-                'power': last_pwm_value}
+        status = {'temperature': round(smoothed_temp, 2),
+                  'target': target_temp, 'power': last_pwm_value}
+        if self.is_hotend:
+            # Valve Oil: whether the nozzle runs on MPC now
+            status['mpc'] = isinstance(self.control, control_mpc.ControlMPC)
+        return status
     cmd_SET_HEATER_TEMPERATURE_help = "Sets a heater temperature"
     def cmd_SET_HEATER_TEMPERATURE(self, gcmd):
         temp = gcmd.get_float('TARGET', 0.)

@@ -53,6 +53,7 @@ export function install(fake) {
       manual_probe: { is_active: false, z_position: null, z_position_lower: null, z_position_upper: null },
       stepper_enable: { steppers: { stepper_x: false, stepper_y: false, stepper_z: false, stepper_z1: false, extruder: false } },
     })
+    s.extruder.mpc = fake.args['nozzle-control'] === 'mpc'
     Object.assign(s.toolhead, { max_velocity: 565, max_accel: 20000, minimum_cruise_ratio: 0.5, square_corner_velocity: 8, axis_minimum: [-2, -5, -5, 0], axis_maximum: [392, 410, 342, 0], extruder: 'extruder' })
     Object.assign(s.extruder, { pressure_advance: 0.032, smooth_time: 0.03, can_extrude: s.extruder.temperature >= 135 })
     Object.assign(s.gcode_move, { absolute_coordinates: true, absolute_extrude: false })
@@ -63,10 +64,9 @@ export function install(fake) {
     if (scenario === 'printing') s.stepper_enable.steppers = Object.fromEntries(Object.keys(s.stepper_enable.steppers).map((k) => [k, true]))
   })
 
-  const mpc = { control: 'mpc', heater_power: 50, heater_power_drop: 0.002, block_heat_capacity: 9.5, metal_heat_capacity: 6.1, metal_transfer: 0.21, sensor_responsiveness: 0.9, ambient_transfer: 0.09 }
   fake.settings({
     printer: { kinematics: 'corexy', max_velocity: 565, max_accel: 20000, minimum_cruise_ratio: 0.5, square_corner_velocity: 8, max_z_velocity: 10, max_z_accel: 500 },
-    extruder: { min_temp: 0, max_temp: 375, target_min_temp: 0, target_max_temp: 999, min_extrude_temp: 135, control: 'pid', nozzle_diameter: 0.4, filament_diameter: 1.75, max_extrude_only_velocity: 5000, max_extrude_only_distance: 1000, pressure_advance: 0.032, pressure_advance_smooth_time: 0.03, ...(fake.args['nozzle-control'] === 'mpc' && mpc) },
+    extruder: { min_temp: 0, max_temp: 375, target_min_temp: 0, target_max_temp: 999, min_extrude_temp: 135, control: 'pid', nozzle_diameter: 0.4, filament_diameter: 1.75, max_extrude_only_velocity: 5000, max_extrude_only_distance: 1000, pressure_advance: 0.032, pressure_advance_smooth_time: 0.03 },
     heater_bed: { min_temp: -100, max_temp: 125, target_min_temp: 0, target_max_temp: 999, control: 'pid' },
     'heater_generic chamber': { min_temp: -100, max_temp: 68, target_min_temp: 0, target_max_temp: 999, control: 'pid' },
     'heater_generic heater_box1': { min_temp: -100, max_temp: 100, target_min_temp: 0, target_max_temp: 65, control: 'pid' },
@@ -97,6 +97,8 @@ export function install(fake) {
     NEOPIXEL_ENABLE: 'Turns the automatic light modes on or off',
     VO_LIGHT_EFFECT: "Sets the RGB light's effect",
     PID_CALIBRATE: 'Run PID calibration test',
+    MPC_CALIBRATE: 'Measure the hotend for MPC temperature control',
+    _VO_CALIBRATE_NOZZLE: 'Measures the nozzle for MPC at the waste chute, saves the result, and wipes the nozzle; needs the printer homed.',
     SET_FILAMENT_SENSOR: 'Sets the filament sensor on/off',
     M106: 'Sets a fan speed. P0 part cooling, P2 auxiliary, P3 exhaust, P4 polar cooler.',
     M107: 'G-Code macro',
@@ -203,6 +205,13 @@ export function install(fake) {
         }, 8000)
         return true
       }
+      case 'MPC_CALIBRATE':
+      case '_VO_CALIBRATE_NOZZLE':
+        set('extruder', { target: Number(p.TARGET ?? 200) })
+        await new Promise((done) => setTimeout(done, 8000))
+        set('extruder', { target: 0, mpc: true })
+        pushConsole('// MPC parameters: control=mpc heater_power=50.0 heater_power_drop=0.00245\n// The nozzle runs on them now. SAVE_CONFIG keeps them after a restart.')
+        return true
       case 'EXCLUDE_OBJECT': {
         const eo = s.exclude_object
         if (!p.NAME) {

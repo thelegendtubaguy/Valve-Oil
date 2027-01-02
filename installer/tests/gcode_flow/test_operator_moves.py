@@ -14,7 +14,7 @@ PRINTERS = (*FIRMWARE, "q2")
 # Refused while a print runs or is paused: QIDI's touchscreen, Fluidd, and the console send each of these.
 MOVES = ("G28", "G28 X Y", "g28 z", "G29", "BED_MESH_CALIBRATE", "Z_TILT_ADJUST", "MOVE_SCREW1", "move_screw4",
          "M4029", "M4030", "M4031", "M4032", "N12 G28", "M901", "OPTIMIZED_PRINT_START_HOME", "PREPARE_FILAMENT_DRY",
-         "RESTORE_FACTORY_SETTINGS", "VO_PROBE_ACCURACY_CENTER", "VO_WIPE_AND_SCRAPE_NOZZLE", "TRY_INTO_EXTRUDER",
+         "RESTORE_FACTORY_SETTINGS", "VO_PROBE_ACCURACY_CENTER", "_VO_CALIBRATE_NOZZLE", "VO_WIPE_AND_SCRAPE_NOZZLE", "TRY_INTO_EXTRUDER",
          "FILAMENT_IN_OUT_HOTEND T=1", "TOOL_CHANGE_START F=0 T=1",
          "PRINT_START BED=60 HOTEND=220", "M18", "M84", "PRINT_END", "TIMELAPSE_RENDER")
 # Refused while a print runs, and not while it is paused, where RESUME goes back to the print and puts its frame back.

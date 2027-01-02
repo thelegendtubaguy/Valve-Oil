@@ -228,7 +228,6 @@ class CalibrateTest(unittest.TestCase):
                 hotend = Hotend(stray=stray)
                 hotend.warm(140.)
                 hotend.fan = .4
-                control = hotend.heater.control
                 hotend.calibrate()
                 saved = hotend.saved
                 self.assertEqual((saved["control"], saved["heater_power"]), ("mpc", "50.0"))
@@ -236,11 +235,20 @@ class CalibrateTest(unittest.TestCase):
                 self.assertAlmostEqual(float(saved["sensor_responsiveness"]), hotend.RESPONSE, delta=.15)
                 for value, expected in zip(saved["fan_ambient_transfer"].split(","), (.09, .1035, .117), strict=True):
                     self.assertAlmostEqual(float(value), expected, delta=.005)
-                self.assertIs(hotend.heater.control, control)
                 self.assertEqual((hotend.heater.target_temp, hotend.fan), (0., .4))
                 running = Hotend(saved)
                 self.assertLess(max(error for error, _ in running.run(120., 220.)), 1.)
                 self.assertLess(swing(running.run(120.)), .5)
+
+    def test_the_nozzle_runs_on_the_result_without_a_restart(self) -> None:
+        hotend = Hotend()
+        self.assertIs(hotend.heater.get_status(0.)["mpc"], False)
+        hotend.calibrate()
+        self.assertIs(hotend.heater.get_status(0.)["mpc"], True)
+        # It is still hot from the calibration, and stays off until something heats it.
+        self.assertEqual({power for _, power in hotend.run(60.)[1:]}, {0.})
+        self.assertLess(max(error for error, _ in hotend.run(120., 220.)), 1.)
+        self.assertLess(swing(hotend.run(120.)), .5)
 
     def test_the_heaters_power_comes_from_its_section(self) -> None:
         hotend = Hotend({"heater_power": "60"})

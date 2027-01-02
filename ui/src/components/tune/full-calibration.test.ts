@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PrinterState } from '../../state/printer'
-import { bedScript, calibrationBlock, CHOPPER_SCRIPT, meshLayout, meshPoints, motorSteps, PHASE_SCRIPT, phaseNeeded, phaseStaleAfterChopper, savedMesh, savedShaper, SHAPER_SCRIPT, shaperSweep, shaperTiles, shaperWarning, stepDone } from './full-calibration'
+import { bedScript, calibrationBlock, CHOPPER_SCRIPT, meshLayout, meshPoints, motorSteps, NOZZLE_SCRIPT, PHASE_SCRIPT, phaseNeeded, phaseStaleAfterChopper, savedMesh, savedShaper, SHAPER_SCRIPT, shaperSweep, shaperTiles, shaperWarning, stepDone } from './full-calibration'
 import { parseResult } from './shaketune'
 import { phaseStatus } from './phase-correction'
 import { chopperStatus } from './chopper-tuning'
@@ -12,6 +12,7 @@ describe('full printer calibration', () => {
     expect(SHAPER_SCRIPT).toBe('AXES_SHAPER_CALIBRATION AXIS=ALL')
     expect(CHOPPER_SCRIPT).toBe('VO_CHOPPER_TUNING_CALIBRATE')
     expect(PHASE_SCRIPT).toBe('VO_PHASE_CORRECTION_CALIBRATE')
+    expect(NOZZLE_SCRIPT).toBe('_VO_CALIBRATE_NOZZLE')
     expect(bedScript(['BED_MESH_CALIBRATE', '_BED_MESH_CALIBRATE'], true)).toBe('Z_TILT_ADJUST\nG28 Z\n_BED_MESH_CALIBRATE PROFILE=default\nSAVE_CONFIG RESTART=0')
     expect(bedScript(['BED_MESH_CALIBRATE'], false)).toBe('BED_MESH_CALIBRATE PROFILE=default\nSAVE_CONFIG RESTART=0')
   })
@@ -37,7 +38,7 @@ describe('full printer calibration', () => {
   it('counts chopper tuning done once every motor is tuned or kept, and counts it done where the printer has none', () => {
     const chopper = (x: string, y: string) => chopperStatus({ supported: true, available: true, motors: { stepper_x: { state: x }, stepper_y: { state: y } } })
     const phaseOk = phaseStatus({ available: true, motors: { stepper_x: { corrected: true, why: null }, stepper_y: { corrected: true, why: null } } })
-    const none = { shaperDone: false, chopperDone: false, phaseDone: false }
+    const none = { shaperDone: false, chopperDone: false, phaseDone: false, nozzleDone: false }
     const steps = (chopperOn: boolean, x: string, y: string) => motorSteps({ chopper: chopperOn, phase: true, done: none, chopperStatus: chopper(x, y), phaseStatus: phaseOk })
     // Existing calibrated printer: tuned or kept for the current setup, phase correction calibrated.
     expect(steps(true, 'tuned', 'kept')).toEqual({ chopperReady: true, phaseReady: true })
@@ -48,8 +49,8 @@ describe('full printer calibration', () => {
     expect(steps(false, 'stock', 'stock').chopperReady).toBe(true)
   })
   it('asks for phase correction again after chopper tuning saves new registers', () => {
-    const done = stepDone(stepDone({ shaperDone: true, chopperDone: false, phaseDone: false }, 'phase'), 'chopper')
-    expect(done).toEqual({ shaperDone: true, chopperDone: true, phaseDone: false })
+    const done = stepDone(stepDone({ shaperDone: true, chopperDone: false, phaseDone: false, nozzleDone: false }, 'phase'), 'chopper')
+    expect(done).toEqual({ shaperDone: true, chopperDone: true, phaseDone: false, nozzleDone: false })
     // The saved registers differ from those phase correction was measured on, which it reports as a setup change.
     const afterSave = phaseStatus({ available: true, motors: { stepper_x: { corrected: false, why: 'setup changed' }, stepper_y: { corrected: true, why: null } } })
     const tuned = chopperStatus({ available: true, motors: { stepper_x: { state: 'tuned' }, stepper_y: { state: 'kept' } } })

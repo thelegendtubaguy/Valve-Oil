@@ -38,10 +38,10 @@ export function phaseNeeded(status: PhaseStatus) {
 }
 
 /** The guide's steps that run a command; the print Z offset is done on Home. */
-export type CalibrationStep = 'shaper' | 'chopper' | 'phase' | 'bed'
+export type CalibrationStep = 'shaper' | 'chopper' | 'phase' | 'bed' | 'nozzle'
 
 /** What this page has seen finish since it opened. */
-export type StepsDone = { shaperDone: boolean; chopperDone: boolean; phaseDone: boolean }
+export type StepsDone = { shaperDone: boolean; chopperDone: boolean; phaseDone: boolean; nozzleDone: boolean }
 
 /**
  * A step this page ran to the end. Chopper tuning can save new registers, which phase correction was measured on, so
@@ -51,6 +51,7 @@ export function stepDone<T extends StepsDone>(s: T, step: CalibrationStep): T {
   if (step === 'shaper') return { ...s, shaperDone: true }
   if (step === 'chopper') return { ...s, chopperDone: true, phaseDone: false }
   if (step === 'phase') return { ...s, phaseDone: true }
+  if (step === 'nozzle') return { ...s, nozzleDone: true }
   return s
 }
 
@@ -169,6 +170,8 @@ export function meshLayout(settings: Record<string, unknown> | undefined): { min
 export const SHAPER_SCRIPT = 'AXES_SHAPER_CALIBRATION AXIS=ALL'
 export const CHOPPER_SCRIPT = 'VO_CHOPPER_TUNING_CALIBRATE'
 export const PHASE_SCRIPT = 'VO_PHASE_CORRECTION_CALIBRATE'
+/** The nozzle's calibration for model predictive control at the waste chute, saved without restarting Klipper. */
+export const NOZZLE_SCRIPT = '_VO_CALIBRATE_NOZZLE'
 /**
  * After the page's home: Z tilt where the printer has it and Z homed again, as print start does, then a full bed mesh
  * saved as "default". Klipper's own mesh command where Valve Oil's adaptive BED_MESH_CALIBRATE wraps it.
