@@ -2,12 +2,13 @@
 auto-update.sh starts one only when it is due, by what the last check left (update_due.py)."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
 import unittest
 
-from installer.runtime import auto_update, update_due, update_window
+from installer.runtime import auto_update, closed_loop_firmware, update_due, update_window
 from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.manifest import load_manifest
 from installer.runtime.naming import BUNDLE_ROOT_NAME
@@ -99,6 +100,23 @@ class UpdateDueTests(unittest.TestCase):
         self.assertFalse(self.checks(300))
         self.boot.write_text("0b1e-2\n")
         self.assertTrue(self.checks(300), "the printer started again")
+
+    def test_a_motor_driver_that_waits_for_its_firmware_is_due_every_hour(self):
+        # Automatic updates are off, and a window would be closed: X and Y don't home until the driver has it.
+        self.write(update_window.SETTINGS_FILE, '{"window": {"start": 2, "end": 5}}')
+        self.recorded()
+        self.assertFalse(self.checks())
+        self.write(closed_loop_firmware.UNFINISHED_FILE, '{"admitted": {"y": {}}, "verified": []}\n')
+        self.assertTrue(self.checks())
+        for state in ("printing", "paused"):
+            self.printer = state
+            self.assertFalse(self.checks())
+        self.printer = "standby"
+        # It was sent it in this boot, or in the one before.
+        for boot, due in (("0b1e-1", False), ("0b1e-0", True)):
+            self.write(closed_loop_firmware.UNFINISHED_FILE, json.dumps(
+                {"admitted": {"y": {}}, "verified": [], "boot": boot}) + "\n")
+            self.assertEqual(self.checks(), due)
 
     def test_a_file_it_cant_read_or_a_clock_set_back_is_due(self):
         self.recorded()

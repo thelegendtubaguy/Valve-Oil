@@ -511,22 +511,6 @@ unreached:
     function: restore_entry
     call: "atomic_delete(...)"
     reason: "puts back the camera entry Valve Oil UI switched, which no start state has"
-  - file: installer/runtime/closed_loop_firmware.py
-    function: klipper_api_path
-    call: "run(...)"
-    reason: "the closed-loop driver update, which no firmware update the check runs takes: the Max 4's 01.01.07.01 and 01.01.07.02 carry the same drivers"
-  - file: installer/runtime/closed_loop_firmware.py
-    function: _write_both
-    call: "atomic_delete(...)"
-    reason: "the motor drivers' firmware, written by Klipper, which the check has no closed-loop drivers for. MotorDriverFirmwareTests in installer/tests/firmware/test_firmware_update_flow.py cuts a transfer short and runs the next install and uninstall"
-  - file: installer/runtime/closed_loop_firmware.py
-    function: _write_both
-    call: "atomic_write_bytes(...)"
-    reason: "the motor drivers' firmware, written by Klipper, which the check has no closed-loop drivers for. MotorDriverFirmwareTests in installer/tests/firmware/test_firmware_update_flow.py cuts a transfer short and runs the next install and uninstall"
-  - file: installer/runtime/closed_loop_firmware.py
-    function: _write_both
-    call: "atomic_write_text(...)"
-    reason: "the motor drivers' firmware, written by Klipper, which the check has no closed-loop drivers for. MotorDriverFirmwareTests in installer/tests/firmware/test_firmware_update_flow.py cuts a transfer short and runs the next install and uninstall"
   - file: installer/runtime/config_carry.py
     function: _write
     call: "path.parent.mkdir(...)"
@@ -1122,10 +1106,6 @@ unreached:
   - file: installer/runtime/thr_firmware.py
     function: _note_outcome
     call: "atomic_delete(...)"
-    reason: "board firmware flashing, which no lifecycle operation in the run list does on the fake printer's boards"
-  - file: installer/runtime/thr_firmware.py
-    function: _unit_active
-    call: "run(...)"
     reason: "board firmware flashing, which no lifecycle operation in the run list does on the fake printer's boards"
   - file: installer/runtime/thr_firmware.py
     function: finish_pending

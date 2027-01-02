@@ -41,6 +41,7 @@ from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.manifest import load_manifest
 from installer.runtime.models import RuntimePaths
 from installer.runtime.system_optimizations import SYSTEM_ROOT_ENV
+from installer.tests.safety import motor_drivers
 from installer.tests.helpers import (
     QIDI_ANIMATIONS,
     REPO_ROOT,
@@ -135,6 +136,8 @@ def fixture(printer: str, firmware: str | None = None) -> Fixture:
     patches.append(_moonruster())
     if printer != "q2":
         patches.append(_box_on_usb())
+    if printer == "max4":
+        patches += [*motor_drivers.patches(), _uninstall_without_waiting()]
     bundle, archive = release()
     return Fixture(printer=printer, firmware=firmware, manifest=manifest, patches=patches,
                    templates={"_qidi_klipper": scratch, "_bundle": bundle, "_archive": archive})
@@ -149,6 +152,18 @@ def _box_on_usb():
     from installer.tests.helpers import STOCK_BOX
 
     return mock.patch.object(box_config.monitor(), "connected", lambda by_id=None: [STOCK_BOX])
+
+
+def _uninstall_without_waiting():
+    """The uninstall's board restore on a clock its waits move on at once."""
+    from unittest import mock
+
+    from installer.runtime import uninstall
+    from installer.tests.safety.scenarios import _Clock
+
+    clock = _Clock()
+    return mock.patch.object(uninstall, "restore_board_firmware", functools.partial(
+        uninstall.restore_board_firmware, sleep=clock.sleep, clock=clock))
 
 
 def _moonruster():
@@ -192,18 +207,26 @@ def update_folder_manifest(printer_spec, firmware: str) -> bytes:
                                "version": version}}).encode("utf-8")
 
 
+def _update_folder_files(printer_spec, firmware: str) -> dict[str, bytes]:
+    """What the stock printer's update folder holds here of QIDI's: the firmware_manifest.json, and on the Max 4 the image
+    for its motor drivers, which Valve Oil's firmware for them is made from."""
+    files = {"firmware_manifest.json": update_folder_manifest(printer_spec, firmware)}
+    if printer_spec.id == "max4":
+        files[f"QD_MAX4_CLOSED_LOOP_MOTOR_{motor_drivers.VERSION}.bin"] = motor_drivers.QIDIS
+    return files
+
+
 def _pin_update_folder(manifest, printer: str, firmware: str):
-    """The manifest with the printer's restore set for the firmware pinned to the stock printer's update folder, which
-    holds only QIDI's firmware_manifest.json here, so Valve Oil keeps its copy and puts the folder back from it."""
+    """The manifest with the printer's restore set for the firmware pinned to the stock printer's update folder
+    (`_update_folder_files`), so Valve Oil keeps its copy and puts the folder back from it."""
     import dataclasses
 
     from installer.runtime.models import ImagePin, RestoreSet
 
     spec = manifest.printer_for_firmware(firmware)
-    data = update_folder_manifest(spec, firmware)
     pinned = RestoreSet(name=spec.soc_version(firmware), firmware=firmware, mirror="", release="", archive="",
-                        files=(("firmware_manifest.json", ImagePin(size=len(data),
-                                                                   sha256=hashlib.sha256(data).hexdigest())),))
+                        files=tuple((name, ImagePin(size=len(data), sha256=hashlib.sha256(data).hexdigest()))
+                                    for name, data in _update_folder_files(spec, firmware).items()))
     printers = tuple(dataclasses.replace(item, restore_sets=(pinned,)) if item.id == spec.id else item
                      for item in manifest.printers)
     return dataclasses.replace(manifest, printers=printers)
@@ -482,6 +505,11 @@ def _build_stock_tree(root: Path, fix: Fixture) -> None:
         (root / folder).mkdir(parents=True, exist_ok=True)
     _qidi_animations(root, fix)
     _qidi_moonraker(root)
+    if fix.printer == "max4":
+        motor_drivers.build(root)
+        for name, data in _update_folder_files(spec, fix.firmware).items():
+            if not (root / HOME / "update" / name).exists():
+                (root / HOME / "update" / name).write_bytes(data)
 
 
 def _qidi_moonraker(root: Path) -> None:
@@ -573,8 +601,8 @@ def build_tltg_era(root: Path, fix: Fixture) -> None:
     """A release before 26.11.22.3, which named Valve Oil's files tltg: this release installed, then printer_data,
     printer.cfg's include, and the installed state put back under the earlier names, as
     installer/tests/lifecycle/test_earlier_names.py ages a printer, with automatic updates on as releases up to
-    26.11.12.2 turned them on: their update check's units, without a marker, and their enrollment file. QIDI's
-    touchscreen app is patched, with still images over its animations, and the records of both are in the ledger
+    26.11.12.2 turned them on: their update check's units, without a marker, and their enrollment file. The Max 4's motor
+    drivers have QIDI's firmware, which those releases didn't change. QIDI's touchscreen app is patched, with still images over its animations, and the records of both are in the ledger
     (`change_touchscreen_app`).
 
     The rest keeps this release's names. The Klipper modules match the config sections the macros folder holds, which
@@ -589,6 +617,8 @@ def build_tltg_era(root: Path, fix: Fixture) -> None:
     printer = _printer(root, fix)
     data = printer.printer_data
     change_touchscreen_app(printer.paths, fix.manifest, printer.env)
+    if fix.printer == "max4":
+        motor_drivers.build(root)
     as_earlier_releases_wrote_state(data / fix.manifest.state_file)
     for earlier, current, _ in earlier_names.PRINTER_DATA_MOVES:
         if (data / current).exists() and current != earlier_names.MACROS:

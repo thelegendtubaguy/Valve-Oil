@@ -1,5 +1,6 @@
 """The Max 4's closed-loop X/Y motor drivers during a QIDI firmware update (design D13), and Valve Oil's own firmware for
-them during an install, update, or uninstall (deliver_driver_firmware, restore_driver_firmware).
+them during an install, update, or uninstall (deliver_driver_firmware, restore_driver_firmware) and, for a driver one of
+those left without it, from the hourly update check (finish_driver_firmware).
 
 The drivers are updated with the running Klipper's command and QIDI's image, as QIDI's updater does, before QIDI's
 package is installed: `UPGRADE_MOTOR STEPPER=<x|y> FILE=<image>` (Valve Oil's `motor_update`, or QIDI's `upgrade_motor`
@@ -37,10 +38,11 @@ import urllib.parse
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import printer_disruption, valve_oil_status
+from . import printer_disruption, progress, valve_oil_status
 from .board_guard import critical_window
 from .errors import InstallerError, PrinterStateError
 from .fs_atomic import atomic_delete, atomic_write_bytes, atomic_write_text
+from .host_reboot import HostRebootError, current_boot_id
 from .safety import COMMAND_OBJECTS, command_running, print_in_progress, query_objects
 from .update_folder import copy_dir, update_dir
 
@@ -603,23 +605,23 @@ def _text(value) -> str | None:
 # ---- Valve Oil's own firmware -----------------------------------------------------------------------------------------
 
 
-def deliver_driver_firmware(*, paths, reporter, printer, dry_run=False, run=None, urlopen, sleep, clock) -> None:
+def deliver_driver_firmware(*, paths, reporter, printer, dry_run=False, run=None, urlopen, sleep, clock) -> str | None:
     """The last of an install's or update's boards: Valve Oil's firmware on both motor drivers of a printer whose QIDI
-    firmware carries the image it is made from. It never raises: what stood in the way is said, and the next install or
-    update tries again."""
+    firmware carries the image it is made from. It never raises: what stood in the way is said and returned, and the next
+    install or update tries again."""
     failed = None
     try:
         build = _build_for(printer)
         if build is None:
-            return
+            return None
         if dry_run:
             reporter.line("Board firmware dry-run: the X and Y motor drivers would get Valve Oil's firmware if they "
                           "don't have it. No board or service was touched.")
-            return
+            return None
         try:
             if not _write_both(True, build, paths=paths, reporter=reporter, run=run, urlopen=urlopen, sleep=sleep,
                                clock=clock):
-                return
+                return None
         except DriverUpdateFailed as exc:
             failed = _failure(exc, "installer")
             reporter.line(failed)
@@ -629,8 +631,38 @@ def deliver_driver_firmware(*, paths, reporter, printer, dry_run=False, run=None
             firmware=None if failed else build["stock_version"], pinned=build["stock_version"], detail=failed,
             checked_at=valve_oil_status.now()),))
     except Exception as exc:  # noqa: BLE001 - the install is done, and no driver is left on part of an image
-        reporter.line(f"Valve Oil's firmware isn't on both the X and Y motor drivers. {_reason(exc)} The next install or "
-                      "update tries again.")
+        failed = (f"Valve Oil's firmware isn't on both the X and Y motor drivers. {_reason(exc)} The next install or "
+                  "update tries again.")
+        reporter.line(failed)
+    return failed
+
+
+def finish_driver_firmware(*, paths, reporter, run=None, urlopen, sleep, clock) -> None:
+    """The hourly update check's: a driver that a power cut or a failed write left waiting for its image gets it once the
+    printer is idle, since X and Y don't home until then. Automatic updates may be off and the update window closed, as
+    for a THR flash, which the printer finishes as it starts (vo-thr-firmware.service). Not again in a boot that sent a
+    driver an image already, so one that takes none doesn't hold up prints every hour."""
+    from .board_images import installed_printer
+    from .firmware_update import printer_blockers
+
+    record = paths.printer_data_root / UNFINISHED_FILE
+    if not _unfinished(paths):
+        forget_unfinished(paths)
+        return
+    tried = json.loads(record.read_text(encoding="utf-8")).get("boot")
+    if (tried is not None and tried == _boot(paths)) or paths.recovery_sentinel_path.exists():
+        return
+    blockers = printer_blockers(paths, urlopen=urlopen)
+    if blockers:
+        reporter.line(f"A motor driver waits for its firmware, which can't be written now because {blockers[0].message}.")
+        return
+    _, printer, _ = installed_printer(paths)
+    status = valve_oil_status.begin_run(paths, kind="automatic", step="boards", step_label="Updating the board firmware")
+    problem = deliver_driver_firmware(paths=paths, reporter=reporter, printer=printer, run=run, urlopen=urlopen,
+                                      sleep=sleep, clock=clock)
+    valve_oil_status.finish_run(
+        paths, status.id, state=valve_oil_status.SUCCEEDED if problem is None else valve_oil_status.FAILED,
+        message=problem or "The X and Y motor drivers have their firmware.")
 
 
 def restore_driver_firmware(*, paths, reporter, printer, run, urlopen, sleep, clock) -> None:
@@ -644,6 +676,7 @@ def restore_driver_firmware(*, paths, reporter, printer, run, urlopen, sleep, cl
     if not any(reported) and not _unfinished(paths):
         if None in reported:
             reporter.line("The X and Y motor drivers didn't report their firmware to Klipper, so it was not checked.")
+        forget_unfinished(paths)
         return
     try:
         _write_both(False, build, paths=paths, reporter=reporter, run=run, urlopen=urlopen, sleep=sleep, clock=clock)
@@ -668,9 +701,21 @@ def _build_for(printer) -> dict | None:
     return build if pin is not None and pin.sha256 == build["stock_sha256"] else None
 
 
-def _write_both(ours: bool, build: dict, *, paths, reporter, run, urlopen, sleep, clock) -> bool:
+def _write_both(ours: bool, build: dict, **options) -> bool:
     """Both drivers to Valve Oil's image or QIDI's. Returns whether one needed it. Raises DriverUpdateFailed as
     update_drivers does, and anything else when no driver was left on part of an image by this run."""
+    wrote = _write_needed(ours, build, **options)
+    forget_unfinished(options["paths"])
+    return wrote
+
+
+def forget_unfinished(paths) -> None:
+    """Both drivers run one whole image: nothing is left of this run, or of one a power cut ended after its last write."""
+    for name in (UNFINISHED_FILE, IMAGE_FILE):
+        atomic_delete(paths.printer_data_root / name)
+
+
+def _write_needed(ours: bool, build: dict, *, paths, reporter, run, urlopen, sleep, clock) -> bool:
     from scripts.build_max4_driver_firmware import patch_driver
 
     from .thr_firmware import wait_for_thr_printer_ready
@@ -679,7 +724,6 @@ def _write_both(ours: bool, build: dict, *, paths, reporter, run, urlopen, sleep
     record, image = paths.printer_data_root / UNFINISHED_FILE, paths.printer_data_root / IMAGE_FILE
     if all(driver.get("stepper_version") == version and driver.get("valve_oil_firmware") is ours
            for driver in _reported(paths, urlopen)):
-        atomic_delete(record)
         return False
     stopped = wait_for_thr_printer_ready(paths, urlopen=urlopen, sleep=sleep, clock=clock, reporter=reporter,
                                          subject="Motor driver firmware", stopped_ok=True)
@@ -688,13 +732,12 @@ def _write_both(ours: bool, build: dict, *, paths, reporter, run, urlopen, sleep
     if any("valve_oil_firmware" not in driver for driver in _reported(paths, urlopen)):
         raise InstallerError("Valve Oil's Klipper isn't running yet.")
     api = KlipperAPI(klipper_api_path(paths, run=run or subprocess.run))
-    state = {"unfinished": _unfinished(paths), "motors_off": True}
+    state, boot = {"unfinished": _unfinished(paths), "motors_off": True}, _boot(paths)
     try:
         if not api.wait_ready(sleep=sleep, clock=clock, seconds=PREPARE_SECONDS):
             raise InstallerError("Klipper didn't answer.")
         drivers, _ = _settled(api, AXES, sleep=sleep, clock=clock)
         if all(driver.runs(version, ours) for driver in drivers.values()):
-            atomic_delete(record)
             return False
         stock = _stock_image(paths, build)
         if stock is None:
@@ -706,17 +749,17 @@ def _write_both(ours: bool, build: dict, *, paths, reporter, run, urlopen, sleep
             blocker = idle_blocker(api)
             if blocker is not None:
                 raise InstallerError(f"Nothing was written, because {valve_oil_status.BLOCKERS[blocker]}.")
+            progress.step(progress.BOARDS, reporter)
             reporter.line("Writing the X and Y motor drivers' firmware, about a minute each. Keep the printer powered on.")
             atomic_write_bytes(image, data, mode=0o644)
             _motors_off(api, sleep=sleep, clock=clock)
             result = update_drivers(
                 api=api, image=image, size=len(data), sha256=hashlib.sha256(data).hexdigest(), target=version,
                 previous=(version,), state=state, attempt="", ours=ours, reporter=reporter, sleep=sleep, clock=clock,
-                save=lambda: atomic_write_text(record, json.dumps({key: state[key] for key in ("admitted", "verified")})
-                                               + "\n", mode=0o600))
+                save=lambda: atomic_write_text(record, json.dumps(
+                    {"admitted": state["admitted"], "verified": state["verified"], "boot": boot}) + "\n", mode=0o600))
             if not all(driver["version"] == version and driver["ours"] is ours for driver in result.drivers):
                 raise InstallerError(result.detail)
-            atomic_delete(record)
             reporter.line("The X and Y motor drivers are done. Home the printer before you move it.")
             return True
     finally:
@@ -750,6 +793,13 @@ def _unfinished(paths) -> dict:
         return {}
 
 
+def _boot(paths) -> str | None:
+    try:
+        return current_boot_id(paths)
+    except HostRebootError:
+        return None
+
+
 def _stock_image(paths, build: dict) -> bytes | None:
     """QIDI's image, by its hash, from QIDI's update folder or the copy Valve Oil keeps of it."""
     for folder in (update_dir(paths), copy_dir(paths)):
@@ -765,9 +815,12 @@ def _stock_image(paths, build: dict) -> bytes | None:
 
 
 def _failure(exc: DriverUpdateFailed, program: str) -> str:
+    text = f"{exc.message[:1].upper()}{exc.message[1:]}. X and Y may not home until it has its firmware."
+    if program == "installer":
+        return (f"{text} Turn the printer off and on again and leave it idle, and Valve Oil tries again after about 5 minutes. "
+                "If that fails too, run the installer again.")
     power = "" if exc.reset else " Turn the printer off and on again first."
-    return (f"{exc.message[:1].upper()}{exc.message[1:]}. X and Y may not home until it has its firmware.{power} Run the "
-            f"{program} again while the printer is idle.")
+    return f"{text}{power} Run the {program} again while the printer is idle."
 
 
 def _reason(exc: Exception) -> str:

@@ -46,7 +46,7 @@ from installer.runtime.runner import run_install
 from installer.runtime.system_optimizations import recover_pending_system_optimization
 from installer.runtime.uninstall import run_uninstall
 from installer.tests.helpers import REPO_ROOT, moonraker_urlopen
-from installer.tests.safety import start_states
+from installer.tests.safety import motor_drivers, start_states
 from installer.tests.safety.start_states import FIRMWARE, Printer
 
 PRINTERS = start_states.PRINTERS
@@ -60,12 +60,19 @@ class Run:
     host: Callable
     output: io.StringIO = field(default_factory=io.StringIO)
 
+    def __post_init__(self) -> None:
+        motor_drivers.Klipper.root = self.printer.root
+
     @property
     def reporter(self) -> PlainReporter:
         return PlainReporter(self.output)
 
     def urlopen(self):
-        return moonraker_urlopen(saved_variables_path=self.printer.paths.config_root / "saved_variables.cfg")
+        saved = self.printer.paths.config_root / "saved_variables.cfg"
+        if self.printer.printer != "max4":
+            return moonraker_urlopen(saved_variables_path=saved)
+        return motor_drivers.moonraker(self.printer.root, moonraker_urlopen(
+            saved_variables_path=saved, heater_targets={"extruder": 0, "heater_bed": 0}))
 
 
 class Operator:
@@ -162,11 +169,13 @@ def _install(run: Run, *, environ, input_stream, host=None, hold_screen: bool = 
     `firmware_update`: as `./install.sh` runs it, a QIDI firmware update an earlier run recorded is followed or
     continued first, and on a firmware this release updates from the install starts the firmware update, which then
     does the rest (`_FirmwareUnit`). The boards are read for it only then: the stand-ins have no board tools, and an
-    install that has no firmware update to start reads nothing else from them."""
+    install that has no firmware update to start reads nothing else from them. Of the boards it writes only the Max 4's
+    motor drivers (motor_drivers.py)."""
     from contextlib import nullcontext
 
     from installer.runtime import firmware_update as update, install_screen
     from installer.runtime.cli import _refresh_update_folder_copy
+    from installer.runtime.closed_loop_firmware import deliver_driver_firmware
 
     printer = run.printer
     host = host or run.host
@@ -195,6 +204,10 @@ def _install(run: Run, *, environ, input_stream, host=None, hold_screen: bool = 
         run_install(printer.paths, printer.manifest, run.reporter, urlopen=run.urlopen(), environ=environ,
                     system_options=SystemOptimizationCliOptions(), auto_updates=None, run=host,
                     input_stream=input_stream)
+        clock = _Clock()
+        deliver_driver_firmware(paths=printer.paths, reporter=run.reporter, run=host, urlopen=run.urlopen(),
+                                printer=printer.manifest.printer_for_firmware(printer.firmware), sleep=clock.sleep,
+                                clock=clock)
         if unit is not None:
             from installer.runtime import install_flow
 
@@ -358,8 +371,9 @@ class _Updates:
 
 def auto_update(run: Run) -> None:
     """The hourly check from the installed bundle (~/valve-oil) on a printer the operator turned automatic updates on for, with this release
-    published: it downloads it, swaps it into ~/valve-oil, and runs its install.sh. It starts as root."""
-    from installer.runtime import auto_update as module
+    published: it downloads it, swaps it into ~/valve-oil, and runs its install.sh. It starts as root. A motor driver that was
+    left waiting for its firmware gets it first (cli.py)."""
+    from installer.runtime import auto_update as module, closed_loop_firmware
 
     printer = run.printer
     paths = printer.paths_from(printer.bundle)
@@ -367,6 +381,10 @@ def auto_update(run: Run) -> None:
     with _AsRoot(run):
         if not module.auto_update_enrolled(paths):
             module.enable_auto_updates(paths=paths, reporter=run.reporter, environ=printer.env)
+        if (paths.printer_data_root / closed_loop_firmware.UNFINISHED_FILE).exists():
+            clock = _Clock()
+            closed_loop_firmware.finish_driver_firmware(paths=paths, reporter=run.reporter, run=run.host,
+                                                        urlopen=run.urlopen(), sleep=clock.sleep, clock=clock)
         _bundle, archive = start_states.release()
         checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
         with contextlib.ExitStack() as waiting:
@@ -490,7 +508,7 @@ def _qidi_mirror(run: Run):
         url = request if isinstance(request, str) else request.full_url
         if url != spec.target_firmware.url:
             raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
-        archive, _files, _modules, _klipper = start_states.qidi_package(printer.printer)
+        archive, _files, _klipper = start_states.qidi_package(printer.printer)
         return _Response(archive.read_bytes(), url)
 
     return urlopen
