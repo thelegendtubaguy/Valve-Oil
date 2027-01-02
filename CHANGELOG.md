@@ -1,6 +1,12 @@
 # Changelog
 
 ## 26.12.31.1
+- Prints with very fine detail, such as fuzzy skin sliced at a **Resolution** of 0.001 mm, no longer leave the toolhead standing still on the part while Klipper reads the next moves. Klipper now reads a print 5 seconds ahead. Where that isn't enough, it slows down instead of stopping, and Valve Oil UI, the VO screen, and the console say so. If the toolhead ever stops for this, Diagnostics says where and for how long.
+- A print resumed after a power cut now goes on from where the nozzle was. Klipper reads a print seconds ahead, and the resume went by what it had read, so it could leave out part of a layer, or print a hundred lines twice.
+- A power cut during a filament change now starts the change over, and one while the nozzle is raised for it no longer resumes the print 3 mm up in the air.
+- A pause or cancel during a long, slow line, such as first layer infill, no longer waits for the end of the line.
+- A Z offset change during a print reaches the nozzle sooner and no longer stops it for a moment. A speed or flow change now takes up to 5 seconds.
+- Adaptive pressure advance no longer fills `klippy.log` with a line for every change.
 - A print from a QIDI Box now pauses when the Box's buffer doesn't ask for filament for about 50 mm. Before, the print ran dry with no error. The pause says where the buffer is, what to check, and what to do. See [When the Box isn't feeding filament](docs/qidi-box.md#when-the-box-isnt-feeding-filament).
 - Box slots, the external spool, and spools can now have several colors, for dual color, tricolor, and gradient filaments. Valve Oil UI and the VO screen show all of them, side by side or blending. Before, a black and red silk showed as black. Colors read from a tag show by themselves. Set them yourself for any other spool, up to eight. The spool library keeps them for when the spool's tag is read again. See [Filaments with several colors](docs/qidi-box.md#filaments-with-several-colors) and [issue #1063](https://github.com/thelegendtubaguy/valve-oil/issues/1063).
 - With **When a spool runs out** set to **Same type and color**, a print no longer carries on from a spool that shares only its first color, such as from a black spool to a black and red one.

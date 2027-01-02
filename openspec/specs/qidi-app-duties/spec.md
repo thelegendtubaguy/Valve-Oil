@@ -81,18 +81,26 @@ The next install, update, or uninstall SHALL put back what an earlier release ch
 - **THEN** the file is left as the earlier release wrote it, the run goes on, and later runs don't try again
 
 ### Requirement: Power-loss resume works whichever app is on the screen
-While a print runs, Valve Oil SHALL record the print state QIDI's Moonraker resumes from, in the keys and form QIDI's app writes, whether or not any touchscreen app runs, and SHALL record with it where the toolhead is, while printing and whenever it moves during a pause. Whichever app is on the touchscreen SHALL offer to resume a print whose newest job was interrupted past its first layer.
+While a print runs, Valve Oil SHALL record the print state QIDI's Moonraker resumes from, in the keys and form QIDI's app writes, whether or not any touchscreen app runs, and SHALL record with it where the toolhead is, while printing and whenever it moves during a pause. The record SHALL be of the last extrusion the nozzle made, inside a line too, not of what Klipper has read or planned, and SHALL be no more than about 1 s old while the print prints. During a filament change it SHALL stay at the last extrusion before the change. Whichever app is on the touchscreen SHALL offer to resume a print whose newest job was interrupted past its first layer.
 
 #### Scenario: Power cut during a print
 - **WHEN** the printer loses power during a print and starts again
-- **THEN** the touchscreen app, QIDI's or the VO screen, offers to resume, and resuming continues the print from where it stopped
+- **THEN** the touchscreen app, QIDI's or the VO screen, offers to resume, and resuming continues the print from where the nozzle was at the last record, with nothing left out
+
+#### Scenario: Power cut during a filament change
+- **WHEN** the power goes off between `TOOL_CHANGE_START` and `TOOL_CHANGE_END`, with the nozzle raised off the part
+- **THEN** the resume starts from the nozzle's raised height, goes back to where the part was left, and runs the whole change again
+
+#### Scenario: Power cut during a pause
+- **WHEN** the power goes off while a print is paused
+- **THEN** the resume goes on from where the pause stopped the print
 
 #### Scenario: Touchscreen app stopped
 - **WHEN** a print runs while no touchscreen app runs
 - **THEN** the print state is still recorded
 
 ### Requirement: A print's power-loss record is its own
-A print SHALL start with no record of the print before it, however that one ended and whatever starts it, before the earlier print's file is replaced, and nothing of the new print SHALL be recorded beside an earlier print's record. A print resumed after a power cut SHALL keep its record until it is past it.
+A print SHALL start with no record of the print before it, however that one ended and whatever starts it, before the earlier print's file is replaced, and nothing of the new print SHALL be recorded beside an earlier print's record. A print resumed after a power cut SHALL keep its record until it prints again.
 
 #### Scenario: Another print starts after an interrupted one
 - **WHEN** a print failed or the power went off during it, another print starts, and the power goes off again before that one's first record
@@ -103,7 +111,7 @@ A print SHALL start with no record of the print before it, however that one ende
 - **THEN** the print starts, the earlier record stays whole, and the new print is recorded only once the earlier record is deleted
 
 #### Scenario: The power goes off again while a resumed print heats and homes
-- **WHEN** a print is resumed after a power cut and the power goes off again before it is past its record
+- **WHEN** a print is resumed after a power cut and the power goes off again before it prints
 - **THEN** the resume is offered again from the same record, with the toolhead's height as the restore left it
 
 ### Requirement: An operator resumes a print Klipper's error ended

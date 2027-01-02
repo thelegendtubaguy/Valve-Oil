@@ -1,15 +1,18 @@
 //! Writes print_state.* to QIDI's config table while a print runs, as QIDI's app does. QIDI's power-loss resume reads
 //! it.
 //!
-//! The app keeps the record it last wrote and the current one. Status fields fill the current record only while the
-//! print is printing, except the bed target and the absolute-coordinate flags, which fill in any state. Each status
-//! update carrying virtual_sdcard.file_position, once the file position has moved more than 1024 bytes past the record
-//! last written, writes every field that differs from it, in [`FIELDS`] order. The app sent one config update each; they
-//! go in one call here, so Moonraker's database saves the record whole or not at all. Moonraker sends
-//! only the fields that changed, so when the print starts printing, or prints again after a pause, the current record
-//! is filled from all of Klipper's status, which carries the fields a print may never change, such as the flow, the
-//! speed factor, and the plate. Both records go back to the defaults when the print ends, is cancelled, fails, or goes
-//! to standby, so a field equal to its default is never written.
+//! The app keeps the record it last wrote and the current one. Where the print is comes from Klipper's
+//! `vo_print_place` ([`PLACE`]): the file position, the G-code state, and the G-code position at the last extrusion the
+//! nozzle has made. Klipper reads and plans a print seconds ahead of the nozzle, so the app's own sources,
+//! virtual_sdcard and gcode_move, would have a resume leave those seconds out. The other fields fill the current record
+//! only while the print is printing, except the bed target, which fills in any state. A record is written once the place
+//! has moved on by more than 1024 bytes of the file or for [`RECORD_SECONDS`], and at once where a pause stopped. It
+//! has every field that differs from the record last written, in [`FIELDS`] order. The app sent one config update each;
+//! they go in one call here, so Moonraker's database saves the record whole or not at all. Moonraker sends only the
+//! fields that changed, so when the print starts printing, or prints again after a pause, the current record is filled
+//! from all of Klipper's status, which carries the fields a print may never change, such as the plate. Both records go
+//! back to the defaults when the print ends, is cancelled, fails, or goes to standby, so a field equal to its default is
+//! never written.
 //!
 //! QIDI's Moonraker clears the rows itself when a job completes, is cancelled, or goes to standby. It keeps those of a
 //! job that failed or that the power cut off, also once another print starts, and the resume would print that one's file
@@ -17,19 +20,25 @@
 //! here again before the new print's first record, so no record holds rows of two prints.
 //!
 //! A print resumed after a power cut goes on with its record. The status it starts with is the printer's from before the
-//! restore, at Z 0 with the heaters cold, and it starts up to [`RESUME_STEP_BACK`] bytes before the record. So the
-//! record stays until the print is past it, and then every field is written. Klipper gives a resumed print no layer, so
-//! the recorded one stays. Until then only the toolhead's height is written, once Klipper knows it, since the restore
-//! lifts the nozzle and a second power cut would leave it up there.
+//! restore, at Z 0 with the heaters cold. So the record stays until the nozzle prints again, which is when Klipper has a
+//! place to report, and then every field is written. Klipper gives a resumed print no layer, so the recorded one stays.
+//! Until then only the toolhead's height is written, once Klipper knows it, since the restore lifts the nozzle and a
+//! second power cut would leave it up there.
 //!
-//! With the record goes [`TOOLHEAD_KEY`], where the toolhead is, which QIDI's app doesn't write. QIDI's Moonraker sends
-//! every key of the section to Klipper's resume, whose script otherwise takes the toolhead to be at the recorded
-//! G-code position. That is wrong after a pause, which raises Z and parks the head while nothing is recorded, so the
-//! position is written with each record while printing and, at once, each time it changes while a print is paused.
+//! [`LINE_LEFT_KEY`] is what was left of the file's line before the recorded position, for a power cut inside a long
+//! line. Valve Oil's resume goes on from exactly there when the record has it, and as QIDI's does, 4 KiB earlier, when
+//! it doesn't.
+//!
+//! [`TOOLHEAD_KEY`] is where the toolhead is, which QIDI's app doesn't write either. QIDI's Moonraker sends every key of
+//! the section to Klipper's resume, whose script otherwise takes the toolhead to be at the recorded G-code position.
+//! That is wrong after a pause or during a filament change, which raise Z and move the head away while the place stays,
+//! so the position is written with each record, at once when the height changes by [`RAISED`] while printing, and at once
+//! each time it changes while a print is paused.
 //!
 //! [`SKEW_KEY`] is the skew correction the print runs with, so a resume goes on with it whatever is chosen by then.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 use vo_common::pyjson;
@@ -38,18 +47,21 @@ use super::{log, Agent, Inner};
 
 pub const OBJECTS: &[(&str, &[&str])] = &[
     ("print_stats", &["state", "info"]),
-    ("virtual_sdcard", &["file_position", "plate_index"]),
+    ("virtual_sdcard", &["plate_index"]),
     (
-        "gcode_move",
+        PLACE,
         &[
+            "file_position",
+            "line_left",
+            "gcode_position",
+            "base_position",
+            "homing_position",
+            "speed",
+            "speed_factor",
             "extrude_factor",
-            "speed_2",
-            "speed_factor_2",
             "absolute_coordinates",
             "absolute_extrude",
-            "base_position",
-            "gcode_position",
-            "homing_position",
+            "toolhead_position",
         ],
     ),
     ("extruder", &["target"]),
@@ -59,22 +71,32 @@ pub const OBJECTS: &[(&str, &[&str])] = &[
     ("fan_generic chamber_circulation_fan", &["speed"]),
     ("fan_generic auxiliary_cooling_fan", &["speed"]),
     ("exclude_object", &["excluded_objects", "objects"]),
-    ("toolhead", &["homed_axes", "position"]),
+    ("toolhead", &["homed_axes"]),
     ("vo_skew", &["print_factors"]),
 ];
 
+/// Where in the print file the nozzle is (toolhead.py's PrintFilePlace). Its file position is 0 until the print's first
+/// extrusion.
+const PLACE: &str = "vo_print_place";
+
+/// What was left of the line before the file position, as compact JSON: points as G-code's X, Y and Z and the filament
+/// on the way there.
+const LINE_LEFT_KEY: &str = "vo_line_left";
 /// Where the toolhead is, as compact JSON, in the print_state section; Valve Oil's power-loss resume reads it.
 const TOOLHEAD_KEY: &str = "vo_toolhead_position";
 /// The print's XY, XZ and YZ skew factors as compact JSON, written from the first correction on; `[]` once it has none.
 const SKEW_KEY: &str = "vo_skew_factors";
 
 const NO_SKEW: &str = "[]";
+const NOTHING_LEFT: &str = "[]";
 
 const RESET_STATES: [&str; 4] = ["standby", "complete", "error", "cancelled"];
 const ALL_OBJECTS_LIMIT: usize = 64;
 const FILE_POSITION_STEP: i64 = 1024;
-/// How far before the recorded file position QIDI's resume starts, at most (virtual_sdcard.py).
-const RESUME_STEP_BACK: i64 = 4096;
+/// How long a record may stand while the nozzle prints on. A resume prints that much a second time.
+const RECORD_SECONDS: Duration = Duration::from_millis(500);
+/// How many mm the toolhead's height changes by before it is written without a record.
+const RAISED: f64 = 1.0;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Field {
@@ -193,8 +215,8 @@ fn at<'a>(status: &'a Map<String, Value>, name: &str, field: &str) -> Option<&'a
 }
 
 /// The height in a toolhead position's compact JSON.
-fn height(position: &str) -> Option<&str> {
-    position.split(',').nth(2)
+fn height(position: &str) -> Option<f64> {
+    position.trim_end_matches(']').split(',').nth(2)?.parse().ok()
 }
 
 /// Whether a print in this state has started and not ended.
@@ -211,12 +233,16 @@ pub struct Recorder {
     toolhead_written: Option<String>,
     skew: String,
     skew_written: String,
+    line_left: String,
+    line_left_written: Option<String>,
+    /// When a record was last written.
+    recorded: Option<Instant>,
     /// The last update ended a print or started another, so rows still waiting to be written are of no use to it. A
     /// print that failed keeps them, as it can be resumed.
     over: bool,
     /// The last update started a print that isn't resumed, so the record saved is another print's.
     replaces: bool,
-    /// The print was resumed after a power cut and isn't past its record yet.
+    /// The print was resumed after a power cut and hasn't printed yet.
     resumed: bool,
 }
 
@@ -231,6 +257,9 @@ impl Recorder {
             toolhead_written: None,
             skew: NO_SKEW.into(),
             skew_written: NO_SKEW.into(),
+            line_left: NOTHING_LEFT.into(),
+            line_left_written: None,
+            recorded: None,
             over: false,
             replaces: false,
             resumed: false,
@@ -248,6 +277,9 @@ impl Recorder {
         self.toolhead_written = None;
         self.skew = NO_SKEW.into();
         self.skew_written = NO_SKEW.into();
+        self.line_left = NOTHING_LEFT.into();
+        self.line_left_written = None;
+        self.recorded = None;
         self.resumed = false;
     }
 
@@ -261,17 +293,32 @@ impl Recorder {
         Some((TOOLHEAD_KEY, position))
     }
 
-    /// The toolhead row, when its height changed since it was last written and Klipper knows it.
+    /// The toolhead row, when its height is off from the one written and Klipper knows it. A resumed print's until it
+    /// prints again is off by any change, and one that prints by [`RAISED`].
     fn height_row(&mut self, status: &Map<String, Value>) -> Option<(&'static str, String)> {
         let known = at(status, "toolhead", "homed_axes")
             .and_then(Value::as_str)
             .is_some_and(|axes| axes.contains('z'));
-        let changed = self.toolhead.as_deref().and_then(height) != self.toolhead_written.as_deref().and_then(height);
+        let now = height(self.toolhead.as_deref()?)?;
+        let changed = match self.toolhead_written.as_deref().and_then(height) {
+            Some(written) if self.resumed => now != written,
+            Some(written) => (now - written).abs() >= RAISED,
+            None => self.resumed,
+        };
         if known && changed {
             self.toolhead_row()
         } else {
             None
         }
+    }
+
+    /// The rest of the line, when it changed since it was last written.
+    fn line_left_row(&mut self) -> Option<(&'static str, String)> {
+        if self.line_left_written.as_ref() == Some(&self.line_left) {
+            return None;
+        }
+        self.line_left_written = Some(self.line_left.clone());
+        Some((LINE_LEFT_KEY, self.line_left.clone()))
     }
 
     /// The skew row, when the correction changed since it was last written.
@@ -283,24 +330,44 @@ impl Recorder {
         Some((SKEW_KEY, self.skew.clone()))
     }
 
-    /// Fill the current record from `source`: the status update, or all of Klipper's status as a print starts.
-    fn fill(&mut self, source: &Map<String, Value>, update: &Map<String, Value>) {
-        let empty = Map::new();
-        let movement = object(source, "gcode_move").unwrap_or(&empty);
-        if let Some(value) = movement.get("extrude_factor").and_then(number) {
+    /// Take where the nozzle is, which `source` has once the print's first extrusion is made.
+    fn fill_place(&mut self, source: &Map<String, Value>) {
+        let Some(place) = object(source, PLACE) else {
+            return;
+        };
+        if let Some(position) = place.get("file_position").and_then(integer) {
+            self.set("file_position", Field::Int(position));
+        }
+        if let Some(value) = place.get("extrude_factor").and_then(number) {
             self.set("extrude_factor", Field::Float(value));
         }
-        if let Some(value) = movement.get("speed_2").and_then(integer) {
+        if let Some(value) = place.get("speed").and_then(integer) {
             self.set("speed", Field::Float(value as f64));
         }
-        if let Some(value) = movement.get("speed_factor_2").and_then(number) {
+        if let Some(value) = place.get("speed_factor").and_then(number) {
             self.set("speed_factor", Field::Float(value));
         }
+        for (name, key) in [
+            ("absolute_coordinates", "absolute_coord"),
+            ("absolute_extrude", "absolute_extrude"),
+        ] {
+            if let Some(value) = place.get(name) {
+                self.set(key, Field::Flag(pyjson::truthy(value)));
+            }
+        }
         for field in ["base_position", "gcode_position", "homing_position"] {
-            if let Some(value) = movement.get(field) {
+            if let Some(value) = place.get(field) {
                 self.set(field, Field::Text(pyjson::dumps_compact_sorted_unicode(value)));
             }
         }
+        if let Some(left) = place.get("line_left") {
+            self.line_left = pyjson::dumps_compact_sorted_unicode(left);
+        }
+    }
+
+    /// Fill the current record from `source`: the status update, or all of Klipper's status as a print starts.
+    fn fill(&mut self, source: &Map<String, Value>, update: &Map<String, Value>) {
+        let empty = Map::new();
         let layer = object(source, "print_stats")
             .and_then(|stats| stats.get("info"))
             .and_then(Value::as_object)
@@ -361,7 +428,12 @@ impl Recorder {
     }
 
     /// Take a status update; returns the rows to write, in order.
-    fn update(&mut self, changes: &Map<String, Value>, status: &Map<String, Value>) -> Vec<(&'static str, String)> {
+    fn update(
+        &mut self,
+        changes: &Map<String, Value>,
+        status: &Map<String, Value>,
+        now: Instant,
+    ) -> Vec<(&'static str, String)> {
         let mut started = false;
         self.over = false;
         self.replaces = false;
@@ -382,9 +454,9 @@ impl Recorder {
             let file = at(status, "print_stats", "filename")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let position = |source| at(source, "virtual_sdcard", "file_position").and_then(integer);
+            let position = at(changes, PLACE, "file_position").and_then(integer);
             let went_back = matches!(
-                (position(changes), &self.current[index("file_position")]),
+                (position, &self.current[index("file_position")]),
                 (Some(now), Field::Int(before)) if now < *before
             );
             let went_on = before.as_ref().is_some_and(in_progress);
@@ -397,10 +469,7 @@ impl Recorder {
                 started = printing;
                 // QIDI's resume names its file by its whole path, and a print's own name never starts with a /.
                 self.resumed = file.starts_with('/');
-                if self.resumed {
-                    self.written[index("file_position")] =
-                        Field::Int(position(status).unwrap_or(0).saturating_add(RESUME_STEP_BACK));
-                } else {
+                if !self.resumed {
                     // Without the state before, the agent started during the print, whose record this is.
                     self.replaces = before.is_some() && !file.is_empty();
                 }
@@ -409,8 +478,9 @@ impl Recorder {
         }
         let source = if started { status } else { changes };
         if printing || held {
-            if let Some(position) = object(source, "toolhead")
-                .and_then(|toolhead| toolhead.get("position"))
+            self.fill_place(source);
+            if let Some(position) = object(source, PLACE)
+                .and_then(|place| place.get("toolhead_position"))
                 .filter(|position| position.is_array())
             {
                 self.toolhead = Some(pyjson::dumps_compact_sorted_unicode(position));
@@ -423,62 +493,56 @@ impl Recorder {
             }
         }
         let any_state = if unseen { status } else { changes };
-        if let Some(movement) = object(any_state, "gcode_move") {
-            if let Some(value) = movement.get("absolute_coordinates") {
-                self.set("absolute_coord", Field::Flag(pyjson::truthy(value)));
-            }
-            if let Some(value) = movement.get("absolute_extrude") {
-                self.set("absolute_extrude", Field::Flag(pyjson::truthy(value)));
-            }
-        }
         if let Some(target) = object(any_state, "heater_bed")
             .and_then(|bed| bed.get("target"))
             .and_then(number)
         {
             self.set("heater_bed_target", Field::Int(round_half_away(target)));
         }
-        if held {
-            return self.toolhead_row().into_iter().collect();
-        }
         if printing {
             self.fill(source, changes);
-        }
-        let lifted = if self.resumed { self.height_row(status) } else { None };
-        let Some(position) = object(changes, "virtual_sdcard").and_then(|sdcard| sdcard.get("file_position")) else {
-            return lifted.into_iter().collect();
-        };
-        if printing {
-            if let Some(position) = integer(position) {
-                self.set("file_position", Field::Int(position));
-            }
         }
         let at = index("file_position");
         let (Field::Int(current), Field::Int(written)) = (&self.current[at], &self.written[at]) else {
             return Vec::new();
         };
-        let mut rows: Vec<_> = lifted.into_iter().collect();
-        if current - written > FILE_POSITION_STEP {
-            // A resumed print's first record leaves nothing of the one it goes on with but the layer.
-            let whole = std::mem::take(&mut self.resumed);
-            for (index, key) in FIELDS.iter().enumerate() {
-                let kept = *key == "current_layer" || self.current[index] == Field::Text(String::new());
-                if self.current[index] != self.written[index] || (whole && !kept) {
-                    self.written[index] = self.current[index].clone();
-                    rows.push((*key, written_form(&self.current[index])));
-                }
-            }
-            rows.extend(self.toolhead_row());
-            if whole {
-                self.skew_written.clear();
-            }
-            rows.extend(self.skew_row());
+        let moved = self.current[at] != self.written[at]
+            || self.current[index("gcode_position")] != self.written[index("gcode_position")];
+        let due = held
+            || current - written > FILE_POSITION_STEP
+            || self
+                .recorded
+                .is_none_or(|last| now.duration_since(last) >= RECORD_SECONDS);
+        if !(printing || held) || *current == 0 || !moved || !due {
+            let row = if held { self.toolhead_row() } else { None };
+            return row
+                .or_else(|| if printing { self.height_row(status) } else { None })
+                .into_iter()
+                .collect();
         }
+        self.recorded = Some(now);
+        // A resumed print's first record leaves nothing of the one it goes on with but the layer.
+        let whole = std::mem::take(&mut self.resumed);
+        let mut rows = Vec::new();
+        for (index, key) in FIELDS.iter().enumerate() {
+            let kept = *key == "current_layer" || self.current[index] == Field::Text(String::new());
+            if self.current[index] != self.written[index] || (whole && !kept) {
+                self.written[index] = self.current[index].clone();
+                rows.push((*key, written_form(&self.current[index])));
+            }
+        }
+        rows.extend(self.line_left_row());
+        rows.extend(self.toolhead_row());
+        if whole {
+            self.skew_written.clear();
+        }
+        rows.extend(self.skew_row());
         rows
     }
 }
 
 pub fn update(agent: &Arc<Agent>, inner: &mut Inner, changes: &Map<String, Value>) {
-    let rows = inner.print_state.update(changes, &inner.status);
+    let rows = inner.print_state.update(changes, &inner.status, Instant::now());
     if inner.print_state.over {
         agent.writes.forget(inner.print_state.replaces);
     }
@@ -505,106 +569,143 @@ mod tests {
         assert_eq!(pyjson::text(&json!(2.0)), "2.0");
     }
 
-    #[test]
-    fn a_print_writes_what_changed_every_1024_bytes() {
-        let mut recorder = Recorder::new();
-        let start = map(
-            json!({"print_stats": {"state": "printing", "info": {"current_layer": 3}},
-                               "gcode_move": {"extrude_factor": 1.0, "speed_2": 250.7},
-                               "virtual_sdcard": {"file_position": 900}}),
-        );
-        assert_eq!(recorder.update(&start, &start), vec![]);
-        let rows = recorder.update(&map(json!({"virtual_sdcard": {"file_position": 2000}})), &start);
-        assert_eq!(
-            rows,
-            vec![
-                ("extrude_factor", "1.000000".to_string()),
-                ("speed", "250.000000".to_string()),
-                ("current_layer", "3".to_string()),
-                ("file_position", "2000".to_string()),
-            ]
-        );
-        assert_eq!(
-            recorder.update(&map(json!({"virtual_sdcard": {"file_position": 3000}})), &start),
-            vec![]
-        );
-        // The end of the print forgets both records.
-        recorder.update(&map(json!({"print_stats": {"state": "complete"}})), &start);
-        assert_eq!(recorder.current, defaults());
+    /// A recorder with a clock that the test moves, in milliseconds since it started.
+    struct Bench {
+        recorder: Recorder,
+        status: Map<String, Value>,
+        started: Instant,
+    }
+
+    impl Bench {
+        fn new(start: Value) -> Bench {
+            Bench {
+                recorder: Recorder::new(),
+                status: map(start),
+                started: Instant::now(),
+            }
+        }
+
+        fn start(&mut self) -> Vec<(&'static str, String)> {
+            let start = self.status.clone();
+            self.recorder.update(&start, &start, self.started)
+        }
+
+        fn update(&mut self, at: u64, changes: Value) -> Vec<(&'static str, String)> {
+            let now = self.started + Duration::from_millis(at);
+            self.recorder.update(&map(changes), &self.status, now)
+        }
+    }
+
+    fn row(key: &'static str, value: &str) -> (&'static str, String) {
+        (key, value.to_string())
     }
 
     #[test]
-    fn the_toolhead_is_recorded_with_the_record_and_at_once_while_paused() {
-        let mut recorder = Recorder::new();
-        let start = map(
-            json!({"print_stats": {"state": "printing", "info": {"current_layer": 3}},
-                               "toolhead": {"position": [10.0, 20.0, 5.12, 100.0]},
-                               "virtual_sdcard": {"file_position": 900}}),
+    fn a_print_writes_what_changed_every_1024_bytes_or_half_second() {
+        let mut bench = Bench::new(
+            json!({"print_stats": {"state": "printing", "info": {"current_layer": 3}}, PLACE: {"file_position": 0}}),
         );
-        recorder.update(&start, &start);
-        // Printing: only with the record, after its other rows.
+        // Nothing before the first extrusion.
+        assert_eq!(bench.start(), vec![]);
+        let place = |position: i64| json!({PLACE: {"file_position": position}});
         assert_eq!(
-            recorder.update(
-                &map(json!({"toolhead": {"position": [11.0, 20.0, 5.12, 101.0]}})),
-                &start
+            bench.update(
+                0,
+                json!({PLACE: {"file_position": 900, "extrude_factor": 1.0, "speed": 250.7, "line_left": [[1.0, 2.0, 0.2, 0.5]]}})
             ),
-            vec![]
+            vec![
+                row("extrude_factor", "1.000000"),
+                row("speed", "250.000000"),
+                row("current_layer", "3"),
+                row("file_position", "900"),
+                row(LINE_LEFT_KEY, "[[1.0,2.0,0.2,0.5]]"),
+            ]
         );
-        let rows = recorder.update(&map(json!({"virtual_sdcard": {"file_position": 2000}})), &start);
-        assert_eq!(rows.last(), Some(&(TOOLHEAD_KEY, "[11.0,20.0,5.12,101.0]".to_string())));
-        // Paused: the pause's raise and park are written at once, and only when the head moved.
-        recorder.update(&map(json!({"print_stats": {"state": "paused"}})), &start);
+        assert_eq!(bench.update(100, place(1900)), vec![]);
+        assert_eq!(bench.update(200, place(1925)), vec![row("file_position", "1925")]);
+        assert_eq!(bench.update(600, place(1950)), vec![]);
+        assert_eq!(bench.update(700, place(1960)), vec![row("file_position", "1960")]);
+        // A long line, which the nozzle moves along.
         assert_eq!(
-            recorder.update(
-                &map(json!({"toolhead": {"position": [135.0, 403.0, 10.12, 99.0]}})),
-                &start
+            bench.update(
+                1200,
+                json!({PLACE: {"gcode_position": [5.0, 2.0, 0.2, 9.0], "line_left": [[9.0, 2.0, 0.2, 0.3]]}})
             ),
-            vec![(TOOLHEAD_KEY, "[135.0,403.0,10.12,99.0]".to_string())]
+            vec![
+                row("gcode_position", "[5.0,2.0,0.2,9.0]"),
+                row(LINE_LEFT_KEY, "[[9.0,2.0,0.2,0.3]]"),
+            ]
+        );
+        // Standing still writes nothing.
+        assert_eq!(bench.update(5000, json!({"extruder": {"target": 215.0}})), vec![]);
+        // The end of the print forgets both records.
+        bench.update(6000, json!({"print_stats": {"state": "complete"}}));
+        assert_eq!(bench.recorder.current, defaults());
+    }
+
+    #[test]
+    fn the_toolhead_is_recorded_with_the_record_and_at_once_while_paused_or_raised() {
+        let mut bench = Bench::new(
+            json!({"print_stats": {"state": "printing", "info": {"current_layer": 3}}, "toolhead": {"homed_axes": "xyz"},
+                   PLACE: {"file_position": 900, "toolhead_position": [10.0, 20.0, 5.12]}}),
+        );
+        let toolhead = |position: [f64; 3]| json!({PLACE: {"toolhead_position": position}});
+        assert_eq!(bench.start().last(), Some(&row(TOOLHEAD_KEY, "[10.0,20.0,5.12]")));
+        // Printing: only with the record, after its other rows, unless it was raised, as for a filament change.
+        assert_eq!(bench.update(1000, toolhead([11.0, 20.0, 5.12])), vec![]);
+        assert_eq!(
+            bench.update(1100, json!({PLACE: {"file_position": 2000}})).last(),
+            Some(&row(TOOLHEAD_KEY, "[11.0,20.0,5.12]"))
         );
         assert_eq!(
-            recorder.update(&map(json!({"heater_bed": {"target": 0.0}})), &start),
-            vec![]
+            bench.update(1150, toolhead([11.0, 20.0, 8.12])),
+            vec![row(TOOLHEAD_KEY, "[11.0,20.0,8.12]")]
         );
+        assert_eq!(bench.update(1200, toolhead([200.0, 20.0, 8.12])), vec![]);
+        // Paused: the place it stopped at, and the pause's raise and park, are written at once, and only when the head
+        // moved.
+        assert_eq!(
+            bench.update(1300, json!({"print_stats": {"state": "paused"}})),
+            vec![row(TOOLHEAD_KEY, "[200.0,20.0,8.12]")]
+        );
+        assert_eq!(
+            bench.update(1310, json!({PLACE: {"file_position": 2010}})),
+            vec![row("file_position", "2010")]
+        );
+        assert_eq!(
+            bench.update(1320, toolhead([135.0, 403.0, 10.12])),
+            vec![row(TOOLHEAD_KEY, "[135.0,403.0,10.12]")]
+        );
+        assert_eq!(bench.update(1400, json!({"heater_bed": {"target": 0.0}})), vec![]);
         // The end of the print forgets it.
-        recorder.update(&map(json!({"print_stats": {"state": "complete"}})), &start);
-        assert_eq!(recorder.current, defaults());
+        bench.update(1500, json!({"print_stats": {"state": "complete"}}));
+        assert_eq!(bench.recorder.current, defaults());
     }
 
     #[test]
     fn the_prints_skew_correction_is_recorded_from_the_end_of_its_prime_line() {
-        let mut recorder = Recorder::new();
-        let position = |at: i64| map(json!({"virtual_sdcard": {"file_position": at}}));
-        let start = map(
-            json!({"print_stats": {"state": "printing"}, "vo_skew": {"print_factors": []},
-                               "virtual_sdcard": {"file_position": 0}}),
+        let mut bench = Bench::new(
+            json!({"print_stats": {"state": "printing"}, "vo_skew": {"print_factors": []}, PLACE: {"file_position": 0}}),
         );
-        recorder.update(&start, &start);
-        // The start G-code, and a print without correction, write nothing.
+        let position = |at: i64| json!({PLACE: {"file_position": at}});
+        bench.start();
+        // The start G-code, and a print without correction, write nothing of it.
         assert_eq!(
-            recorder.update(&position(2000), &start),
-            vec![("file_position", "2000".to_string())]
+            bench.update(0, position(2000)),
+            vec![row("file_position", "2000"), row(LINE_LEFT_KEY, "[]")]
         );
-        recorder.update(
-            &map(json!({"vo_skew": {"print_factors": [-0.0012, 0.0003, 0.0]}})),
-            &start,
-        );
+        bench.update(0, json!({"vo_skew": {"print_factors": [-0.0012, 0.0003, 0.0]}}));
         assert_eq!(
-            recorder.update(&position(4000), &start).last(),
-            Some(&(SKEW_KEY, "[-0.0012,0.0003,0.0]".to_string()))
+            bench.update(0, position(4000)).last(),
+            Some(&row(SKEW_KEY, "[-0.0012,0.0003,0.0]"))
         );
-        assert_eq!(
-            recorder.update(&position(6000), &start),
-            vec![("file_position", "6000".to_string())]
-        );
+        assert_eq!(bench.update(0, position(6000)), vec![row("file_position", "6000")]);
         // The operator's own SET_SKEW CLEAR=1.
-        recorder.update(&map(json!({"vo_skew": {"print_factors": []}})), &start);
-        assert_eq!(
-            recorder.update(&position(8000), &start).last(),
-            Some(&(SKEW_KEY, "[]".to_string()))
-        );
+        bench.update(0, json!({"vo_skew": {"print_factors": []}}));
+        assert_eq!(bench.update(0, position(8000)).last(), Some(&row(SKEW_KEY, "[]")));
         // A print after this one starts without it.
-        recorder.update(&map(json!({"vo_skew": {"print_factors": [0.001, 0.0, 0.0]}})), &start);
-        recorder.update(&map(json!({"print_stats": {"state": "cancelled"}})), &start);
-        assert_eq!(recorder.skew, NO_SKEW);
+        bench.update(0, json!({"vo_skew": {"print_factors": [0.001, 0.0, 0.0]}}));
+        bench.update(0, json!({"print_stats": {"state": "cancelled"}}));
+        assert_eq!(bench.recorder.skew, NO_SKEW);
     }
 }

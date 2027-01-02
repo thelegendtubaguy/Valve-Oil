@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import itertools
 import json
+import types
 import unittest
 
 from installer.tests.gcode_flow import checks, slicer
@@ -295,6 +296,66 @@ class PowerLossResumeTests(checks.FlowTestCase):
                 for command in ("OPTIMIZED_PRINT_START_HOME", "OPTIMIZED_START_PRINT_FILAMENT_PREP", "G28",
                                 "Z_TILT_ADJUST", "BED_MESH_CALIBRATE", "_VO_PRIME_LINE_DRAW"):
                     self.assertNotIn(command, trace)
+
+    def resumed_where_it_stopped(self, printer_id, lines, recorded, line_left, **extra):
+        """Resume from a record of where the nozzle was. Returns the printer, and what Klipper's toolhead got to do
+        before the file goes on (installer/tests/klipper/test_print_file_pause.py runs it)."""
+        printer = FlowPrinter(printer_id, box=BoxSetup())
+        (printer.root / ".cache/job.gcode").write_text("\n".join(lines), encoding="utf-8")
+        printer.job_lines = lines
+        printer.toolhead.moves.clear()
+        left = []
+        printer.toolhead.print_hold = types.SimpleNamespace(
+            in_print=True, set_points_left=lambda position, points: left.append((position, points)))
+        printer.command("SDCARD_POWER_OFF_CONTINUES_PINT_FILE STATE=%s"
+                        % (saved_state(recorded, [], vo_line_left=line_left, **extra),))
+        return printer, left
+
+    def test_the_file_goes_on_from_where_the_nozzle_was(self):
+        """Klipper reads a print seconds ahead of the nozzle. QIDI's record is what it had read, and its resume goes
+        back 4 KiB from there, which on a dense print is a fraction of a second, and on a sparse one a hundred lines
+        printed twice. A record of where the nozzle was goes on from that byte, with the rest of the line before
+        it."""
+        for printer_id in (*FIRMWARE, "q2"):
+            with self.subTest(printer=printer_id):
+                lines, layer = self.start_and_first_layer("orca", printer_id)
+                lines[-1:-1] = ["G1 X%.1f Y%.1f E0.05 F3000" % (150 + i % 10, 150 + i % 10) for i in range(300)]
+                offsets = list(itertools.accumulate((len(line.encode()) + 1 for line in lines), initial=0))
+                recorded = offsets[len(lines) - 11]
+                printer, left = self.resumed_where_it_stopped(
+                    printer_id, lines, recorded, "[[155.0,155.0,0.2,0.03]]", gcode_position=[154., 154., .2, 0.])
+                checks.assert_no_errors(self, printer)
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertEqual(left, [(recorded, [[155., 155., .2, .03]])])
+                sent = [position for position, _ in printer.lookup_object("virtual_sdcard").recorder.lines]
+                self.assertEqual(sent[0], recorded)
+
+    def test_a_place_in_the_start_g_code_or_one_that_cant_be_read_restarts_as_qidis(self):
+        for printer_id, line_left in itertools.product(FIRMWARE, ("[]", "nonsense", "[[1,2]]", "[[NaN,0,0,0]]")):
+            with self.subTest(printer=printer_id, line_left=line_left):
+                lines, layer = self.start_and_first_layer("orca", printer_id)
+                lines[-1:-1] = ["G1 X%.1f Y%.1f E0.05 F3000" % (150 + i % 10, 150 + i % 10) for i in range(300)]
+                offsets = list(itertools.accumulate((len(line.encode()) + 1 for line in lines), initial=0))
+                recorded = offsets[layer - 2] if line_left == "[]" else offsets[len(lines) - 11]
+                if line_left != "[]":
+                    self.expect_errors("can't tell where the nozzle was", "the record this test damages")
+                printer, left = self.resumed_where_it_stopped(printer_id, lines, recorded, line_left,
+                                                              gcode_position=[150., 150., 1., 0])
+                self.assertEqual(left, [])
+                sent = [position for position, _ in printer.lookup_object("virtual_sdcard").recorder.lines]
+                self.assertEqual(sent[0], max(recorded - 4096, 0))
+
+    def test_a_filament_change_isnt_a_place_to_go_on_from(self):
+        """A resume starts a filament change over from before it, so the record stays there until the change ends."""
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                printer = FlowPrinter(printer_id, box=BoxSetup())
+                hold = printer.toolhead.print_hold = types.SimpleNamespace(in_print=True)
+                recovery = printer.lookup_object("vo_box_flow_recovery")
+                recovery.start_filament_change()
+                self.assertFalse(hold.in_print)
+                recovery.end_filament_change()
+                self.assertTrue(hold.in_print)
 
     def test_a_record_inside_the_start_g_code_restarts_as_qidis(self):
         """Recorded before the first layer's layer-change line, or in a file without one, the restart is QIDI's, 4 KiB

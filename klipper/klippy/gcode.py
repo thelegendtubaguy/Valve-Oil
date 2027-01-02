@@ -290,6 +290,8 @@ class GCodeDispatch:
             # Invoke handler for command
             handler = self.gcode_handlers.get(cmd, cmd_default)
             try:
+                if cmd in self.pause_cmds and self.print_hold is not None:
+                    self.print_hold.cut()
                 handler(gcmd)
             except self.error as e:
                 self._respond_error(str(e))
@@ -312,7 +314,22 @@ class GCodeDispatch:
         self._process_commands(script.split('\n'), need_ack=False)
     def run_script(self, script):
         with self.mutex:
-            self._process_commands(script.split('\n'), need_ack=False)
+            hold = self.print_hold
+            if hold is None or not hold.start_script():
+                self._process_commands(script.split('\n'), need_ack=False)
+                return
+            try:
+                self._process_commands(script.split('\n'), need_ack=False)
+            finally:
+                hold.end_script()
+    # Valve Oil: moves of the print file that a pause takes back
+    # (toolhead.py's PrintFileHold). They're taken back before the command
+    # runs, since a macro reads the position before its first line.
+    print_hold = None
+    pause_cmds = ()
+    def set_print_hold(self, print_hold, pause_cmds):
+        self.print_hold = print_hold
+        self.pause_cmds = pause_cmds
     def get_mutex(self):
         return self.mutex
     def create_gcode_command(self, command, commandline, params):

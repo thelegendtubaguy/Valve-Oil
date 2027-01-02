@@ -276,6 +276,12 @@ The toolhead board's 3.3 V supply reads over 3.6 V. The board may be faulty and 
 
 Valve Oil measures the supply once each time Klipper starts, while nothing prints and every heater is off, and writes it to `klippy.log`. The support bundle has it too.
 
+### The toolhead stopped because Klipper fell behind
+
+The print's moves ran out before Klipper had read the next ones, so the toolhead stood still until it caught up. That can leave a blob on the part. The finding says how long it stopped and at what height.
+
+Very fine detail, such as fuzzy skin sliced at a **Resolution** of 0.001 mm, makes thousands of tiny moves that take longer to read than to print. Valve Oil slows those parts down to keep the toolhead moving, and the console says so once in a print. A stop means that wasn't enough. Slice the print again with a **Resolution** of 0.01 mm or more. If it still happens, report it with the support bundle and the print file.
+
 ### Klipper lost its connection to a board
 
 The console says so, for example `Lost the connection to the mainboard (mcu) and Box 1 (mcu_box1)`. Klipper stops soon after, often with an error that names something else. `Heater heater_bed not heating at expected rate` is common, because the bed's temperature comes from the mainboard. The bed heater is fine then.

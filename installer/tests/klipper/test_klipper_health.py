@@ -653,6 +653,7 @@ class CommandStallTest(unittest.TestCase):
         self.handlers = {}
         health = object.__new__(klipper_health.KlipperHealth)
         health.printer = types.SimpleNamespace(
+            lookup_object=lambda name, default=None: default,
             lookup_objects=lambda module=None: mcus if module == "mcu" else [],
             get_start_args=lambda: {})
         health.reactor = Reactor()
@@ -1296,6 +1297,71 @@ class StepUnderrunTest(unittest.TestCase):
         self.health.block_watcher = types.SimpleNamespace(history=collections.deque([(490., 0.3), (499.9, 2.4)]))
         self.assertEqual(self.health.recent_events(495., 501.), ([(499.9, 2.4)], [(500., 0.5, ("X",))]))
         self.assertEqual(self.health.recent_events(501., 510.), ([], []))
+
+
+class PrintReadingTest(unittest.TestCase):
+    """What Klipper says and logs about a print file it reads more slowly than it prints (toolhead.py's
+    PrintFilePace)."""
+
+    def setUp(self) -> None:
+        self.now = 500.
+        self.pace = types.SimpleNamespace(moves=1000, slowed=0, slowed_time=0., stops=0, still_time=0., lowest_queue=3.1,
+                                          reset_totals=lambda: setattr(self.pace, "slowed_time", 0.))
+        toolhead = types.SimpleNamespace(print_pace=self.pace)
+        health = self.health = object.__new__(klipper_health.KlipperHealth)
+        health.printer = types.SimpleNamespace(
+            lookup_object=lambda name, default=None: toolhead if name == "toolhead" else default)
+        health.reactor = types.SimpleNamespace(monotonic=lambda: self.now)
+        self.messages = []
+        health.gcode = types.SimpleNamespace(respond_info=self.messages.append)
+        health.underruns = []
+        health.block_watcher = types.SimpleNamespace(history=[(497., 0.62), (300., 3.)])
+        health._print_changed("standby", "printing")
+
+    def stop(self) -> str:
+        with self.assertLogs(level="WARNING") as logs:
+            self.health._print_stopped({"still_time": 1.7, "since": self.now - 2., "file_position": 2749597, "z": 2.6,
+                                        "read_time": .0024})
+        return logs.output[0]
+
+    def test_a_stop_is_logged_each_time_and_said_once_a_minute(self) -> None:
+        line = self.stop()
+        self.assertIn("vo_klipper_health: The toolhead stopped for 1.7 s during the print because Klipper fell behind "
+                      "reading it, at Z 2.60, file position 2749597. Klipper took 2.4 ms to read a move, and its main "
+                      "loop was held for 0.62 s.", line)
+        self.now += 30.
+        self.assertIn("read a move.", self.stop())
+        self.assertEqual(len(self.messages), 1)
+        self.now += 31.
+        self.stop()
+        self.assertEqual(len(self.messages), 2)
+
+    def test_slowing_is_said_once_a_print_and_shown_while_it_lasts(self) -> None:
+        self.health._check_slowing(self.now)
+        self.assertFalse(self.health._slowing(self.now))
+        self.pace.slowed_time = 2.
+        self.health._check_slowing(self.now)
+        self.assertTrue(self.health._slowing(self.now))
+        self.assertEqual(self.messages, [])
+        with self.assertLogs(level="WARNING"):
+            for self.pace.slowed_time in (5., 9.):
+                self.health._check_slowing(self.now)
+        self.assertEqual(len(self.messages), 1)
+        self.assertIn("print slower to keep the toolhead moving", self.messages[0])
+        self.health._check_slowing(self.now + 11.)
+        self.assertFalse(self.health._slowing(self.now + 11.))
+        # A resume is the same print; the next print says it again.
+        self.health._print_changed("paused", "printing")
+        self.assertTrue(self.health.slowing_told)
+        self.health._print_changed("complete", "printing")
+        self.assertFalse(self.health.slowing_told)
+
+    def test_the_prints_end_logs_how_it_went(self) -> None:
+        self.pace.slowed, self.pace.slowed_time = 40, 1.
+        with self.assertLogs(level="INFO") as logs:
+            self.health._print_changed("printing", "complete")
+        self.assertIn("1000 moves, 40 slowed over 1 s, 0 stops for 0.0 s, at least 3.1 s of moves planned",
+                      logs.output[0])
 
 
 class MemoryLockTest(unittest.TestCase):

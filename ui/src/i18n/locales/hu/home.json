@@ -185,7 +185,8 @@
     "z_offset": "Z-eltolás",
     "aux_fan": "Segédhűtő",
     "exhaust_fan": "Elszívó",
-    "quiet_hours": "A csendes órák {{speed}}%-ra lassítják ezt a nyomtatást."
+    "quiet_hours": "A csendes órák {{speed}}%-ra lassítják ezt a nyomtatást.",
+    "reading_slowed": "A nyomtatás egyes részei lassabban futnak, hogy a Klipper időben be tudja olvasni őket."
   },
   "deck": {
     "fine": "Finom",

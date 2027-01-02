@@ -132,6 +132,7 @@
 import contextlib
 import json
 import logging
+import math
 import os
 import re
 
@@ -177,6 +178,10 @@ CHUTE_SCRIPT = ("SAVE_GCODE_STATE NAME=vo_resume_chute\n"
 TOOLHEAD_KEY = "vo_toolhead_position"
 # The skew correction the print had, which the recorder writes the same way.
 SKEW_KEY = "vo_skew_factors"
+# What was left of the line the nozzle was in, written the same way. With it
+# the recorded file position is where the nozzle was (toolhead.py's
+# PrintFilePlace), not as far as Klipper had read.
+LINE_LEFT_KEY = "vo_line_left"
 # The start G-code's end of the prime line, where vo_skew's correction starts.
 PRIME_END = b"_VO_PRIME_RETRACT"
 KINEMATIC_LINE = "SET_KINEMATIC_POSITION "
@@ -254,6 +259,13 @@ def first_layer_after(fd, restart, recorded, pause):
                and window[match.start() - 1:match.start()] == b"\n"
                for match in LAYER_LINE.finditer(window)):
         return None
+    start = first_layer(fd, recorded, pause)
+    return start if start is not None and start > restart else None
+
+
+def first_layer(fd, recorded, pause):
+    """The byte where the print file FD's first layer-change line starts,
+    when that is at or before RECORDED, or None."""
     lo, carry = 0, b""
     while lo <= recorded:
         chunk = os.pread(fd, SCAN_CHUNK, lo)
@@ -264,7 +276,7 @@ def first_layer_after(fd, restart, recorded, pause):
         match = LAYER_LINE.search(data, 0, end)
         if match is not None:
             start = base + match.start()
-            return start if restart < start <= recorded else None
+            return start if start <= recorded else None
         if not chunk:
             return None
         carry, lo = data[end:], lo + len(chunk)
@@ -660,7 +672,9 @@ class BoxFlowRecovery:
                          "waits for the print to stop")
         with lock:
             try:
-                self._restart_after_start_gcode(sdcard, recorded)
+                if not self._restart_where_it_stopped(sdcard, recorded,
+                                                      params):
+                    self._restart_after_start_gcode(sdcard, recorded)
                 restore()
                 self._restore_skew(sdcard, recorded, params)
                 self._restore_cancelled_part(sdcard)
@@ -686,6 +700,40 @@ class BoxFlowRecovery:
                               "failed power-loss resume")
         finally:
             sdcard.cmd_from_sd = from_sd
+
+    def _restart_where_it_stopped(self, sdcard, recorded, params):
+        """Go on from where the nozzle was, inside a line too, when the record
+        holds that and is past the start G-code. Returns whether it does.
+        QIDI's resume goes back 4 KiB from the record instead, which prints a
+        hundred lines or so a second time."""
+        raw = params.get(LINE_LEFT_KEY) if isinstance(params, dict) else None
+        hold = getattr(self.printer.lookup_object("toolhead"), "print_hold",
+                       None)
+        if raw is None or recorded is None or hold is None:
+            return False
+        try:
+            if isinstance(raw, str):
+                raw = json.loads(raw)
+            left = [[float(value) for value in point] for point in raw]
+            if any(len(point) != 4 or not all(map(math.isfinite, point))
+                   for point in left):
+                raise ValueError("not a list of positions: %r" % (raw,))
+            layer = first_layer(
+                sdcard.current_file.fileno(), recorded,
+                lambda: self.reactor.pause(self.reactor.monotonic()))
+        except (AttributeError, OSError, TypeError, ValueError):
+            logging.exception("vo_box_flow_recovery: a power-loss resume "
+                              "can't tell where the nozzle was")
+            return False
+        if layer is None:
+            return False
+        logging.info("vo_box_flow_recovery: power-loss resume goes on at "
+                     "byte %d, where the nozzle was, with %s of the line "
+                     "before it left", recorded, left or "nothing")
+        sdcard.current_file.seek(recorded)
+        sdcard.file_position = recorded
+        hold.set_points_left(recorded, left)
+        return True
 
     def _restart_after_start_gcode(self, sdcard, recorded):
         """Move QIDI's restart point up to the first layer's start when it is
@@ -831,11 +879,20 @@ class BoxFlowRecovery:
 
     def start_filament_change(self):
         """A print's TOOL_CHANGE_START: moves go through a cancelled part
-        until end_filament_change()."""
+        until end_filament_change(), and a power-loss resume starts the
+        change over."""
         self._start_moving("_filament_change")
+        self._record_place(False)
 
     def end_filament_change(self):
         self._filament_change = False
+        self._record_place(True)
+
+    def _record_place(self, in_print):
+        toolhead = self.printer.lookup_object("toolhead", None)
+        hold = getattr(toolhead, "print_hold", None)
+        if hold is not None:
+            hold.in_print = in_print
 
     @contextlib.contextmanager
     def tool_change(self):

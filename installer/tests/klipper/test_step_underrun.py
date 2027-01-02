@@ -314,6 +314,85 @@ class PrintFileTimingTest(unittest.TestCase):
         self.assertEqual(self.standstills(th), [])
         self.assertEqual(th.print_stall, 0)
 
+    def walls(self, layers):
+        """Each layer: infill of long lines, then a fuzzy skin wall of 0.05 mm lines that runs at about 50 mm/s."""
+        e = 0.
+        for layer in range(layers):
+            for speed, points in (
+                    (270., [(125. if i % 2 else 50., 60. + 0.4 * i) for i in range(20)]),
+                    (50., [(50. + 0.05 * i, 50. + 0.3 * math.sin(0.05 * i)) for i in range(1100)])):
+                for x, y in points:
+                    e += .001
+                    yield [x, y, 0., e], speed
+
+    def print_walls(self, line_time, paced=True, layers=8, hold=None):
+        """Prints the walls from a file, with the main loop held `hold` s now and then."""
+        th = self.printer()
+        reactor = th.reactor
+        self.stopped = []
+        th.printer.send_event = lambda event, *params: self.stopped.append(params[0]) \
+            if event == "toolhead:print_stopped" else None
+        sdcard = types.SimpleNamespace(cmd_from_sd=True, file_position=77)
+        if paced:
+            th.print_pace = toolhead.PrintFilePace(th, sdcard)
+        self.queued = []
+        since_yield = 0.
+        for i, (position, speed) in enumerate(self.walls(layers)):
+            wait = line_time + (hold if hold and i % 300 == 299 else 0.)
+            reactor.now += wait
+            since_yield += wait
+            th.move(position, speed)
+            if i > 1000:
+                self.queued.append(th.print_time - reactor.now)
+            if since_yield >= self.YIELD_TIME:
+                since_yield = 0.
+                reactor.pause(reactor.now)
+                reactor.run_callbacks()
+        return th
+
+    def test_walls_read_slower_than_printed_never_stop_the_toolhead(self) -> None:
+        # A Q2 printing fuzzy skin at 0.001 mm resolution took about 2.3 ms to read each move of its walls, longer than
+        # they took to print, and with 2.5 s of moves planned it stood still for up to 3 s in seven of them.
+        self.assertEqual(self.print_walls(0.0022, paced=False).print_stall, 8)
+        for line_time, hold in ((0.0022, None), (0.0022, .25), (0.004, None), (0.004, .25), (0.008, None)):
+            with self.subTest(line_time=line_time, hold=hold):
+                th = self.print_walls(line_time, hold=hold)
+                self.assertEqual((th.print_stall, self.standstills(th), th.print_pace.stops), (0, [], 0))
+                self.assertGreater(min(self.queued), motion_queuing.BGFLUSH_SG_LOW_TIME)
+                self.assertLess(max(self.queued), toolhead.BUFFER_TIME_PRINT + 0.5)
+
+    def test_moves_read_in_time_keep_their_speed(self) -> None:
+        for line_time in (0.0002, 0.0012):
+            with self.subTest(line_time=line_time):
+                self.assertEqual(self.print_walls(line_time).print_pace.slowed, 0)
+
+    def test_moves_that_arent_from_a_print_file_keep_the_short_queue(self) -> None:
+        th = self.printer()
+        th.print_pace = toolhead.PrintFilePace(th, types.SimpleNamespace(cmd_from_sd=False, file_position=0))
+        self.read(th, self.infill(4), 200.)
+        self.assertLess(th.print_time - th.reactor.now, toolhead.BUFFER_TIME_HIGH + 0.2)
+        self.assertEqual(th.print_pace.moves, 0)
+
+    def test_a_stop_while_the_file_is_read_is_reported_and_a_wait_is_not(self) -> None:
+        for waited, stops in ((0., 1), (1., 0)):
+            with self.subTest(waited=waited):
+                th = self.print_walls(0.001, layers=2)
+                reactor = th.reactor
+                # The main loop is held until the moves run out, then the file goes on at once or after a wait
+                reactor.now += 8.
+                reactor.pause(reactor.now)
+                reactor.pause(reactor.now + waited)
+                x, y, z, e = th.commanded_pos
+                for i in range(1, 3000):
+                    reactor.now += .001
+                    th.move([x + .05 * i, y, z, e + .001 * i], 50.)
+                    reactor.pause(reactor.now)
+                    reactor.run_callbacks()
+                self.assertEqual((len(self.stopped), th.print_pace.stops), (stops, stops))
+                if stops:
+                    self.assertGreater(self.stopped[0]["still_time"], 1.)
+                    self.assertEqual(self.stopped[0]["file_position"], 77)
+
     def moving(self):
         """A toolhead in the middle of the infill, with planned moves and moves still in the lookahead, read fast enough
         that the planned moves never ran out."""

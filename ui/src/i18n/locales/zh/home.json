@@ -185,7 +185,8 @@
     "z_offset": "Z 偏移",
     "aux_fan": "辅助风扇",
     "exhaust_fan": "排风扇",
-    "quiet_hours": "静音时段会将本次打印速度降至 {{speed}}%。"
+    "quiet_hours": "静音时段会将本次打印速度降至 {{speed}}%。",
+    "reading_slowed": "本次打印的部分区域会减速，以便 Klipper 来得及读取。"
   },
   "deck": {
     "fine": "精细",
