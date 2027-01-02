@@ -256,7 +256,7 @@ class Bench:
         self.gcode.gcode_handlers = self.gcode.ready_gcode_handlers
         printer.add_object = self.objects.__setitem__
         self.objects["motion_report"] = types.SimpleNamespace(dtrapqs={"toolhead": types.SimpleNamespace(
-            get_trapq_position=lambda print_time: (position_at(self.queued, print_time), 0.))})
+            get_trapq_position=self.trapq_position)})
         gcode_arcs.ArcSupport(types.SimpleNamespace(get_printer=lambda: printer,
                                                     getfloat=lambda name, default, **kwargs: default))
         th.kin.get_status = lambda eventtime: {"axis_minimum": (0., 0., -5.), "axis_maximum": (400., 400., 400.)}
@@ -272,6 +272,12 @@ class Bench:
                 reactor.now += line_time
             return process(commands, need_ack)
         self.gcode._process_commands = charge
+
+    def trapq_position(self, print_time):
+        """Klipper's trapq forgets a move 30 s after it ended, and then has no position until the next one starts."""
+        if not any(start <= print_time < end + 30. for start, end, _, _ in self.queued):
+            return None, None
+        return position_at(self.queued, print_time), 0.
 
     def assert_registered(self, name):
         assert name in self.gcode.ready_gcode_handlers, name
@@ -764,6 +770,28 @@ class PauseTest(unittest.TestCase):
                     self.assertAlmostEqual(printed + rest, whole, delta=.002)
                 bench.reactor.register_callback(lambda eventtime: bench.unpark())
                 bench.reactor.run(bench.reactor.now + 1.)
+
+    def test_the_toolheads_height_is_its_own_as_a_long_pause_ends(self) -> None:
+        """Plus 5, 2027-01-02: for 1.5 s as a print resumed, the record had the print's height with the nozzle still
+        raised 5 mm over it. Klipper had forgotten the last move, and planned the way back down already."""
+        bench = Bench(print_file(random.Random(8)), self.LINE_TIME)
+        place = bench.toolhead.print_place
+        bench.start()
+        bench.reactor.run(bench.reactor.now + 6.)
+        bench.script("PAUSE")
+        self.wait_for_pause(bench)
+        bench.reactor.register_callback(lambda eventtime: bench.park())
+        seen = set()
+        for step in range(1000):
+            if step == 700:
+                bench.reactor.register_callback(lambda eventtime: bench.unpark())
+            bench.reactor.run(bench.reactor.now + .1)
+            now = bench.reactor.now
+            height, real = place.get_status(now)["toolhead_position"][2], position_at(bench.queued, now)[2]
+            if bench.sd.work_timer is None or abs(height - real) >= toolhead.PLACE_HOP:
+                self.assertAlmostEqual(height, real, places=4, msg=step)
+            seen.add(bench.trapq_position(now)[0] is None)
+        self.assertEqual(seen, {True, False})
 
     def test_the_place_stays_before_a_filament_change(self) -> None:
         bench = Bench(print_file(random.Random(8), lines=20000), self.LINE_TIME)

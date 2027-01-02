@@ -366,6 +366,18 @@ class PrintFileTimingTest(unittest.TestCase):
             with self.subTest(line_time=line_time):
                 self.assertEqual(self.print_walls(line_time).print_pace.slowed, 0)
 
+    def test_a_slowdown_to_nothing_isnt_reported_as_a_stop(self) -> None:
+        """Plus 5, 2027-01-02: a print whose toolhead never stood still had "stopped for 0.0 s" at its start and end."""
+        reports = []
+        th = types.SimpleNamespace(
+            reactor=types.SimpleNamespace(register_callback=lambda callback: callback(0.)), commanded_pos=[0., 0., 1., 0.],
+            printer=types.SimpleNamespace(send_event=lambda event, report: reports.append(report["still_time"])))
+        pace = toolhead.PrintFilePace(th, types.SimpleNamespace(cmd_from_sd=True, file_position=0))
+        for still_time in (0., .03, .4):
+            pace.stop = [0., True]
+            pace.note_restart(still_time)
+        self.assertEqual((reports, pace.stops), ([.4], 1))
+
     def test_moves_that_arent_from_a_print_file_keep_the_short_queue(self) -> None:
         th = self.printer()
         th.print_pace = toolhead.PrintFilePace(th, types.SimpleNamespace(cmd_from_sd=False, file_position=0))

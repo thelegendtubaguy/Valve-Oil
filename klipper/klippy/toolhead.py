@@ -264,6 +264,7 @@ PACE_QUEUE_LOW = 2.8    # s planned, at which they're slowed the most
 PACE_MAX = 1.4          # times the read time, so the queue fills again
 PACE_START = 1.1        # the same while the queue first fills
 STOP_READ_TIME = 0.500  # s after a stop, in which a move read means it was late
+STOP_LEAST_TIME = 0.050 # s still, below which the toolhead only slowed down
 class PrintFilePace:
     def __init__(self, toolhead, sdcard):
         self.toolhead = toolhead
@@ -334,7 +335,7 @@ class PrintFilePace:
                 self.stop = None
     def note_restart(self, still_time):
         stop, self.stop = self.stop, None
-        if stop is None or not stop[1]:
+        if stop is None or not stop[1] or still_time < STOP_LEAST_TIME:
             return
         self.stops += 1
         self.still_time += still_time
@@ -995,7 +996,15 @@ class PrintFilePlace:
             dtrapq = self.motion_report.dtrapqs.get('toolhead')
             if dtrapq is not None:
                 pos, velocity = dtrapq.get_trapq_position(print_time)
-        pos = [round(p, 5) for p in (pos or self.toolhead.commanded_pos)[:3]]
+        if pos is None:
+            # Nothing moved for so long that Klipper has forgotten where to,
+            # as in a long pause. Moves that haven't started are ahead of it.
+            toolhead = self.toolhead
+            pos = self.status.get('toolhead_position')
+            if (pos is None or (toolhead.print_time <= print_time
+                                and toolhead.lookahead.is_empty())):
+                pos = toolhead.commanded_pos
+        pos = [round(p, 5) for p in pos[:3]]
         if (self.print_z is not None
             and self.hold.sdcard.work_timer is not None
             and abs(pos[2] - self.print_z) < PLACE_HOP):
