@@ -136,7 +136,7 @@ The Max 4's closed-loop X and Y motor drivers have their own firmware. With QIDI
 **When it's written:** after the other boards, by every install and update, to drivers on QIDI's `03.01.10.15`. It takes about a minute for each driver, and Klipper keeps running. X and Y are turned off for it, so home the printer afterwards. Valve Oil makes the firmware from QIDI's, which it finds in QIDI's update folder on the printer or in its own copy of that folder.
 
 - **Drivers that can't get it keep the firmware they have,** for example because a heater is on or QIDI's firmware isn't on the printer. The install still finishes and says why, and the next install or update tries again.
-- **Keep the printer powered on.** A driver that loses power partway waits for its firmware, and X and Y don't home until it has it. Run `./install.sh` again, which writes it. See [The motor drivers didn't get their firmware](troubleshooting.md#the-motor-drivers-didnt-get-their-firmware).
+- **Keep the printer powered on.** A driver that loses power partway waits for its firmware, and X and Y don't home until it has it. Turn the printer on again and leave it idle with its heaters off. Valve Oil writes the firmware about 5 minutes later, also with automatic updates off. Running `./install.sh` writes it at once. See [The motor drivers didn't get their firmware](troubleshooting.md#the-motor-drivers-didnt-get-their-firmware).
 - **Uninstalling** writes QIDI's firmware back first. If a driver doesn't take it, the uninstall stops before it removes anything. Run it again.
 
 ### With a QIDI firmware update

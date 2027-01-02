@@ -230,6 +230,12 @@ After the other boards, an install or update on a Max 4 SHALL put Valve Oil's fi
 - **THEN** that run sends it a whole image, since an earlier run recorded what the driver was before it sent anything
 - **AND** a driver that reports no version and that no run recorded is sent nothing
 
+#### Scenario: The hourly check finds a driver left waiting
+- **WHEN** the hourly update check finds a driver that an earlier run recorded and didn't verify, with automatic updates on or off and at any hour
+- **THEN** it sends the driver Valve Oil's image as an install does, and both screens show an automatic run meanwhile
+- **AND** it sends nothing while a print runs or is paused, a heater is on, Klipper runs a command, or another run has the printer, and looks again within an hour
+- **AND** a driver that was sent an image since the printer started and didn't take it gets the next one only after another start
+
 #### Scenario: A QIDI firmware update
 - **WHEN** a QIDI firmware update brings another driver version and the drivers have Valve Oil's firmware
 - **THEN** they are admitted by the version they report, as with QIDI's, and are left alone when they report the target's

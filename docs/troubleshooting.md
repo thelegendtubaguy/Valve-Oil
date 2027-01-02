@@ -109,7 +109,7 @@ If this happened during a QIDI firmware update, run `./install.sh` after the res
 On the Max 4, an install or update that couldn't put [Valve Oil's firmware](firmware.md#closed-loop-motor-drivers) on the X and Y motor drivers says why and finishes.
 
 - **`Valve Oil's firmware isn't on both the X and Y motor drivers.`** The drivers work as before. Turn the heaters off, wait for the printer to be idle, and run `./install.sh` again. If QIDI's firmware for them isn't in the update folder, the next [QIDI firmware update](install.md#qidi-firmware-updates) brings it.
-- **`The Y motor driver could not be updated`,** or X. That driver may be waiting for its firmware, and X and Y then don't home. Run `./install.sh` again. If it also says to turn the printer off and on, do that first. If it keeps failing, [report it](#reporting-a-problem) with the support bundle.
+- **`The Y motor driver could not be updated`,** or X. That driver may be waiting for its firmware, and X and Y then don't home. Turn the printer off and on, and leave it idle with its heaters off. Valve Oil tries again about 5 minutes later, once for each start of the printer. If that fails too, run `./install.sh`. If it keeps failing, [report it](#reporting-a-problem) with the support bundle.
 
 ### The closed-loop motor drivers weren't updated
 

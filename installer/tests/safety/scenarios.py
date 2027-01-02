@@ -371,8 +371,9 @@ class _Updates:
 
 def auto_update(run: Run) -> None:
     """The hourly check from the installed bundle (~/valve-oil) on a printer the operator turned automatic updates on for, with this release
-    published: it downloads it, swaps it into ~/valve-oil, and runs its install.sh. It starts as root."""
-    from installer.runtime import auto_update as module
+    published: it downloads it, swaps it into ~/valve-oil, and runs its install.sh. It starts as root. A motor driver that was
+    left waiting for its firmware gets it first (cli.py)."""
+    from installer.runtime import auto_update as module, closed_loop_firmware
 
     printer = run.printer
     paths = printer.paths_from(printer.bundle)
@@ -380,6 +381,10 @@ def auto_update(run: Run) -> None:
     with _AsRoot(run):
         if not module.auto_update_enrolled(paths):
             module.enable_auto_updates(paths=paths, reporter=run.reporter, environ=printer.env)
+        if (paths.printer_data_root / closed_loop_firmware.UNFINISHED_FILE).exists():
+            clock = _Clock()
+            closed_loop_firmware.finish_driver_firmware(paths=paths, reporter=run.reporter, run=run.host,
+                                                        urlopen=run.urlopen(), sleep=clock.sleep, clock=clock)
         _bundle, archive = start_states.release()
         checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
         with contextlib.ExitStack() as waiting:

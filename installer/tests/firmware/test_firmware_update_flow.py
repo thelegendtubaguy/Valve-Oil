@@ -21,16 +21,18 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from installer.runtime import (board_firmware, board_restore, box_config, closed_loop_firmware, filament_library, firmware_update, install_flow,
+from installer.runtime import (board_firmware, board_images, board_restore, box_config, cli, closed_loop_firmware, filament_library, firmware_update, install_flow,
                                install_screen, klipper_tree, qidi_package, safety, sudo, thr_firmware, touchscreen,
                                update_screen, valve_oil_status)
+from installer.runtime.auto_update import AutoUpdateError
 from installer.runtime.host_reboot import recommend_reboot
+from installer.runtime.locking import acquire
 from installer.runtime.state_file import state_present
 from installer.runtime.system_optimizations import CARRIED_LEDGER_FILE
 from installer.runtime.board_firmware import NEEDS_IMAGE, BoardAdmission, BoardStatus, admission_path
@@ -1627,6 +1629,8 @@ class MotorDriverFirmwareTests(unittest.TestCase):
             f"[server]\nklippy_uds_address: {printer.klipper.path}\n")
         if image:
             (printer.update / image).write_bytes(DRIVER_IMAGE)
+        printer.paths = replace(printer.paths, boot_id_path_override=printer.home / "boot_id")
+        printer.paths.boot_id_path.write_text("boot-0\n")
         return printer
 
     def said(self, printer):
@@ -1658,6 +1662,33 @@ class MotorDriverFirmwareTests(unittest.TestCase):
             self.assertFalse([event for event in events if event[0] == "stop"])
             self.assertFalse((printer.paths.printer_data_root / closed_loop_firmware.IMAGE_FILE).exists())
         return [event[1] for event in events if event[0] == "klipper"]
+
+    def check(self, printer, *arguments):
+        """The timer's update check, on a printer that can't reach the release feed: the commands Klipper got."""
+        environ = {"VO_PRINTER_DATA_ROOT": str(printer.paths.printer_data_root), "VO_BOOT_ID_PATH": str(printer.paths.boot_id_path),
+                   "VO_FIRMWARE_MANIFEST": str(printer.paths.firmware_manifest_path),
+                   "VO_MOONRAKER_URL": printer.paths.moonraker_url}
+        before = len(printer.events)
+        with patch.object(board_images, "installed_printer", return_value=(printer.manifest, printer.printer, TARGET)), \
+                patch.object(urllib.request, "urlopen", printer.moonraker), \
+                patch.object(cli, "time", SimpleNamespace(time=time.time, sleep=printer.sleep,
+                                                          monotonic=lambda: printer.now)), \
+                patch.object(cli, "prefetch_latest_release", return_value=AutoUpdateError("no network")), \
+                patch.object(cli, "run_auto_update_check", return_value=SimpleNamespace(action="skipped")) as checked:
+            self.assertEqual(main(["auto-update", "--run", "--plain", *arguments], environ=environ,
+                                  bundle_root=printer.bundle, stream=printer.output), 0, printer.output.getvalue())
+        checked.assert_called_once()
+        return [event[1] for event in printer.events[before:] if event[0] == "klipper"]
+
+    def cut(self, printer, operation=None):
+        """The power goes while Y is written, and comes back."""
+        printer.klipper.modes["y"] = ["cut"]
+        with self.assertRaises(PowerCut):
+            (operation or self.install)(printer)
+        printer.paths.boot_id_path.write_text("boot-1\n")
+        printer.klipper.restart()
+        printer.now += 300  # the check comes 5 minutes after the start
+        self.assertEqual((printer.klipper.version["y"], self.kept(printer)), (None, True))
 
     def board(self, printer):
         return {board.id: board for board in valve_oil_status.load_status(printer.paths).boards}.get("closed_loop")
@@ -1728,7 +1759,7 @@ class MotorDriverFirmwareTests(unittest.TestCase):
                         printer.klipper.restart()
                     else:
                         self.assertEqual(self.install(printer)[-1], "FIRMWARE_RESTART")
-                        self.assertIn("Run the installer again", self.said(printer))
+                        self.assertIn("run the installer again", self.said(printer))
                         self.assertEqual(self.board(printer).state, valve_oil_status.NEEDS_IMAGE)
                     self.assertEqual((printer.klipper.version["y"], self.kept(printer)), (None, True))
                     self.assertEqual(again(printer), self.BOTH[:1] + self.BOTH[2:] if ours else self.BOTH,
@@ -1737,6 +1768,61 @@ class MotorDriverFirmwareTests(unittest.TestCase):
                     self.assertEqual((printer.klipper.ours, self.kept(printer)), ({"x": ours, "y": ours}, False))
                     if ours:
                         self.assertEqual(self.board(printer).state, valve_oil_status.CURRENT)
+
+    def test_the_hourly_check_finishes_a_driver_a_power_cut_left_waiting(self):
+        # Automatic updates are off throughout: X and Y don't home until both drivers have a whole image.
+        for operation in (self.install, self.uninstall):
+            with self.subTest(operation=operation.__name__):
+                printer = self.printer(ours=operation == self.uninstall)
+                self.cut(printer, operation)
+                self.assertEqual(self.check(printer, "--check-only"), [], "someone asked what is waiting")
+                commands = self.check(printer)
+                self.assertEqual(commands[-1], "UPGRADE_MOTOR STEPPER=y", printer.output.getvalue())
+                self.assertEqual(printer.klipper.version, dict.fromkeys("xy", "03.01.10.15"))
+                self.assertEqual((printer.klipper.ours, self.kept(printer)), (dict.fromkeys("xy", True), False))
+                run = valve_oil_status.load_status(printer.paths).run
+                self.assertEqual((run.kind, run.step, run.state), ("automatic", "boards", valve_oil_status.SUCCEEDED))
+                self.assertEqual(self.check(printer), [])
+
+    def test_the_hourly_check_waits_for_an_idle_printer(self):
+        printer = self.printer()
+        self.cut(printer)
+        for change, text in (({"print_state": "printing"}, "a print is running or paused"),
+                             ({"print_state": "paused"}, "a print is running or paused"),
+                             ({"heater": 200}, "a heater is set"),
+                             ({"command_state": "Printing"}, "running a command")):
+            with self.subTest(**change), patch.multiple(printer, **change):
+                self.said(printer)
+                self.assertEqual(self.check(printer), [])
+                self.assertIn(text, self.said(printer))
+                self.assertIsNone(valve_oil_status.load_status(printer.paths).run)
+        with acquire(printer.paths.lock_path):
+            with patch.object(cli, "acquire_shared", lambda path: nullcontext()):
+                self.assertEqual(self.check(printer), [], "an install is running")
+        self.assertEqual(self.check(printer), ["M84", "UPGRADE_MOTOR STEPPER=y"])
+
+    def test_the_hourly_check_leaves_drivers_alone_without_a_record(self):
+        printer = self.printer()
+        self.assertEqual(self.check(printer), [])
+        # One whose image went in just as the power went is done, and only its record goes.
+        self.cut(printer)
+        record = printer.paths.printer_data_root / closed_loop_firmware.UNFINISHED_FILE
+        kept = json.loads(record.read_text())
+        record.write_text(json.dumps({**kept, "verified": ["x", "y"]}))
+        self.assertEqual((self.check(printer), self.kept(printer)), ([], False))
+
+    def test_the_hourly_check_tries_a_driver_once_for_each_start(self):
+        printer = self.printer()
+        self.cut(printer)
+        printer.klipper.modes["y"] = ["silent"] * 3
+        self.assertEqual(self.check(printer)[-1], "FIRMWARE_RESTART")
+        run = valve_oil_status.load_status(printer.paths).run
+        self.assertEqual(run.state, valve_oil_status.FAILED)
+        self.assertIn("Turn the printer off and on again", run.message)
+        self.assertEqual(self.check(printer), [])
+        printer.paths.boot_id_path.write_text("boot-2\n")
+        self.assertEqual(self.check(printer), ["M84", "UPGRADE_MOTOR STEPPER=y"])
+        self.assertEqual((printer.klipper.ours, self.kept(printer)), (dict.fromkeys("xy", True), False))
 
     def test_an_uninstall_puts_qidis_firmware_back(self):
         printer = self.printer(ours=True)

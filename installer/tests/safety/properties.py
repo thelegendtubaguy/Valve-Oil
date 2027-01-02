@@ -469,13 +469,16 @@ def S1_6(checked: Checked) -> list[str]:
 
 def S1_7(checked: Checked) -> list[str]:
     """Boards: the Max 4's motor drivers, and the other boards in a scenario that flashes one."""
-    from installer.runtime import closed_loop_firmware, thr_firmware
+    from installer.runtime import auto_update, closed_loop_firmware, thr_firmware
+    from installer.tests.host.commands import unit_enabled
 
     if checked.stage != "boot":
         return []
     unfinished = closed_loop_firmware._unfinished(checked.printer.paths)
     problems = [f"the {axis.upper()} motor driver was erased and not yet verified, and no record names it"
                 for axis in motor_drivers.silent(checked.printer.root) if axis not in unfinished]
+    if unfinished and not unit_enabled(checked.printer.root, auto_update.TIMER_NAME):
+        problems.append(f"a motor driver record is there without an enabled {auto_update.TIMER_NAME}, whose check finishes it")
     if not checked.scenario.flashes_boards:
         return problems
     record = checked.printer.printer_data / thr_firmware.THR_RECOVERY_MARKER
@@ -483,8 +486,6 @@ def S1_7(checked: Checked) -> list[str]:
     if window is not None and window(checked) and not record.exists():
         problems.append("a board was erased and not yet verified, and no flash record is there")
     if record.exists():
-        from installer.tests.host.commands import unit_enabled
-
         unit = checked.host(f"/etc/systemd/system/{thr_firmware.RESCUE_UNIT}")
         if not unit.is_file() or not unit.read_bytes().strip() \
                 or not unit_enabled(checked.printer.root, thr_firmware.RESCUE_UNIT):
