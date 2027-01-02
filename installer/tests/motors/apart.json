@@ -303,7 +303,7 @@
    "steps[3].status.closed_loop x.temperature: null -> 49",
    "steps[3].status.closed_loop x.stored_faults: null -> []"
   ],
-  "all": "35578e1f2bb1fb85e372a7d69575b0391ed288a3c412d76f367bbcc8dbe700bc"
+  "all": "cf5de285e00e600402b929a89edb78f959c20c829f992d8b2ab397c305f5a8b7"
  },
  "update_y": {
   "seen": [
@@ -314,7 +314,7 @@
    "steps[3].status.closed_loop y.temperature: null -> 49",
    "steps[3].status.closed_loop y.stored_faults: null -> []"
   ],
-  "all": "768ea26d144bf7208be9bc0d4908ae35c2a0aef3a14d13f401bb51d47966005c"
+  "all": "ad6b6cc44a9d49ca08d4cb0a9543bb7596a526f08160114ce131ede2f9adb04a"
  },
  "update_loader_that_doesnt_ask": {
   "seen": [
@@ -351,7 +351,7 @@
    "steps[5].status.closed_loop x.stepper_hd_version: \"9.1\" -> null",
    "steps[5].status.closed_loop x.upgrade_status.percentage: 43.0 -> 41.0"
   ],
-  "all": "66dc2261e07f609d699542be21e1edce78d272617086c1b44f6b394f6e135d41"
+  "all": "ae22bb7046956fab8bdc3de0bcaa52ffcd1bfb7951a392ab6c128bebdced3508"
  },
  "update_lost_answers": {
   "seen": [
@@ -362,7 +362,7 @@
    "steps[3].status.closed_loop x.temperature: null -> 49",
    "steps[3].status.closed_loop x.stored_faults: null -> []"
   ],
-  "all": "830059dde72aa102489f1ad9c1cf6fb8c5de78c833efcfc98bba7679ec8ea888"
+  "all": "ae034dd0c039e360cc75ce2a7c8c6080638302f3ceefc3edef21412da90146ed"
  },
  "update_refused_packets": {
   "seen": [
@@ -373,7 +373,7 @@
    "steps[3].status.closed_loop x.temperature: null -> 49",
    "steps[3].status.closed_loop x.stored_faults: null -> []"
   ],
-  "all": "2c60952fe9f876377d1f11a23860eb6730d6e657a6ba6b67e53d90466d55dd9f"
+  "all": "e35cb65170926c6e97b48f2b847a5b08adefdeb86eb2a0af404cec24085b2fda"
  },
  "update_driver_that_stays_away": {
   "seen": [
@@ -386,7 +386,7 @@
    "steps[5].status.closed_loop x.stepper_version: \"03.01.10.15\" -> null",
    "steps[5].status.closed_loop x.stepper_hd_version: \"9.1\" -> null"
   ],
-  "all": "80efa36eafc0f88e678cc5d2e66b48e818becf4697ace4fa5ade878587fb0388"
+  "all": "96c2a929edf4ef4ffb382368e1b657c5804f9d356928af410e0bf8faf802dbfb"
  },
  "update_refused": {
   "seen": [
@@ -411,9 +411,9 @@
    "steps[7].triggers[0][0]: 91.1301 -> 91.07162",
    "steps[7].triggers[1][0]: 93.39756 -> 93.33909",
    "steps[7].triggers[2][0]: 97.88861 -> 97.83013",
-   "steps[7].triggers[3][0]: 100.17608 -> 100.11756"
+   "steps[7].triggers[3][0]: 100.17616 -> 100.11756"
   ],
-  "all": "4c48576451fa8f4e9402f4ee0f895b637720e4871c43dd69e06daceb0de5b9da"
+  "all": "607d462b55af4f3fecd39115e6b0168856a2bcae2c61728a59049d06689bf063"
  },
  "stall_home_z": {
   "seen": [
