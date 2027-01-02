@@ -40,7 +40,7 @@ TREE_ROOT = "/home/qidi/vo-klipper"
 CHELPER_PAYLOAD_SUBDIR = "system/klipper_tree"
 CHELPER_PAYLOAD = Path(__file__).resolve().parents[1] / CHELPER_PAYLOAD_SUBDIR / "c_helper.so"
 # klipper/klippy/chelper's sources and the library scripts/build_klipper_chelper.py builds from them.
-CHELPER_SOURCES_SHA256 = "987badcfe90c509ae6a213f864c1db2524270e0459fd1961a691c0c15e54f036"
+CHELPER_SOURCES_SHA256 = "38208d3fa37acdc5e1c9d25c871d353a1f8b53edc8bdaa393efb779a01ece8da"
 CHELPER_SHA256 = "00e42c1f4e3f81199c9ff1102b58a45bdc29323236575084397650bf7f94abcd"
 CHELPER_SIZE = 461768
 # Valve Oil's Rust library for Klipper, which scripts/build_vo_services.py builds from rust/crates/vo-klippy for the
@@ -64,8 +64,7 @@ QIDI_CHELPER = "chelper/c_helper.so"
 # QIDI's modules that nothing in the tree, a stock config, or a macro uses, by import path under klippy/. The tree has
 # no module of these names. heater_feng is compiled only on Max 4s an earlier QIDI image left it on. Only QIDI's own
 # probe_air.py used air, cs1237 and hx711, and the tree's reads the load cell itself. Only its cl_interface used
-# upgrade_motor, which writes the Max 4's motor driver firmware. A QIDI firmware update does that with QIDI's Klipper
-# (closed_loop_firmware.py). The ones from box485_multicolor to box_protocol run QIDI's RS-485 Box, for which the tree has
+# upgrade_motor, which writes the Max 4's motor driver firmware, and the tree's has motor_update.py for that. The ones from box485_multicolor to box_protocol run QIDI's RS-485 Box, for which the tree has
 # its own box485. The tree's box_config.py has the slots of QIDI's box_stepper.
 UNUSED_MODULES = frozenset({"extras/air", "extras/box_detect", "extras/cs1237", "extras/heater_air",
                             "extras/heater_air_core", "extras/heater_feng", "extras/hx711",

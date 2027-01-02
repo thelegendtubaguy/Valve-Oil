@@ -372,7 +372,9 @@ def _module(name):
         mcu = types.ModuleType("mcu")
         mcu.get_printer_mcu = lambda printer, name: printer.bus_mcu
         sys.modules[key] = load_source(key, KLIPPY / ("extras/%s.py" % name),
-                                       stand_ins={"mcu": mcu, "vo_klippy": load_vo_klippy("vo_test_cl_vo_klippy")})
+                                       stand_ins={"mcu": mcu, "vo_klippy": load_vo_klippy("vo_test_cl_vo_klippy"),
+                                                  "motor_update": load_source("vo_test_cl_motor_update",
+                                                                              KLIPPY / "motor_update.py")})
     return sys.modules[key]
 
 
@@ -423,7 +425,10 @@ class Bus:
             driver.clock = reactor.monotonic
         printer.bus_mcu = self
         printer.bus_config = _BusConfig(printer)
-        self._handlers, self._receive = [], None
+        self._handlers, self._responses = [], {}
+        self.passing, self.baud = 0, 38400      # whether the mainboard passes bytes on, and the bus's speed
+        self.passed = bytearray()               # what it passed on
+        self.loader = lambda data: b""          # what a driver's loader answers to some of it
         self.module = bus_module().ClosedLoopInterface(printer.bus_config)
         for configure in self._handlers:
             configure()
@@ -444,10 +449,23 @@ class Bus:
         pass
 
     def lookup_command(self, command, cq=None):
-        return types.SimpleNamespace(send=lambda data: self._transmit(bytes(data[1])))
+        return types.SimpleNamespace(send={
+            "cl_send": lambda data: self._transmit(bytes(data[1])), "cl_set_upgrade": self._pass_on,
+            "cl_set_baudrate": lambda data: setattr(self, "baud", data[1])}[command.split()[0]])
+
+    try_lookup_command = lookup_command
 
     def register_serial_response(self, callback, message, oid=None):
-        self._receive = callback
+        self._responses[message.split()[0]] = callback
+
+    def _pass_on(self, data):
+        self.passing = data[1]
+        if self.passing:
+            self._at(.01, lambda: self._hear_bytes(b"C"))
+
+    def _hear_bytes(self, data):
+        for byte in data if any(driver.in_loader for driver in self.drivers.values()) else ():
+            self._responses["clu"]({"c": byte})
 
     # ------------------------------------------------------------------ for the test
     def now(self):
@@ -477,6 +495,11 @@ class Bus:
             self.reactor.callbacks.pop(0)(self.reactor.now)
 
     def _transmit(self, msg):
+        if self.passing:
+            self.passed += msg
+            answer = self.loader(msg)
+            self._at(.003, lambda: self._hear_bytes(answer))
+            return
         self.sent.append((self.now(), msg))
         if self.lost or self.printer.is_shutdown():
             return
@@ -506,7 +529,7 @@ class Bus:
         if self.lost or self.printer.is_shutdown():
             return
         waiting = len(self.reactor.callbacks) if self._own_reactor else 0
-        self._receive({"rx_data": bytes(data)})
+        self._responses["cl_idx_rx"]({"rx_data": bytes(data)})
         if self._own_reactor:
             # That reactor's tests pause in a callback, where its callbacks don't run
             for callback in self.reactor.callbacks[waiting:]:

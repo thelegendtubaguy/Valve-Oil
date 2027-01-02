@@ -37,7 +37,6 @@
 - On the Smart 5, homing now stops with an error when X or Y looks stalled as soon as it moves. On the Smart 5 and the Max 4, it also stops when its touches end twice in the middle of the bed. Before, it pushed the toolhead away up to ten times first, also against the other end of the axis. A home also fails when the mainboard's answer about it is missing or can't be right.
 - On the Smart 5, an X or Y home that fails no longer leaves both motors on about a third of their current until the next good home, so moves without homing don't skip steps.
 - `SET_CUC_CURRENT` on the Smart 5 now refuses a current outside 0.1 to 2.0625 A, and its messages are in English.
-- `UPGRADE_MOTOR` on the Max 4 no longer writes the X and Y motor drivers' firmware. QIDI's firmware updates do that.
 - A blank spool tag, or one Valve Oil doesn't know, no longer keeps the slot beside it from being read. With the Valve Oil Box firmware, a slot's read ended at any tag at the reader, even the one on the other slot's spool.
 - A QIDI Box that stops answering while it reads a spool's tag no longer shuts Klipper down. The slot keeps the filament it had.
 - A saved QIDI Box setting that can't be read, such as a Box count that isn't a number, no longer shuts Klipper down every time it starts.

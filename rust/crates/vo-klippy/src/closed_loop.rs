@@ -313,7 +313,7 @@ const fn command(
     }
 }
 
-static COMMANDS: [Command; 22] = [
+static COMMANDS: [Command; 21] = [
     command(
         c"SET_HOMING_STATE",
         c"Homing state, 1 to enter and 2 to leave",
@@ -430,8 +430,7 @@ static COMMANDS: [Command; 22] = [
         Does::QueryCycle,
         FREE,
     ),
-    // QIDI's commands that write a driver's firmware. Its own Klipper, which stays on the printer, still has them.
-    command(c"UPGRADE_MOTOR", UPDATES, Does::Refuse, &[]),
+    // QIDI's for hardware 1.3, which its packages have no image for any more
     command(c"UPGRADE_MOTOR_V13", UPDATES, Does::Refuse, &[]),
 ];
 
@@ -1378,7 +1377,7 @@ impl Driver {
                 self.say(
                     VO_CLD_TELL,
                     format_args!(
-                        "The {motor} motor's driver was sent nothing. Valve Oil's Klipper doesn't write motor driver \
+                        "The {motor} motor's driver was sent nothing. Valve Oil's Klipper doesn't write this driver's \
                          firmware."
                     ),
                 )

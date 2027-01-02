@@ -8,8 +8,8 @@
 //! A damaged reply never gets to anyone. It leaves its request a moment longer, since it may have been noise before the
 //! real one. Nothing here ends Klippy, whatever arrives.
 //!
-//! No request that starts a driver's loader, erases its settings or starts its factory test is ever sent, whoever asks.
-//! Valve Oil doesn't write driver firmware.
+//! No request that starts a driver's loader, erases its settings or starts its factory test is taken, whoever asks. Only
+//! `motor_update.rs` starts a loader, and it has the bus to itself then.
 
 use core::ffi::{c_char, c_void, CStr};
 use core::slice;

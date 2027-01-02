@@ -243,12 +243,29 @@ On printers with closed-loop X/Y drivers, Valve Oil's Klipper SHALL have one req
 - **WHEN** a driver's reply comes after its time, while the other driver or another function is being asked
 - **THEN** it doesn't end that request, and whoever reads the reply it is still gets it
 
-### Requirement: Motor driver firmware isn't written
-Valve Oil's Klipper SHALL NOT send a closed-loop X/Y driver anything that starts its loader, whatever asks for it. QIDI's own Klipper, which stays on the printer, does that during a QIDI firmware update.
+### Requirement: Only UPGRADE_MOTOR writes a motor driver's firmware
+Valve Oil's Klipper SHALL write a closed-loop X/Y driver's firmware with `UPGRADE_MOTOR STEPPER=<x|y> FILE=<image>`, with the bytes and timing of QIDI's module. No other request SHALL start a driver's loader.
 
-#### Scenario: UPGRADE_MOTOR
-- **WHEN** `UPGRADE_MOTOR` or `UPGRADE_MOTOR_V13` is sent to Valve Oil's Klipper
-- **THEN** nothing is sent to the driver, and the console says so
+#### Scenario: A driver is written
+- **WHEN** `UPGRADE_MOTOR` runs with no print running and a file of an image's size
+- **THEN** the X and Y motors turn off and count as not homed, the command returns once the transfer runs, and `closed_loop <axis>.upgrade_status` follows it
+- **AND** afterwards the driver has no version until it reports one, and gets its settings again
+
+#### Scenario: Something else asks the drivers meanwhile
+- **WHEN** an X or Y home, another driver command, or a second `UPGRADE_MOTOR` comes while a driver is written
+- **THEN** nothing of it reaches the bus, and the console says why
+
+#### Scenario: Klipper is told to restart meanwhile
+- **WHEN** `RESTART` or `FIRMWARE_RESTART` comes while a driver is written
+- **THEN** Klipper restarts once the transfer is over
+
+#### Scenario: A driver stops answering
+- **WHEN** a packet goes unanswered four times, or the driver says nothing for a minute after the last one
+- **THEN** the mainboard and the other driver are back to normal, `upgrade_status` says `timeout`, and `UPGRADE_MOTOR` can run again at once
+
+#### Scenario: A file or a printer that can't be used
+- **WHEN** the file can't be read or has another size, a print is running or paused, or the command is `UPGRADE_MOTOR_V13`
+- **THEN** nothing is sent to the driver, and the console says why
 
 ### Requirement: Closed-loop drivers report their temperature and stored faults
 On printers with closed-loop X/Y drivers, Klipper's status SHALL give each driver's temperature in °C, with the motor on or off, and the faults stored in the driver. A driver that doesn't answer SHALL have neither, and SHALL NOT be shown with its last temperature or as having no faults. Reading them SHALL NOT delay a home or stop a print.
