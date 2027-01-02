@@ -398,18 +398,32 @@ SAVE_VARIABLE VARIABLE=vo_quiet_z_motors VALUE=0
 
 It takes effect when the next print starts or a paused one resumes.
 
-## Max 4 fans
+## Hotend fan
 
-On the Max 4, Valve Oil UI's [Settings → Hardware](valve-oil-ui.md#printer-settings) has two settings that QIDI firmware updates and Valve Oil updates keep.
+Valve Oil UI's [Settings → Hardware](valve-oil-ui.md#printer-settings) has two settings for the hotend fan under **Advanced**, which QIDI firmware updates and Valve Oil updates keep. Use them when the fan is wired to another connector or you swapped it for one with two wires. Otherwise it doesn't spin or can't report its speed, and once the nozzle is hot Klipper shuts down with `Code:QDE_002_002`. Restart Klipper after changing either.
 
-**Hotend fan pin**, under **Advanced**. Some Max 4s have the hotend fan wired to the toolhead board's `PB10` instead of `PA15`, the pin in QIDI's `printer.cfg`. With the fan on the other pin it never spins, and once the nozzle passes 50 °C Klipper shuts down with `Code:QDE_002_002` for the hotend fan's speed check. Each QIDI firmware update puts `printer.cfg` back to `PA15`. Choose **THR:PB10** if your fan is wired there, then restart Klipper. The fan's speed is still checked as before. With the setting left alone, the pin in `printer.cfg` is used. A `PB10` you edited into `printer.cfg` by hand is saved as the setting when Klipper next starts, so the next QIDI update doesn't undo it.
+**Hotend fan pin**. QIDI's `printer.cfg` has the fan on the toolhead board's `PA15` on the Max 4 and `PA11` on the other printers. Choose **THR:PB10** if yours is wired there, as on some Max 4s and with some Q2 fan mods. Another fan can't use `PB10` at the same time. If one does in your config, the hotend fan stays on the pin in `printer.cfg`, its speed is still checked, and `klippy.log` says which section uses the pin.
 
-**Mainboard fan speed**, under **Fans**. The mainboard fan runs while the Z motors are on or the nozzle is heating, and for 30 seconds after, at 60% in QIDI's configuration. Set it from 60 to 100%. A change applies within a second, with no restart.
+**Check the hotend fan's speed**. Turn it off only for a fan with two wires, which can't report its speed. Nothing notices then if the fan stops, and a hot nozzle without it can jam or damage the hotend. After changing its wiring, heat the nozzle and see that the fan spins.
+
+If you already changed the pin to `PB10` or took the `tachometer_` lines out of `printer.cfg` by hand, Valve Oil saves that as these settings when Klipper next starts, so the next QIDI update doesn't undo it.
 
 To set them from the console:
 
 ```gcode
 SAVE_VARIABLE VARIABLE=vo_hotend_fan_pin VALUE='"thr:pb10"'
+SAVE_VARIABLE VARIABLE=vo_hotend_fan_speed_check VALUE=0
+```
+
+## Max 4 fans
+
+On the Max 4, Valve Oil UI's [Settings → Hardware](valve-oil-ui.md#printer-settings) can also set the mainboard fan's speed, which QIDI firmware updates and Valve Oil updates keep.
+
+**Mainboard fan speed**, under **Fans**. The mainboard fan runs while the Z motors are on or the nozzle is heating, and for 30 seconds after, at 60% in QIDI's configuration. Set it from 60 to 100%. A change applies within a second, with no restart.
+
+To set it from the console:
+
+```gcode
 SAVE_VARIABLE VARIABLE=vo_board_fan_speed VALUE=80
 ```
 
