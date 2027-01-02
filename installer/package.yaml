@@ -7,7 +7,7 @@ package:
   # moves to this id (earlier_names).
   id: valve-oil
   display_name: Valve Oil
-  version: "26.12.30.3"
+  version: "26.12.30.4"
 # Each firmware version belongs to exactly one printer; patch variants are keyed by firmware version.
 # target_firmware is the QIDI firmware this release brings the printer to: its newest listed firmware, downloaded only
 # from this project's mirror release and checked against the archive's size and SHA-256. Every other listed firmware
@@ -522,6 +522,9 @@ install:
     - id: motors_off
       source: "klipper/extras/motors_off.py"
       destination: "klippy/extras/vo_motors_off.py"
+    - id: hotend_fan
+      source: "klipper/extras/hotend_fan.py"
+      destination: "klippy/extras/vo_hotend_fan.py"
     # Its section is only in the Max 4's own macros (printers/max4/fans.cfg).
     - id: max4_fans
       source: "klipper/extras/max4_fans.py"

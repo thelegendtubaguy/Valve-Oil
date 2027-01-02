@@ -23,7 +23,6 @@ NOT_RUN = frozenset((
     "box_feed_test",
     "chopper_tuning",
     "clear_nozzle",
-    "max4_fans",
     "phase_correction",
     "resonance_sweep",
     "shaketune",

@@ -22,6 +22,8 @@ export type VoSettingContext = {
   measuresFilament?: boolean
   /** A Box circulation fan is saved below full speed, so it speeds up as the heating plate gets hot. */
   boxFanSlowed?: boolean
+  /** The hotend fan's pin in QIDI's printer.cfg, from vo_hotend_fan's status. */
+  hotendFanStockPin?: string | null
 }
 
 type Base = {
@@ -68,8 +70,24 @@ export const MOTORS_OFF_MINUTES = ['0', '5', '10', '30', '60']
 export const CHAMBER_HEAT_AUX_FAN = ['0', '25', '50', '75', '100']
 /** vo_load_alert's tunes, as its TUNES has them, then off. */
 export const LOAD_ALERT_TUNES = ['fanfare', 'chime', 'cuckoo', 'arcade', 'robot', 'waltz', 'off']
-/** vo_hotend_fan_pin's pins (PINS in vo_max4_fans), QIDI's first, in lower case as a choice reads them. */
-export const HOTEND_FAN_PINS = ['thr:pa15', 'thr:pb10']
+/** QIDI's hotend fan pins (stock_pin in each printer's [vo_hotend_fan]), the Max 4's and the other printers', in lower
+ * case as a choice reads them. */
+export const HOTEND_FAN_STOCK_PINS = ['thr:pa15', 'thr:pa11']
+/** The other pin vo_hotend_fan_pin takes (SECOND_PIN in vo_hotend_fan). */
+export const HOTEND_FAN_SECOND_PIN = 'thr:pb10'
+/** vo_hotend_fan_pin for each of QIDI's pins. A printer shows the one for its own. */
+const HOTEND_FAN_PIN: VoChoice[] = HOTEND_FAN_STOCK_PINS.map((stock) => ({
+  name: 'vo_hotend_fan_pin',
+  group: 'hardware_advanced',
+  kind: 'choice',
+  default: stock,
+  options: [stock, HOTEND_FAN_SECOND_PIN],
+  restart: true,
+  bare: true,
+  inUse: ['vo_hotend_fan', 'pin'],
+  when: (c) => c.hotendFanStockPin?.toLowerCase() === stock,
+  doc: 'tools.md#hotend-fan',
+}))
 /** What vo_box_runout_continue does when a Box slot runs out: pause, or continue from a loaded slot of the same type,
  * or of the same type and color. */
 export const BOX_RUNOUT_MODES = ['pause', 'type', 'type_color'] as const
@@ -116,7 +134,8 @@ export const VO_SETTINGS: VoSetting[] = [
   { name: 'vo_step_loss_recovery', group: 'motion', kind: 'switch', default: false, needs: 'vo_step_loss_monitor', forces: true, when: (c) => c.closedLoop || !!c.stepLoss, doc: 'tools.md#correcting-the-position-after-a-slip' },
   { name: 'vo_quiet_z_motors', group: 'motion', kind: 'switch', default: true, bare: true, when: (c) => c.closedLoop, doc: 'tools.md#max-4-z-motors' },
 
-  { name: 'vo_hotend_fan_pin', group: 'hardware_advanced', kind: 'choice', default: 'thr:pa15', options: HOTEND_FAN_PINS, restart: true, bare: true, inUse: ['vo_max4_fans', 'hotend_fan_pin'], when: has('vo_max4_fans'), doc: 'tools.md#max-4-fans' },
+  ...HOTEND_FAN_PIN,
+  { name: 'vo_hotend_fan_speed_check', group: 'hardware_advanced', kind: 'switch', default: true, restart: true, inUse: ['vo_hotend_fan', 'speed_check'], when: has('vo_hotend_fan'), doc: 'tools.md#hotend-fan' },
   { name: 'vo_board_fan_speed', group: 'fans', kind: 'number', default: 60, min: 60, max: 100, step: 5, digits: 0, unit: '%', bare: true, when: has('vo_max4_fans'), doc: 'tools.md#max-4-fans' },
   { name: 'vo_exhaust_fan_frequency', group: 'hardware_advanced', kind: 'number', default: 100, min: 30, max: 1000, step: 10, digits: 0, unit: 'Hz', restart: true, when: has('fan_generic chamber_circulation_fan'), doc: 'tools.md#fan-pwm-frequency' },
 

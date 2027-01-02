@@ -213,19 +213,21 @@ class CarryTests(unittest.TestCase):
         # passes 50 C if the setting is lost, and printer.cfg goes back to THR:PA15 at every QIDI package.
         variables = self.config / "saved_variables.cfg"
         with variables.open("a", encoding="utf-8") as handle:
-            handle.write("vo_board_fan_speed = 80\nvo_hotend_fan_pin = 'thr:pb10'\n")
+            handle.write("vo_board_fan_speed = 80\nvo_hotend_fan_pin = 'thr:pb10'\nvo_hotend_fan_speed_check = 0\n")
 
         def saved():
             parser = configparser.ConfigParser()
             parser.read_string(variables.read_text(encoding="utf-8"))
-            return {name: parser.get("Variables", name) for name in ("vo_board_fan_speed", "vo_hotend_fan_pin")}
+            return {name: parser.get("Variables", name) for name in ("vo_board_fan_speed", "vo_hotend_fan_pin",
+                                                                       "vo_hotend_fan_speed_check")}
 
-        expected = {"vo_board_fan_speed": "80", "vo_hotend_fan_pin": "'thr:pb10'"}
-        # A Valve Oil update installs over them and keeps them, with the Max 4's section installed again.
+        expected = {"vo_board_fan_speed": "80", "vo_hotend_fan_pin": "'thr:pb10'", "vo_hotend_fan_speed_check": "0"}
+        # A Valve Oil update installs over them and keeps them, with the sections installed again.
         run_install(self.paths, MANIFEST, PlainReporter(io.StringIO()),
                     urlopen=moonraker_urlopen(saved_variables_path=variables))
         self.assertEqual(saved(), expected)
         self.assertIn("[vo_max4_fans]", (self.config / "vo-macros/fans.cfg").read_text(encoding="utf-8"))
+        self.assertIn("[vo_hotend_fan]", (self.config / "vo-macros/printer_profile.cfg").read_text(encoding="utf-8"))
 
         # QIDI's postinst, with no saved_variables.cfg.bak, resets the file to its package's defaults, and the
         # firmware update puts the operator's back.
@@ -237,7 +239,8 @@ class CarryTests(unittest.TestCase):
         self.assertEqual(saved(), expected)
 
         # Copied back out of saved_variables.cfg.bak, the postinst strips the pin's quotes, and the update repairs it.
-        variables.write_text("[Variables]\nvo_board_fan_speed = 80\nvo_hotend_fan_pin = thr:pb10\n", encoding="utf-8")
+        variables.write_text("[Variables]\nvo_board_fan_speed = 80\nvo_hotend_fan_pin = thr:pb10\n"
+                             "vo_hotend_fan_speed_check = 0\n", encoding="utf-8")
         self.assertEqual(saved_calibration.repair_saved_variables(variables), ["vo_hotend_fan_pin"])
         self.assertEqual(saved(), expected)
 
