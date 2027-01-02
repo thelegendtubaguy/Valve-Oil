@@ -183,12 +183,13 @@ done
 
 ## The Max 4's X and Y motor drivers
 
-Each of the Max 4's X and Y motors has a driver with its own processor and QIDI firmware, `03.01.10.15`. `max4-driver-valve-oil-v1` changes how it ends a touch against the frame. No release installs it, because what an interrupted transfer does to a driver isn't known.
+Each of the Max 4's X and Y motors has a driver with its own processor and QIDI firmware, `03.01.10.15`. `max4-driver-valve-oil-v1` changes how it ends a touch against the frame and how it holds the motor there. No release installs it yet. A driver whose transfer was interrupted waits for a whole image at each power-up, so it can be written again.
 
 QIDI's detector ends a touch once the motor has slowed down. By then the motor can have slipped an electrical cycle (0.78 mm of belt) against the frame, and the axis is homed in the wrong place. With the change, a touch also ends once the motor is further behind its steps than a limit. It looks only while a home has the driver's detector on. QIDI's detector keeps running, and whichever sees the frame first ends the touch.
 
 - The limit is the driver's position error setting (`0x89`), in 1024ths of a cycle. It counts from 160 to 250, and any other value turns it off. QIDI's default is 400, so a driver that was never given a limit ends its touches as before.
 - The last four data bytes of the touch counter (`0xF2`) tell about the last touch. The first two aren't 0 when the limit ended it. The last two are the furthest the motor was behind, with or without a limit.
+- A motor at standstill keeps its whole homing current while its driver is in homing state. QIDI's firmware eases every motor down to half its current within 0.14 s of its last step, and a motor that still pressed on the frame then often slipped a cycle.
 - The third byte of the version reply (`0x40`) is 1 instead of 0.
 
 The code is [`max4-driver/lag.S`](max4-driver/lag.S), in blank space behind QIDI's. `scripts/generate_max4_driver_manifest.py` assembles it, which needs Docker, and writes [`max4-driver-valve-oil-v1.json`](max4-driver-valve-oil-v1.json). Building the image and checking it need QIDI's:

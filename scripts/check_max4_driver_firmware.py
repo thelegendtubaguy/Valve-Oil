@@ -6,6 +6,7 @@
 - Each call the changes redirect, run in emulation, goes on to what QIDI's code called with the registers it needs, for
   every limit that is off and whenever the motor isn't too far behind. Past a limit it ends the touch, whichever way the
   motor is behind, and whole cycles don't count.
+- At standstill a driver in homing state keeps its whole current, and one that isn't keeps as much as with QIDI's.
 - The furthest the motor was behind is kept with and without a limit, and forgotten at the next touch.
 
 Requires firmware/check-requirements.txt. No binaries are shipped; pass your own.
@@ -21,11 +22,11 @@ from hashlib import sha256
 from pathlib import Path
 
 from unicorn import UC_ARCH_ARM, UC_MODE_MCLASS, UC_MODE_THUMB, Uc
-from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R4, UC_ARM_REG_SP,
-                               UC_CPU_ARM_CORTEX_M4)
+from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R4,
+                               UC_ARM_REG_S17, UC_ARM_REG_S24, UC_ARM_REG_SP, UC_CPU_ARM_CORTEX_M4)
 
 from build_max4_driver_firmware import MANIFEST, patch_driver
-from generate_max4_driver_manifest import BASE, CALLS, CODE, END, SYMBOLS, call
+from generate_max4_driver_manifest import BASE, CALLS, CODE, END, HOLD, HOLD_OLD, SETTINGS, SETTINGS_AT, SYMBOLS, call
 
 SEEN, BEHIND = SYMBOLS["SEEN"], SYMBOLS["BEHIND"]
 LIMIT = SEEN + 0x4E  # 0x89's setting
@@ -126,6 +127,21 @@ def check_calls(manifest: dict) -> None:
                                 f"{case}: QIDI's detector doesn't get the speed")
 
 
+def check_hold(manifest: dict) -> None:
+    uc = machine(manifest)
+    uc.mem_write(SETTINGS_AT, struct.pack("<I", SETTINGS))
+    uc.mem_write(HOLD, bytes(a ^ b for a, b in zip(HOLD_OLD, changed(manifest)[HOLD], strict=True)))
+    word = lambda value: struct.unpack("<I", struct.pack("<f", value))[0]  # noqa: E731
+    for run_current, home_current, keeps in ((0.7, 0.7, 1.0), (1.5, 0.7, 0.5), (0.5, 0.7, 0.5)):
+        uc.mem_write(SETTINGS + 12, struct.pack("<f", run_current))
+        uc.mem_write(SETTINGS + 64, struct.pack("<f", home_current))
+        uc.reg_write(UC_ARM_REG_S17, word(1.0))
+        uc.reg_write(UC_ARM_REG_S24, word(0.5))
+        uc.emu_start(HOLD | 1, HOLD + len(HOLD_OLD), count=20)
+        require(uc.reg_read(UC_ARM_REG_S17) == word(keeps),
+                f"at {run_current} A with a homing current of {home_current} A it doesn't keep {keeps}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stock-image", type=Path, required=True,
@@ -137,6 +153,7 @@ def main() -> int:
         require(sha256(stock).hexdigest() == manifest["driver"]["stock_sha256"], "not QIDI's image")
         check_image(stock, manifest)
         check_calls(manifest)
+        check_hold(manifest)
     except CheckFailed as error:
         print(f"Max 4 motor driver firmware: {error}", file=sys.stderr)
         return 1

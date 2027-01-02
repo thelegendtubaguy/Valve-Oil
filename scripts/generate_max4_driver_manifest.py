@@ -38,6 +38,14 @@ CALLS = ((0x08013BFC, "QIDI_START", "start", "The detector's start also forgets 
          (0x08013C16, "QIDI_LOADER", "waiting", "While it waits for the motor to move, the limit ends the touch."),
          (0x08013C46, "QIDI_LOADER", "waiting", "While it waits for the motor to be fast enough, too."),
          (0x08011DF0, "QIDI_ABS", "falling", "While it waits for the motor to slow down, too."))
+# Where the driver picks how much of its current to keep once the motor stands still. It eases down to half within
+# 140 ms, and a motor that presses on the frame then slips. So a driver in homing state, which is when its run current is
+# the homing current, keeps all of it: ldr.w r2, [pc, #1928]; ldr r3, [r2, #12]; ldr r2, [r2, #64]; cmp r3, r2; it ne;
+# vmovne.f32 s17, s24. s17 is 1.0 up to there, and the word at SETTINGS_AT is QIDI's pointer to its settings. QIDI's code
+# there also keeps 0.9 in the first 51 ms after power-up, which goes.
+HOLD = 0x080168BC
+SETTINGS_AT, SETTINGS = 0x08017048, 0x20006878
+HOLD_OLD, HOLD_NEW = bytes.fromhex("baf81020002a0cbfdfed4c8af0ee4c8a"), bytes.fromhex("dff88827d368126c934218bff0ee4c8a")
 # movs r1, #0 -> movs r1, #1, which both places that set the version store as its third byte.
 VERSION_BYTES = (0x08013F64, 0x08018A52)
 
@@ -88,6 +96,8 @@ def build_manifest(stock: bytes, code: bytes, names: dict[str, int]) -> dict:
                 "description": description} for at, old, new, description in CALLS]
     changes += [{"offset": hex(at - BASE), "xor": "01", "description": "The version's third byte is 1."}
                 for at in VERSION_BYTES]
+    changes.append({"offset": hex(HOLD - BASE), "xor": xor(HOLD_OLD, HOLD_NEW),
+                    "description": "A motor that stands still in homing state keeps its whole current."})
     changes.append({"offset": hex(CODE - BASE), "xor": xor(b"\xff" * len(code), code),
                     "description": "firmware/max4-driver/lag.S, in blank bytes."})
     patched = bytearray(stock)

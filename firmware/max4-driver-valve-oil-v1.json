@@ -6,7 +6,7 @@
     "load_address": "0x8003000",
     "stock_version": "03.01.10.15",
     "stock_sha256": "d670e9104f4844d38669312104355837d4a92a06b03ed8157d487e87286b1be4",
-    "patched_sha256": "69adf57e272ba42c686c24dee38d7946d5e859422ddefff2acda63d81662ea65",
+    "patched_sha256": "fa48c912880fa2790927d0e1bf7969ff84747f8145167a0f3b860f7807551b03",
     "changes": [
       {
         "offset": "0x10bfc",
@@ -37,6 +37,11 @@
         "offset": "0x15a52",
         "xor": "01",
         "description": "The version's third byte is 1."
+      },
+      {
+        "offset": "0x138bc",
+        "xor": "65009807d3421ed34caf543500000000",
+        "description": "A motor that stands still in homing state keeps its whole current."
       },
       {
         "offset": "0x1c76c",

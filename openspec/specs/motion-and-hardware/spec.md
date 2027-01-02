@@ -372,6 +372,11 @@ On printers with QIDI's closed-loop X/Y drivers, the X/Y homing guard SHALL stop
 - **AND** an error from the recover script is logged and the touch's own error is the one reported
 - **AND** a touch that succeeds runs the recover script once, as QIDI's homing does
 
+#### Scenario: The run current comes back away from the frame
+- **WHEN** a closed-loop X or Y touch has ended, by its driver or by the guard
+- **THEN** the toolhead backs off 1 mm on the homing current before the recover script gives either motor its run current back
+- **AND** after the last touch of an axis it stays there
+
 #### Scenario: Drivers stop answering during a touch
 - **WHEN** the guard is on and two position-error queries in a row go unanswered during an X or Y homing move
 - **THEN** the guard triggers the move's endstop trsync from the host

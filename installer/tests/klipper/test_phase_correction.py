@@ -1422,6 +1422,10 @@ class ClosedLoopTest(unittest.TestCase):
         for name in ("stepper_x", "stepper_y"):
             self.assertEqual(source(printer, name).fingerprint(), cl_calibrated(printer)[name])
         self.assertEqual({f[2] if f[2] else f[3] for f in printer.cl_frames()}, {0x40, 0x82, 0x87, 0x47})
+        # Valve Oil's own firmware for them turns the motor the same way.
+        printer = Printer(closed_loop=True, prepare=lambda p: setattr(
+            p.cl_drivers["stepper_y"], "version", bytes((0x91, 0x0a, 0x01, 0x0f))))
+        self.assertTrue(printer.status()["available"])
         cases = [
             ("other firmware", "version", bytes((0x91, 0x0a, 0x00, 0x19)),
              "stepper_y's closed-loop driver reports version 91 0a 00 19. Phase correction knows only hardware 9.1"

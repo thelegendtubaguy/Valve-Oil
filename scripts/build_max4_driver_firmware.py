@@ -2,8 +2,7 @@
 """Build the Max 4's X/Y motor driver firmware with Valve Oil's stall detector from QIDI's image.
 
 firmware/max4-driver-valve-oil-v1.json says what changes. QIDI's image is scrambled with a pad that repeats, so each
-change is kept as what to XOR the image with. Nothing flashes the result. What a transfer that stops halfway does to a
-driver isn't known.
+change is kept as what to XOR the image with. Nothing installs the result yet.
 """
 from __future__ import annotations
 
