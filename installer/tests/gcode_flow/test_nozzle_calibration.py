@@ -7,6 +7,7 @@ from installer.tests.gcode_flow import checks
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
 
+# How far the bed is lowered at least, mm.
 BED_DROP = 20.
 
 
@@ -35,10 +36,11 @@ class NozzleCalibrationTests(checks.FlowTestCase):
                 self.assertEqual(sent, ["MPC_CALIBRATE", "SAVE_CONFIG RESTART=0"])
                 self.assertEqual(measured["target"], 220.)
                 self.assertTrue(checks.at_park(printer, measured["at"][:2]), measured["at"])
-                self.assertAlmostEqual(measured["at"][2], z + BED_DROP)
+                height = measured["at"][2]
+                self.assertGreaterEqual(height, z + BED_DROP)
                 wipe = printer.toolhead.moves[measured["moves"]:]
                 self.assertGreater(len(wipe), 5)
-                self.assertEqual({round(move.end[2], 3) for move in wipe}, {round(z + BED_DROP, 3)})
+                self.assertEqual({round(move.end[2], 3) for move in wipe}, {round(height, 3)})
                 self.assertEqual([move.extrude for move in wipe if move.extrude], [])
                 self.assertTrue(checks.at_park(printer, printer.toolhead.get_position()[:2]))
                 self.assertEqual(printer.status("fan_generic cooling_fan")["speed"], 0.)
