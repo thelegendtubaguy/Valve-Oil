@@ -79,6 +79,8 @@ class ExtruderStepper:
         self.curve = None
         self.curve_name = ""
         self.curve_told = False
+        # Whether this print file's first change of the values was said
+        self.file_advance_told = False
         self.printer.register_event_handler("virtual_sdcard:reset_file",
                                             self._handle_reset_file)
         # Register commands
@@ -132,7 +134,7 @@ class ExtruderStepper:
         self.motion_queue = extruder_name
         motion_queuing.check_step_generation_scan_windows()
     def _handle_reset_file(self):
-        self.curve_told = False
+        self.curve_told = self.file_advance_told = False
     # Valve Oil: "curve" is pressure_curve()'s, or None to use the value
     def _set_pressure_advance(self, pressure_advance, smooth_time,
                               curve=False):
@@ -244,11 +246,18 @@ class ExtruderStepper:
                     "Pressure advance %.4f ignored, using %s."
                     % (pressure_advance, self._curve_label()))
             return
-        if (pressure_advance, smooth_time) == before and (
-                'ADVANCE' in params or 'SMOOTH_TIME' in params):
-            # Valve Oil: slicers send the same values at every layer; only
-            # a change, or a request for the values, is logged and shown.
-            # A new log file still starts with them.
+        quiet = (pressure_advance, smooth_time) == before
+        if not quiet:
+            sdcard = self.printer.lookup_object('virtual_sdcard', None)
+            if sdcard is not None and sdcard.is_cmd_from_sd():
+                quiet = self.file_advance_told
+                self.file_advance_told = True
+        if quiet and ('ADVANCE' in params or 'SMOOTH_TIME' in params):
+            # Valve Oil: slicers send the same values at every layer, and
+            # adaptive pressure advance sends over 100,000 changes in a
+            # print. Only a print file's first change, any other change, or
+            # a request for the values is logged and shown. A new log file
+            # still starts with them.
             self.printer.set_rollover_info(
                 self.name, "%s: %s" % (self.name, msg), log=False)
             return

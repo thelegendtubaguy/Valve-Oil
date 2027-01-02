@@ -126,6 +126,10 @@ class LEDHelper:
         if sync:
             #Sync LED Update with print time and send
             toolhead = self.printer.lookup_object('toolhead')
+            hold = getattr(toolhead, 'print_hold', None)
+            if hold is not None and hold.is_live_change():
+                # Valve Oil: as for a fan (output_pin.py)
+                lookahead_bgfunc(None)
             toolhead.register_lookahead_callback(lookahead_bgfunc)
         else:
             #Send update now (so as not to wake toolhead and reset idle_timeout)

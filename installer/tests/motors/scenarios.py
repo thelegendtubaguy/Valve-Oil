@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import threading
 from pathlib import Path
 
 SCENARIOS = {}
@@ -325,7 +326,7 @@ def driver_image():
     process starts, since making it there moves when Klipper frees objects, and the commands around that by 0.1 ms."""
     path = Path(tempfile.gettempdir()) / "vo_motor_driver.bin"
     if not path.exists():
-        part = path.with_name(f"{path.name}.{os.getpid()}")
+        part = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}")
         part.write_bytes(bytes(at * 7 + at // 1024 & 255 for at in range(116736)))
         part.replace(path)
     return path

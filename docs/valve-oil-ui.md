@@ -167,7 +167,7 @@ Select a line to replay it. The replay shows where the filament's end was, what 
 
 When the power goes off during a print that got past its first layer, Home offers to resume it once the printer is back up, as the touchscreen does. So it does when Klipper stops during such a print because a board lost its connection, the nozzle didn't heat as expected, or the move queue overflowed. Valve Oil restarts Klipper then, and the heaters stay off until you resume. The print card says **Print interrupted**, with the file and the layer it stopped at.
 
-- **Resume print** asks first, then heats up and carries on from a little before where the print stopped. Before you confirm, check that the part is still on the bed and nothing is in the toolhead's way. It's refused while Valve Oil's installer or a QIDI firmware update runs, or while a Box dries.
+- **Resume print** asks first, then heats up and carries on from where the nozzle was, or up to about a second before it. Before you confirm, check that the part is still on the bed and nothing is in the toolhead's way. It's refused while Valve Oil's installer or a QIDI firmware update runs, or while a Box dries.
 - **Discard** marks the print cancelled, so neither Valve Oil UI nor the touchscreen offers it again.
 - Starting another print ends the offer too, however you start it.
 - **Load filament first** means the toolhead's filament sensor sees no filament, as after a runout pause. Load the slot or the external spool, and **Resume print** comes back once the filament reaches the toolhead.

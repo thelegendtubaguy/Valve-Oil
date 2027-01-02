@@ -185,7 +185,8 @@
     "z_offset": "Z オフセット",
     "aux_fan": "補助ファン",
     "exhaust_fan": "排気ファン",
-    "quiet_hours": "静音時間帯のため、この印刷は {{speed}}% に減速されます。"
+    "quiet_hours": "静音時間帯のため、この印刷は {{speed}}% に減速されます。",
+    "reading_slowed": "Klipper の読み込みが追いつくように、この印刷の一部は減速されます。"
   },
   "deck": {
     "fine": "移動量小",

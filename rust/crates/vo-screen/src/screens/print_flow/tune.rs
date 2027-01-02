@@ -48,23 +48,38 @@ fn quiet_text(language: Language, speed: f64) -> String {
     say!(language, "home.tune.quiet_hours", speed = speed)
 }
 
+/// Valve Oil's Klipper health module.
+pub const KLIPPER_HEALTH: &str = "vo_klipper_health";
+
+/// What slows the print now, each with its icon: quiet hours, and Klipper keeping up with reading it.
+fn notices(s: &State) -> Vec<(Icon, String)> {
+    let mut notices = Vec::new();
+    if let Some(speed) = quiet_speed(s) {
+        notices.push((Icon::Moon, quiet_text(s.language(), speed)));
+    }
+    if s.printer.get(KLIPPER_HEALTH, "print_slowing").as_bool() == Some(true) {
+        notices.push((Icon::Info, say!(s.language(), "home.tune.reading_slowed").to_string()));
+    }
+    notices
+}
+
 const QUIET_STYLE: TextStyle = TextStyle::new(16.0, 400);
 
-/// How tall `quiet_notice` is this wide.
-fn quiet_height(ui: &Ui<Action>, width: f32, text: &str) -> f32 {
+/// How tall `slow_notice` is this wide.
+fn notice_height(ui: &Ui<Action>, width: f32, text: &str) -> f32 {
     widgets::wrap(ui, text, &QUIET_STYLE, width - 24.0 - 16.0 - 10.0, 2).len() as f32 * lh(16.0) + 20.0
 }
 
-/// VO UI's `Notice` in its info tone across the top of `area`, with the moon. Returns its height.
-fn quiet_notice(ui: &mut Ui<Action>, area: Rect, text: &str) -> f32 {
+/// VO UI's `Notice` in its info tone across the top of `area`. Returns its height.
+fn slow_notice(ui: &mut Ui<Action>, area: Rect, icon: Icon, text: &str) -> f32 {
     let t = ui.theme;
     let (tint, accent_ink, ink) = (t.accent_tint, t.accent_ink, t.ink);
     let style = QUIET_STYLE;
     let lines = widgets::wrap(ui, text, &style, area.w - 24.0 - 16.0 - 10.0, 2);
-    let h = quiet_height(ui, area.w, text);
+    let h = notice_height(ui, area.w, text);
     ui.push(Step::Box { r: Rect::new(area.x, area.y, area.w, h), radius: 8.0, fill: tint, ring: None });
     let x = area.x + 12.0;
-    widgets::icon(ui, Icon::Moon, (x, area.y + 10.0 + lh(16.0) / 2.0), 16.0, accent_ink);
+    widgets::icon(ui, icon, (x, area.y + 10.0 + lh(16.0) / 2.0), 16.0, accent_ink);
     widgets::lines(ui, (x + 16.0 + 10.0, area.y + 10.0), lh(16.0), &lines, style, ink);
     h
 }
@@ -80,15 +95,19 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
     let col = (area.w - GAP) / 2.0;
     let mut notice = 0.0;
     let mut across = true;
-    if let Some(speed) = quiet_speed(s) {
-        let text = quiet_text(s.language(), speed);
+    let slowed = notices(s);
+    if !slowed.is_empty() {
         // Over the left column alone where the right one has no room for it.
         let needed = ROW * right_rows as f32
             + if buttons.is_empty() { 0.0 } else { BUTTONS + GAP }
             + if limit.is_some() { ROW + GAP } else { 0.0 };
-        across = needed + quiet_height(ui, area.w, &text) + GAP <= area.h;
+        let tall: f32 = slowed.iter().map(|(_, text)| notice_height(ui, area.w, text) + GAP).sum();
+        across = needed + tall <= area.h;
         let over = if across { area } else { Rect::new(area.x, area.y, col, area.h) };
-        notice = quiet_notice(ui, over, &text) + GAP;
+        for (icon, text) in &slowed {
+            let below = Rect::new(over.x, over.y + notice, over.w, over.h - notice);
+            notice += slow_notice(ui, below, *icon, text) + GAP;
+        }
     }
     if across {
         area = Rect::new(area.x, area.y + notice, area.w, area.h - notice);
@@ -383,6 +402,23 @@ mod tests {
         let mut p = crate::data::printer::Printer::default();
         p.set_objects(&json!({"objects": [QUIET_HOURS]}));
         assert_eq!(p.subscription()["objects"][QUIET_HOURS], json!(["slowing", "speed"]));
+    }
+
+    #[test]
+    fn reading_notice_only_while_the_print_is_slowed_for_it() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tune-quiet-hours.json");
+        let (mut s, v) = crate::fixture::load(&path).unwrap();
+        assert_eq!(notices(&s).len(), 1, "quiet hours alone");
+        s.printer.merge(&json!({KLIPPER_HEALTH: {"print_slowing": true}}));
+        let both = notices(&s);
+        assert_eq!(both[1].1, "Parts of this print run slower so that Klipper keeps up with reading them.");
+        let shown = offered_in(&s, &v);
+        s.printer.merge(&json!({KLIPPER_HEALTH: {"print_slowing": false}, QUIET_HOURS: {"slowing": false}}));
+        assert!(notices(&s).is_empty());
+        assert_eq!(shown.len(), offered_in(&s, &v).len(), "every control keeps its place on the screen");
+        let mut p = crate::data::printer::Printer::default();
+        p.set_objects(&json!({"objects": [KLIPPER_HEALTH]}));
+        assert_eq!(p.subscription()["objects"][KLIPPER_HEALTH], json!(["print_slowing"]));
     }
 
     #[test]

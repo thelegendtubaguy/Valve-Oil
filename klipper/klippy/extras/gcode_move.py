@@ -281,6 +281,14 @@ class GCodeMove:
         # Move the toolhead the given offset if requested
         if gcmd.get_int('MOVE', 0):
             speed = gcmd.get_float('MOVE_SPEED', self.speed, above=0.)
+            hold = getattr(self.toolhead, 'print_hold', None)
+            if (hold is not None and move_delta[2]
+                and not (move_delta[0] or move_delta[1] or move_delta[3])):
+                # Valve Oil: a print's moves that aren't queued yet take it,
+                # so it doesn't wait for all that was read
+                move_delta[2] -= hold.shift_z(move_delta[2])
+                if not move_delta[2]:
+                    return
             for pos, delta in enumerate(move_delta):
                 self.last_position[pos] += delta
             self.move_with_transform(self.last_position, speed)
