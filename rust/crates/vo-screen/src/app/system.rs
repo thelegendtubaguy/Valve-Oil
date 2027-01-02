@@ -1057,6 +1057,19 @@ impl App {
                 local.choose = None;
                 self.send_ready(commands::vo_choice("vo_load_alert_tune", &tune));
             }
+            Act::PrintTune(start, tune) => {
+                local.choose = None;
+                if self.state.printer.ready() {
+                    let variable = if start { "vo_print_start_tune" } else { "vo_print_finish_tune" };
+                    self.send(commands::vo_choice(variable, &tune));
+                }
+            }
+            Act::PlayPrintTune(start) => {
+                let tune = settings::printer::print_tune(&self.state.printer, start);
+                if self.state.printer.ready() && tune != "off" {
+                    self.send(commands::load_alert_test(tune));
+                }
+            }
             Act::Skew(name) => {
                 local.choose = None;
                 self.send_ready(commands::skew_profile(&name));

@@ -18,6 +18,16 @@ const variableNames = () => VO_SETTINGS.flatMap((s) => (s.kind === 'window' ? [s
 const PLUS5_GRID: MeshGridStatus = { mesh_min: [15, 15], mesh_max: [305, 305], probe_count: [7, 7], probe_count_limits: [4, 11], min_span: 20 }
 
 describe('Valve Oil settings', () => {
+  it('saves print start and finish tunes independently and defaults both to off', () => {
+    const start = setting('vo_print_start_tune')
+    const finish = setting('vo_print_finish_tune')
+    expect(voSettingValue(start, {})).toBe('off')
+    expect(voSettingValue(finish, {})).toBe('off')
+    expect(voSettingValue(start, { vo_print_start_tune: 'chime' })).toBe('chime')
+    expect(voSettingValue(finish, { vo_print_finish_tune: 'default_beep' })).toBe('default_beep')
+    expect(voSettingValue(start, { vo_print_start_tune: 'default_beep' })).toBe('off')
+    expect(voSettingCommand(finish, 'arcade')).toBe(`SAVE_VARIABLE VARIABLE=vo_print_finish_tune VALUE='"arcade"'`)
+  })
   it('saves switches as 1 or 0, numbers in plain decimals, and a mesh profile quoted', () => {
     expect(voSettingCommand(setting('vo_step_loss_monitor'), false)).toBe('SAVE_VARIABLE VARIABLE=vo_step_loss_monitor VALUE=0')
     expect(voSettingCommand(setting('vo_homing_guard'), true)).toBe('SAVE_VARIABLE VARIABLE=vo_homing_guard VALUE=1')

@@ -4,6 +4,7 @@ back. Beeper changes go through vo_beeper, in order, at least 100 ms apart, and 
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 from installer.tests.klipper_fakes import BeeperPin, CommandError, ConfigError, PrintStats, Reactor, load_extra
 
@@ -216,6 +217,65 @@ class Printer:
 
 def notes_of(tune, part):
     return len(alert.TUNES[tune][part])
+
+
+class CustomPrintTuneTest(unittest.TestCase):
+    def test_custom_file_and_ready_sound(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            (path / "vo_print_tunes.json").write_text(json.dumps({
+                "custom_test": {"call": [[0, 200, 440]], "answer": [[0, 200, 523]]}
+            }), encoding="utf-8")
+            tunes = alert.load_custom_tunes(str(path / "printer.cfg"))
+            self.assertIn("custom_test", tunes)
+            self.assertEqual(alert.tune_events("custom_test", "call", tunes=tunes),
+                             [[0., 440], [0.2, 0]])
+            printer = Printer(variables={"vo_print_ready_tune": "custom_test",
+                                         "vo_printer_ready_tune": "custom_test"})
+            printer.module.tunes.update(tunes)
+            with patch.object(printer.module, "_play") as play, patch.object(printer.module, "_cancel"):
+                printer.module.print_ready()
+                printer.module.play_setting(alert.BOOT_TUNE_VARIABLE, 1.)
+                self.assertEqual([c.args[:2] for c in play.call_args_list],
+                                 [("custom_test", "both"), ("custom_test", "both")])
+
+    def test_invalid_custom_file_is_ignored(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            (path / "vo_print_tunes.json").write_text('{"custom_bad": {}}', encoding="utf-8")
+            self.assertEqual(alert.load_custom_tunes(str(path / "printer.cfg")), {})
+
+
+class PrintTuneTest(unittest.TestCase):
+    def test_start_and_complete_play_independent_tunes_once(self):
+        printer = Printer(variables={"vo_print_start_tune": "chime",
+                                     "vo_print_finish_tune": "arcade"})
+        module = printer.module
+        with patch.object(module, "_play") as play, patch.object(module, "_cancel"):
+            for state in ("printing", "printing", "paused", "printing",
+                          "complete", "complete"):
+                printer.print_stats.state = state
+                module._watch_print_tunes(1.0)
+            self.assertEqual([call.args[:2] for call in play.call_args_list],
+                             [("chime", "both"), ("arcade", "both")])
+
+    def test_cancel_error_off_and_reconnect_are_silent(self):
+        printer = Printer(variables={"vo_print_start_tune": "off",
+                                     "vo_print_finish_tune": "invalid"})
+        with patch.object(printer.module, "_play") as play:
+            for state in ("printing", "cancelled", "printing", "error",
+                          "printing", "complete"):
+                printer.print_stats.state = state
+                printer.module._watch_print_tunes(1.0)
+            printer.module.last_print_state = "printing"
+            printer.print_stats.state = "printing"
+            printer.module._watch_print_tunes(1.0)
+            play.assert_not_called()
 
 
 class TuneTableTest(unittest.TestCase):
@@ -574,6 +634,63 @@ class PauseAlertTest(unittest.TestCase):
         printer.webhooks.call("pause_resume/pause")
         printer.run(110.)
         self.assertEqual(printer.module.get_status(110.)["pause"]["reason"], "box_runout")
+
+
+
+class FinishBeepTest(unittest.TestCase):
+    def test_stock_beep_is_scoped_to_print_end(self):
+        printer = Printer(variables={"vo_print_finish_tune": "arcade"})
+        module = printer.module
+        gcode = printer.gcode
+        stock = []
+        gcode.register_command("_KM_BEEP_IF_AVAILABLE", lambda cmd: stock.append("beep"))
+        gcode.register_command("PRINT_END", lambda cmd: gcode.command("_KM_BEEP_IF_AVAILABLE"))
+        module._wrap_finish()
+        with patch.object(module, "_play") as play, patch.object(module, "_cancel"):
+            gcode.command("_KM_BEEP_IF_AVAILABLE")
+            gcode.command("PRINT_END")
+            self.assertEqual(stock, ["beep"])
+            self.assertEqual(play.call_args.args[:2], ("arcade", "both"))
+            printer.objects["save_variables"].allVariables[alert.FINISH_TUNE_VARIABLE] = "default_beep"
+            gcode.command("PRINT_END")
+            self.assertEqual(stock, ["beep", "beep"])
+            printer.objects["save_variables"].allVariables[alert.FINISH_TUNE_VARIABLE] = "off"
+            gcode.command("PRINT_END")
+            self.assertEqual(stock, ["beep", "beep"])
+
+    def test_unsaved_finish_keeps_stock_beep(self):
+        printer = Printer(variables={})
+        stock = []
+        printer.gcode.register_command("_KM_BEEP_IF_AVAILABLE", lambda cmd: stock.append("beep"))
+        printer.gcode.register_command("PRINT_END", lambda cmd: printer.gcode.command("_KM_BEEP_IF_AVAILABLE"))
+        printer.module._wrap_finish()
+        printer.gcode.command("PRINT_END")
+        self.assertEqual(stock, ["beep"])
+
+    def test_cancel_preserves_stock_beep(self):
+        printer = Printer(variables={"vo_print_finish_tune": "arcade"})
+        stock = []
+        printer.objects["gcode_macro _print_end_inner"] = type("Macro", (), {"variables": {"cancelled": True}})()
+        printer.gcode.register_command("_KM_BEEP_IF_AVAILABLE", lambda cmd: stock.append("beep"))
+        printer.gcode.register_command("PRINT_END", lambda cmd: printer.gcode.command("_KM_BEEP_IF_AVAILABLE"))
+        printer.module._wrap_finish()
+        with patch.object(printer.module, "_play") as play:
+            printer.gcode.command("PRINT_END")
+            play.assert_not_called()
+        self.assertEqual(stock, ["beep"])
+
+
+class CustomTuneExampleTest(unittest.TestCase):
+    def test_documented_example_is_loadable(self):
+        import shutil
+        import tempfile
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[3]
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            shutil.copyfile(root / "docs/vo_print_tunes.example.json", folder / "vo_print_tunes.json")
+            self.assertIn("custom_my_chime", alert.load_custom_tunes(str(folder / "printer.cfg")))
 
 
 if __name__ == "__main__":
